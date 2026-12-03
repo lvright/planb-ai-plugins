@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "fabbox-cnc-sim",
+  "name": "CNC 编程与报告",
+  "version": "3.0.0",
+  "description": "三轴钻铣编程与加工报告：13 个主流品牌后处理、DXF/SVG/PDF/DWG/STL 图纸反向、三轴钻铣仿真、水密实体成型、剖切测量与图纸差异对比。",
+  "author": "Fabbox",
+  "icon": "cpu",
+  "accent": "amber",
+  "category": "制造",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": false,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "scopes": [
+    "global"
+  ],
+  "configFields": [
+    {
+      "key": "defaultBrand",
+      "label": "默认后处理品牌",
+      "description": "未指定 brand 时使用的品牌后处理；可用 fanuc、siemens、haas、mitsubishi、mazak、okuma、brother、gsk、hnc、knd、linuxcnc、grbl、heidenhain。",
+      "type": "select",
+      "default": "fanuc",
+      "options": [
+        {
+          "label": "FANUC 0i / 31i",
+          "value": "fanuc"
+        },
+        {
+          "label": "SINUMERIK 828D / 840D",
+          "value": "siemens"
+        },
+        {
+          "label": "HEIDENHAIN TNC 7",
+          "value": "heidenhain"
+        },
+        {
+          "label": "Haas NGC / Classic",
+          "value": "haas"
+        },
+        {
+          "label": "Mitsubishi M80 / M70",
+          "value": "mitsubishi"
+        },
+        {
+          "label": "Mazak SmoothG / EIA",
+          "value": "mazak"
+        },
+        {
+          "label": "Okuma OSP-P300",
+          "value": "okuma"
+        },
+        {
+          "label": "Brother Speedio",
+          "value": "brother"
+        },
+        {
+          "label": "GSK 980MD（广州数控）",
+          "value": "gsk"
+        },
+        {
+          "label": "HNC-8（华中数控）",
+          "value": "hnc"
+        },
+        {
+          "label": "KND 1000M（凯恩帝）",
+          "value": "knd"
+        },
+        {
+          "label": "LinuxCNC 2.9",
+          "value": "linuxcnc"
+        },
+        {
+          "label": "GRBL 1.1",
+          "value": "grbl"
+        }
+      ]
+    },
+    {
+      "key": "tolerance",
+      "label": "对比容差",
+      "description": "报告里残料/过切判定使用的容差（毫米）；单次工具调用可用 tolerance 覆盖。",
+      "type": "number",
+      "default": 0.3,
+      "min": 0.05,
+      "max": 2,
+      "unit": "mm"
+    },
+    {
+      "key": "pythonPath",
+      "label": "Python 解释器",
+      "description": "PDF/DWG 图纸解析使用的 Python 命令；默认为 python3，需要 ezdxf、PyMuPDF 与 fabbox-cadquery 插件。",
+      "type": "text",
+      "default": ""
+    }
+  ],
+  "features": [
+    "three-axis",
+    "drilling-milling",
+    "gcode-postprocess",
+    "drawing-cam",
+    "simulation",
+    "toolpath-report",
+    "drawing-comparison",
+    "result-model-2d-3d",
+    "solid-view",
+    "section-view",
+    "measure",
+    "machining-playback",
+    "right-preview",
+    "brand-postprocessors"
+  ]
+}

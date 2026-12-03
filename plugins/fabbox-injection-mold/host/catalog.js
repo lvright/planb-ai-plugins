@@ -1,0 +1,420 @@
+/**
+ * 模具材料、模架、标准件、费率与工艺模板目录。
+ *
+ * 目录只读：data/*.json 按模块加载一次后缓存，对外一律返回深拷贝，
+ * 避免调用方改到缓存影响后续报价；未知 id 有明确回退并在条目上带 matched 标记。
+ * 查询函数不抛异常（只有数据文件缺失/损坏时才抛中文错误），便于宿主工具做降级。
+ */
+import fs from 'node:fs'
+
+/** 模架选型约定：调用方（scheme）负责把型腔排布外形加上单边余量再传入。 */
+export const MOLD_BASE_EDGE_MARGIN_MM = 55
+
+const DATA_DIR = new URL('../data/', import.meta.url)
+const FALLBACK_PLASTIC_ID = 'ABS'
+const FALLBACK_STEEL_ID = 'P20'
+const FALLBACK_REGION_ID = 'other'
+const DEFAULT_PART_LIMIT = 20
+const MAX_PART_LIMIT = 200
+
+const DATA_FILES = {
+  materials: 'materials.json',
+  moldBases: 'mold-bases.json',
+  standardParts: 'standard-parts.json',
+  rates: 'rates.json',
+  processes: 'processes.json'
+}
+
+let cache = null
+
+function readJsonFile(name) {
+  const file = new URL(name, DATA_DIR)
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    throw new Error('模具数据文件缺失：' + name + '（' + (error instanceof Error ? error.message : String(error)) + '）')
+  }
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    throw new Error('模具数据文件解析失败：' + name + '（' + (error instanceof Error ? error.message : String(error)) + '）')
+  }
+}
+
+function clone(value) {
+  return structuredClone(value)
+}
+
+function finite(value, fallback = 0) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+/** 可空数值：null/空串表示该条目不参与对应尺寸的就近匹配。 */
+function optionalNumber(value) {
+  if (value === null || value === undefined || value === '') return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function text(value) {
+  return String(value === undefined || value === null ? '' : value).trim()
+}
+
+function lower(value) {
+  return text(value).toLowerCase()
+}
+
+function indexById(list, key = 'id') {
+  const map = new Map()
+  for (const item of list || []) {
+    if (item && typeof item === 'object') map.set(lower(item[key]), item)
+  }
+  return map
+}
+
+function indexByName(list) {
+  const map = new Map()
+  for (const item of list || []) {
+    if (item && typeof item === 'object' && item.name) map.set(lower(item.name), item)
+  }
+  return map
+}
+
+function loadData() {
+  if (cache) return cache
+  const materials = readJsonFile(DATA_FILES.materials)
+  const moldBases = readJsonFile(DATA_FILES.moldBases)
+  const standardParts = readJsonFile(DATA_FILES.standardParts)
+  const rates = readJsonFile(DATA_FILES.rates)
+  const processes = readJsonFile(DATA_FILES.processes)
+  const parts = []
+  for (const category of standardParts.categories || []) {
+    for (const item of category.items || []) {
+      parts.push({ categoryId: category.id, categoryName: category.name, item })
+    }
+  }
+  // 模架在 data/mold-bases.json 中单独维护，但工具层把 mold-base 也当作可查询类别，这里建立虚拟类别
+  const seriesById = indexById(moldBases.series)
+  const moldBaseParts = (moldBases.entries || []).map((entry) => {
+    const series = seriesById.get(lower(entry.seriesId)) || {}
+    return {
+      id: entry.id,
+      name: '标准模架 ' + text(entry.code),
+      spec: entry.wMm + '×' + entry.lMm + '×' + entry.heightMm + ' mm',
+      standard: '企业标准（' + text(series.name || entry.seriesId) + '）',
+      material: text(entry.material),
+      unit: '套',
+      priceCny: entry.priceCny,
+      diameterMm: null,
+      lengthMm: null
+    }
+  })
+  const moldBaseCategory = { id: 'mold-base', name: '标准模架', items: moldBaseParts }
+  const categoryById = new Map(indexById(standardParts.categories))
+  categoryById.set('mold-base', moldBaseCategory)
+  categoryById.set('mold-bases', moldBaseCategory)
+  const categoryByName = new Map(indexByName(standardParts.categories))
+  categoryByName.set(lower(moldBaseCategory.name), moldBaseCategory)
+  cache = {
+    materials,
+    moldBases,
+    standardParts,
+    rates,
+    processes,
+    indexes: {
+      plasticById: indexById(materials.plastics),
+      plasticByName: indexByName(materials.plastics),
+      steelById: indexById(materials.steels),
+      seriesById: indexById(moldBases.series),
+      moldBaseById: indexById(moldBases.entries),
+      categoryById,
+      categoryByName,
+      partById: new Map([
+        ...parts.map((entry) => [lower(entry.item.id), entry]),
+        ...moldBaseParts.map((item) => [lower(item.id), { categoryId: 'mold-base', categoryName: '标准模架', item }])
+      ]),
+      parts,
+      moldBaseCategory,
+      regionById: indexById(rates.regions)
+    }
+  }
+  return cache
+}
+
+/** 全部目录数据的深拷贝，供 mold_reference 工具与调试脚本使用。 */
+export function loadCatalog() {
+  const data = loadData()
+  const partCount = data.indexes.parts.length
+  return {
+    schema: 'fabbox-mold/catalog/v1',
+    disclaimer: data.rates.disclaimer,
+    materials: clone(data.materials),
+    moldBases: clone(data.moldBases),
+    standardParts: clone(data.standardParts),
+    rates: clone(data.rates),
+    processes: clone(data.processes),
+    counts: {
+      plastics: data.materials.plastics.length,
+      steels: data.materials.steels.length,
+      moldBaseSeries: data.moldBases.series.length,
+      moldBaseEntries: data.moldBases.entries.length,
+      partCategories: data.standardParts.categories.length,
+      parts: partCount,
+      regions: data.rates.regions.length,
+      processSteps: data.processes.steps.length
+    }
+  }
+}
+
+function withSeries(entry, data) {
+  const series = data.indexes.seriesById.get(lower(entry.seriesId)) || null
+  return {
+    ...clone(entry),
+    seriesName: series ? series.name : '',
+    brand: series ? series.brand : '',
+    seriesType: series ? series.type : ''
+  }
+}
+
+/** 塑料条目：id 大小写不敏感，也接受 name；未知回退 ABS 并带 matched:false。 */
+export function getPlastic(idOrName) {
+  const data = loadData()
+  const key = lower(idOrName)
+  const found = data.indexes.plasticById.get(key) || data.indexes.plasticByName.get(key)
+  if (found) return { ...clone(found), matched: true }
+  const fallback = data.indexes.plasticById.get(lower(FALLBACK_PLASTIC_ID)) || data.materials.plastics[0]
+  return { ...clone(fallback), matched: false, requestedId: text(idOrName) || null }
+}
+
+/** 钢材条目：未知回退 P20 并带 matched:false。 */
+export function getSteel(id) {
+  const data = loadData()
+  const found = data.indexes.steelById.get(lower(id))
+  if (found) return { ...clone(found), matched: true }
+  const fallback = data.indexes.steelById.get(lower(FALLBACK_STEEL_ID)) || data.materials.steels[0]
+  return { ...clone(fallback), matched: false, requestedId: text(id) || null }
+}
+
+/** 标准模架条目（附系列名称与品牌，供设计模块直接落 design.moldBase）。 */
+export function listMoldBases() {
+  const data = loadData()
+  return data.moldBases.entries.map((entry) => withSeries(entry, data))
+}
+
+/**
+ * 选标准模架。
+ * footprintXMm/footprintYMm 约定为「型腔排布外形 + 单边余量」后的所需外形，本函数不再加余量；
+ * requiredAMm/requiredBMm 为 A/B 板最小厚度，分别对 plates.cavityPlateMm / plates.corePlateMm。
+ */
+export function selectMoldBase(input = {}) {
+  const data = loadData()
+  const warnings = []
+  const options = input && typeof input === 'object' ? input : {}
+  const footprintX = Math.max(0, finite(options.footprintXMm, 0))
+  const footprintY = Math.max(0, finite(options.footprintYMm, 0))
+  const requiredA = Math.max(0, finite(options.requiredAMm, 0))
+  const requiredB = Math.max(0, finite(options.requiredBMm, 0))
+  const seriesId = lower(options.seriesId)
+
+  let candidates = data.moldBases.entries.map((entry) => withSeries(entry, data))
+  if (seriesId && seriesId !== 'auto') {
+    const series = data.indexes.seriesById.get(seriesId)
+    if (series) {
+      candidates = candidates.filter((entry) => lower(entry.seriesId) === seriesId)
+    } else {
+      warnings.push('未知模架系列 ' + text(options.seriesId) + '，已在全部系列中选型')
+    }
+  }
+  if (!candidates.length) {
+    warnings.push('模架目录中没有可用条目，请检查 data/mold-bases.json')
+    return { entry: null, alternatives: [], warnings }
+  }
+
+  const fitsSize = (entry) => {
+    if (footprintX <= 0 || footprintY <= 0) return true
+    const direct = entry.wMm >= footprintX && entry.lMm >= footprintY
+    const swapped = entry.wMm >= footprintY && entry.lMm >= footprintX
+    return direct || swapped
+  }
+  const fitsThickness = (entry) => {
+    const a = finite(entry.plates && entry.plates.cavityPlateMm, 0)
+    const b = finite(entry.plates && entry.plates.corePlateMm, 0)
+    return a >= requiredA && b >= requiredB
+  }
+  const ascending = (left, right) => left.wMm * left.lMm * left.heightMm - right.wMm * right.lMm * right.heightMm
+
+  // 选型以型腔排布外形为主（契约要求最小标准模架），板厚不足时提示由设计侧按非标加厚
+  const sized = candidates.filter((entry) => fitsSize(entry)).sort(ascending)
+  if (!sized.length) {
+    const descending = candidates.slice().sort((left, right) => ascending(right, left))
+    warnings.push('型腔排布超出标准模架范围，已返回最大标准模架，需非标定制')
+    return { entry: descending[0], alternatives: descending.slice(1, 4), warnings }
+  }
+  if (footprintX <= 0 || footprintY <= 0) warnings.push('未提供有效型腔排布外形，按最小标准模架返回，请复核选型')
+  const entry = sized[0]
+  if (!fitsThickness(entry)) {
+    const plateA = finite(entry.plates && entry.plates.cavityPlateMm, 0)
+    const plateB = finite(entry.plates && entry.plates.corePlateMm, 0)
+    const shortages = []
+    if (plateA < requiredA) shortages.push('A 板 ' + plateA + ' mm < 需求 ' + requiredA + ' mm')
+    if (plateB < requiredB) shortages.push('B 板 ' + plateB + ' mm < 需求 ' + requiredB + ' mm')
+    warnings.push('所选模架 ' + text(entry.code) + ' 标准板厚不足：' + shortages.join('、') + '，需按非标板厚加厚')
+  }
+  const alternatives = sized.slice(1, 4)
+  return { entry, alternatives, warnings }
+}
+
+/**
+ * 按订单量、精度、塑料种类与用途选型腔钢。
+ * use 取 cavity / core / slider（其他字符串按 cavity 处理）。
+ */
+export function selectMoldSteel(input = {}) {
+  const options = input && typeof input === 'object' ? input : {}
+  const plastic = getPlastic(options.plasticId)
+  const rawQuantity = Number(options.quantity)
+  const quantity = Number.isFinite(rawQuantity) && rawQuantity > 0 ? rawQuantity : 50000
+  const precision = lower(options.precision)
+  const use = lower(options.use)
+  const grade = precision === 'high' ? 2 : precision === 'precision' ? 1 : 0
+  let id = 'P20'
+  let reason = '普通批量，预硬钢经济适用'
+  if (use === 'slider' || use === 'lifter') {
+    id = 'SKD61'
+    reason = '滑块/斜顶为运动件，选高耐磨淬硬钢'
+  } else if (plastic.abrasive) {
+    id = quantity >= 100000 ? 'H13' : '2316'
+    reason = '玻纤增强塑料磨蚀性强，选耐磨钢'
+  } else if (plastic.transparent) {
+    id = quantity >= 200000 ? 'S136' : 'NAK80'
+    reason = '透明件需镜面抛光，选高光洁度钢'
+  } else if (grade >= 2) {
+    id = quantity >= 100000 ? 'S136' : 'NAK80'
+    reason = '高精度要求，选镜面钢并淬硬'
+  } else if (grade === 1) {
+    id = quantity >= 200000 ? '2738' : '718H'
+    reason = '精密级要求，预硬镜面钢兼顾精度与成本'
+  } else if (quantity >= 300000) {
+    id = 'H13'
+    reason = '超长寿命订单，选淬硬耐磨钢'
+  } else if (quantity >= 100000) {
+    id = '718H'
+    reason = '中大批量，预硬钢兼顾寿命与成本'
+  }
+  if (plastic.id === 'PVC') {
+    id = '2316'
+    reason = 'PVC 释放腐蚀性气体，选耐腐蚀钢'
+  }
+  const steel = getSteel(id)
+  return { ...steel, matched: true, reason }
+}
+
+/** 标准件类别列表。 */
+export function listPartCategories() {
+  const data = loadData()
+  const categories = data.standardParts.categories.map((category) => ({
+    id: category.id,
+    name: category.name,
+    count: (category.items || []).length
+  }))
+  categories.push({ id: data.indexes.moldBaseCategory.id, name: data.indexes.moldBaseCategory.name, count: data.indexes.moldBaseCategory.items.length })
+  return categories
+}
+
+/**
+ * 查询标准件。
+ * category 支持类别 id、中文名称或 'all'；diameterMm/lengthMm 按就近尺寸排序，keyword 匹配名称/规格/标准号。
+ * 未知类别返回空数组，不抛异常。
+ */
+export function findParts(category, filters = {}) {
+  const data = loadData()
+  const options = filters && typeof filters === 'object' ? filters : {}
+  const key = lower(category)
+  let categories
+  if (!key || key === 'all' || key === '*') {
+    categories = data.standardParts.categories
+  } else {
+    const byId = data.indexes.categoryById.get(key)
+    const byName = data.indexes.categoryByName.get(key)
+    categories = byId ? [byId] : byName ? [byName] : []
+    if (!categories.length) {
+      const pool = data.standardParts.categories.concat([data.indexes.moldBaseCategory])
+      categories = pool.filter((item) => lower(item.name).includes(key) || lower(item.id).includes(key))
+    }
+  }
+  if (!categories.length) return []
+
+  const targetDiameter = Number(options.diameterMm)
+  const hasDiameter = Number.isFinite(targetDiameter) && targetDiameter > 0
+  const targetLength = Number(options.lengthMm)
+  const hasLength = Number.isFinite(targetLength) && targetLength > 0
+  const keyword = lower(options.keyword)
+  const limit = Math.min(MAX_PART_LIMIT, Math.max(1, Math.round(finite(options.limit, DEFAULT_PART_LIMIT))))
+
+  const collected = []
+  let order = 0
+  for (const item of categories) {
+    for (const part of item.items || []) {
+      order += 1
+      const diameter = optionalNumber(part.diameterMm)
+      const length = optionalNumber(part.lengthMm)
+      const haystack = lower([part.id, part.name, part.spec, part.standard, part.material, item.name].join(' '))
+      if (keyword && !haystack.includes(keyword)) continue
+      const diameterDistance = hasDiameter ? (diameter === null ? Infinity : Math.abs(diameter - targetDiameter)) : 0
+      const lengthDistance = hasLength ? (length === null ? Infinity : Math.abs(length - targetLength)) : 0
+      collected.push({ part, category: item, order, diameterDistance, lengthDistance })
+    }
+  }
+  collected.sort((left, right) => {
+    if (left.diameterDistance !== right.diameterDistance) return left.diameterDistance - right.diameterDistance
+    if (left.lengthDistance !== right.lengthDistance) return left.lengthDistance - right.lengthDistance
+    return left.order - right.order
+  })
+  return collected.slice(0, limit).map((entry) => ({
+    ...clone(entry.part),
+    categoryId: entry.category.id,
+    categoryName: entry.category.name
+  }))
+}
+
+/** 按 id 取标准件；未知 id 返回 null（调用方按缺失处理）。 */
+export function getPart(id) {
+  const data = loadData()
+  const entry = data.indexes.partById.get(lower(id))
+  if (!entry) return null
+  return { ...clone(entry.item), categoryId: entry.categoryId, categoryName: entry.categoryName }
+}
+
+/** 区域费率条目：未知区域回退 other 并带 matched:false。 */
+export function getRates(region) {
+  const data = loadData()
+  const key = lower(region)
+  const fallbackId = lower(data.rates.defaultRegion || FALLBACK_REGION_ID)
+  const found = data.indexes.regionById.get(key) || data.indexes.regionById.get(fallbackId)
+  const fallback = found || data.rates.regions[0]
+  const entry = { ...clone(fallback), currency: data.rates.currency || 'CNY' }
+  if (key && data.indexes.regionById.has(key)) return { ...entry, matched: true }
+  if (key) return { ...entry, matched: false, requestedRegion: text(region) }
+  return { ...entry, matched: true }
+}
+
+/** 费率区域列表，顺序与 rates.json 一致。 */
+export function listRegions() {
+  const data = loadData()
+  return data.rates.regions.map((region) => ({ id: region.id, name: region.name }))
+}
+
+/** 工艺模板（阶段、设备、基础工时、系数与前置关系），process.js 据此生成工艺路线。 */
+export function getProcessTemplate() {
+  const data = loadData()
+  return clone(data.processes)
+}
+
+/** 工艺模板中的单个工序模板，未知 id 返回 null。 */
+export function getProcessStep(id) {
+  const data = loadData()
+  const key = lower(id)
+  const found = (data.processes.steps || []).find((step) => lower(step.id) === key)
+  return found ? clone(found) : null
+}

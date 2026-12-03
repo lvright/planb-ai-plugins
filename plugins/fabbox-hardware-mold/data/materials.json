@@ -1,0 +1,705 @@
+{
+  "schema": "fabbox-hardware-mold/materials/v1",
+  "disclaimer": "板材力学性能、间隙系数、最小折弯半径与参考价为行业常见参考区间，不构成报价；实际以钢厂质保书、来料实测与供应商当期牌价为准。",
+  "notes": [
+    "抗剪强度按抗拉强度的 0.6–0.75 倍取整，冲裁力计算用 shearStrengthMpa",
+    "clearancePct 为冲裁单边间隙系数的典型百分数（间隙 = 板厚 × clearancePct / 100），区间见 materialClasses（板厚的百分比），区间按材料类别给出，碳钢 6–9%、不锈钢 10–12%、铝 5–7%、铜 6–8%",
+    "minBendRadiusFactor 为最小折弯内半径相对于板厚的倍数（r/t），冷轧软料取小值、不锈钢与高强钢取大值",
+    "springbackDeg 为 90° 折弯、r≈t 时的经验回弹角，仅作补偿建议，不做回弹仿真",
+    "defaultThicknessMm 用于 2D 图纸未解析到板厚时的假设值，必须在报告与 warnings 中标注",
+    "价格按 2024–2025 年国内板材市场常见区间估算，不含开平、剪切与运费"
+  ],
+  "materialClasses": [
+    {
+      "id": "carbon-steel",
+      "label": "碳钢",
+      "clearancePct": {
+        "min": 6,
+        "max": 9,
+        "typical": 7.5
+      },
+      "minBendRadiusFactor": 0.8,
+      "springbackDeg": 2
+    },
+    {
+      "id": "galvanized",
+      "label": "镀锌钢",
+      "clearancePct": {
+        "min": 7,
+        "max": 10,
+        "typical": 8.5
+      },
+      "minBendRadiusFactor": 0.9,
+      "springbackDeg": 2.2
+    },
+    {
+      "id": "stainless",
+      "label": "不锈钢",
+      "clearancePct": {
+        "min": 10,
+        "max": 12,
+        "typical": 11
+      },
+      "minBendRadiusFactor": 1.2,
+      "springbackDeg": 5
+    },
+    {
+      "id": "high-strength-steel",
+      "label": "高强度钢",
+      "clearancePct": {
+        "min": 9,
+        "max": 12,
+        "typical": 10.5
+      },
+      "minBendRadiusFactor": 1.5,
+      "springbackDeg": 6
+    },
+    {
+      "id": "aluminum",
+      "label": "铝合金",
+      "clearancePct": {
+        "min": 5,
+        "max": 7,
+        "typical": 6
+      },
+      "minBendRadiusFactor": 0.8,
+      "springbackDeg": 3
+    },
+    {
+      "id": "copper",
+      "label": "铜合金",
+      "clearancePct": {
+        "min": 6,
+        "max": 8,
+        "typical": 7
+      },
+      "minBendRadiusFactor": 0.6,
+      "springbackDeg": 2.8
+    }
+  ],
+  "sheets": [
+    {
+      "id": "SPCC",
+      "name": "SPCC 冷轧碳素钢薄板",
+      "class": "carbon-steel",
+      "classLabel": "碳钢",
+      "densityGCm3": 7.85,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.3,
+        "max": 4
+      },
+      "elongationPct": 38,
+      "hardnessHv": 110,
+      "minBendRadiusFactor": 0.8,
+      "springbackDeg": 2,
+      "priceCnyPerKg": 5.8,
+      "surface": "冷轧无镀层，表面平整",
+      "usage": "通用冲压件、机箱、支架、连接件",
+      "keywords": [
+        "冷轧",
+        "碳钢",
+        "碳素钢",
+        "spcc",
+        "冷轧板"
+      ],
+      "tensileStrengthMPa": 330,
+      "yieldStrengthMPa": 210,
+      "shearStrengthMPa": 200,
+      "clearancePct": 7.5
+    },
+    {
+      "id": "SECC",
+      "name": "SECC 电镀锌钢板",
+      "class": "galvanized",
+      "classLabel": "镀锌钢",
+      "densityGCm3": 7.85,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.3,
+        "max": 3.5
+      },
+      "elongationPct": 34,
+      "hardnessHv": 120,
+      "minBendRadiusFactor": 0.9,
+      "springbackDeg": 2.2,
+      "priceCnyPerKg": 6.8,
+      "surface": "电镀锌，耐蚀性好，可导电",
+      "usage": "机箱外壳、支架、屏蔽罩、家电件",
+      "keywords": [
+        "电镀锌",
+        "镀锌",
+        "secc",
+        "电镀锌板"
+      ],
+      "tensileStrengthMPa": 350,
+      "yieldStrengthMPa": 220,
+      "shearStrengthMPa": 210,
+      "clearancePct": 8.5
+    },
+    {
+      "id": "SGCC",
+      "name": "SGCC 热镀锌钢板",
+      "class": "galvanized",
+      "classLabel": "镀锌钢",
+      "densityGCm3": 7.85,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.4,
+        "max": 4
+      },
+      "elongationPct": 33,
+      "hardnessHv": 118,
+      "minBendRadiusFactor": 1,
+      "springbackDeg": 2.4,
+      "priceCnyPerKg": 6.3,
+      "surface": "热镀锌，锌层较厚",
+      "usage": "户外机箱、建筑五金、支架",
+      "keywords": [
+        "热镀锌",
+        "镀锌",
+        "sgcc",
+        "热镀锌板"
+      ],
+      "tensileStrengthMPa": 340,
+      "yieldStrengthMPa": 210,
+      "shearStrengthMPa": 205,
+      "clearancePct": 8.5
+    },
+    {
+      "id": "SUS304",
+      "name": "SUS304 奥氏体不锈钢板",
+      "class": "stainless",
+      "classLabel": "不锈钢",
+      "densityGCm3": 7.93,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.3,
+        "max": 4
+      },
+      "elongationPct": 45,
+      "hardnessHv": 180,
+      "minBendRadiusFactor": 1.2,
+      "springbackDeg": 5.5,
+      "priceCnyPerKg": 26,
+      "surface": "2B 面，耐蚀",
+      "usage": "食品设备、医疗、厨具、外观件",
+      "keywords": [
+        "304",
+        "不锈钢",
+        "sus304",
+        "06cr19ni10",
+        "stainless"
+      ],
+      "tensileStrengthMPa": 620,
+      "yieldStrengthMPa": 310,
+      "shearStrengthMPa": 400,
+      "clearancePct": 11
+    },
+    {
+      "id": "SUS430",
+      "name": "SUS430 铁素体不锈钢板",
+      "class": "stainless",
+      "classLabel": "不锈钢",
+      "densityGCm3": 7.7,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.3,
+        "max": 4
+      },
+      "elongationPct": 28,
+      "hardnessHv": 160,
+      "minBendRadiusFactor": 1.2,
+      "springbackDeg": 4.5,
+      "priceCnyPerKg": 19,
+      "surface": "2B 面，导磁",
+      "usage": "家电面板、装饰件、灶具",
+      "keywords": [
+        "430",
+        "不锈钢",
+        "sus430",
+        "铁素体",
+        "stainless"
+      ],
+      "tensileStrengthMPa": 480,
+      "yieldStrengthMPa": 300,
+      "shearStrengthMPa": 330,
+      "clearancePct": 11
+    },
+    {
+      "id": "AL5052",
+      "name": "AL5052 铝合金板",
+      "class": "aluminum",
+      "classLabel": "铝合金",
+      "densityGCm3": 2.68,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.5,
+        "max": 4
+      },
+      "elongationPct": 12,
+      "hardnessHv": 60,
+      "minBendRadiusFactor": 0.8,
+      "springbackDeg": 3,
+      "priceCnyPerKg": 23,
+      "surface": "阳极氧化可着色",
+      "usage": "电子外壳、散热件、轻量化支架",
+      "keywords": [
+        "铝",
+        "铝合金",
+        "al5052",
+        "5052",
+        "aluminum"
+      ],
+      "tensileStrengthMPa": 215,
+      "yieldStrengthMPa": 160,
+      "shearStrengthMPa": 130,
+      "clearancePct": 6
+    },
+    {
+      "id": "AL6061",
+      "name": "AL6061-T6 铝合金板",
+      "class": "aluminum",
+      "classLabel": "铝合金",
+      "densityGCm3": 2.7,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.5,
+        "max": 4
+      },
+      "elongationPct": 10,
+      "hardnessHv": 95,
+      "minBendRadiusFactor": 1,
+      "springbackDeg": 4,
+      "priceCnyPerKg": 28,
+      "surface": "T6 态，强度较高",
+      "usage": "结构支架、设备面板",
+      "keywords": [
+        "铝",
+        "铝合金",
+        "al6061",
+        "6061",
+        "aluminum"
+      ],
+      "tensileStrengthMPa": 290,
+      "yieldStrengthMPa": 240,
+      "shearStrengthMPa": 180,
+      "clearancePct": 6
+    },
+    {
+      "id": "C2680",
+      "name": "C2680（H62）黄铜板",
+      "class": "copper",
+      "classLabel": "铜合金",
+      "densityGCm3": 8.5,
+      "defaultThicknessMm": 1.2,
+      "thicknessRangeMm": {
+        "min": 0.2,
+        "max": 3
+      },
+      "elongationPct": 40,
+      "hardnessHv": 95,
+      "minBendRadiusFactor": 0.6,
+      "springbackDeg": 3,
+      "priceCnyPerKg": 48,
+      "surface": "黄铜色，导电导热好",
+      "usage": "连接器、端子、接触片、装饰件",
+      "keywords": [
+        "黄铜",
+        "铜",
+        "c2680",
+        "h62",
+        "brass",
+        "copper"
+      ],
+      "tensileStrengthMPa": 370,
+      "yieldStrengthMPa": 170,
+      "shearStrengthMPa": 230,
+      "clearancePct": 7
+    },
+    {
+      "id": "C1100",
+      "name": "C1100 紫铜板",
+      "class": "copper",
+      "classLabel": "铜合金",
+      "densityGCm3": 8.9,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.3,
+        "max": 3
+      },
+      "elongationPct": 45,
+      "hardnessHv": 55,
+      "minBendRadiusFactor": 0.5,
+      "springbackDeg": 2.5,
+      "priceCnyPerKg": 62,
+      "surface": "高导电导热，软态",
+      "usage": "母线、端子、屏蔽件、电极",
+      "keywords": [
+        "紫铜",
+        "铜",
+        "c1100",
+        "t2",
+        "copper"
+      ],
+      "tensileStrengthMPa": 240,
+      "yieldStrengthMPa": 90,
+      "shearStrengthMPa": 160,
+      "clearancePct": 7
+    },
+    {
+      "id": "Q235",
+      "name": "Q235 普通碳素结构钢板",
+      "class": "carbon-steel",
+      "classLabel": "碳钢",
+      "densityGCm3": 7.85,
+      "defaultThicknessMm": 2,
+      "thicknessRangeMm": {
+        "min": 0.5,
+        "max": 6
+      },
+      "elongationPct": 26,
+      "hardnessHv": 130,
+      "minBendRadiusFactor": 1,
+      "springbackDeg": 3,
+      "priceCnyPerKg": 4.8,
+      "surface": "热轧板，成本低",
+      "usage": "一般结构件、底座、垫板、非外观件",
+      "keywords": [
+        "碳钢",
+        "q235",
+        "热轧",
+        "结构钢"
+      ],
+      "tensileStrengthMPa": 400,
+      "yieldStrengthMPa": 235,
+      "shearStrengthMPa": 250,
+      "clearancePct": 7.5
+    },
+    {
+      "id": "65Mn",
+      "name": "65Mn 弹簧钢板",
+      "class": "high-strength-steel",
+      "classLabel": "高强度钢",
+      "densityGCm3": 7.85,
+      "defaultThicknessMm": 1.2,
+      "thicknessRangeMm": {
+        "min": 0.2,
+        "max": 4
+      },
+      "elongationPct": 12,
+      "hardnessHv": 210,
+      "minBendRadiusFactor": 1.5,
+      "springbackDeg": 6,
+      "priceCnyPerKg": 8.5,
+      "surface": "弹簧钢，淬火回火后高弹性",
+      "usage": "弹片、卡簧、弹簧件、耐磨件",
+      "keywords": [
+        "弹簧钢",
+        "65mn",
+        "高强钢",
+        "弹簧板"
+      ],
+      "tensileStrengthMPa": 750,
+      "yieldStrengthMPa": 500,
+      "shearStrengthMPa": 460,
+      "clearancePct": 10.5
+    },
+    {
+      "id": "DC01",
+      "name": "DC01 冷轧低碳钢板",
+      "class": "carbon-steel",
+      "classLabel": "碳钢",
+      "densityGCm3": 7.85,
+      "defaultThicknessMm": 1.2,
+      "thicknessRangeMm": {
+        "min": 0.3,
+        "max": 3
+      },
+      "elongationPct": 38,
+      "hardnessHv": 105,
+      "minBendRadiusFactor": 0.8,
+      "springbackDeg": 2,
+      "priceCnyPerKg": 5.9,
+      "surface": "欧标冷轧深冲板",
+      "usage": "深冲级浅成形件、外壳、门板",
+      "keywords": [
+        "冷轧",
+        "dc01",
+        "低碳钢",
+        "碳钢"
+      ],
+      "tensileStrengthMPa": 320,
+      "yieldStrengthMPa": 190,
+      "shearStrengthMPa": 195,
+      "clearancePct": 7.5
+    },
+    {
+      "id": "SUS301",
+      "name": "SUS301 弹簧不锈钢板",
+      "class": "stainless",
+      "classLabel": "不锈钢",
+      "densityGCm3": 7.93,
+      "defaultThicknessMm": 1,
+      "thicknessRangeMm": {
+        "min": 0.2,
+        "max": 3
+      },
+      "elongationPct": 25,
+      "hardnessHv": 260,
+      "minBendRadiusFactor": 1.5,
+      "springbackDeg": 7,
+      "priceCnyPerKg": 32,
+      "surface": "高弹性不锈钢，加工硬化明显",
+      "usage": "弹片、端子、卡箍、弹簧件",
+      "keywords": [
+        "301",
+        "不锈钢",
+        "sus301",
+        "弹簧不锈钢"
+      ],
+      "tensileStrengthMPa": 900,
+      "yieldStrengthMPa": 600,
+      "shearStrengthMPa": 560,
+      "clearancePct": 11
+    },
+    {
+      "id": "AL1060",
+      "name": "AL1060 纯铝板",
+      "class": "aluminum",
+      "classLabel": "铝合金",
+      "densityGCm3": 2.71,
+      "defaultThicknessMm": 1.5,
+      "thicknessRangeMm": {
+        "min": 0.5,
+        "max": 4
+      },
+      "elongationPct": 30,
+      "hardnessHv": 35,
+      "minBendRadiusFactor": 0.5,
+      "springbackDeg": 2,
+      "priceCnyPerKg": 20,
+      "surface": "纯铝，导电导热好，软态",
+      "usage": "屏蔽罩、装饰件、散热片",
+      "keywords": [
+        "纯铝",
+        "铝",
+        "al1060",
+        "1060",
+        "aluminum"
+      ],
+      "tensileStrengthMPa": 110,
+      "yieldStrengthMPa": 70,
+      "shearStrengthMPa": 70,
+      "clearancePct": 6
+    }
+  ],
+  "dieSteels": [
+    {
+      "id": "Q235",
+      "name": "Q235 钢板",
+      "priceCnyPerKg": 4.8,
+      "hardnessHRC": "供货态 120–150 HB",
+      "preHardened": false,
+      "heatTreatment": null,
+      "usage": "模座、垫板、非工作板",
+      "purposes": [
+        "plate"
+      ],
+      "wearResistance": 0.5,
+      "toughness": 0.9,
+      "machinability": 0.9,
+      "note": "不热处理，成本低；只用于非成形结构件"
+    },
+    {
+      "id": "45",
+      "name": "45# 优质碳素结构钢",
+      "priceCnyPerKg": 7.5,
+      "hardnessHRC": "调质 22–28 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "调质",
+        "hardnessHRC": "22-28",
+        "priceCnyPerKg": 5
+      },
+      "usage": "模板、固定板、垫板、卸料板",
+      "purposes": [
+        "plate",
+        "stripper"
+      ],
+      "wearResistance": 0.6,
+      "toughness": 0.85,
+      "machinability": 0.85,
+      "note": "调质后加工性好，适合模板类零件"
+    },
+    {
+      "id": "65Mn",
+      "name": "65Mn 弹簧钢",
+      "priceCnyPerKg": 8.5,
+      "hardnessHRC": "淬火回火 44–50 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "44-50",
+        "priceCnyPerKg": 6
+      },
+      "usage": "卸料板、弹簧片、耐磨镶块",
+      "purposes": [
+        "stripper",
+        "die"
+      ],
+      "wearResistance": 1,
+      "toughness": 1,
+      "machinability": 0.9,
+      "note": "弹性好、价格低；厚料冲裁刃口寿命一般"
+    },
+    {
+      "id": "CrWMn",
+      "name": "CrWMn 合金工具钢",
+      "priceCnyPerKg": 32,
+      "hardnessHRC": "淬火回火 58–62 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "58-62",
+        "priceCnyPerKg": 12
+      },
+      "usage": "小凸模、凹模镶块、精密导向件",
+      "purposes": [
+        "punch",
+        "die"
+      ],
+      "wearResistance": 1.2,
+      "toughness": 0.85,
+      "machinability": 1.05,
+      "note": "淬透性好、变形小；适合小型精密凸模"
+    },
+    {
+      "id": "9SiCr",
+      "name": "9SiCr 合金工具钢",
+      "priceCnyPerKg": 28,
+      "hardnessHRC": "淬火回火 58–62 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "58-62",
+        "priceCnyPerKg": 11
+      },
+      "usage": "冲头、凹模、低速冲裁工作件",
+      "purposes": [
+        "punch",
+        "die"
+      ],
+      "wearResistance": 1.1,
+      "toughness": 0.95,
+      "machinability": 1,
+      "note": "耐磨性与韧性均衡，适合中小批量"
+    },
+    {
+      "id": "Cr12",
+      "name": "Cr12 高碳高铬工具钢",
+      "priceCnyPerKg": 22,
+      "hardnessHRC": "淬火回火 58–62 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "58-62",
+        "priceCnyPerKg": 9
+      },
+      "usage": "冲裁凸模、凹模、落料模工作件",
+      "purposes": [
+        "punch",
+        "die"
+      ],
+      "wearResistance": 1.35,
+      "toughness": 0.6,
+      "machinability": 1.15,
+      "note": "耐磨性好但韧性偏低，热处理需控制"
+    },
+    {
+      "id": "Cr12MoV",
+      "name": "Cr12MoV 高碳高铬工具钢",
+      "priceCnyPerKg": 28,
+      "hardnessHRC": "淬火回火 58–62 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "58-62",
+        "priceCnyPerKg": 10
+      },
+      "usage": "冲裁与折弯凸模、凹模（主力工作件）",
+      "purposes": [
+        "punch",
+        "die",
+        "bending"
+      ],
+      "wearResistance": 1.45,
+      "toughness": 0.8,
+      "machinability": 1.15,
+      "note": "通用冲压工作件材料，耐磨性与韧性兼顾"
+    },
+    {
+      "id": "SKD11",
+      "name": "SKD11 高碳高铬冷作模具钢",
+      "priceCnyPerKg": 48,
+      "hardnessHRC": "淬火回火 60–62 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "60-62",
+        "priceCnyPerKg": 16
+      },
+      "usage": "长寿命冲头、凹模、精密冲裁工作件",
+      "purposes": [
+        "punch",
+        "die",
+        "bending"
+      ],
+      "wearResistance": 1.65,
+      "toughness": 0.9,
+      "machinability": 1.2,
+      "note": "耐磨性高、淬透性好，适合长寿命与不锈钢冲压"
+    },
+    {
+      "id": "DC53",
+      "name": "DC53 高韧性冷作模具钢",
+      "priceCnyPerKg": 58,
+      "hardnessHRC": "淬火回火 60–62 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "60-62",
+        "priceCnyPerKg": 18
+      },
+      "usage": "高强度板/厚板冲裁、长寿命凸模",
+      "purposes": [
+        "punch",
+        "die"
+      ],
+      "wearResistance": 1.7,
+      "toughness": 1.15,
+      "machinability": 1.2,
+      "note": "韧性优于 SKD11，抗崩刃，适合厚料与高强钢"
+    },
+    {
+      "id": "SKH-9",
+      "name": "SKH-9 高速工具钢",
+      "priceCnyPerKg": 95,
+      "hardnessHRC": "淬火回火 62–64 HRC",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "62-64",
+        "priceCnyPerKg": 26
+      },
+      "usage": "高速冲裁凸模、硬料冲孔冲头",
+      "purposes": [
+        "punch"
+      ],
+      "wearResistance": 1.9,
+      "toughness": 0.95,
+      "machinability": 1.35,
+      "note": "红硬性与耐磨性最好，成本高；用于高速/硬料冲头"
+    }
+  ]
+}

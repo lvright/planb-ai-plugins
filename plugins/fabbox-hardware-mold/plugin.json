@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "id": "fabbox-hardware-mold",
+  "name": "五金模具工程",
+  "version": "0.1.0",
+  "description": "由板件图纸（DXF/DWG/PDF/STEP/IGES/STL）生成冷冲压五金模具方案：展开分析、冲裁/冲孔/折弯工艺判定、模架与板件结构、排样、冲裁/折弯力与压力机校核、标准件 BOM、制造工艺与交期、参数化报价、2D 模具图纸与 3D 装配；detail=machining 时输出加工级装配（板件开孔、冲头/凹模实体、XCAF 装配 STEP、HLR 加工图与干涉检查）与 .hmold 交互方案预览。",
+  "author": "Fabbox",
+  "icon": "hammer",
+  "accent": "amber",
+  "category": "制造",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "scopes": [
+    "global"
+  ],
+  "configFields": [
+    {
+      "key": "pythonPath",
+      "label": "Python 解释器",
+      "type": "text",
+      "default": "",
+      "description": "需要 cadquery、OCP、ezdxf、numpy；PDF 输入另需 PyMuPDF，DXF 转 PDF 另需 matplotlib。留空自动探测，失败时填绝对路径，如 /opt/anaconda3/bin/python3。"
+    },
+    {
+      "key": "timeoutSeconds",
+      "label": "单次几何超时",
+      "type": "number",
+      "default": 600,
+      "min": 60,
+      "max": 1800,
+      "unit": "秒",
+      "description": "单次几何/出图超时；加工级装配与 HLR 图纸较慢，默认 600 秒。"
+    },
+    {
+      "key": "detailLevel",
+      "label": "默认几何精细度",
+      "type": "select",
+      "default": "schematic",
+      "description": "schematic 为快速示意（示意图纸与示意装配，约 10–30 秒）；machining 为加工级（板件开孔、冲头/凹模实体、XCAF 装配、HLR 加工图、干涉检查，较慢）。单次工具调用可用 detail 覆盖。",
+      "options": [
+        {
+          "label": "快速示意（schematic，默认）",
+          "value": "schematic"
+        },
+        {
+          "label": "加工级（machining）",
+          "value": "machining"
+        }
+      ]
+    },
+    {
+      "key": "outputSubdir",
+      "label": "输出目录（相对工作区）",
+      "type": "text",
+      "default": "hardware-mold"
+    },
+    {
+      "key": "region",
+      "label": "默认地区费率",
+      "type": "select",
+      "default": "shenzhen",
+      "options": [
+        {
+          "label": "深圳",
+          "value": "shenzhen"
+        },
+        {
+          "label": "东莞",
+          "value": "dongguan"
+        },
+        {
+          "label": "苏州",
+          "value": "suzhou"
+        },
+        {
+          "label": "宁波",
+          "value": "ningbo"
+        },
+        {
+          "label": "青岛",
+          "value": "qingdao"
+        },
+        {
+          "label": "成都",
+          "value": "chengdu"
+        },
+        {
+          "label": "重庆",
+          "value": "chongqing"
+        },
+        {
+          "label": "其他",
+          "value": "other"
+        }
+      ]
+    },
+    {
+      "key": "defaultMaterial",
+      "label": "默认板材",
+      "type": "select",
+      "default": "SECC",
+      "options": [
+        {
+          "label": "SPCC",
+          "value": "SPCC"
+        },
+        {
+          "label": "SECC",
+          "value": "SECC"
+        },
+        {
+          "label": "SGCC",
+          "value": "SGCC"
+        },
+        {
+          "label": "SUS304",
+          "value": "SUS304"
+        },
+        {
+          "label": "SUS430",
+          "value": "SUS430"
+        },
+        {
+          "label": "AL5052",
+          "value": "AL5052"
+        },
+        {
+          "label": "AL6061",
+          "value": "AL6061"
+        },
+        {
+          "label": "C2680",
+          "value": "C2680"
+        },
+        {
+          "label": "C1100",
+          "value": "C1100"
+        },
+        {
+          "label": "Q235",
+          "value": "Q235"
+        },
+        {
+          "label": "65Mn",
+          "value": "65Mn"
+        }
+      ]
+    },
+    {
+      "key": "defaultDieType",
+      "label": "默认模具类型",
+      "type": "select",
+      "default": "auto",
+      "description": "auto 按订单量、孔数与折弯数自动推荐单工序/复合/连续模。",
+      "options": [
+        {
+          "label": "自动",
+          "value": "auto"
+        },
+        {
+          "label": "单工序模",
+          "value": "single"
+        },
+        {
+          "label": "复合模",
+          "value": "compound"
+        },
+        {
+          "label": "连续模",
+          "value": "progressive"
+        }
+      ]
+    }
+  ],
+  "features": [
+    "hardware-mold",
+    "stamping-die",
+    "sheet-metal",
+    "blanking",
+    "piercing",
+    "bending",
+    "strip-layout",
+    "die-base",
+    "die-structure",
+    "standard-parts",
+    "bom",
+    "die-process",
+    "cost-estimate",
+    "quote",
+    "die-drawings-2d",
+    "die-assembly-3d",
+    "die-scene",
+    "preview-provider",
+    "dsh-ui",
+    "machining-detail",
+    "xcaf-assembly",
+    "hlr-drawings",
+    "interference-check",
+    "machining-plan",
+    "process-fit-gate",
+    "process-feasibility",
+    "product-type-gate"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "fabbox-team",
+  "name": "团队",
+  "version": "1.0.0",
+  "description": "子智能体会话、委派层级、任务与状态。",
+  "author": "Fabbox",
+  "icon": "users",
+  "accent": "accent",
+  "category": "会话",
+  "defaultEnabled": true,
+  "capabilities": [
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "none",
+    "network": false,
+    "shell": false,
+    "requiresApproval": false
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "scopes": [
+    "global"
+  ]
+}

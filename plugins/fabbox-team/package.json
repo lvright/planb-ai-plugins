@@ -1,0 +1,24 @@
+{
+  "name": "fabbox-team",
+  "version": "1.0.0",
+  "private": true,
+  "description": "子智能体会话、委派层级、任务与状态。",
+  "type": "module",
+  "exports": {
+    "./client": "./client/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "client/index.js",
+    "package.json",
+    "plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "fabbox",
+    "dsh-plugin",
+    "fabbox-plugin"
+  ],
+  "license": "MIT",
+  "author": "Fabbox"
+}

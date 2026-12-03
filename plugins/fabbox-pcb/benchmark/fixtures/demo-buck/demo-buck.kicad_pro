@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "filename": "demo-buck.kicad_pro",
+    "version": 1
+  },
+  "text_variables": {
+    "PROJECT_NAME": "Demo Buck Converter"
+  },
+  "meta_extra": {
+    "title": "Demo Buck Converter"
+  }
+}

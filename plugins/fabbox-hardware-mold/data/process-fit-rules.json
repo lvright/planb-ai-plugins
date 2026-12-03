@@ -1,0 +1,438 @@
+{
+  "schema": "fabbox-hardware-mold/process-fit-rules/v1",
+  "version": "1.0.0",
+  "supportedProcess": "冷冲压模（冲裁/冲孔/折弯）",
+  "disclaimer": "工艺可行性规则是通用冲压工程经验阈值，不替代模具厂/工艺工程师评审；材料、板厚、订单与产品类型信息不确定时必须让用户确认。",
+  "notes": [
+    "判定分三档：suitable（可以做）/ conditional（有条件通过，需专项确认）/ not-recommended（不建议，直接拒绝且不生成模具方案）",
+    "阈值集中在本文件，调整阈值不需要改代码；测试断言按契约 3.1 的语义",
+    "材料优先按目录板材 id/名称匹配；未在目录但命中金属板材关键词时给 conditional（材料未确认），命中非金属关键词时直接拒绝",
+    "板厚、孔边距、折弯半径等按展开件分析结果判断；2D 图纸未解析到板厚时按材料默认板厚假设并给 conditional"
+  ],
+  "limits": {
+    "minThicknessMm": 0.1,
+    "minSuitableThicknessMm": 0.2,
+    "maxSuitableThicknessMm": 4,
+    "conditionalMaxThicknessMm": 6,
+    "maxSuitableBlankDimMm": 1000,
+    "maxHardBlankDimMm": 1500,
+    "microMaxDimMm": 5,
+    "minQuantitySuitable": 2000,
+    "minQuantityHard": 500,
+    "maxBendsSuitable": 3,
+    "maxProgressiveBends": 3,
+    "minHoleDiameterToThickness": 1,
+    "minHoleToEdgeToThickness": 1.2,
+    "conditionalHoleToEdgeToThickness": 1,
+    "minHoleDiameterMm": 0.5,
+    "minBendRadiusToThickness": 1,
+    "precisionConditional": "high"
+  },
+  "sheetMaterialClasses": [
+    {
+      "id": "carbon-steel",
+      "label": "碳钢",
+      "keywords": [
+        "碳钢",
+        "碳素钢",
+        "冷轧板",
+        "热轧板",
+        "冷轧",
+        "热轧",
+        "spcc",
+        "dc01",
+        "q235",
+        "steel",
+        "carbon"
+      ]
+    },
+    {
+      "id": "galvanized",
+      "label": "镀锌钢",
+      "keywords": [
+        "镀锌",
+        "电镀锌",
+        "热镀锌",
+        "secc",
+        "sgcc",
+        "galvanized",
+        "galv"
+      ]
+    },
+    {
+      "id": "stainless",
+      "label": "不锈钢",
+      "keywords": [
+        "不锈钢",
+        "sus",
+        "stainless",
+        "304",
+        "316",
+        "430",
+        "301",
+        "06cr19ni10"
+      ]
+    },
+    {
+      "id": "high-strength-steel",
+      "label": "高强度钢",
+      "keywords": [
+        "高强钢",
+        "高强度钢",
+        "弹簧钢",
+        "65mn",
+        "高强",
+        "ahss",
+        "dp590",
+        "dp780"
+      ]
+    },
+    {
+      "id": "aluminum",
+      "label": "铝合金",
+      "keywords": [
+        "铝",
+        "铝合金",
+        "al5052",
+        "al6061",
+        "al1060",
+        "5052",
+        "6061",
+        "1060",
+        "aluminum",
+        "aluminium"
+      ]
+    },
+    {
+      "id": "copper",
+      "label": "铜合金",
+      "keywords": [
+        "铜",
+        "黄铜",
+        "紫铜",
+        "青铜",
+        "c2680",
+        "c1100",
+        "h62",
+        "t2",
+        "brass",
+        "copper"
+      ]
+    }
+  ],
+  "nonSheetMaterialClasses": [
+    {
+      "id": "plastic",
+      "label": "塑料",
+      "keywords": [
+        "塑料",
+        "abs",
+        "pp",
+        "pc",
+        "pa66",
+        "pa6",
+        "pom",
+        "pbt",
+        "pmma",
+        "pe",
+        "ps",
+        "pvc",
+        "tpe",
+        "尼龙",
+        "亚克力",
+        "树脂",
+        "工程塑料",
+        "plastic",
+        "nylon",
+        "acrylic",
+        "polycarbonate",
+        "polypropylene",
+        "polyethylene"
+      ],
+      "alternatives": [
+        "注塑模（改用 fabbox-injection-mold 注塑模具插件）",
+        "3D 打印手板（SLA/FDM/SLS）",
+        "CNC 机加工"
+      ]
+    },
+    {
+      "id": "rubber",
+      "label": "橡胶/硅胶",
+      "keywords": [
+        "橡胶",
+        "硅胶",
+        "硅橡胶",
+        "epdm",
+        "nbr",
+        "fkm",
+        "rubber",
+        "silicone"
+      ],
+      "alternatives": [
+        "橡胶模压成型",
+        "LSR 液态硅胶注射",
+        "冲切垫片"
+      ]
+    },
+    {
+      "id": "wood-paper",
+      "label": "木材/纸张",
+      "keywords": [
+        "木",
+        "纸",
+        "密度板",
+        "胶合板",
+        "纸板",
+        "wood",
+        "paper",
+        "mdf",
+        "plywood",
+        "cardboard"
+      ],
+      "alternatives": [
+        "木工机加工",
+        "激光切割/模切",
+        "纸浆模塑"
+      ]
+    },
+    {
+      "id": "glass-ceramic",
+      "label": "玻璃/陶瓷",
+      "keywords": [
+        "玻璃",
+        "陶瓷",
+        "石英",
+        "glass",
+        "ceramic",
+        "quartz"
+      ],
+      "alternatives": [
+        "玻璃切割/钢化",
+        "陶瓷干压/注射成型",
+        "激光切割"
+      ]
+    },
+    {
+      "id": "composite",
+      "label": "复合材料",
+      "keywords": [
+        "碳纤维",
+        "玻纤",
+        "复合材料",
+        "石墨",
+        "cfrp",
+        "gfrp",
+        "carbon fiber",
+        "composite"
+      ],
+      "alternatives": [
+        "预浸料模压/热压罐",
+        "水刀/激光切割",
+        "CNC 机加工"
+      ]
+    },
+    {
+      "id": "cast-forged",
+      "label": "铸锻件/块料",
+      "keywords": [
+        "铸件",
+        "铸铝",
+        "铸铁",
+        "锻件",
+        "压铸",
+        "圆棒",
+        "方料",
+        "棒料",
+        "块料",
+        "forging",
+        "casting",
+        "die casting",
+        "billet",
+        "bar stock"
+      ],
+      "alternatives": [
+        "CNC 铣削/车削",
+        "精密铸造/锻造 + 机加工",
+        "粉末冶金（大批量）"
+      ]
+    }
+  ],
+  "productTypes": [
+    {
+      "id": "auto",
+      "label": "自动判定",
+      "verdict": "ok"
+    },
+    {
+      "id": "flat",
+      "label": "平板冲裁件",
+      "verdict": "ok"
+    },
+    {
+      "id": "bracket",
+      "label": "支架/连接件",
+      "verdict": "ok"
+    },
+    {
+      "id": "enclosure",
+      "label": "机箱/外壳/盖板",
+      "verdict": "ok"
+    },
+    {
+      "id": "contact",
+      "label": "接触片/端子/弹片",
+      "verdict": "ok"
+    },
+    {
+      "id": "spring",
+      "label": "弹簧/簧片",
+      "verdict": "caution",
+      "code": "spring-part",
+      "severity": "medium",
+      "title": "弹簧/簧片类",
+      "detail": "弹簧件材料多为 65Mn/SUS301，回弹与热处理要求高，冲压后需淬火回火与定型；插件只给规则化估算，弹簧力值与疲劳寿命需专业弹簧厂复核。",
+      "alternatives": [
+        "弹簧专业厂（卷簧/片簧）",
+        "调整材料与热处理后由冲压厂评审"
+      ]
+    },
+    {
+      "id": "shaft",
+      "label": "轴/销/套回转件",
+      "verdict": "block",
+      "title": "回转机加工件",
+      "detail": "轴、销、套类零件通常用棒料车削/磨削、冷镦或粉末冶金成形，不是薄板冷冲压件。",
+      "alternatives": [
+        "车削/磨削",
+        "冷镦/温镦",
+        "粉末冶金"
+      ]
+    },
+    {
+      "id": "deep-draw",
+      "label": "深拉深/成形件",
+      "verdict": "block",
+      "title": "深拉深/复杂成形件",
+      "detail": "深拉深、翻边、胀形与复杂成形超出本插件冷冲压范围（冲裁/冲孔/折弯），需要拉深模与专业冲压厂；插件不做材料流动、成形极限与回弹仿真。",
+      "alternatives": [
+        "拉深模/专业冲压厂",
+        "多工位深拉深模",
+        "液压成形"
+      ]
+    },
+    {
+      "id": "machined",
+      "label": "机加工块/铸锻件",
+      "verdict": "block",
+      "title": "机加工块/铸锻件",
+      "detail": "厚块料、铸锻件与机加工块不是薄板冲压件；冲压只适用于板厚 0.1–6 mm 的金属薄板。",
+      "alternatives": [
+        "CNC 铣削/车削",
+        "铸造+机加工",
+        "锻造+机加工"
+      ]
+    },
+    {
+      "id": "plastic",
+      "label": "塑料/非金属件",
+      "verdict": "block",
+      "title": "塑料/非金属件",
+      "detail": "塑料、橡胶、木材、玻璃与复合材料不能用冷冲压成形；塑料件请改用注塑模具插件。",
+      "alternatives": [
+        "注塑模（fabbox-injection-mold）",
+        "3D 打印手板",
+        "CNC 机加工"
+      ]
+    },
+    {
+      "id": "assembly",
+      "label": "多零件装配体",
+      "verdict": "block",
+      "title": "多零件装配体",
+      "detail": "一副冲压模具对应一个冲压件；多实体装配体需要拆分后分别开模或改用焊接/铆接工艺。",
+      "alternatives": [
+        "拆分为单件分别开模",
+        "焊接/铆接/装配工艺评估"
+      ]
+    }
+  ],
+  "alternatives": {
+    "genericNonMetal": [
+      "注塑模（fabbox-injection-mold）",
+      "3D 打印手板",
+      "CNC 机加工"
+    ],
+    "genericSmallBatch": [
+      "激光切割 + 折弯（小批量）",
+      "CNC 机加工",
+      "3D 打印手板"
+    ],
+    "genericTooThick": [
+      "CNC 铣削/车削",
+      "铸造/锻造 + 机加工",
+      "改用更大吨位冲压设备与厚板模具（需专业冲压厂）"
+    ],
+    "genericMultiBody": [
+      "拆分为单件分别开模",
+      "焊接/铆接后加工"
+    ],
+    "genericMicro": [
+      "精密冲压/蚀刻",
+      "激光切割",
+      "CNC 精加工"
+    ],
+    "genericOversize": [
+      "定制大模/专业冲压厂",
+      "分件冲压后拼装"
+    ],
+    "genericDeepDraw": [
+      "拉深模/专业冲压厂",
+      "多工位深拉深模",
+      "液压成形"
+    ],
+    "genericSpring": [
+      "弹簧专业厂",
+      "热处理后定型"
+    ]
+  },
+  "tiers": {
+    "suitable": [
+      "金属板材且在目录内（碳钢/镀锌/不锈钢/铝/铜/高强钢）",
+      "板厚 0.2–4 mm",
+      "展开最大边 ≤ 1000 mm",
+      "单实体冲压件",
+      "订单 ≥ 2000 件",
+      "孔数 ≥ 1，最小孔径 ≥ 板厚",
+      "孔边距 ≥ 1.2 × 板厚",
+      "折弯数 ≤ 3",
+      "产品类型为平板/折弯件（flat/bracket/enclosure/contact）"
+    ],
+    "conditional": [
+      "材料未指定或不在目录内（金属但未确认牌号）",
+      "板厚 4–6 mm",
+      "订单 500–2000 件",
+      "精度等级 high",
+      "孔边距 1.0–1.2 × 板厚",
+      "折弯半径 < 1 × 板厚",
+      "不锈钢/高强钢（回弹与刃口磨损）",
+      "连续模折弯站 > 3",
+      "2D 图纸未解析到板厚（按材料默认板厚假设）或按成形件轮廓近似展开",
+      "STL 网格输入（孔/板厚不可靠）"
+    ],
+    "notRecommended": [
+      "非金属：塑料/橡胶/硅胶/木材/纸张/玻璃/陶瓷/复合材料/碳纤维",
+      "板厚 > 6 mm 或 < 0.1 mm",
+      "实体块料/铸锻件/机加工块",
+      "多实体装配体",
+      "微型件（展开最大边 < 5 mm）",
+      "超大件（展开最大边 > 1500 mm）",
+      "深拉深/复杂成形件",
+      "订单 < 500 件（开模不经济）"
+    ]
+  },
+  "messages": {
+    "refusalTitle": "不建议生成五金模具方案",
+    "retryHint": "确认是金属薄板冲压件并提供材料（SPCC/SECC/SUS304/AL5052/…）、板厚、展开尺寸、订单量与产品类型后重新调用；如只是做可行性探讨，请不要生成模具方案。",
+    "noFilesNote": "未生成任何模具方案文件。"
+  }
+}

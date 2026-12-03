@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "id": "fabbox-knowledge-base",
+  "name": "知识库",
+  "version": "2.4.0",
+  "description": "多知识库本地 RAG：文档/图纸/BOM 入索引；DXF 深度解析标题栏、图块文字、标注实测值、几何轮廓与孔位，PDF 解析中文文本层，图片与扫描 PDF 支持 macOS Vision OCR；自动归纳产品/零件/材料/图号/关键尺寸，按正文与文件名双路检索；图谱精简视图与节点弹层，图纸可在抽屉内直接预览（DXF/PDF/STL/STEP），分块查看与带引用的问答测试。",
+  "author": "Fabbox",
+  "icon": "database",
+  "accent": "sky",
+  "category": "知识",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "configFields": [
+    {
+      "key": "root",
+      "label": "索引根目录",
+      "description": "留空则索引默认工作区；填绝对路径可把知识库指向某个项目文件夹（改后重新加载插件生效）。",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "pythonPath",
+      "label": "OCR Python 解释器",
+      "type": "text",
+      "default": "",
+      "description": "留空自动探测：需要 PyObjC（Quartz/Vision）才能识别中文；macOS 上通常是装有 pyobjc-framework-Vision 的 python3。"
+    },
+    {
+      "key": "ocrEnabled",
+      "label": "图片/扫描 PDF OCR",
+      "type": "toggle",
+      "default": true,
+      "description": "开启后用 macOS Vision 识别图片和没有文本层的 PDF；关闭则只索引文件名与元数据。"
+    },
+    {
+      "key": "ocrMaxPages",
+      "label": "PDF OCR 页数上限",
+      "type": "number",
+      "default": 3,
+      "min": 1,
+      "max": 8,
+      "unit": "页",
+      "description": "扫描 PDF 最多光栅化识别的页数；页数越多训练越慢。"
+    }
+  ],
+  "scopes": [
+    "global"
+  ],
+  "features": [
+    "multi-dataset",
+    "bom-extraction",
+    "drawing-features",
+    "process-route",
+    "knowledge-graph",
+    "search-test",
+    "chat-test",
+    "agent-tools",
+    "filename-search",
+    "ocr",
+    "drawing-preview",
+    "graph-popup",
+    "structured-recognition",
+    "inline-preview",
+    "drawing-recognition"
+  ]
+}

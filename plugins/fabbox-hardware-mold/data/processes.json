@@ -1,0 +1,488 @@
+{
+  "schema": "fabbox-hardware-mold/processes/v1",
+  "version": "1.0.0",
+  "disclaimer": "工时与交期为参考估算，不构成交期承诺；实际排产受工厂产能、外协热处理周期、试模排期与客户确认节奏影响。",
+  "workingHoursPerDay": 8,
+  "calendar": {
+    "weekdaysPerWeek": 6,
+    "shiftsPerDay": 2,
+    "note": "交期按工作日累计，未计节假日、客户确认与试模排期等待；模具行业通常每周 6 天工作制"
+  },
+  "reference": {
+    "areaRefMm2": 20000,
+    "holeRef": 4,
+    "stationRef": 1,
+    "trialRef": 200,
+    "note": "工时归一化基准：展开面积 20000 mm²（约 180×110）、4 孔、单工位、试模 200 冲次"
+  },
+  "coefficients": {
+    "precision": {
+      "standard": 0,
+      "precision": 0.15,
+      "high": 0.35,
+      "note": "精度等级附加系数，乘到带 precisionWeight 的工序"
+    },
+    "machining": {
+      "standard": 1,
+      "fast": 0.85,
+      "note": "交期加急按工时 85% 估算，实际以加班与增机台兑现"
+    },
+    "dieType": {
+      "single": 0.9,
+      "compound": 1,
+      "progressive": 1.25,
+      "note": "连续模工位多、调试长，工时系数上浮"
+    },
+    "material": {
+      "note": "按材料抗剪强度与硬度的相对系数乘 materialWeight（碳钢基准 1.0，不锈钢约 1.4，高强钢约 1.6）"
+    },
+    "size": {
+      "note": "按 √(展开面积 / areaRefMm2) 缩放，上下限 0.6–1.8"
+    },
+    "plate": {
+      "note": "按模板数量与板厚相对基准缩放"
+    },
+    "station": {
+      "note": "按工位数 / stationRef 缩放"
+    },
+    "hole": {
+      "note": "按孔数 / holeRef 缩放"
+    },
+    "parallel": {
+      "factor": 0.55,
+      "minDays": 5,
+      "note": "交期 = 总工时 / 8 / 并行系数，且不少于 5 个工作日"
+    }
+  },
+  "stages": [
+    {
+      "id": "design",
+      "name": "设计",
+      "workshop": "工程部",
+      "note": "DFM、结构、排样、凸凹模与图纸"
+    },
+    {
+      "id": "material",
+      "name": "备料",
+      "workshop": "备料车间",
+      "note": "模架采购、钢料下料与来料检验"
+    },
+    {
+      "id": "machining",
+      "name": "加工",
+      "workshop": "机加工车间",
+      "note": "CNC、磨、钻、线割与电火花"
+    },
+    {
+      "id": "heat",
+      "name": "热处理",
+      "workshop": "外协热处理",
+      "note": "淬火回火，按外协周期计"
+    },
+    {
+      "id": "assembly",
+      "name": "装配",
+      "workshop": "装配车间",
+      "note": "导向、卸料、总装配模"
+    },
+    {
+      "id": "trial",
+      "name": "试模",
+      "workshop": "试模车间",
+      "note": "T1 试模与修模"
+    },
+    {
+      "id": "inspect",
+      "name": "检验",
+      "workshop": "质检部",
+      "note": "终检、资料与包装"
+    }
+  ],
+  "steps": [
+    {
+      "id": "design-dfm",
+      "stage": "设计",
+      "name": "DFM 评审与冲压工艺分析",
+      "equipment": "工程师工作站 / 评审会议",
+      "workshop": "工程部",
+      "setupHours": 0,
+      "runHours": 4,
+      "rateKey": "designCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.3,
+      "plateWeight": 0,
+      "holeWeight": 0.2,
+      "stationWeight": 0.2,
+      "precisionWeight": 0.1,
+      "materialWeight": 0.2,
+      "shotWeight": 0,
+      "predecessors": [],
+      "condition": null,
+      "note": "核对板厚、孔径、孔边距、折弯半径与回弹风险，确定工序与模具类型"
+    },
+    {
+      "id": "design-structure",
+      "stage": "设计",
+      "name": "模具结构 3D 设计（模架/排样/凸凹模）",
+      "equipment": "工作站 / 三维 CAD",
+      "workshop": "工程部",
+      "setupHours": 0,
+      "runHours": 12,
+      "rateKey": "designCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.6,
+      "plateWeight": 0.3,
+      "holeWeight": 0.2,
+      "stationWeight": 0.5,
+      "precisionWeight": 0.2,
+      "materialWeight": 0.1,
+      "shotWeight": 0,
+      "predecessors": [
+        "design-dfm"
+      ],
+      "condition": null,
+      "note": "含模架选型、模板结构、凸模/凹模、卸料与导向设计"
+    },
+    {
+      "id": "design-drafting",
+      "stage": "设计",
+      "name": "2D 图纸与 BOM 输出",
+      "equipment": "工作站 / CAD 出图",
+      "workshop": "工程部",
+      "setupHours": 0,
+      "runHours": 8,
+      "rateKey": "designCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.3,
+      "plateWeight": 0.2,
+      "holeWeight": 0.2,
+      "stationWeight": 0.2,
+      "precisionWeight": 0.1,
+      "materialWeight": 0,
+      "shotWeight": 0,
+      "predecessors": [
+        "design-structure"
+      ],
+      "condition": null,
+      "note": "总装图、排样图、凸模固定板/凹模板图、明细表与技术要求"
+    },
+    {
+      "id": "material-prepare",
+      "stage": "备料",
+      "name": "备料（模架采购/钢料下料/六面粗铣）",
+      "equipment": "锯床 / 平面铣 / 外协采购",
+      "workshop": "备料车间",
+      "setupHours": 1,
+      "runHours": 6,
+      "rateKey": "millCnyPerHour",
+      "machines": 1,
+      "waitDays": 3,
+      "sizeWeight": 0.3,
+      "plateWeight": 0.8,
+      "holeWeight": 0,
+      "stationWeight": 0,
+      "precisionWeight": 0,
+      "materialWeight": 0.5,
+      "shotWeight": 0,
+      "predecessors": [
+        "design-structure"
+      ],
+      "condition": null,
+      "note": "模架按目录采购，工作件钢料留 2–3 mm 余量并做来料硬度抽检"
+    },
+    {
+      "id": "machining-rough",
+      "stage": "加工",
+      "name": "粗加工（CNC 铣削/钻孔/开框）",
+      "equipment": "CNC 加工中心 / 摇臂钻",
+      "workshop": "机加工车间",
+      "setupHours": 2,
+      "runHours": 14,
+      "rateKey": "cncCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.5,
+      "plateWeight": 0.6,
+      "holeWeight": 0.3,
+      "stationWeight": 0.3,
+      "precisionWeight": 0,
+      "materialWeight": 0.6,
+      "shotWeight": 0,
+      "predecessors": [
+        "material-prepare",
+        "design-drafting"
+      ],
+      "condition": null,
+      "note": "模板开框、导柱孔、螺孔与销孔一次装夹完成"
+    },
+    {
+      "id": "heat-treatment",
+      "stage": "热处理",
+      "name": "工作件淬火+回火（外协装炉与校直）",
+      "equipment": "真空淬火炉（外协）",
+      "workshop": "外协热处理",
+      "setupHours": 0,
+      "runHours": 2,
+      "rateKey": "fitterCnyPerHour",
+      "machines": 1,
+      "waitDays": 3,
+      "sizeWeight": 0,
+      "plateWeight": 0.3,
+      "holeWeight": 0,
+      "stationWeight": 0,
+      "precisionWeight": 0,
+      "materialWeight": 0.3,
+      "shotWeight": 0,
+      "predecessors": [
+        "machining-rough"
+      ],
+      "condition": null,
+      "note": "热处理费按重量另计（rates.machines.heatTreatmentCnyPerKg），此处只计装炉、校直与等待"
+    },
+    {
+      "id": "machining-grind",
+      "stage": "加工",
+      "name": "平面磨与成形磨",
+      "equipment": "平面磨床 / 成形磨",
+      "workshop": "机加工车间",
+      "setupHours": 1,
+      "runHours": 10,
+      "rateKey": "grinderCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.4,
+      "plateWeight": 0.5,
+      "holeWeight": 0,
+      "stationWeight": 0,
+      "precisionWeight": 0.5,
+      "materialWeight": 0,
+      "shotWeight": 0,
+      "predecessors": [
+        "heat-treatment"
+      ],
+      "condition": null,
+      "note": "磨平热处理变形，保证模板厚度、平行度与刃口高度"
+    },
+    {
+      "id": "machining-wirecut",
+      "stage": "加工",
+      "name": "慢走丝线割凸模/凹模刃口与镶块",
+      "equipment": "慢走丝线切割",
+      "workshop": "机加工车间",
+      "setupHours": 1,
+      "runHours": 8,
+      "rateKey": "wireCutCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.3,
+      "plateWeight": 0,
+      "holeWeight": 0.3,
+      "stationWeight": 0.3,
+      "precisionWeight": 0.4,
+      "materialWeight": 0,
+      "shotWeight": 0,
+      "predecessors": [
+        "heat-treatment"
+      ],
+      "condition": null,
+      "note": "刃口轮廓与镶块拼合面按 ±0.005 mm 控制，割后去应力"
+    },
+    {
+      "id": "machining-edm",
+      "stage": "加工",
+      "name": "电火花清角与异形孔",
+      "equipment": "精密火花机",
+      "workshop": "机加工车间",
+      "setupHours": 1,
+      "runHours": 6,
+      "rateKey": "edmCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.2,
+      "plateWeight": 0,
+      "holeWeight": 0.2,
+      "stationWeight": 0.2,
+      "precisionWeight": 0.3,
+      "materialWeight": 0,
+      "shotWeight": 0,
+      "predecessors": [
+        "machining-wirecut"
+      ],
+      "condition": "edm",
+      "note": "异形孔、清角与窄槽需要电极；普通规则圆孔/直边轮廓可省略"
+    },
+    {
+      "id": "assembly-guide",
+      "stage": "装配",
+      "name": "装配（导柱导套/模板配作/卸料结构）",
+      "equipment": "钳工台 / 合模机",
+      "workshop": "装配车间",
+      "setupHours": 1,
+      "runHours": 10,
+      "rateKey": "fitterCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0,
+      "plateWeight": 0.4,
+      "holeWeight": 0.2,
+      "stationWeight": 0.2,
+      "precisionWeight": 0,
+      "materialWeight": 0,
+      "shotWeight": 0,
+      "predecessors": [
+        "machining-grind",
+        "machining-wirecut"
+      ],
+      "condition": null,
+      "note": "配导柱导套间隙、装卸料板与弹簧、校核凸凹模间隙"
+    },
+    {
+      "id": "assembly-final",
+      "stage": "装配",
+      "name": "总装、配模与试压",
+      "equipment": "合模机 / 钳工台",
+      "workshop": "装配车间",
+      "setupHours": 1,
+      "runHours": 12,
+      "rateKey": "fitterCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.3,
+      "plateWeight": 0.3,
+      "holeWeight": 0,
+      "stationWeight": 0.3,
+      "precisionWeight": 0.2,
+      "materialWeight": 0,
+      "shotWeight": 0,
+      "predecessors": [
+        "assembly-guide",
+        "machining-edm"
+      ],
+      "condition": null,
+      "note": "合模着色检查、调整冲裁间隙与折弯高度、空行程试压"
+    },
+    {
+      "id": "tryout-t1",
+      "stage": "试模",
+      "name": "T1 试模（压力机）",
+      "equipment": "压力机 25–400 T",
+      "workshop": "试模车间",
+      "setupHours": 1,
+      "runHours": 6,
+      "rateKey": "tryoutCnyPerHour",
+      "machines": 1,
+      "waitDays": 1,
+      "sizeWeight": 0.2,
+      "plateWeight": 0,
+      "holeWeight": 0,
+      "stationWeight": 0.3,
+      "precisionWeight": 0,
+      "materialWeight": 0,
+      "shotWeight": 1,
+      "predecessors": [
+        "assembly-final"
+      ],
+      "condition": null,
+      "note": "按试模轮次计工时，记录毛刺、尺寸与折弯角度"
+    },
+    {
+      "id": "tryout-modify",
+      "stage": "试模",
+      "name": "修模与工艺参数调整",
+      "equipment": "钳工台 / 磨床 / CNC",
+      "workshop": "试模车间",
+      "setupHours": 0,
+      "runHours": 5,
+      "rateKey": "fitterCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.2,
+      "plateWeight": 0.2,
+      "holeWeight": 0,
+      "stationWeight": 0,
+      "precisionWeight": 0.3,
+      "materialWeight": 0,
+      "shotWeight": 0.5,
+      "predecessors": [
+        "tryout-t1"
+      ],
+      "condition": null,
+      "note": "按试模缺陷修整间隙、刃口、折弯高度与回弹补偿"
+    },
+    {
+      "id": "inspect-accept",
+      "stage": "检验",
+      "name": "终检、资料与包装",
+      "equipment": "三坐标 / 质检台",
+      "workshop": "质检部",
+      "setupHours": 0,
+      "runHours": 4,
+      "rateKey": "inspectionCnyPerHour",
+      "machines": 1,
+      "waitDays": 0,
+      "sizeWeight": 0.2,
+      "plateWeight": 0.2,
+      "holeWeight": 0,
+      "stationWeight": 0,
+      "precisionWeight": 0.2,
+      "materialWeight": 0,
+      "shotWeight": 0,
+      "predecessors": [
+        "tryout-modify"
+      ],
+      "condition": null,
+      "note": "检测报告、图纸、备件清单与操作说明"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "design-freeze",
+      "name": "设计冻结",
+      "stepId": "design-drafting"
+    },
+    {
+      "id": "material-ready",
+      "name": "模架与钢料到厂",
+      "stepId": "material-prepare"
+    },
+    {
+      "id": "rough-done",
+      "name": "粗加工完成",
+      "stepId": "machining-rough"
+    },
+    {
+      "id": "heat-return",
+      "name": "热处理回厂",
+      "stepId": "heat-treatment"
+    },
+    {
+      "id": "finish-done",
+      "name": "精加工完成",
+      "stepId": "machining-wirecut"
+    },
+    {
+      "id": "assembly-done",
+      "name": "装配完成",
+      "stepId": "assembly-final"
+    },
+    {
+      "id": "t1-trial",
+      "name": "T1 试模",
+      "stepId": "tryout-t1"
+    },
+    {
+      "id": "delivery",
+      "name": "验收交付",
+      "stepId": "inspect-accept"
+    }
+  ],
+  "notes": [
+    "工序工时 = 准备工时 + 加工工时 ×（1 + Σ 权重 × 对应缩放系数 - 基准 1），具体由 process.js 实现",
+    "工序金额 = 工时 × 区域费率（rates.machines[rateKey]），热处理费按工作件重量 × rates.machines.heatTreatmentCnyPerKg 另计",
+    "试模工时按 tryoutRuns 与试模冲次缩放；加急（machining=fast）按 85% 工时估算",
+    "交期按前置关系与并行系数推导，且不少于 5 个工作日"
+  ]
+}

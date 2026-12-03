@@ -1,0 +1,92 @@
+name: Release plugin
+
+on:
+  push:
+    tags:
+      - '*-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve plugin and version
+        id: meta
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PLUGIN="${TAG%-v*}"
+          VERSION="${TAG##*-v}"
+          if [ -z "${PLUGIN}" ] || [ "${PLUGIN}" = "${TAG}" ] || [ -z "${VERSION}" ]; then
+            echo "tag 必须是 <插件 id>-v<版本>，例如 fabbox-cnc-sim-v3.0.0" >&2
+            exit 1
+          fi
+          if [ ! -f "plugins/${PLUGIN}/plugin.json" ]; then
+            echo "找不到插件目录 plugins/${PLUGIN}" >&2
+            exit 1
+          fi
+          echo "plugin=${PLUGIN}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate plugin.json
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync(process.argv[1])); if(p.version!==process.env.VERSION){console.error('plugin.json version '+p.version+' != tag '+process.env.VERSION);process.exit(1)}" "plugins/${{ steps.meta.outputs.plugin }}/plugin.json"
+
+      - name: Package
+        env:
+          PLUGIN: ${{ steps.meta.outputs.plugin }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          cd "plugins/${PLUGIN}"
+          tar -czf "/tmp/plugin-${VERSION}.tgz" \
+            --exclude=./node_modules --exclude=./.git --exclude=./.github \
+            --exclude=./benchmark --exclude=__pycache__ --exclude='*.pyc' \
+            -C . .
+          cd "$GITHUB_WORKSPACE"
+          cp "/tmp/plugin-${VERSION}.tgz" .
+          sha256sum "plugin-${VERSION}.tgz" > "plugin-${VERSION}.tgz.sha256"
+          echo "SHA256=$(cut -d' ' -f1 "plugin-${VERSION}.tgz.sha256")" >> "$GITHUB_ENV"
+
+      - name: Build market entry
+        env:
+          PLUGIN: ${{ steps.meta.outputs.plugin }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          node scripts/build-market-entry.mjs \
+            --plugin "plugins/${PLUGIN}/plugin.json" \
+            --asset "plugin-${VERSION}.tgz" \
+            --sha256 "${SHA256}" \
+            --url "https://github.com/${REPO}/releases/download/${TAG}/plugin-${VERSION}.tgz" \
+            --out market-entry.json
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            plugin-*.tgz
+            plugin-*.tgz.sha256
+            market-entry.json
+
+      - name: Notify market
+        env:
+          GH_TOKEN: ${{ secrets.MARKET_DISPATCH_TOKEN }}
+          MARKET_REPO: ${{ vars.MARKET_REPO }}
+        run: |
+          if [ -z "${GH_TOKEN:-}" ] || [ -z "${MARKET_REPO:-}" ]; then
+            echo "跳过市场通知：未配置 MARKET_REPO / MARKET_DISPATCH_TOKEN"
+            exit 0
+          fi
+          gh api "repos/${MARKET_REPO}/dispatches" -f event_type=plugin-release

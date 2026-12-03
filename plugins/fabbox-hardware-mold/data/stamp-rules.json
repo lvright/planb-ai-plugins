@@ -1,0 +1,704 @@
+{
+  "schema": "fabbox-hardware-mold/stamp-rules/v1",
+  "version": "1.0.0",
+  "disclaimer": "冲压工艺参数（间隙、力、搭边、模架余量、板厚与压力机档位）为通用工程经验区间，不替代模具厂工艺评审；实际以材料质保书、试模数据与设备参数为准。",
+  "notes": [
+    "长度单位 mm，力 kN，吨位 T（1 T = 9.80665 kN，工程估算按 10 kN），金额 CNY",
+    "冲裁单边间隙按板厚与材料类别系数计算，精密冲裁与硬料取区间大值",
+    "冲裁力、卸料力与折弯力都是经验公式估算，未做冲压仿真、回弹补偿与模具强度校核",
+    "排样搭边/边距按板厚分档，厚料与硬料取大值；条宽取标准卷宽最近档",
+    "模架选型按展开件外形 + 单边余量，余量随模具类型（单工序/复合/连续）变化",
+    "压力机档位为国内常用开式/闭式单点压力机公称力系列，装模高度与台面为参考值"
+  ],
+  "units": {
+    "length": "mm",
+    "force": "kN",
+    "tonnage": "T",
+    "money": "CNY"
+  },
+  "thickness": {
+    "defaultMm": 1.5,
+    "hardRangeMm": {
+      "min": 0.1,
+      "max": 6
+    },
+    "suitableRangeMm": {
+      "min": 0.2,
+      "max": 4
+    },
+    "conditionalMaxMm": 6,
+    "assumeNote": "2D 图纸未解析到板厚时按材料默认板厚假设，必须在报告与 warnings 中标注"
+  },
+  "clearance": {
+    "formula": "单边间隙 c = 板厚 t × 材料间隙系数 k",
+    "unit": "mm",
+    "defaultFactorPct": 8,
+    "byMaterialClass": {
+      "carbon-steel": {
+        "min": 6,
+        "max": 9,
+        "typical": 7.5,
+        "note": "碳钢取 6–9%，厚料与硬料取大值"
+      },
+      "galvanized": {
+        "min": 7,
+        "max": 10,
+        "typical": 8.5,
+        "note": "镀锌层需略大间隙，避免锌层剥落"
+      },
+      "stainless": {
+        "min": 10,
+        "max": 12,
+        "typical": 11,
+        "note": "不锈钢加工硬化明显，间隙取大值"
+      },
+      "high-strength-steel": {
+        "min": 9,
+        "max": 12,
+        "typical": 10.5,
+        "note": "高强钢回弹与刃口磨损大，取大间隙"
+      },
+      "aluminum": {
+        "min": 5,
+        "max": 7,
+        "typical": 6,
+        "note": "铝板质软，间隙取小值并注意粘模"
+      },
+      "copper": {
+        "min": 6,
+        "max": 8,
+        "typical": 7,
+        "note": "铜合金塑性好，间隙适中"
+      }
+    },
+    "bendingFactor": {
+      "min": 1.05,
+      "max": 1.1,
+      "note": "折弯间隙 = 板厚 × 1.05–1.1"
+    },
+    "note": "间隙过小加剧刃口磨损与毛刺，过大产生塌角与毛刺；精密级取区间下限并配精修",
+    "byMaterial": {
+      "carbon-steel": 7.5,
+      "galvanized": 8.5,
+      "stainless": 11,
+      "high-strength-steel": 10.5,
+      "aluminum": 6,
+      "copper": 7
+    }
+  },
+  "force": {
+    "shearing": {
+      "formula": "冲裁力 F = 冲裁周长 L × 板厚 t × 抗剪强度 τ / 1000",
+      "unit": "kN",
+      "safetyFactor": 1.3,
+      "note": "落料与冲孔分别计算后相加；连续模按同时冲裁工位叠加"
+    },
+    "stripping": {
+      "minFactor": 0.05,
+      "maxFactor": 0.08,
+      "typicalFactor": 0.06,
+      "basis": "冲裁力",
+      "note": "卸料力 ≈ 冲裁力 × 0.05–0.08；卸料板弹簧/氮气弹簧按此选型"
+    },
+    "bending": {
+      "formula": "折弯力 F = 0.6 × 折弯长度 b × 板厚 t² × 抗拉强度 σb / (折弯内半径 r + 板厚 t) / 1000",
+      "unit": "kN",
+      "coefficient": 0.6,
+      "note": "V 形自由折弯经验公式；U 形与多弯叠加时按弯线长度累加"
+    },
+    "total": {
+      "safetyFactor": 1.3,
+      "pressLoadRatio": 0.8,
+      "note": "总力 = 冲裁力 + 卸料力 + 折弯力；压力机公称力 ≥ 总力 × 1.3，且总力不超过公称力 80%"
+    },
+    "strippingFactor": 0.06,
+    "bendingFactor": 0.6,
+    "safetyFactor": 1.3,
+    "pressLoadRatio": 0.8
+  },
+  "presses": [
+    {
+      "tonnageT": 25,
+      "model": "J23-25",
+      "type": "开式可倾",
+      "shutHeightMm": 170,
+      "shutHeightRangeMm": [
+        150,
+        190
+      ],
+      "strokeMm": 65,
+      "tableWMm": 370,
+      "tableLMm": 560
+    },
+    {
+      "tonnageT": 40,
+      "model": "J23-40",
+      "type": "开式可倾",
+      "shutHeightMm": 220,
+      "shutHeightRangeMm": [
+        190,
+        250
+      ],
+      "strokeMm": 80,
+      "tableWMm": 460,
+      "tableLMm": 700
+    },
+    {
+      "tonnageT": 63,
+      "model": "J23-63",
+      "type": "开式可倾",
+      "shutHeightMm": 270,
+      "shutHeightRangeMm": [
+        230,
+        310
+      ],
+      "strokeMm": 100,
+      "tableWMm": 560,
+      "tableLMm": 800
+    },
+    {
+      "tonnageT": 80,
+      "model": "J23-80",
+      "type": "开式可倾",
+      "shutHeightMm": 300,
+      "shutHeightRangeMm": [
+        260,
+        340
+      ],
+      "strokeMm": 110,
+      "tableWMm": 620,
+      "tableLMm": 900
+    },
+    {
+      "tonnageT": 100,
+      "model": "J23-100",
+      "type": "开式可倾",
+      "shutHeightMm": 320,
+      "shutHeightRangeMm": [
+        280,
+        360
+      ],
+      "strokeMm": 120,
+      "tableWMm": 700,
+      "tableLMm": 1000
+    },
+    {
+      "tonnageT": 125,
+      "model": "J21-125",
+      "type": "闭式单点",
+      "shutHeightMm": 350,
+      "shutHeightRangeMm": [
+        300,
+        400
+      ],
+      "strokeMm": 130,
+      "tableWMm": 760,
+      "tableLMm": 1100
+    },
+    {
+      "tonnageT": 160,
+      "model": "J21-160",
+      "type": "闭式单点",
+      "shutHeightMm": 400,
+      "shutHeightRangeMm": [
+        340,
+        460
+      ],
+      "strokeMm": 150,
+      "tableWMm": 850,
+      "tableLMm": 1250
+    },
+    {
+      "tonnageT": 200,
+      "model": "J21-200",
+      "type": "闭式单点",
+      "shutHeightMm": 450,
+      "shutHeightRangeMm": [
+        380,
+        520
+      ],
+      "strokeMm": 160,
+      "tableWMm": 950,
+      "tableLMm": 1400
+    },
+    {
+      "tonnageT": 250,
+      "model": "J21-250",
+      "type": "闭式单点",
+      "shutHeightMm": 500,
+      "shutHeightRangeMm": [
+        420,
+        580
+      ],
+      "strokeMm": 180,
+      "tableWMm": 1050,
+      "tableLMm": 1500
+    },
+    {
+      "tonnageT": 315,
+      "model": "J21-315",
+      "type": "闭式单点",
+      "shutHeightMm": 550,
+      "shutHeightRangeMm": [
+        460,
+        640
+      ],
+      "strokeMm": 200,
+      "tableWMm": 1150,
+      "tableLMm": 1650
+    },
+    {
+      "tonnageT": 400,
+      "model": "J21-400",
+      "type": "闭式单点",
+      "shutHeightMm": 620,
+      "shutHeightRangeMm": [
+        520,
+        720
+      ],
+      "strokeMm": 220,
+      "tableWMm": 1300,
+      "tableLMm": 1800
+    }
+  ],
+  "pressSelection": {
+    "selection": "先按总力 × 1.3 得到所需公称力，再从标准系列中选不小于该值的最小吨位，并校核装模高度与台面尺寸",
+    "tonnageSeriesT": [
+      25,
+      40,
+      63,
+      80,
+      100,
+      125,
+      160,
+      200,
+      250,
+      315,
+      400
+    ],
+    "tableClearanceMm": 40
+  },
+  "strip": {
+    "bridge": [
+      {
+        "maxThicknessMm": 0.5,
+        "bridgeMm": 1,
+        "edgeMm": 1.2
+      },
+      {
+        "maxThicknessMm": 1,
+        "bridgeMm": 1.5,
+        "edgeMm": 1.8
+      },
+      {
+        "maxThicknessMm": 2,
+        "bridgeMm": 2,
+        "edgeMm": 2.5
+      },
+      {
+        "maxThicknessMm": 3,
+        "bridgeMm": 2.5,
+        "edgeMm": 3
+      },
+      {
+        "maxThicknessMm": 4,
+        "bridgeMm": 3,
+        "edgeMm": 4
+      },
+      {
+        "maxThicknessMm": 6,
+        "bridgeMm": 4,
+        "edgeMm": 5
+      }
+    ],
+    "bridgeRule": "搭边 ≈ 1.2–1.5t，边距 ≈ 1.5–2t；厚料、硬料与连续模取大值",
+    "minPitchGapMm": 2,
+    "coilWidthsMm": [
+      125,
+      150,
+      180,
+      200,
+      250,
+      300,
+      350,
+      400,
+      450,
+      500,
+      600,
+      700,
+      800,
+      1000,
+      1250
+    ],
+    "utilization": {
+      "minPct": 45,
+      "typicalPct": 65,
+      "goodPct": 75
+    },
+    "modeSelection": [
+      {
+        "mode": "none",
+        "dieTypes": [
+          "single",
+          "compound"
+        ],
+        "note": "单工序/复合模不排样，条料或板料直接送进"
+      },
+      {
+        "mode": "single-row",
+        "minQuantity": 0,
+        "note": "连续模默认单排排样"
+      },
+      {
+        "mode": "double-row",
+        "minQuantity": 50000,
+        "minWidthRatio": 0.45,
+        "note": "大批量窄长件可双排排样提高利用率"
+      }
+    ],
+    "stagesRule": "连续模工位数 ≥ 冲裁工位 + 折弯站 + 空工位（导正/让位），折弯站超过 3 个需评估连续模可行性",
+    "bridgeFactor": 1.5,
+    "edgeFactor": 2,
+    "minBridgeMm": 1,
+    "minEdgeMm": 1.2,
+    "pitchRule": "步距 = 件长 + 搭边；连续模各工位步距必须一致，导正销孔另占工位",
+    "wasteRule": "废料宽度不足 3 mm 时搭边容易被拉断，需加大搭边或改排样方向",
+    "standardCoilNote": "条宽取标准卷宽最近档；非标条宽按整卷分条计算材料费"
+  },
+  "base": {
+    "marginMm": 80,
+    "compoundMarginMm": 90,
+    "progressiveMarginMm": 100,
+    "complexMarginMm": 120,
+    "minHeightClearanceMm": 20,
+    "selectionNote": "模架外形 ≥ 展开件外形 + 2 × 单边余量；连续模另需导料板与侧刃空间，余量取更大值"
+  },
+  "plates": {
+    "nonWorkingMaterials": [
+      "Q235",
+      "45"
+    ],
+    "workingMaterials": [
+      "Cr12MoV",
+      "SKD11",
+      "DC53",
+      "9SiCr"
+    ],
+    "thicknessByBlank": [
+      {
+        "maxBlankDimMm": 160,
+        "punchHolderMm": 20,
+        "backingPlateMm": 16,
+        "stripperPlateMm": 14,
+        "diePlateMm": 22
+      },
+      {
+        "maxBlankDimMm": 250,
+        "punchHolderMm": 25,
+        "backingPlateMm": 20,
+        "stripperPlateMm": 16,
+        "diePlateMm": 25
+      },
+      {
+        "maxBlankDimMm": 400,
+        "punchHolderMm": 30,
+        "backingPlateMm": 25,
+        "stripperPlateMm": 20,
+        "diePlateMm": 30
+      },
+      {
+        "maxBlankDimMm": 630,
+        "punchHolderMm": 35,
+        "backingPlateMm": 30,
+        "stripperPlateMm": 25,
+        "diePlateMm": 35
+      },
+      {
+        "maxBlankDimMm": 1000,
+        "punchHolderMm": 40,
+        "backingPlateMm": 35,
+        "stripperPlateMm": 28,
+        "diePlateMm": 40
+      },
+      {
+        "maxBlankDimMm": 1600,
+        "punchHolderMm": 50,
+        "backingPlateMm": 40,
+        "stripperPlateMm": 32,
+        "diePlateMm": 45
+      }
+    ],
+    "hardness": {
+      "punchHolder": "28-32 HRC",
+      "backingPlate": "调质 22-28 HRC",
+      "stripperPlate": "45-50 HRC",
+      "diePlate": "58-62 HRC",
+      "lowerShoe": "供货态",
+      "upperShoe": "供货态"
+    },
+    "roles": [
+      {
+        "id": "upper-shoe",
+        "name": "上模座",
+        "role": "upper-shoe",
+        "materialId": "Q235",
+        "working": false,
+        "note": "模架自带，选型时校核厚度"
+      },
+      {
+        "id": "punch-holder",
+        "name": "凸模固定板",
+        "role": "punch-holder",
+        "materialId": "45",
+        "working": false,
+        "note": "固定凸模，孔位按凸模配作"
+      },
+      {
+        "id": "backing-plate",
+        "name": "垫板",
+        "role": "backing-plate",
+        "materialId": "45",
+        "working": false,
+        "note": "承受凸模背压，硬度略低于凸模"
+      },
+      {
+        "id": "stripper-plate",
+        "name": "卸料板",
+        "role": "stripper-plate",
+        "materialId": "45",
+        "working": false,
+        "note": "卸料与压料，厚料可加淬硬件"
+      },
+      {
+        "id": "die-plate",
+        "name": "凹模板",
+        "role": "die-plate",
+        "materialId": "Cr12MoV",
+        "working": true,
+        "note": "冲裁刃口与折弯成形，工作件淬火"
+      },
+      {
+        "id": "lower-shoe",
+        "name": "下模座",
+        "role": "lower-shoe",
+        "materialId": "Q235",
+        "working": false,
+        "note": "模架自带，漏料孔按落料轮廓配作"
+      },
+      {
+        "id": "guide-plate",
+        "name": "导料板",
+        "role": "guide-plate",
+        "materialId": "45",
+        "working": false,
+        "note": "连续模条料导向，与侧导板配合"
+      },
+      {
+        "id": "side-cutter",
+        "name": "侧刃挡块",
+        "role": "side-cutter",
+        "materialId": "Cr12MoV",
+        "working": true,
+        "note": "连续模定距，按步距配作"
+      }
+    ]
+  },
+  "bend": {
+    "minRadiusFactorByClass": {
+      "carbon-steel": 0.8,
+      "galvanized": 0.9,
+      "stainless": 1.2,
+      "high-strength-steel": 1.5,
+      "aluminum": 0.8,
+      "copper": 0.6
+    },
+    "kFactorByClass": {
+      "carbon-steel": 0.42,
+      "galvanized": 0.43,
+      "stainless": 0.45,
+      "high-strength-steel": 0.47,
+      "aluminum": 0.38,
+      "copper": 0.4
+    },
+    "bendAllowanceFormula": "展开长度 L = 直边段之和 + Σ[折弯角(rad) × (折弯内半径 r + K × 板厚 t)]",
+    "vOpeningFactor": 8,
+    "clearanceFactor": {
+      "min": 1.05,
+      "max": 1.1
+    },
+    "springbackCompensation": "按材料类别给出经验回弹角（materials.sheets.springbackDeg），模具折弯角预补偿；不做回弹仿真",
+    "note": "最小折弯半径小于 t × 最小值时开裂风险高；折弯方向与轧制纹路垂直可减小开裂"
+  },
+  "dieLife": {
+    "standard": {
+      "strokes": 300000,
+      "label": "约 30 万冲次",
+      "steelBias": "Cr12MoV",
+      "note": "普通冷冲压模具寿命档，工作件 Cr12MoV 淬火 58–62 HRC"
+    },
+    "long": {
+      "strokes": 1000000,
+      "label": "约 100 万冲次",
+      "steelBias": "SKD11/DC53",
+      "note": "长寿命档，工作件 SKD11/DC53 淬火 60–62 HRC，模板与导向件同步升级"
+    }
+  },
+  "dieSteelSelection": [
+    {
+      "id": "punch-longlife",
+      "purpose": "punch",
+      "minQuantity": 100000,
+      "precision": [
+        "standard",
+        "precision",
+        "high"
+      ],
+      "steelId": "SKD11",
+      "reason": "长寿命订单，凸模选 SKD11 耐磨性与韧性兼顾"
+    },
+    {
+      "id": "punch-hard-material",
+      "purpose": "punch",
+      "materialClasses": [
+        "stainless",
+        "high-strength-steel"
+      ],
+      "steelId": "SKD11",
+      "reason": "不锈钢/高强钢冲裁刃口磨损快，凸模选 SKD11"
+    },
+    {
+      "id": "punch-precision",
+      "purpose": "punch",
+      "precision": [
+        "high"
+      ],
+      "steelId": "DC53",
+      "reason": "高精度与厚料冲裁，凸模选 DC53 抗崩刃"
+    },
+    {
+      "id": "punch-standard",
+      "purpose": "punch",
+      "steelId": "Cr12MoV",
+      "reason": "普通冲孔凸模，Cr12MoV 淬火 58–62 HRC 经济耐磨"
+    },
+    {
+      "id": "die-longlife",
+      "purpose": "die",
+      "minQuantity": 100000,
+      "steelId": "SKD11",
+      "reason": "长寿命订单，凹模选 SKD11"
+    },
+    {
+      "id": "die-hard-material",
+      "purpose": "die",
+      "materialClasses": [
+        "stainless",
+        "high-strength-steel"
+      ],
+      "steelId": "SKD11",
+      "reason": "不锈钢/高强钢凹模选 SKD11 提高刃口寿命"
+    },
+    {
+      "id": "die-standard",
+      "purpose": "die",
+      "steelId": "Cr12MoV",
+      "reason": "普通冲裁凹模，Cr12MoV 淬火 58–62 HRC"
+    },
+    {
+      "id": "bending-standard",
+      "purpose": "bending",
+      "steelId": "Cr12MoV",
+      "reason": "折弯工作件选 Cr12MoV，兼顾耐磨与抛光"
+    },
+    {
+      "id": "bending-precision",
+      "purpose": "bending",
+      "precision": [
+        "high"
+      ],
+      "steelId": "SKD11",
+      "reason": "高精度折弯件选 SKD11，热处理变形小"
+    },
+    {
+      "id": "plate-standard",
+      "purpose": "plate",
+      "steelId": "45",
+      "reason": "模板、固定板与垫板选 45# 调质，加工性好"
+    },
+    {
+      "id": "stripper-standard",
+      "purpose": "stripper",
+      "steelId": "45",
+      "reason": "卸料板选 45#，厚料可局部淬硬"
+    },
+    {
+      "id": "guide-standard",
+      "purpose": "guide",
+      "steelId": "45",
+      "reason": "导向件衬套位置选 45# 调质"
+    }
+  ],
+  "tryout": {
+    "firstRunHours": 6,
+    "extraRunHours": 3,
+    "trialPressTonnageRule": "试模压力机吨位 ≥ 量产压力机吨位的 80%，并校核装模高度",
+    "note": "试模轮次由 options.tryoutRuns 控制，每轮计入试模工时与材料费"
+  },
+  "punch": {
+    "minHoleDiameterToThickness": 1,
+    "minHoleEdgeToThickness": 1.2,
+    "microHoleMm": 0.5,
+    "note": "冲孔最小孔径 ≥ 板厚（硬料 ≥ 1.2t），孔边距 ≥ 1.2t；更小孔需精冲或激光/蚀刻"
+  },
+  "dieType": {
+    "types": [
+      {
+        "id": "single",
+        "name": "单工序模",
+        "stationCount": 1,
+        "note": "一次行程完成一道工序（落料或冲孔或折弯），模具简单、成本低、效率低"
+      },
+      {
+        "id": "compound",
+        "name": "复合模（落料+冲孔）",
+        "stationCount": 1,
+        "note": "一次行程在同一工位完成落料与冲孔，精度高、效率高，适合中小批量平板件"
+      },
+      {
+        "id": "progressive",
+        "name": "连续模（级进模）",
+        "stationCount": 0,
+        "note": "多工位连续完成冲裁、折弯、成形，效率最高，适合大批量折弯件"
+      }
+    ],
+    "selection": [
+      {
+        "id": "progressive",
+        "minQuantity": 20000,
+        "minBends": 1,
+        "minStationCount": 3,
+        "reason": "订单 ≥ 2 万件且有折弯，连续模效率与一致性最好"
+      },
+      {
+        "id": "compound",
+        "minQuantity": 5000,
+        "maxBends": 0,
+        "minHoles": 1,
+        "reason": "大批量平板冲孔件，复合模一次成形、精度高"
+      },
+      {
+        "id": "compound",
+        "minQuantity": 5000,
+        "maxBends": 1,
+        "minHoles": 1,
+        "reason": "中大批量、单折弯件优先复合模（折弯另设单工序或复合折弯）"
+      },
+      {
+        "id": "single",
+        "minQuantity": 0,
+        "reason": "小批量或多工序件用单工序模，模具成本最低"
+      }
+    ],
+    "stationRule": "连续模工位数 = 冲裁工位 + 折弯站 + 空工位，单工位步距 ≥ 搭边 + 件长；折弯站 > 3 需评估"
+  }
+}

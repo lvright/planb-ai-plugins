@@ -1,0 +1,1520 @@
+{
+  "schema": "fabbox-mold/standard-parts/v1",
+  "disclaimer": "标准件价格为参考估算，不构成报价；标准号与规格按公开资料整理，采购前请与供应商核对最新版本与现货规格。",
+  "notes": [
+    "价格按 2024–2025 年国内模具配件市场常见区间取整，批量采购通常另有折扣",
+    "热流道、滑块、斜顶为成套供应参考价，进口品牌约为国产的 2–3 倍",
+    "findParts 支持按直径/长度就近匹配，无对应尺寸的条目 diameterMm/lengthMm 为 null"
+  ],
+  "categories": [
+    {
+      "id": "dowel-pin",
+      "name": "销钉",
+      "note": "圆柱销用于模板定位，与销孔配作",
+      "items": [
+        {
+          "id": "DP-6-20",
+          "name": "圆柱销",
+          "spec": "Φ6×20",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 1.5,
+          "diameterMm": 6,
+          "lengthMm": 20
+        },
+        {
+          "id": "DP-8-25",
+          "name": "圆柱销",
+          "spec": "Φ8×25",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 2.2,
+          "diameterMm": 8,
+          "lengthMm": 25
+        },
+        {
+          "id": "DP-8-40",
+          "name": "圆柱销",
+          "spec": "Φ8×40",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 3,
+          "diameterMm": 8,
+          "lengthMm": 40
+        },
+        {
+          "id": "DP-10-30",
+          "name": "圆柱销",
+          "spec": "Φ10×30",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 3.5,
+          "diameterMm": 10,
+          "lengthMm": 30
+        },
+        {
+          "id": "DP-10-40",
+          "name": "圆柱销",
+          "spec": "Φ10×40",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 4.5,
+          "diameterMm": 10,
+          "lengthMm": 40
+        },
+        {
+          "id": "DP-12-35",
+          "name": "圆柱销",
+          "spec": "Φ12×35",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 5,
+          "diameterMm": 12,
+          "lengthMm": 35
+        },
+        {
+          "id": "DP-12-45",
+          "name": "圆柱销",
+          "spec": "Φ12×45",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 6.5,
+          "diameterMm": 12,
+          "lengthMm": 45
+        },
+        {
+          "id": "DP-16-40",
+          "name": "圆柱销",
+          "spec": "Φ16×40",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 9,
+          "diameterMm": 16,
+          "lengthMm": 40
+        },
+        {
+          "id": "DP-16-50",
+          "name": "圆柱销",
+          "spec": "Φ16×50",
+          "standard": "GB/T 119.1-2000",
+          "material": "45#",
+          "hardnessHRC": "淬硬",
+          "unit": "件",
+          "priceCny": 11,
+          "diameterMm": 16,
+          "lengthMm": 50
+        }
+      ]
+    },
+    {
+      "id": "ejector-guide-pin",
+      "name": "顶针板导柱",
+      "note": "中托司，保证顶针板运动精度，按模架规格选",
+      "items": [
+        {
+          "id": "EGP-16-100",
+          "name": "顶针板导柱",
+          "spec": "Φ16×100",
+          "standard": "厂标（参考）",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 42,
+          "diameterMm": 16,
+          "lengthMm": 100
+        },
+        {
+          "id": "EGP-20-120",
+          "name": "顶针板导柱",
+          "spec": "Φ20×120",
+          "standard": "厂标（参考）",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 56,
+          "diameterMm": 20,
+          "lengthMm": 120
+        },
+        {
+          "id": "EGP-25-150",
+          "name": "顶针板导柱",
+          "spec": "Φ25×150",
+          "standard": "厂标（参考）",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 78,
+          "diameterMm": 25,
+          "lengthMm": 150
+        }
+      ]
+    },
+    {
+      "id": "ejector-pin",
+      "name": "顶针",
+      "note": "推杆按产品投影面积自动布点，直径与长度就近匹配",
+      "items": [
+        {
+          "id": "EP-2.5-100",
+          "name": "顶针",
+          "spec": "Φ2.5×100",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 7,
+          "diameterMm": 2.5,
+          "lengthMm": 100
+        },
+        {
+          "id": "EP-2.5-200",
+          "name": "顶针",
+          "spec": "Φ2.5×200",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 11,
+          "diameterMm": 2.5,
+          "lengthMm": 200
+        },
+        {
+          "id": "EP-3-120",
+          "name": "顶针",
+          "spec": "Φ3×120",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 8,
+          "diameterMm": 3,
+          "lengthMm": 120
+        },
+        {
+          "id": "EP-3-150",
+          "name": "顶针",
+          "spec": "Φ3×150",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 9,
+          "diameterMm": 3,
+          "lengthMm": 150
+        },
+        {
+          "id": "EP-3-200",
+          "name": "顶针",
+          "spec": "Φ3×200",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 12,
+          "diameterMm": 3,
+          "lengthMm": 200
+        },
+        {
+          "id": "EP-4-150",
+          "name": "顶针",
+          "spec": "Φ4×150",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 11,
+          "diameterMm": 4,
+          "lengthMm": 150
+        },
+        {
+          "id": "EP-4-200",
+          "name": "顶针",
+          "spec": "Φ4×200",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 13,
+          "diameterMm": 4,
+          "lengthMm": 200
+        },
+        {
+          "id": "EP-4-250",
+          "name": "顶针",
+          "spec": "Φ4×250",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 16,
+          "diameterMm": 4,
+          "lengthMm": 250
+        },
+        {
+          "id": "EP-5-150",
+          "name": "顶针",
+          "spec": "Φ5×150",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 13,
+          "diameterMm": 5,
+          "lengthMm": 150
+        },
+        {
+          "id": "EP-5-200",
+          "name": "顶针",
+          "spec": "Φ5×200",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 15,
+          "diameterMm": 5,
+          "lengthMm": 200
+        },
+        {
+          "id": "EP-5-250",
+          "name": "顶针",
+          "spec": "Φ5×250",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 19,
+          "diameterMm": 5,
+          "lengthMm": 250
+        },
+        {
+          "id": "EP-6-160",
+          "name": "顶针",
+          "spec": "Φ6×160",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 16,
+          "diameterMm": 6,
+          "lengthMm": 160
+        },
+        {
+          "id": "EP-6-200",
+          "name": "顶针",
+          "spec": "Φ6×200",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 18,
+          "diameterMm": 6,
+          "lengthMm": 200
+        },
+        {
+          "id": "EP-6-250",
+          "name": "顶针",
+          "spec": "Φ6×250",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 22,
+          "diameterMm": 6,
+          "lengthMm": 250
+        },
+        {
+          "id": "EP-8-200",
+          "name": "顶针",
+          "spec": "Φ8×200",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 24,
+          "diameterMm": 8,
+          "lengthMm": 200
+        },
+        {
+          "id": "EP-8-250",
+          "name": "顶针",
+          "spec": "Φ8×250",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 28,
+          "diameterMm": 8,
+          "lengthMm": 250
+        },
+        {
+          "id": "EP-10-250",
+          "name": "顶针",
+          "spec": "Φ10×250",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 34,
+          "diameterMm": 10,
+          "lengthMm": 250
+        },
+        {
+          "id": "EP-10-300",
+          "name": "顶针",
+          "spec": "Φ10×300",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 40,
+          "diameterMm": 10,
+          "lengthMm": 300
+        },
+        {
+          "id": "EP-12-300",
+          "name": "顶针",
+          "spec": "Φ12×300",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 46,
+          "diameterMm": 12,
+          "lengthMm": 300
+        },
+        {
+          "id": "EP-12-350",
+          "name": "顶针",
+          "spec": "Φ12×350",
+          "standard": "GB/T 4169.1-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 56,
+          "diameterMm": 12,
+          "lengthMm": 350
+        }
+      ]
+    },
+    {
+      "id": "ejector-sleeve",
+      "name": "顶管",
+      "note": "圆筒形顶出件，用于环形或深筒产品",
+      "items": [
+        {
+          "id": "ES-4-100",
+          "name": "顶管",
+          "spec": "Φ4×100",
+          "standard": "GB/T 4169.2-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 45,
+          "diameterMm": 4,
+          "lengthMm": 100
+        },
+        {
+          "id": "ES-6-120",
+          "name": "顶管",
+          "spec": "Φ6×120",
+          "standard": "GB/T 4169.2-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 58,
+          "diameterMm": 6,
+          "lengthMm": 120
+        },
+        {
+          "id": "ES-8-150",
+          "name": "顶管",
+          "spec": "Φ8×150",
+          "standard": "GB/T 4169.2-2011",
+          "material": "SKD61",
+          "hardnessHRC": "50-55",
+          "unit": "件",
+          "priceCny": 72,
+          "diameterMm": 8,
+          "lengthMm": 150
+        }
+      ]
+    },
+    {
+      "id": "eye-bolt",
+      "name": "吊环",
+      "note": "模具吊装用吊环螺钉，按模架重量选规格",
+      "items": [
+        {
+          "id": "LE-M16",
+          "name": "吊环螺钉",
+          "spec": "M16",
+          "standard": "GB/T 825-1988",
+          "material": "20# 钢",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 15,
+          "diameterMm": 16,
+          "lengthMm": null
+        },
+        {
+          "id": "LE-M20",
+          "name": "吊环螺钉",
+          "spec": "M20",
+          "standard": "GB/T 825-1988",
+          "material": "20# 钢",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 22,
+          "diameterMm": 20,
+          "lengthMm": null
+        },
+        {
+          "id": "LE-M24",
+          "name": "吊环螺钉",
+          "spec": "M24",
+          "standard": "GB/T 825-1988",
+          "material": "20# 钢",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 32,
+          "diameterMm": 24,
+          "lengthMm": null
+        }
+      ]
+    },
+    {
+      "id": "guide-bushing",
+      "name": "导套",
+      "note": "与导柱成对使用，直导套/带肩导套按模架结构选",
+      "items": [
+        {
+          "id": "GB-16",
+          "name": "导套",
+          "spec": "Φ16×60",
+          "standard": "GB/T 4169.5-2011",
+          "material": "GCr15",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 30,
+          "diameterMm": 16,
+          "lengthMm": 60
+        },
+        {
+          "id": "GB-20",
+          "name": "导套",
+          "spec": "Φ20×70",
+          "standard": "GB/T 4169.5-2011",
+          "material": "GCr15",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 42,
+          "diameterMm": 20,
+          "lengthMm": 70
+        },
+        {
+          "id": "GB-25",
+          "name": "导套",
+          "spec": "Φ25×80",
+          "standard": "GB/T 4169.5-2011",
+          "material": "GCr15",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 55,
+          "diameterMm": 25,
+          "lengthMm": 80
+        },
+        {
+          "id": "GB-30",
+          "name": "导套",
+          "spec": "Φ30×90",
+          "standard": "GB/T 4169.5-2011",
+          "material": "GCr15",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 72,
+          "diameterMm": 30,
+          "lengthMm": 90
+        },
+        {
+          "id": "GB-35",
+          "name": "导套",
+          "spec": "Φ35×100",
+          "standard": "GB/T 4169.5-2011",
+          "material": "GCr15",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 92,
+          "diameterMm": 35,
+          "lengthMm": 100
+        },
+        {
+          "id": "GB-40",
+          "name": "导套",
+          "spec": "Φ40×110",
+          "standard": "GB/T 4169.5-2011",
+          "material": "GCr15",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 118,
+          "diameterMm": 40,
+          "lengthMm": 110
+        },
+        {
+          "id": "GB-50",
+          "name": "导套",
+          "spec": "Φ50×130",
+          "standard": "GB/T 4169.5-2011",
+          "material": "GCr15",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 165,
+          "diameterMm": 50,
+          "lengthMm": 130
+        }
+      ]
+    },
+    {
+      "id": "guide-pin",
+      "name": "导柱",
+      "note": "模架导向件，直径与长度按模架规格就近选取",
+      "items": [
+        {
+          "id": "GP-16-80",
+          "name": "导柱",
+          "spec": "Φ16×80",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 26,
+          "diameterMm": 16,
+          "lengthMm": 80
+        },
+        {
+          "id": "GP-16-130",
+          "name": "导柱",
+          "spec": "Φ16×130",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 34,
+          "diameterMm": 16,
+          "lengthMm": 130
+        },
+        {
+          "id": "GP-20-100",
+          "name": "导柱",
+          "spec": "Φ20×100",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 38,
+          "diameterMm": 20,
+          "lengthMm": 100
+        },
+        {
+          "id": "GP-20-120",
+          "name": "导柱",
+          "spec": "Φ20×120",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 42,
+          "diameterMm": 20,
+          "lengthMm": 120
+        },
+        {
+          "id": "GP-20-150",
+          "name": "导柱",
+          "spec": "Φ20×150",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 48,
+          "diameterMm": 20,
+          "lengthMm": 150
+        },
+        {
+          "id": "GP-20-180",
+          "name": "导柱",
+          "spec": "Φ20×180",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 56,
+          "diameterMm": 20,
+          "lengthMm": 180
+        },
+        {
+          "id": "GP-25-120",
+          "name": "导柱",
+          "spec": "Φ25×120",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 52,
+          "diameterMm": 25,
+          "lengthMm": 120
+        },
+        {
+          "id": "GP-25-150",
+          "name": "导柱",
+          "spec": "Φ25×150",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 58,
+          "diameterMm": 25,
+          "lengthMm": 150
+        },
+        {
+          "id": "GP-25-180",
+          "name": "导柱",
+          "spec": "Φ25×180",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 68,
+          "diameterMm": 25,
+          "lengthMm": 180
+        },
+        {
+          "id": "GP-25-200",
+          "name": "导柱",
+          "spec": "Φ25×200",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 76,
+          "diameterMm": 25,
+          "lengthMm": 200
+        },
+        {
+          "id": "GP-30-140",
+          "name": "导柱",
+          "spec": "Φ30×140",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 74,
+          "diameterMm": 30,
+          "lengthMm": 140
+        },
+        {
+          "id": "GP-30-180",
+          "name": "导柱",
+          "spec": "Φ30×180",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 86,
+          "diameterMm": 30,
+          "lengthMm": 180
+        },
+        {
+          "id": "GP-30-200",
+          "name": "导柱",
+          "spec": "Φ30×200",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 96,
+          "diameterMm": 30,
+          "lengthMm": 200
+        },
+        {
+          "id": "GP-30-220",
+          "name": "导柱",
+          "spec": "Φ30×220",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 105,
+          "diameterMm": 30,
+          "lengthMm": 220
+        },
+        {
+          "id": "GP-35-160",
+          "name": "导柱",
+          "spec": "Φ35×160",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 105,
+          "diameterMm": 35,
+          "lengthMm": 160
+        },
+        {
+          "id": "GP-35-220",
+          "name": "导柱",
+          "spec": "Φ35×220",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 132,
+          "diameterMm": 35,
+          "lengthMm": 220
+        },
+        {
+          "id": "GP-40-200",
+          "name": "导柱",
+          "spec": "Φ40×200",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 140,
+          "diameterMm": 40,
+          "lengthMm": 200
+        },
+        {
+          "id": "GP-40-260",
+          "name": "导柱",
+          "spec": "Φ40×260",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 172,
+          "diameterMm": 40,
+          "lengthMm": 260
+        },
+        {
+          "id": "GP-50-250",
+          "name": "导柱",
+          "spec": "Φ50×250",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 240,
+          "diameterMm": 50,
+          "lengthMm": 250
+        },
+        {
+          "id": "GP-50-300",
+          "name": "导柱",
+          "spec": "Φ50×300",
+          "standard": "GB/T 4169.4-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 285,
+          "diameterMm": 50,
+          "lengthMm": 300
+        }
+      ]
+    },
+    {
+      "id": "hot-runner",
+      "name": "热流道系统",
+      "note": "国产热流道系统参考价，含热咀、分流板与温控箱；进口系统价格约 2–3 倍",
+      "items": [
+        {
+          "id": "HR-1",
+          "name": "单点热流道系统",
+          "spec": "1 点",
+          "standard": "供应商标准",
+          "material": "SKD61 / 铜合金",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 8000,
+          "diameterMm": null,
+          "lengthMm": null,
+          "drops": 1,
+          "controller": "单区温控箱"
+        },
+        {
+          "id": "HR-2",
+          "name": "两点热流道系统",
+          "spec": "2 点",
+          "standard": "供应商标准",
+          "material": "SKD61 / 铜合金",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 14000,
+          "diameterMm": null,
+          "lengthMm": null,
+          "drops": 2,
+          "controller": "双区温控箱"
+        },
+        {
+          "id": "HR-4",
+          "name": "四点热流道系统",
+          "spec": "4 点",
+          "standard": "供应商标准",
+          "material": "SKD61 / 铜合金",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 26000,
+          "diameterMm": null,
+          "lengthMm": null,
+          "drops": 4,
+          "controller": "四区温控箱"
+        },
+        {
+          "id": "HR-8",
+          "name": "八点热流道系统",
+          "spec": "8 点",
+          "standard": "供应商标准",
+          "material": "SKD61 / 铜合金",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 48000,
+          "diameterMm": null,
+          "lengthMm": null,
+          "drops": 8,
+          "controller": "八区温控箱"
+        }
+      ]
+    },
+    {
+      "id": "lifter",
+      "name": "斜顶组件",
+      "note": "斜顶杆、导向块与耐磨片成套参考价，行程按倒扣深度选",
+      "items": [
+        {
+          "id": "LF-S",
+          "name": "小型斜顶组件",
+          "spec": "行程 10–25",
+          "standard": "厂标（参考）",
+          "material": "SKD61 + 45#",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 350,
+          "diameterMm": null,
+          "lengthMm": null,
+          "strokeMm": 20
+        },
+        {
+          "id": "LF-M",
+          "name": "中型斜顶组件",
+          "spec": "行程 25–50",
+          "standard": "厂标（参考）",
+          "material": "SKD61 + 45#",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 620,
+          "diameterMm": null,
+          "lengthMm": null,
+          "strokeMm": 35
+        },
+        {
+          "id": "LF-L",
+          "name": "大型斜顶组件",
+          "spec": "行程 50–80",
+          "standard": "厂标（参考）",
+          "material": "SKD61 + 45#",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 980,
+          "diameterMm": null,
+          "lengthMm": null,
+          "strokeMm": 65
+        }
+      ]
+    },
+    {
+      "id": "locating-ring",
+      "name": "定位圈",
+      "note": "注塑机喷嘴对中定位，直径与注塑机模板孔匹配",
+      "items": [
+        {
+          "id": "LR-100",
+          "name": "定位圈",
+          "spec": "Φ100",
+          "standard": "厂标（参考）",
+          "material": "45#",
+          "hardnessHRC": "调质",
+          "unit": "件",
+          "priceCny": 65,
+          "diameterMm": 100,
+          "lengthMm": null
+        },
+        {
+          "id": "LR-120",
+          "name": "定位圈",
+          "spec": "Φ120",
+          "standard": "厂标（参考）",
+          "material": "45#",
+          "hardnessHRC": "调质",
+          "unit": "件",
+          "priceCny": 85,
+          "diameterMm": 120,
+          "lengthMm": null
+        },
+        {
+          "id": "LR-150",
+          "name": "定位圈",
+          "spec": "Φ150",
+          "standard": "厂标（参考）",
+          "material": "45#",
+          "hardnessHRC": "调质",
+          "unit": "件",
+          "priceCny": 120,
+          "diameterMm": 150,
+          "lengthMm": null
+        }
+      ]
+    },
+    {
+      "id": "o-ring",
+      "name": "密封圈",
+      "note": "水路与镶件密封，丁腈橡胶常用",
+      "items": [
+        {
+          "id": "OR-1-4",
+          "name": "O 形密封圈",
+          "spec": "1/4″",
+          "standard": "GB/T 3452.1-2005",
+          "material": "NBR",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 1.5,
+          "diameterMm": 6.35,
+          "lengthMm": null
+        },
+        {
+          "id": "OR-3-8",
+          "name": "O 形密封圈",
+          "spec": "3/8″",
+          "standard": "GB/T 3452.1-2005",
+          "material": "NBR",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 2,
+          "diameterMm": 9.53,
+          "lengthMm": null
+        },
+        {
+          "id": "OR-1-2",
+          "name": "O 形密封圈",
+          "spec": "1/2″",
+          "standard": "GB/T 3452.1-2005",
+          "material": "NBR",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 2.8,
+          "diameterMm": 12.7,
+          "lengthMm": null
+        }
+      ]
+    },
+    {
+      "id": "return-pin",
+      "name": "回针",
+      "note": "复位杆，配合复位弹簧使顶针板归位",
+      "items": [
+        {
+          "id": "RP-12-80",
+          "name": "回针",
+          "spec": "Φ12×80",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 16,
+          "diameterMm": 12,
+          "lengthMm": 80
+        },
+        {
+          "id": "RP-16-100",
+          "name": "回针",
+          "spec": "Φ16×100",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 22,
+          "diameterMm": 16,
+          "lengthMm": 100
+        },
+        {
+          "id": "RP-16-120",
+          "name": "回针",
+          "spec": "Φ16×120",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 26,
+          "diameterMm": 16,
+          "lengthMm": 120
+        },
+        {
+          "id": "RP-16-150",
+          "name": "回针",
+          "spec": "Φ16×150",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 32,
+          "diameterMm": 16,
+          "lengthMm": 150
+        },
+        {
+          "id": "RP-20-140",
+          "name": "回针",
+          "spec": "Φ20×140",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 36,
+          "diameterMm": 20,
+          "lengthMm": 140
+        },
+        {
+          "id": "RP-20-160",
+          "name": "回针",
+          "spec": "Φ20×160",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 44,
+          "diameterMm": 20,
+          "lengthMm": 160
+        },
+        {
+          "id": "RP-20-180",
+          "name": "回针",
+          "spec": "Φ20×180",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 50,
+          "diameterMm": 20,
+          "lengthMm": 180
+        },
+        {
+          "id": "RP-25-160",
+          "name": "回针",
+          "spec": "Φ25×160",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 50,
+          "diameterMm": 25,
+          "lengthMm": 160
+        },
+        {
+          "id": "RP-25-200",
+          "name": "回针",
+          "spec": "Φ25×200",
+          "standard": "GB/T 4169.3-2011",
+          "material": "SUJ2",
+          "hardnessHRC": "58-62",
+          "unit": "件",
+          "priceCny": 68,
+          "diameterMm": 25,
+          "lengthMm": 200
+        }
+      ]
+    },
+    {
+      "id": "screw",
+      "name": "内六角螺钉",
+      "note": "12.9 级内六角圆柱头螺钉，模架与镶件固定用",
+      "items": [
+        {
+          "id": "SHCS-M6-20",
+          "name": "内六角螺钉",
+          "spec": "M6×20",
+          "standard": "GB/T 70.1-2008",
+          "material": "SCM435",
+          "hardnessHRC": "12.9 级",
+          "unit": "件",
+          "priceCny": 0.8,
+          "diameterMm": 6,
+          "lengthMm": 20
+        },
+        {
+          "id": "SHCS-M8-25",
+          "name": "内六角螺钉",
+          "spec": "M8×25",
+          "standard": "GB/T 70.1-2008",
+          "material": "SCM435",
+          "hardnessHRC": "12.9 级",
+          "unit": "件",
+          "priceCny": 1.2,
+          "diameterMm": 8,
+          "lengthMm": 25
+        },
+        {
+          "id": "SHCS-M10-30",
+          "name": "内六角螺钉",
+          "spec": "M10×30",
+          "standard": "GB/T 70.1-2008",
+          "material": "SCM435",
+          "hardnessHRC": "12.9 级",
+          "unit": "件",
+          "priceCny": 2,
+          "diameterMm": 10,
+          "lengthMm": 30
+        },
+        {
+          "id": "SHCS-M12-35",
+          "name": "内六角螺钉",
+          "spec": "M12×35",
+          "standard": "GB/T 70.1-2008",
+          "material": "SCM435",
+          "hardnessHRC": "12.9 级",
+          "unit": "件",
+          "priceCny": 3,
+          "diameterMm": 12,
+          "lengthMm": 35
+        },
+        {
+          "id": "SHCS-M16-40",
+          "name": "内六角螺钉",
+          "spec": "M16×40",
+          "standard": "GB/T 70.1-2008",
+          "material": "SCM435",
+          "hardnessHRC": "12.9 级",
+          "unit": "件",
+          "priceCny": 5.5,
+          "diameterMm": 16,
+          "lengthMm": 40
+        },
+        {
+          "id": "SHCS-M16-60",
+          "name": "内六角螺钉",
+          "spec": "M16×60",
+          "standard": "GB/T 70.1-2008",
+          "material": "SCM435",
+          "hardnessHRC": "12.9 级",
+          "unit": "件",
+          "priceCny": 7.5,
+          "diameterMm": 16,
+          "lengthMm": 60
+        }
+      ]
+    },
+    {
+      "id": "slider",
+      "name": "滑块组件",
+      "note": "滑块座、压板、斜导柱与耐磨片成套参考价，不含模具本体加工",
+      "items": [
+        {
+          "id": "SL-S",
+          "name": "小型滑块组件",
+          "spec": "行程 20–40",
+          "standard": "厂标（参考）",
+          "material": "SKD61 + 45#",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 850,
+          "diameterMm": null,
+          "lengthMm": null,
+          "strokeMm": 30
+        },
+        {
+          "id": "SL-M",
+          "name": "中型滑块组件",
+          "spec": "行程 40–80",
+          "standard": "厂标（参考）",
+          "material": "SKD61 + 45#",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 1400,
+          "diameterMm": null,
+          "lengthMm": null,
+          "strokeMm": 60
+        },
+        {
+          "id": "SL-L",
+          "name": "大型滑块组件",
+          "spec": "行程 80–150",
+          "standard": "厂标（参考）",
+          "material": "SKD61 + 45#",
+          "hardnessHRC": "—",
+          "unit": "套",
+          "priceCny": 2400,
+          "diameterMm": null,
+          "lengthMm": null,
+          "strokeMm": 110
+        }
+      ]
+    },
+    {
+      "id": "spring",
+      "name": "弹簧",
+      "note": "复位弹簧与顶针板弹簧，按载荷与压缩量选色标",
+      "items": [
+        {
+          "id": "SPR-16-50",
+          "name": "复位弹簧",
+          "spec": "Φ16×50",
+          "standard": "GB/T 2089-2009",
+          "material": "65Mn",
+          "hardnessHRC": "45-50",
+          "unit": "件",
+          "priceCny": 8,
+          "diameterMm": 16,
+          "lengthMm": 50,
+          "loadGrade": "蓝簧"
+        },
+        {
+          "id": "SPR-16-75",
+          "name": "顶针板弹簧",
+          "spec": "Φ16×75",
+          "standard": "GB/T 2089-2009",
+          "material": "65Mn",
+          "hardnessHRC": "45-50",
+          "unit": "件",
+          "priceCny": 12,
+          "diameterMm": 16,
+          "lengthMm": 75,
+          "loadGrade": "蓝簧"
+        },
+        {
+          "id": "SPR-20-60",
+          "name": "复位弹簧",
+          "spec": "Φ20×60",
+          "standard": "GB/T 2089-2009",
+          "material": "65Mn",
+          "hardnessHRC": "45-50",
+          "unit": "件",
+          "priceCny": 11,
+          "diameterMm": 20,
+          "lengthMm": 60,
+          "loadGrade": "蓝簧"
+        },
+        {
+          "id": "SPR-25-75",
+          "name": "复位弹簧",
+          "spec": "Φ25×75",
+          "standard": "GB/T 2089-2009",
+          "material": "65Mn",
+          "hardnessHRC": "45-50",
+          "unit": "件",
+          "priceCny": 16,
+          "diameterMm": 25,
+          "lengthMm": 75,
+          "loadGrade": "红簧"
+        },
+        {
+          "id": "SPR-30-80",
+          "name": "复位弹簧",
+          "spec": "Φ30×80",
+          "standard": "GB/T 2089-2009",
+          "material": "65Mn",
+          "hardnessHRC": "45-50",
+          "unit": "件",
+          "priceCny": 22,
+          "diameterMm": 30,
+          "lengthMm": 80,
+          "loadGrade": "红簧"
+        },
+        {
+          "id": "SPR-40-100",
+          "name": "复位弹簧",
+          "spec": "Φ40×100",
+          "standard": "GB/T 2089-2009",
+          "material": "65Mn",
+          "hardnessHRC": "45-50",
+          "unit": "件",
+          "priceCny": 38,
+          "diameterMm": 40,
+          "lengthMm": 100,
+          "loadGrade": "黄簧"
+        }
+      ]
+    },
+    {
+      "id": "sprue-bushing",
+      "name": "浇口套",
+      "note": "A 型浇口套，球面半径与注塑机喷嘴匹配",
+      "items": [
+        {
+          "id": "SB-A16",
+          "name": "A 型浇口套",
+          "spec": "A 型 Φ16",
+          "standard": "厂标（参考）",
+          "material": "SCM415",
+          "hardnessHRC": "渗碳 58-62",
+          "unit": "件",
+          "priceCny": 120,
+          "diameterMm": 16,
+          "lengthMm": null
+        },
+        {
+          "id": "SB-A20",
+          "name": "A 型浇口套",
+          "spec": "A 型 Φ20",
+          "standard": "厂标（参考）",
+          "material": "SCM415",
+          "hardnessHRC": "渗碳 58-62",
+          "unit": "件",
+          "priceCny": 150,
+          "diameterMm": 20,
+          "lengthMm": null
+        },
+        {
+          "id": "SB-A25",
+          "name": "A 型浇口套",
+          "spec": "A 型 Φ25",
+          "standard": "厂标（参考）",
+          "material": "SCM415",
+          "hardnessHRC": "渗碳 58-62",
+          "unit": "件",
+          "priceCny": 190,
+          "diameterMm": 25,
+          "lengthMm": null
+        }
+      ]
+    },
+    {
+      "id": "stop-pin",
+      "name": "限位钉",
+      "note": "俗称垃圾钉，限制顶针板回程位置并容纳杂物",
+      "items": [
+        {
+          "id": "SP-M8",
+          "name": "限位钉",
+          "spec": "M8×20",
+          "standard": "厂标（参考）",
+          "material": "45#",
+          "hardnessHRC": "调质",
+          "unit": "件",
+          "priceCny": 2.5,
+          "diameterMm": 8,
+          "lengthMm": 20
+        },
+        {
+          "id": "SP-M10",
+          "name": "限位钉",
+          "spec": "M10×25",
+          "standard": "厂标（参考）",
+          "material": "45#",
+          "hardnessHRC": "调质",
+          "unit": "件",
+          "priceCny": 3.2,
+          "diameterMm": 10,
+          "lengthMm": 25
+        },
+        {
+          "id": "SP-M12",
+          "name": "限位钉",
+          "spec": "M12×30",
+          "standard": "厂标（参考）",
+          "material": "45#",
+          "hardnessHRC": "调质",
+          "unit": "件",
+          "priceCny": 4.5,
+          "diameterMm": 12,
+          "lengthMm": 30
+        }
+      ]
+    },
+    {
+      "id": "water-fitting",
+      "name": "水嘴",
+      "note": "冷却水路快插接头，按回路数量配置",
+      "items": [
+        {
+          "id": "WF-1-4",
+          "name": "水嘴",
+          "spec": "1/4″（1/4 英寸）",
+          "standard": "供应商标准（锥管螺纹）",
+          "material": "黄铜",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 12,
+          "diameterMm": 6.35,
+          "lengthMm": null
+        },
+        {
+          "id": "WF-3-8",
+          "name": "水嘴",
+          "spec": "3/8″（3/8 英寸）",
+          "standard": "供应商标准（锥管螺纹）",
+          "material": "黄铜",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 16,
+          "diameterMm": 9.53,
+          "lengthMm": null
+        },
+        {
+          "id": "WF-1-2",
+          "name": "水嘴",
+          "spec": "1/2″（1/2 英寸）",
+          "standard": "供应商标准（锥管螺纹）",
+          "material": "黄铜",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 22,
+          "diameterMm": 12.7,
+          "lengthMm": null
+        }
+      ]
+    },
+    {
+      "id": "water-plug",
+      "name": "堵头",
+      "note": "水路端部封堵，与螺纹规格对应",
+      "items": [
+        {
+          "id": "WP-1-4",
+          "name": "堵头",
+          "spec": "1/4″（1/4 英寸）",
+          "standard": "供应商标准（锥管螺纹）",
+          "material": "黄铜",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 4,
+          "diameterMm": 6.35,
+          "lengthMm": null
+        },
+        {
+          "id": "WP-3-8",
+          "name": "堵头",
+          "spec": "3/8″（3/8 英寸）",
+          "standard": "供应商标准（锥管螺纹）",
+          "material": "黄铜",
+          "hardnessHRC": "—",
+          "unit": "件",
+          "priceCny": 6,
+          "diameterMm": 9.53,
+          "lengthMm": null
+        }
+      ]
+    }
+  ]
+}

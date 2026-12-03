@@ -1,0 +1,437 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import { kb, openInAppPreview, appPreviewSupported } from '../api.js'
+import { Button, Drawer, Empty, Icon, Modal, Tag, formatBytes, formatTime } from '../ui.jsx'
+
+/** 可以交给 App 右侧查看器的文件类型；DWG 依赖宿主的同名 DXF/PDF 关联能力。 */
+const PREVIEWABLE = new Set(['dxf', 'dwg', 'step', 'stp', 'iges', 'igs', 'stl', 'svg', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
+
+const PART_LABELS = {
+  overview: '图纸概况',
+  title: '标题栏',
+  geometry: '几何轮廓',
+  holes: '孔位',
+  dimension: '尺寸公差',
+  layer: '图层图块',
+  process: '工艺路线',
+  tech: '技术要求',
+  text: '图纸文字',
+  model: '模型结构',
+  parts: '零件清单',
+  image: '图片概况',
+  product: '产品与零件',
+  siblings: '同目录图纸',
+  'image-text': '识别文字',
+  product: '产品与零件',
+  siblings: '同目录图纸',
+  ocr: 'OCR 说明',
+  boundary: '解析边界',
+  related: '同名文件',
+  interpret: '图纸类型',
+  meta: '文件信息',
+}
+import { Markdown } from '../markdown.jsx'
+
+/** 实体类型的中文说明，图纸结构表里用。 */
+const ENTITY_HINTS = {
+  LINE: '直线段，构成外轮廓、中心线与折断线',
+  LWPOLYLINE: '多段线，通常是一段连续轮廓',
+  POLYLINE: '多段线（旧版格式）',
+  CIRCLE: '圆，常见于孔位、圆角、定位圆',
+  ARC: '圆弧，常见于圆角与回转特征',
+  TEXT: '单行文字，标题栏与技术要求',
+  MTEXT: '多行文字，技术要求说明',
+  DIMENSION: '尺寸标注',
+  INSERT: '图块引用，对应零件或标准件',
+  HATCH: '填充，表示剖面或封闭区域',
+  ATTDEF: '图块属性定义',
+  ATTRIB: '图块属性值',
+  SPLINE: '样条曲线',
+  ELLIPSE: '椭圆',
+  POINT: '点',
+  SOLID: '实体填充块',
+  LEADER: '引线，指引标注',
+  MLEADER: '多重引线',
+}
+
+const ENTITY_LABELS = {
+  LINE: '直线',
+  LWPOLYLINE: '多段线',
+  POLYLINE: '多段线',
+  CIRCLE: '圆',
+  ARC: '圆弧',
+  TEXT: '文字',
+  MTEXT: '多行文字',
+  DIMENSION: '尺寸标注',
+  INSERT: '图块引用',
+  HATCH: '填充',
+  ATTDEF: '属性定义',
+  ATTRIB: '属性值',
+  SPLINE: '样条',
+  ELLIPSE: '椭圆',
+  POINT: '点',
+  SOLID: '实体',
+  LEADER: '引线',
+  MLEADER: '引线',
+}
+
+const KIND_ICON = { drawing: 'drawing', image: 'image', doc: 'file' }
+
+function stripExt(name, ext) {
+  const suffix = '.' + String(ext || '').toLowerCase()
+  const value = String(name || '')
+  if (suffix.length > 1 && value.toLowerCase().endsWith(suffix)) return value.slice(0, -suffix.length)
+  return value
+}
+
+/**
+ * 文件预览抽屉：展示文件本身（图纸信息 + 图形结构 + 正文），
+ * 与「分段抽屉」（行点击）是两套独立组件，互不干扰。
+ */
+export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, onChanged }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [renaming, setRenaming] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const [savingName, setSavingName] = useState(false)
+  const [openingPreview, setOpeningPreview] = useState(false)
+  const [previewFailed, setPreviewFailed] = useState(false)
+
+  useEffect(() => {
+    if (!open || !filePath) {
+      setData(null)
+      setError('')
+      return undefined
+    }
+    let alive = true
+    setLoading(true)
+    setPreviewFailed(false)
+    setError('')
+    kb.file(datasetId, filePath)
+      .then((result) => { if (alive) setData(result) })
+      .catch((loadError) => { if (alive) setError(loadError.message) })
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
+  }, [open, datasetId, filePath])
+
+  const file = data && data.file
+
+  const recognition = (file && file.meta && file.meta.recognition) || null
+
+  const rows = useMemo(() => {
+    const meta = (file && file.meta) || {}
+    const fields = meta.titleFields || {}
+    const out = []
+    const push = (label, value) => {
+      const text = value === undefined || value === null ? '' : String(value).trim()
+      if (text) out.push([label, text])
+    }
+    if (!file) return out
+    const rec = meta.recognition
+    if (rec) {
+      if (rec.product) push('识别产品', rec.product)
+      if (rec.drawingNo) push('识别图号', rec.drawingNo)
+      if (rec.materials && rec.materials.length) push('识别材料', rec.materials.join('、'))
+      if (rec.parts && rec.parts.length) push('识别零件', rec.parts.slice(0, 12).join('、') + (rec.parts.length > 12 ? ' 等 ' + rec.parts.length + ' 个' : ''))
+      if (rec.size) push('外形尺寸', rec.size)
+      if (rec.dimensions && rec.dimensions.length) push('关键尺寸', rec.dimensions.slice(0, 10).join('、') + (rec.dimensions.length > 10 ? ' …' : ''))
+      if (rec.confidence) push('识别置信度', rec.confidence === 'high' ? '高' : rec.confidence === 'medium' ? '中' : '低')
+    }
+    if (file.kind === 'drawing') {
+      push('零件/图名', fields.partName)
+      push('图号', fields.partNo)
+      push('材料', fields.material)
+      push('比例', fields.scale)
+      push('图幅', fields.sheet || meta.size)
+      push('外包尺寸', meta.sizeMm)
+      push('单位', meta.units)
+      push('图层数', meta.layerCount)
+      push('文字实体', meta.textCount)
+      if (meta.interpretation && meta.interpretation.kind) push('图纸类型', meta.interpretation.kind)
+      if (meta.blocks && meta.blocks.length) push('图块', meta.blocks.slice(0, 8).join('、'))
+    } else if (file.kind === 'image') {
+      push('像素尺寸', meta.dimensions)
+      push('格式', meta.format)
+      if (meta.ocr) push('OCR 识别', (meta.ocr.chars || 0) + ' 字（' + (meta.ocr.engine || 'macOS Vision') + '）')
+      else if (meta.ocrReason) push('OCR', meta.ocrReason)
+    } else {
+      push('标题', meta.title)
+      push('页数', meta.pages)
+      push('工作表', meta.sheets)
+      push('段落', meta.paragraphs)
+      if (meta.ocr) push('OCR 识别', (meta.ocr.chars || 0) + ' 字（' + (meta.ocr.engine || 'macOS Vision') + '，' + (meta.ocr.pages || 1) + ' 页）')
+      else if (meta.ocrReason) push('OCR', meta.ocrReason)
+    }
+    return out
+  }, [file])
+
+  const entities = useMemo(() => {
+    const meta = (file && file.meta) || {}
+    return Array.isArray(meta.entities) ? meta.entities.slice(0, 12) : []
+  }, [file])
+
+  const layers = useMemo(() => {
+    const meta = (file && file.meta) || {}
+    return Array.isArray(meta.layerStats) ? meta.layerStats.slice(0, 10) : []
+  }, [file])
+
+  const chunks = useMemo(() => {
+    const list = (data && data.chunks) || []
+    return list.slice().sort((a, b) => a.index - b.index)
+  }, [data])
+
+  const fullText = useMemo(() => {
+    return chunks.map((item) => String(item.text || '')).filter(Boolean).join('\n\n')
+  }, [chunks])
+
+  async function openPreviewInApp() {
+    if (!file || !file.abs) {
+      if (onNotify) onNotify('拿不到文件的绝对路径，无法在右侧预览', 'error')
+      return
+    }
+    setOpeningPreview(true)
+    const opened = await openInAppPreview(file.abs)
+    setOpeningPreview(false)
+    if (!opened && onNotify) onNotify('当前环境不支持右侧图纸预览，可用「打开所在位置」交给系统程序打开', 'info')
+  }
+
+  function reveal() {
+    const api = typeof window !== 'undefined' ? window.fabbox : null
+    if (!api || !api.shell || typeof api.shell.showItemInFolder !== 'function') {
+      if (onNotify) onNotify('当前环境不支持打开文件位置', 'error')
+      return
+    }
+    if (!file || !file.abs) {
+      if (onNotify) onNotify('拿不到文件的绝对路径', 'error')
+      return
+    }
+    api.shell.showItemInFolder(file.abs)
+  }
+
+  async function submitRename() {
+    setSavingName(true)
+    try {
+      const result = await kb.renameFile(datasetId, filePath, nameDraft)
+      setRenaming(false)
+      if (onNotify) onNotify(result.unchanged ? '文件名没有变化' : '已重命名为 ' + result.name)
+      if (onChanged) onChanged()
+      onClose()
+    } catch (renameError) {
+      if (onNotify) onNotify(renameError.message, 'error')
+    } finally {
+      setSavingName(false)
+    }
+  }
+
+  return (
+    <>
+      <Drawer
+        open={open}
+        onClose={onClose}
+        title="文件预览"
+        subtitle={filePath}
+        subtitlePath
+        width={660}
+        footer={(
+          <>
+            <span className="fkb-muted">
+              {file ? file.ext.toUpperCase() + ' · ' + formatBytes(file.size) : ''}
+            </span>
+            <span className="fkb-row">
+              {file && PREVIEWABLE.has(file.ext) && appPreviewSupported() ? (
+                <Button variant="primary" icon="eye" onClick={openPreviewInApp} disabled={openingPreview || !file.abs}>
+                  {openingPreview ? '打开中…' : file.ext === 'pdf' ? 'PDF 预览' : file.kind === 'image' ? '图片预览' : '图纸预览'}
+                </Button>
+              ) : null}
+              <Button icon="external" onClick={reveal} disabled={!file || !file.abs}>打开所在位置</Button>
+              <Button
+                icon="pencil"
+                disabled={!file}
+                onClick={() => { setNameDraft(file ? stripExt(file.name, file.ext) : ''); setRenaming(true) }}
+              >
+                重命名
+              </Button>
+              <Button onClick={onClose}>关闭</Button>
+            </span>
+          </>
+        )}
+      >
+        {loading ? (
+          <div className="fkb-skel-list">{[0, 1, 2].map((key) => <div key={key} className="fkb-skel fkb-shimmer" />)}</div>
+        ) : error ? (
+          <div className="fkb-error"><Icon name="alert" size={15} /><span>{error}</span></div>
+        ) : file ? (
+          <div className="fkb-pv">
+            <div className="fkb-pv-head">
+              <span className="fkb-pv-name">
+                <Icon name={KIND_ICON[file.kind] || 'file'} size={15} />
+                <strong>{file.name}</strong>
+              </span>
+              <span className="fkb-pv-badges">
+                <Tag tone={file.kind === 'drawing' ? 'drawing' : 'doc'}>{file.ext.toUpperCase()}</Tag>
+                <span className="fkb-muted">{formatTime(file.mtime)}</span>
+              </span>
+            </div>
+
+            {file.note ? (
+              <div className="fkb-notice"><Icon name="info" size={15} /><span>{file.note}</span></div>
+            ) : null}
+
+            {file && PREVIEWABLE.has(file.ext) ? (
+              <div className="fkb-pv-figure">
+                {previewFailed ? (
+                  <div className="fkb-pv-figure-error">
+                    <Icon name="image" size={18} />
+                    <span>这个格式暂时生成不了内嵌预览，可点下面的「在右侧打开」用交互查看器打开。</span>
+                  </div>
+                ) : (
+                  <img
+                    className="fkb-pv-img"
+                    src={kb.previewUrl(datasetId, file.path)}
+                    alt={file.name + ' 预览'}
+                    loading="lazy"
+                    onError={() => setPreviewFailed(true)}
+                  />
+                )}
+                <div className="fkb-pv-figure-note">
+                  <span>{file.ext === 'dxf' ? 'DXF 自动生成的平面预览' : file.ext === 'pdf' ? 'PDF 第一页预览' : file.kind === 'image' ? '图片预览' : file.ext === 'stl' ? 'STL 抽样线框预览' : file.ext === 'step' || file.ext === 'stp' ? 'STEP 外包尺寸示意' : '文件预览'}</span>
+                  {file.meta && file.meta.recognition && file.meta.recognition.confidence === 'low' ? <em>识别置信度低</em> : null}
+                </div>
+              </div>
+            ) : null}
+
+            {recognition ? (
+              <div className="fkb-pv-card">
+                <div className="fkb-pv-card-title">图纸识别：产品 / 零件 / 尺寸</div>
+                <div className="fkb-pv-recog">
+                  {recognition.product ? <div className="fkb-pv-recog-main"><span>产品/图名</span><strong>{recognition.product}</strong></div> : null}
+                  {recognition.drawingNo ? <div className="fkb-pv-recog-main"><span>图号/料号</span><strong>{recognition.drawingNo}</strong></div> : null}
+                  {recognition.size ? <div className="fkb-pv-recog-main"><span>外形尺寸</span><strong>{recognition.size}</strong></div> : null}
+                  {recognition.parts && recognition.parts.length ? (
+                    <div className="fkb-pv-tags"><span>零件</span><div>{recognition.parts.slice(0, 24).map((item) => <Tag key={item} tone="doc">{item}</Tag>)}</div></div>
+                  ) : null}
+                  {recognition.materials && recognition.materials.length ? (
+                    <div className="fkb-pv-tags"><span>材料</span><div>{recognition.materials.map((item) => <Tag key={item} tone="drawing">{item}</Tag>)}</div></div>
+                  ) : null}
+                  {recognition.dimensions && recognition.dimensions.length ? (
+                    <div className="fkb-pv-tags"><span>尺寸</span><div>{recognition.dimensions.slice(0, 30).map((item) => <Tag key={item} tone="doc">{item}</Tag>)}</div></div>
+                  ) : null}
+                  {recognition.related && recognition.related.length ? (
+                    <div className="fkb-pv-tags"><span>同目录相关</span><div>{recognition.related.slice(0, 16).map((item) => <Tag key={item} tone="doc">{item}</Tag>)}</div></div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {file && PREVIEWABLE.has(file.ext) && appPreviewSupported() ? (
+              <div className="fkb-pv-previewbar">
+                <Button variant="primary" icon="eye" onClick={openPreviewInApp} disabled={openingPreview || !file.abs}>
+                  {openingPreview ? '打开中…' : '在右侧打开图纸预览'}
+                </Button>
+                <span className="fkb-muted">交给 App 自带查看器：DXF 可交互、STEP/STL 可旋转、PDF 分页、图片可放大；DWG 依赖同名 DXF/PDF。</span>
+              </div>
+            ) : null}
+
+            {rows.length ? (
+              <div className="fkb-pv-card">
+                {rows.map(([label, value]) => (
+                  <div key={label} className="fkb-pv-kv">
+                    <span>{label}</span>
+                    <strong title={value}>{value}</strong>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {file.kind === 'drawing' && file.meta && file.meta.interpretation ? (
+              <div className="fkb-pv-verdict">
+                <Icon name="info" size={15} />
+                <span>{file.meta.interpretation.summary}</span>
+              </div>
+            ) : null}
+
+            {entities.length ? (
+              <div className="fkb-pv-card">
+                <div className="fkb-pv-card-title">图形结构</div>
+                <table className="fkb-pv-table">
+                  <thead>
+                    <tr><th>实体</th><th>数量</th><th>含义</th></tr>
+                  </thead>
+                  <tbody>
+                    {entities.map(([key, count]) => (
+                      <tr key={key}>
+                        <td>{(ENTITY_LABELS[key] || key) + ' ' + key}</td>
+                        <td className="fkb-pv-num">{count}</td>
+                        <td className="fkb-muted">{ENTITY_HINTS[key] || ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {layers.length ? (
+                  <div className="fkb-pv-layers">
+                    图层分布：{layers.map(([name, count]) => name + ' ' + count).join('、')}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {chunks.length ? (
+              <div className="fkb-pv-card">
+                <div className="fkb-pv-card-title">分段（{chunks.length}）</div>
+                <div className="fkb-pv-chunks">
+                  {chunks.map((chunk) => (
+                    <details key={chunk.index} className="fkb-pv-chunk">
+                      <summary>
+                        <Tag tone="drawing">{PART_LABELS[chunk.part] || chunk.part || '分段'}</Tag>
+                        <span className="fkb-pv-chunk-title" title={chunk.title}>{chunk.title}</span>
+                        <em>{String(chunk.text || '').length} 字</em>
+                      </summary>
+                      <div className="fkb-pv-chunk-body">{String(chunk.text || '').slice(0, 1600)}</div>
+                    </details>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {fullText ? (
+              <div className="fkb-pv-body">
+                <Markdown text={fullText} />
+              </div>
+            ) : file.kind === 'image' ? null : (
+              <Empty icon="file" title="没有可显示的正文" desc="这个文件没有抽取到文本内容。" />
+            )}
+          </div>
+        ) : null}
+      </Drawer>
+
+      <Modal
+        open={renaming}
+        title="重命名文件"
+        onClose={() => { if (!savingName) setRenaming(false) }}
+        footer={(
+          <>
+            <Button onClick={() => setRenaming(false)} disabled={savingName}>取消</Button>
+            <Button variant="primary" onClick={submitRename} disabled={savingName || !nameDraft.trim()}>
+              {savingName ? '保存中…' : '保存'}
+            </Button>
+          </>
+        )}
+      >
+        <p className="fkb-modal-note">只改名称，后缀保持不变；工作区里的文件会真实改名，索引同步更新。</p>
+        <div className="fkb-field">
+          <span className="fkb-field-label">文件名</span>
+          <span className="fkb-rename-row">
+            <input
+              className="fkb-input"
+              value={nameDraft}
+              onChange={(event) => setNameDraft(event.target.value)}
+              aria-label="文件名（不含后缀）"
+              autoFocus
+            />
+            <span className="fkb-rename-ext">.{file ? file.ext : ''}</span>
+          </span>
+        </div>
+      </Modal>
+    </>
+  )
+}

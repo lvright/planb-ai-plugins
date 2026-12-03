@@ -1,0 +1,27 @@
+{
+  "name": "fabbox-voice-input",
+  "version": "0.2.1",
+  "private": true,
+  "description": "本机语音输入：录音后调用本机 Whisper 转写，写入当前输入框草稿。",
+  "main": "host/index.js",
+  "type": "commonjs",
+  "files": [
+    "host/index.js",
+    "host/worker.py",
+    "client/index.js",
+    "plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "fabbox",
+    "fabbox-plugin",
+    "voice",
+    "whisper",
+    "speech"
+  ],
+  "license": "MIT",
+  "author": "Fabbox",
+  "engines": {
+    "node": ">=22"
+  }
+}

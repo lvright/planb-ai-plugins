@@ -1,0 +1,274 @@
+{
+  "schema": "fabbox-mold/process-fit-rules/v1",
+  "version": "1.0.0",
+  "supportedProcess": "单色热塑性注塑模",
+  "supportedPlastics": [
+    "ABS",
+    "PP",
+    "PC",
+    "PA66",
+    "POM",
+    "PBT",
+    "PMMA",
+    "PE",
+    "PS",
+    "PVC",
+    "TPE",
+    "PA6-GF30"
+  ],
+  "disclaimer": "工艺可行性规则是通用工程经验阈值，不替代模具厂/工艺工程师评审；材料与订单信息不确定时必须让用户确认。",
+  "limits": {
+    "maxBBoxMm": 600,
+    "microMaxBBoxMm": 4,
+    "microMinVolumeMm3": 40,
+    "microMinWeightG": 0.05,
+    "maxWeightG": 8000,
+    "minWallMm": 0.25,
+    "thinWallMm": 0.8,
+    "thickWallMm": 4,
+    "maxMeanWallMm": 25,
+    "maxUndercuts": 6,
+    "moderateUndercuts": 3,
+    "minQuantity": 100,
+    "protoQuantity": 1000,
+    "draftToleranceDeg": 0.1,
+    "draftMinBBoxMm": 20,
+    "smallHoleMm": 0.5,
+    "deepHoleRatio": 10,
+    "thickMeanWallMm": 15
+  },
+  "materialClasses": [
+    {
+      "id": "metal",
+      "label": "金属",
+      "keywords": [
+        "钢",
+        "铁",
+        "铝",
+        "铜",
+        "黄铜",
+        "青铜",
+        "锌",
+        "镁",
+        "钛",
+        "合金",
+        "不锈钢",
+        "铸铁",
+        "球墨",
+        "压铸",
+        "steel",
+        "aluminum",
+        "aluminium",
+        "copper",
+        "brass",
+        "bronze",
+        "zinc",
+        "magnesium",
+        "titanium",
+        "alloy",
+        "metal",
+        "iron",
+        "45#",
+        "q235",
+        "6061",
+        "7075",
+        "304",
+        "316"
+      ],
+      "alternatives": [
+        "CNC 铣削/车削",
+        "滚齿/插齿/磨齿（齿轮类）",
+        "粉末冶金（大批量）",
+        "精密锻造/压铸（有色金属）"
+      ]
+    },
+    {
+      "id": "rubber",
+      "label": "橡胶/硅胶",
+      "keywords": [
+        "橡胶",
+        "硅胶",
+        "硅橡胶",
+        "rubber",
+        "silicone",
+        "epdm",
+        "nbr",
+        "fkm"
+      ],
+      "alternatives": [
+        "橡胶模压成型",
+        "LSR 液态硅胶注射",
+        "冲切（垫片类）"
+      ]
+    },
+    {
+      "id": "thermoset",
+      "label": "热固性塑料",
+      "keywords": [
+        "环氧",
+        "酚醛",
+        "热固性",
+        "epoxy",
+        "phenolic",
+        "thermoset",
+        "bakelite",
+        "电木"
+      ],
+      "alternatives": [
+        "压缩模/传递模",
+        "浇注/灌封"
+      ]
+    },
+    {
+      "id": "ceramic-glass",
+      "label": "陶瓷/玻璃",
+      "keywords": [
+        "陶瓷",
+        "玻璃",
+        "ceramic",
+        "glass",
+        "石英"
+      ],
+      "alternatives": [
+        "陶瓷注射/干压成型",
+        "玻璃模压/吹制"
+      ]
+    },
+    {
+      "id": "composite-wood",
+      "label": "复合材料/木材/纸张",
+      "keywords": [
+        "碳纤维",
+        "复合材料",
+        "石墨",
+        "木",
+        "纸",
+        "cfrp",
+        "carbon fiber",
+        "wood",
+        "paper",
+        "mdf"
+      ],
+      "alternatives": [
+        "层压/模压",
+        "机加工/木工",
+        "冲压/纸浆模塑"
+      ]
+    }
+  ],
+  "productTypes": [
+    {
+      "id": "auto",
+      "label": "自动判定",
+      "verdict": "ok"
+    },
+    {
+      "id": "general",
+      "label": "一般塑料件",
+      "verdict": "ok"
+    },
+    {
+      "id": "gear",
+      "label": "齿轮/蜗轮/齿条",
+      "verdict": "caution",
+      "code": "precision-gear",
+      "severity": "high",
+      "title": "精密传动件（齿轮类）",
+      "detail": "齿轮需要齿形非均匀收缩补偿、齿面精度、浇口与顶出位置专项设计；当前插件用整体收缩系数与图纸轮廓，不做齿形修正，需齿轮模厂复核。",
+      "alternatives": [
+        "精密齿轮注塑模厂专项设计",
+        "金属齿轮改滚齿/插齿/磨齿或粉末冶金"
+      ]
+    },
+    {
+      "id": "shaft",
+      "label": "轴/销/套/衬套等回转件",
+      "verdict": "block",
+      "title": "回转机加工件",
+      "detail": "轴、销、套类零件通常用棒料车削/磨削或粉末冶金，注塑模不是常规工艺；塑料轴类也需要专用长芯/脱模方案。",
+      "alternatives": [
+        "车削/磨削/滚压",
+        "粉末冶金",
+        "挤出+机加工"
+      ]
+    },
+    {
+      "id": "sheet-metal",
+      "label": "钣金/冲压件",
+      "verdict": "block",
+      "title": "钣金/冲压件",
+      "detail": "钣金件是金属板材经冲压/折弯/激光切割成形，不是注塑件。",
+      "alternatives": [
+        "冲压/折弯/激光切割",
+        "焊接/铆接"
+      ]
+    },
+    {
+      "id": "bottle",
+      "label": "瓶/桶/中空容器",
+      "verdict": "block",
+      "title": "中空容器",
+      "detail": "瓶、桶等中空容器通常用挤出吹塑或注塑拉伸吹塑，不是普通注塑模。",
+      "alternatives": [
+        "挤出吹塑",
+        "注塑拉伸吹塑（PET 瓶）"
+      ]
+    },
+    {
+      "id": "tube",
+      "label": "管材/型材",
+      "verdict": "block",
+      "title": "管材/型材",
+      "detail": "连续管材/型材用挤出成型，不是注塑模。",
+      "alternatives": [
+        "挤出成型",
+        "注塑管件（需要专用模具）"
+      ]
+    },
+    {
+      "id": "film",
+      "label": "薄膜/片材",
+      "verdict": "block",
+      "title": "薄膜/片材",
+      "detail": "薄膜与薄片用流延/吹膜/热成型，不是注塑模。",
+      "alternatives": [
+        "吹膜/流延",
+        "热成型/吸塑"
+      ]
+    },
+    {
+      "id": "seal",
+      "label": "密封件/垫片/橡胶件",
+      "verdict": "block",
+      "title": "密封/橡胶件",
+      "detail": "密封件通常用橡胶模压、LSR 注射或冲切，不属于热塑性注塑模范围。",
+      "alternatives": [
+        "橡胶模压",
+        "LSR 注射",
+        "冲切（垫片）"
+      ]
+    },
+    {
+      "id": "electronics",
+      "label": "电子件/PCB/带嵌件组件",
+      "verdict": "block",
+      "title": "电子组件",
+      "detail": "PCB、线束、电子组件不是单一注塑件；如为嵌件注塑需专项设计与模具厂评审。",
+      "alternatives": [
+        "电子组装",
+        "嵌件注塑专项评审"
+      ]
+    },
+    {
+      "id": "assembly",
+      "label": "多零件装配体",
+      "verdict": "block",
+      "title": "装配体",
+      "detail": "装配体由多个零件组成，一副模具只对应一个零件；需拆分后分别开模。",
+      "alternatives": [
+        "拆分为单件分别开模",
+        "评估装配工艺与公差链"
+      ]
+    }
+  ]
+}

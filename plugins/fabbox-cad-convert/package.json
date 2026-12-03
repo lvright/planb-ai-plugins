@@ -1,0 +1,31 @@
+{
+  "name": "fabbox-cad-convert",
+  "version": "0.2.0",
+  "private": true,
+  "description": "CAD 图纸转换：STEP/IGES/STL → 正式工程图纸 SVG/DXF/PNG/PDF/DWG（OCP HLR 真隐藏线、图框/标题栏/六视图/零件分图）；DXF/DWG/PDF/SVG/PNG/JPG 闭合轮廓 → STEP/STL/PNG（thickness 拉伸）。",
+  "type": "module",
+  "main": "host/index.js",
+  "exports": {
+    ".": "./host/index.js",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "author": "Fabbox",
+  "keywords": [
+    "cad",
+    "cadquery",
+    "occt",
+    "hlr",
+    "step",
+    "iges",
+    "stl",
+    "dxf",
+    "dwg",
+    "pdf",
+    "svg",
+    "png",
+    "engineering-drawing",
+    "conversion",
+    "manufacturing"
+  ]
+}

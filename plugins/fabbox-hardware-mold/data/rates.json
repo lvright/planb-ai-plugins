@@ -1,0 +1,471 @@
+{
+  "schema": "fabbox-hardware-mold/rates/v1",
+  "version": "1.0.0",
+  "currency": "CNY",
+  "disclaimer": "价格与费率均为参考估算，不构成报价；数据按 2024–2025 年国内冲压模具行业公开交流区间整理，实际以工厂当期成本与所在地区行情为准。",
+  "defaultRegion": "other",
+  "unitNotes": {
+    "hours": "工时单位为小时，按 8 小时/班折算工作日",
+    "heatTreatment": "热处理按工作件重量计价，单位 CNY/kg",
+    "markup": "管理费、风险金、利润、税率均为百分比"
+  },
+  "terms": {
+    "payment": "预付 50%，试模合格后付 40%，验收后付 10%",
+    "validityDays": 30,
+    "note": "报价有效期内含一次免费试模；超出试模轮次与设计变更另计"
+  },
+  "quoteEstimate": {
+    "schema": "fabbox-hardware-mold/quote-estimate/v1",
+    "method": "规则区间",
+    "note": "区间、置信度与驱动项按输入条件用固定规则确定性推导，不做随机抽样；区间表示同类冲压模具厂可能报价的含税范围，不是厂商报价单。",
+    "base": {
+      "lowPct": 8,
+      "highPct": 20
+    },
+    "limits": {
+      "lowPctMin": 2,
+      "lowPctMax": 30,
+      "highPctMin": 6,
+      "highPctMax": 50
+    },
+    "confidenceLevels": [
+      "low",
+      "medium",
+      "high"
+    ],
+    "confidenceLabels": {
+      "low": "低",
+      "medium": "中",
+      "high": "高"
+    },
+    "confidenceThresholds": {
+      "highMin": 7,
+      "mediumMin": 4
+    },
+    "factors": [
+      {
+        "id": "regionKnown",
+        "label": "地区费率已匹配",
+        "lowPct": 1,
+        "highPct": -1,
+        "note": "使用目录内地区费率，供应商有统一比价基础"
+      },
+      {
+        "id": "quantityExplicit",
+        "label": "订单量已明确",
+        "lowPct": 1,
+        "highPct": -1,
+        "note": "订单量由用户给定而非默认值，批量档与摊销更可靠"
+      },
+      {
+        "id": "catalogDieBase",
+        "label": "标准模架目录价",
+        "lowPct": 2,
+        "highPct": -2,
+        "note": "模架按国标系列选型，各家报价差异小"
+      },
+      {
+        "id": "catalogParts",
+        "label": "标准件目录价齐全",
+        "lowPct": 1,
+        "highPct": -1,
+        "note": "BOM 全部取标准件目录参考价，便于逐项比价"
+      },
+      {
+        "id": "precisionStandard",
+        "label": "普通精度",
+        "lowPct": 2,
+        "highPct": -2,
+        "note": "普通精度加工与检测要求低，价格下探空间大"
+      },
+      {
+        "id": "precisionMedium",
+        "label": "精密级精度",
+        "lowPct": 0,
+        "highPct": 4,
+        "note": "精密级需精加工、慢走丝与三次元检测，报价上浮"
+      },
+      {
+        "id": "precisionHigh",
+        "label": "高精度",
+        "lowPct": -2,
+        "highPct": 8,
+        "note": "高精度需光学曲线磨、恒温车间与全尺寸检测，报价方差大"
+      },
+      {
+        "id": "machiningFast",
+        "label": "加急加工模式",
+        "lowPct": 3,
+        "highPct": 0,
+        "note": "加急压缩工时，高效率情形下可争取更低价格"
+      },
+      {
+        "id": "quantitySmall",
+        "label": "小批量（<1 万件）",
+        "lowPct": -2,
+        "highPct": 4,
+        "note": "小批量模具摊销高，供应商让价空间小"
+      },
+      {
+        "id": "quantityMid",
+        "label": "中大批量（1–10 万件）",
+        "lowPct": 1,
+        "highPct": -1,
+        "note": "中大批量可摊薄设计与备料成本"
+      },
+      {
+        "id": "quantityLarge",
+        "label": "大批量（≥10 万件）",
+        "lowPct": 2,
+        "highPct": -2,
+        "note": "大批量钢料与标准件有采购折扣"
+      },
+      {
+        "id": "progressiveMold",
+        "label": "连续模（级进模）",
+        "lowPct": -1,
+        "highPct": 3,
+        "note": "连续模工位多、调试周期长，报价方差大"
+      },
+      {
+        "id": "thickSheet",
+        "label": "厚板（>2 mm）",
+        "lowPct": 0,
+        "highPct": 2,
+        "note": "厚板需要更大压力机与更强模具结构"
+      },
+      {
+        "id": "stainlessMaterial",
+        "label": "不锈钢/高强钢",
+        "lowPct": 0,
+        "highPct": 2,
+        "note": "硬料冲裁刃口磨损快，模具钢与热处理成本上浮"
+      },
+      {
+        "id": "longLifeMold",
+        "label": "长寿命模具",
+        "lowPct": 0,
+        "highPct": 3,
+        "note": "长寿命档需 SKD11/DC53 与更高热处理要求"
+      },
+      {
+        "id": "largeDie",
+        "label": "大模架（边长 ≥400 mm）",
+        "lowPct": 0,
+        "highPct": 2,
+        "note": "大件加工与吊装设备占用高"
+      },
+      {
+        "id": "tryoutMany",
+        "label": "试模轮次多（>2 轮）",
+        "lowPct": -1,
+        "highPct": 3,
+        "note": "试模与修模轮次增加，供应商通常按轮加价"
+      },
+      {
+        "id": "leadTimeTight",
+        "label": "交期紧",
+        "lowPct": -1,
+        "highPct": 5,
+        "note": "排产压缩需加班或外协加急"
+      },
+      {
+        "id": "missingRoute",
+        "label": "缺少工艺路线",
+        "lowPct": 0,
+        "highPct": 10,
+        "note": "加工费按 0 计的缺项风险需由供应商补足"
+      },
+      {
+        "id": "missingStandardParts",
+        "label": "缺少标准件清单",
+        "lowPct": 0,
+        "highPct": 3,
+        "note": "外购件按明细估算，采购价存在差异"
+      },
+      {
+        "id": "nonStandardBase",
+        "label": "非标模架",
+        "lowPct": 0,
+        "highPct": 3,
+        "note": "非标模架需定制，报价与交期波动大"
+      },
+      {
+        "id": "dataGaps",
+        "label": "估算数据缺项",
+        "lowPct": 0,
+        "highPct": 2,
+        "note": "报价过程中存在回退估算或缺失数据，已写入 warnings"
+      }
+    ],
+    "confidence": {
+      "factors": [
+        {
+          "id": "regionKnown",
+          "weight": 2,
+          "note": "地区费率在目录内"
+        },
+        {
+          "id": "quantityExplicit",
+          "weight": 1,
+          "note": "订单量由用户明确给定"
+        },
+        {
+          "id": "catalogDieBase",
+          "weight": 1,
+          "note": "模架为目录标准件"
+        },
+        {
+          "id": "catalogParts",
+          "weight": 1,
+          "note": "标准件全部有目录参考价"
+        },
+        {
+          "id": "completeRoute",
+          "weight": 1,
+          "note": "工艺路线工序数 ≥12"
+        },
+        {
+          "id": "productEvidence",
+          "weight": 1,
+          "note": "板件几何分析数据完整"
+        },
+        {
+          "id": "materialMatched",
+          "weight": 1,
+          "note": "板材在目录内"
+        },
+        {
+          "id": "noCostWarnings",
+          "weight": 1,
+          "note": "报价过程无回退或缺失数据警告"
+        },
+        {
+          "id": "regionUnknown",
+          "weight": -1,
+          "note": "地区未知，按全国平均费率回退"
+        },
+        {
+          "id": "routeIncomplete",
+          "weight": -2,
+          "note": "工艺路线缺失或不完整"
+        },
+        {
+          "id": "dataGaps",
+          "weight": -1,
+          "note": "存在至少一条估算缺项警告"
+        }
+      ]
+    }
+  },
+  "regions": [
+    {
+      "id": "shenzhen",
+      "name": "深圳",
+      "laborCnyPerHour": 110,
+      "machines": {
+        "designCnyPerHour": 140,
+        "camCnyPerHour": 115,
+        "cncCnyPerHour": 100,
+        "millCnyPerHour": 85,
+        "grinderCnyPerHour": 75,
+        "wireCutCnyPerHour": 80,
+        "edmCnyPerHour": 90,
+        "drillCnyPerHour": 65,
+        "latheCnyPerHour": 85,
+        "fitterCnyPerHour": 100,
+        "tryoutCnyPerHour": 230,
+        "inspectionCnyPerHour": 95,
+        "polishCnyPerHour": 80,
+        "heatTreatmentCnyPerKg": 16
+      },
+      "overheadPct": 12,
+      "profitPct": 18,
+      "taxPct": 13,
+      "riskPct": 4,
+      "note": "珠三角精密冲压与模具集中区，人工与试模成本偏高"
+    },
+    {
+      "id": "dongguan",
+      "name": "东莞",
+      "laborCnyPerHour": 100,
+      "machines": {
+        "designCnyPerHour": 128,
+        "camCnyPerHour": 105,
+        "cncCnyPerHour": 92,
+        "millCnyPerHour": 78,
+        "grinderCnyPerHour": 68,
+        "wireCutCnyPerHour": 72,
+        "edmCnyPerHour": 82,
+        "drillCnyPerHour": 58,
+        "latheCnyPerHour": 78,
+        "fitterCnyPerHour": 92,
+        "tryoutCnyPerHour": 210,
+        "inspectionCnyPerHour": 85,
+        "polishCnyPerHour": 72,
+        "heatTreatmentCnyPerKg": 15
+      },
+      "overheadPct": 11,
+      "profitPct": 17,
+      "taxPct": 13,
+      "riskPct": 4,
+      "note": "五金冲压与模具加工配套齐全，中小模具报价竞争充分"
+    },
+    {
+      "id": "suzhou",
+      "name": "苏州",
+      "laborCnyPerHour": 108,
+      "machines": {
+        "designCnyPerHour": 135,
+        "camCnyPerHour": 110,
+        "cncCnyPerHour": 96,
+        "millCnyPerHour": 82,
+        "grinderCnyPerHour": 72,
+        "wireCutCnyPerHour": 76,
+        "edmCnyPerHour": 86,
+        "drillCnyPerHour": 62,
+        "latheCnyPerHour": 82,
+        "fitterCnyPerHour": 98,
+        "tryoutCnyPerHour": 220,
+        "inspectionCnyPerHour": 90,
+        "polishCnyPerHour": 76,
+        "heatTreatmentCnyPerKg": 16
+      },
+      "overheadPct": 12,
+      "profitPct": 18,
+      "taxPct": 13,
+      "riskPct": 4,
+      "note": "长三角精密冲压与外资配套集中，精度要求偏高"
+    },
+    {
+      "id": "ningbo",
+      "name": "宁波",
+      "laborCnyPerHour": 100,
+      "machines": {
+        "designCnyPerHour": 125,
+        "camCnyPerHour": 102,
+        "cncCnyPerHour": 90,
+        "millCnyPerHour": 76,
+        "grinderCnyPerHour": 68,
+        "wireCutCnyPerHour": 70,
+        "edmCnyPerHour": 80,
+        "drillCnyPerHour": 58,
+        "latheCnyPerHour": 76,
+        "fitterCnyPerHour": 90,
+        "tryoutCnyPerHour": 205,
+        "inspectionCnyPerHour": 84,
+        "polishCnyPerHour": 70,
+        "heatTreatmentCnyPerKg": 15
+      },
+      "overheadPct": 11,
+      "profitPct": 16,
+      "taxPct": 13,
+      "riskPct": 4,
+      "note": "家电与汽配冲压件为主，模具价格竞争激烈"
+    },
+    {
+      "id": "qingdao",
+      "name": "青岛",
+      "laborCnyPerHour": 92,
+      "machines": {
+        "designCnyPerHour": 115,
+        "camCnyPerHour": 95,
+        "cncCnyPerHour": 84,
+        "millCnyPerHour": 70,
+        "grinderCnyPerHour": 62,
+        "wireCutCnyPerHour": 66,
+        "edmCnyPerHour": 74,
+        "drillCnyPerHour": 54,
+        "latheCnyPerHour": 70,
+        "fitterCnyPerHour": 84,
+        "tryoutCnyPerHour": 190,
+        "inspectionCnyPerHour": 78,
+        "polishCnyPerHour": 65,
+        "heatTreatmentCnyPerKg": 14
+      },
+      "overheadPct": 10,
+      "profitPct": 15,
+      "taxPct": 13,
+      "riskPct": 4,
+      "note": "环渤海冲压与模具基地，人工与场地成本相对低"
+    },
+    {
+      "id": "chengdu",
+      "name": "成都",
+      "laborCnyPerHour": 95,
+      "machines": {
+        "designCnyPerHour": 118,
+        "camCnyPerHour": 98,
+        "cncCnyPerHour": 86,
+        "millCnyPerHour": 72,
+        "grinderCnyPerHour": 64,
+        "wireCutCnyPerHour": 68,
+        "edmCnyPerHour": 76,
+        "drillCnyPerHour": 55,
+        "latheCnyPerHour": 72,
+        "fitterCnyPerHour": 86,
+        "tryoutCnyPerHour": 195,
+        "inspectionCnyPerHour": 80,
+        "polishCnyPerHour": 66,
+        "heatTreatmentCnyPerKg": 14
+      },
+      "overheadPct": 10,
+      "profitPct": 16,
+      "taxPct": 13,
+      "riskPct": 5,
+      "note": "西南冲压配套，电子与航空航天冲压件较多"
+    },
+    {
+      "id": "chongqing",
+      "name": "重庆",
+      "laborCnyPerHour": 90,
+      "machines": {
+        "designCnyPerHour": 112,
+        "camCnyPerHour": 92,
+        "cncCnyPerHour": 82,
+        "millCnyPerHour": 68,
+        "grinderCnyPerHour": 60,
+        "wireCutCnyPerHour": 64,
+        "edmCnyPerHour": 72,
+        "drillCnyPerHour": 52,
+        "latheCnyPerHour": 68,
+        "fitterCnyPerHour": 82,
+        "tryoutCnyPerHour": 185,
+        "inspectionCnyPerHour": 76,
+        "polishCnyPerHour": 63,
+        "heatTreatmentCnyPerKg": 14
+      },
+      "overheadPct": 10,
+      "profitPct": 15,
+      "taxPct": 13,
+      "riskPct": 5,
+      "note": "汽摩配冲压模具集中，价格敏感"
+    },
+    {
+      "id": "other",
+      "name": "其他地区（全国平均）",
+      "laborCnyPerHour": 98,
+      "machines": {
+        "designCnyPerHour": 122,
+        "camCnyPerHour": 100,
+        "cncCnyPerHour": 88,
+        "millCnyPerHour": 74,
+        "grinderCnyPerHour": 66,
+        "wireCutCnyPerHour": 69,
+        "edmCnyPerHour": 78,
+        "drillCnyPerHour": 57,
+        "latheCnyPerHour": 74,
+        "fitterCnyPerHour": 88,
+        "tryoutCnyPerHour": 200,
+        "inspectionCnyPerHour": 82,
+        "polishCnyPerHour": 68,
+        "heatTreatmentCnyPerKg": 15
+      },
+      "overheadPct": 11,
+      "profitPct": 16,
+      "taxPct": 13,
+      "riskPct": 4,
+      "note": "未知地区回退使用的全国平均参考值"
+    }
+  ]
+}

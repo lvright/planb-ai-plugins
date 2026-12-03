@@ -1,0 +1,31 @@
+{
+  "name": "fabbox-knowledge-base",
+  "version": "2.4.0",
+  "description": "多知识库本地 RAG：文档/图纸/BOM 入索引；DXF 深度解析标题栏、图块文字、标注实测值、几何轮廓与孔位，PDF 解析中文文本层，图片与扫描 PDF 支持 macOS Vision OCR；自动归纳产品/零件/材料/图号/关键尺寸，按正文与文件名双路检索；图谱精简视图与节点弹层，图纸可在抽屉内直接预览（DXF/PDF/STL/STEP），分块查看与带引用的问答测试。",
+  "main": "host/index.js",
+  "type": "commonjs",
+  "files": [
+    "host/index.js",
+    "client/index.js",
+    "client/**/*",
+    "README.md",
+    "host/kg.js",
+    "host/ocr.js",
+    "native/**/*",
+    "host/preview.js",
+    "host/recognize.js",
+    "native/render_pdf.py"
+  ],
+  "keywords": [
+    "fabbox",
+    "rag",
+    "knowledge-base",
+    "dxf",
+    "step",
+    "dfm"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  }
+}
