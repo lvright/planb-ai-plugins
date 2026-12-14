@@ -1,0 +1,33 @@
+{
+  "name": "planb-sculta",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sculta 示意建模：管道语言生成示意级网格，导出 STL/GLB/STEP/PNG，外部进程调用不打包上游二进制。",
+  "type": "module",
+  "main": "host/index.js",
+  "files": [
+    "host/*.js",
+    "client/index.js",
+    "plugin.json",
+    "README.md",
+    "NOTICE.md",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "planb",
+    "sculta",
+    "forma",
+    "mesh",
+    "polyhedral",
+    "cad",
+    "agent",
+    "pipe-language"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "verify": "node benchmark/verify/verify-sculta.mjs"
+  }
+}

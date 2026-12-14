@@ -1,0 +1,23 @@
+{
+  "schema": "planb-hardware-mold/standard-tables/v1",
+  "revision": "2026-12",
+  "disclaimer": "标准件参数按公开标准资料整理，用于参数化建模、干涉检查与参考估算，不构成采购规格；采购前请核对最新版本标准、公差与供应商实物尺寸。不抄录任何商业目录。",
+  "units": { "length": "mm", "mass": "g" },
+  "tables": [
+    { "id": "gb-t-2851-die-bases", "file": "gb-t-2851-die-bases.json", "standard": "GB/T 2851", "title": "冲模模架", "categories": ["die-base"] },
+    { "id": "gb-t-2861-guide-components", "file": "gb-t-2861-guide-components.json", "standard": "GB/T 2861", "title": "冲模导向件（导柱/导套）", "categories": ["guide-post", "guide-bushing"] },
+    { "id": "gb-t-70-1-fasteners", "file": "gb-t-70-1-fasteners.json", "standard": "GB/T 70.1", "title": "内六角圆柱头螺钉", "categories": ["socket-screw"] },
+    { "id": "gb-t-119-1-pins", "file": "gb-t-119-1-pins.json", "standard": "GB/T 119.1", "title": "圆柱销", "categories": ["dowel-pin"] },
+    { "id": "gb-t-2089-springs", "file": "gb-t-2089-springs.json", "standard": "GB/T 2089", "title": "普通圆柱螺旋压缩弹簧", "categories": ["die-spring"] },
+    { "id": "other-common-parts", "file": "other-common-parts.json", "standard": "公开资料整理（GB/T 2862 等参考）", "title": "卸料螺钉/限位块/挡料块/导正销等常用结构件", "categories": ["stripper-bolt", "limit-block", "stock-guide", "pilot-pin", "lifter"] }
+  ],
+  "materials": {
+    "GCr15": { "name": "GCr15 轴承钢", "densityGCm3": 7.81 },
+    "20Cr": { "name": "20Cr 渗碳钢", "densityGCm3": 7.85 },
+    "45": { "name": "45# 钢", "densityGCm3": 7.85 },
+    "65Mn": { "name": "65Mn 弹簧钢", "densityGCm3": 7.85 },
+    "SCM435": { "name": "SCM435 合金结构钢", "densityGCm3": 7.85 },
+    "Cr12MoV": { "name": "Cr12MoV 冷作模具钢", "densityGCm3": 7.85 },
+    "SKD11": { "name": "SKD11 冷作模具钢", "densityGCm3": 7.85 }
+  }
+}

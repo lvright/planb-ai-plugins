@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-pack-print",
+  "name": "包装印刷工程",
+  "version": "0.3.0",
+  "description": "由盒型尺寸或 SVG 刀版生成包装印刷方案：基于结构数据模型库的参数化 2D/3D 折盒、刀模/拼版/开纸图、SVG 工艺预检与特殊工艺分色图、2D 轮廓级防重叠自检、印刷工艺、BOM 与报价。",
+  "author": "iuniva",
+  "icon": "package",
+  "accent": "violet",
+  "category": "制造",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": false,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "scopes": [
+    "global"
+  ],
+  "configFields": [
+    {
+      "key": "defaultStyle",
+      "label": "默认盒型",
+      "type": "select",
+      "default": "rte",
+      "description": "未指定盒型时使用的结构。",
+      "options": [
+        {
+          "label": "反向插口盒（RTE）",
+          "value": "rte"
+        },
+        {
+          "label": "正向插口盒（STE）",
+          "value": "ste"
+        },
+        {
+          "label": "封套（sleeve）",
+          "value": "sleeve"
+        },
+        {
+          "label": "瓦楞开槽箱（RSC）",
+          "value": "rsc"
+        },
+        {
+          "label": "浅盘 / 托盘（tray）",
+          "value": "tray"
+        }
+      ]
+    },
+    {
+      "key": "defaultMaterial",
+      "label": "默认材料",
+      "type": "select",
+      "default": "SBS-350",
+      "description": "未指定材料时使用；盒型与材料家族不匹配时会拒绝。",
+      "options": [
+        {
+          "label": "SBS 白卡 250g",
+          "value": "SBS-250"
+        },
+        {
+          "label": "SBS 白卡 300g",
+          "value": "SBS-300"
+        },
+        {
+          "label": "SBS 白卡 350g",
+          "value": "SBS-350"
+        },
+        {
+          "label": "FBB 白底白板 350g",
+          "value": "FBB-350"
+        },
+        {
+          "label": "CCNB 灰底白板 350g",
+          "value": "CCNB-350"
+        },
+        {
+          "label": "牛卡 300g",
+          "value": "KRAFT-300"
+        },
+        {
+          "label": "E 楞瓦楞",
+          "value": "CORR-E"
+        },
+        {
+          "label": "B 楞瓦楞",
+          "value": "CORR-B"
+        },
+        {
+          "label": "C 楞瓦楞",
+          "value": "CORR-C"
+        },
+        {
+          "label": "BC 双瓦楞",
+          "value": "CORR-BC"
+        }
+      ]
+    },
+    {
+      "key": "outputSubdir",
+      "label": "输出目录（相对工作区）",
+      "type": "text",
+      "default": "pack"
+    },
+    {
+      "key": "region",
+      "label": "默认地区费率",
+      "type": "select",
+      "default": "shenzhen",
+      "options": [
+        {
+          "label": "深圳",
+          "value": "shenzhen"
+        },
+        {
+          "label": "东莞",
+          "value": "dongguan"
+        },
+        {
+          "label": "苏州",
+          "value": "suzhou"
+        },
+        {
+          "label": "宁波",
+          "value": "ningbo"
+        },
+        {
+          "label": "青岛",
+          "value": "qingdao"
+        },
+        {
+          "label": "成都",
+          "value": "chengdu"
+        },
+        {
+          "label": "重庆",
+          "value": "chongqing"
+        },
+        {
+          "label": "其他",
+          "value": "other"
+        }
+      ]
+    },
+    {
+      "key": "defaultQuantity",
+      "label": "默认订单量",
+      "type": "number",
+      "default": 5000,
+      "min": 1,
+      "max": 100000000,
+      "description": "未指定数量时的默认成品数量。"
+    },
+    {
+      "key": "defaultLayoutMode",
+      "label": "默认排版方式",
+      "type": "select",
+      "default": "auto",
+      "description": "auto 自动比较矩形拼版与异形排样；rect 只用矩形网格；nest 按刀模实际轮廓嵌套。",
+      "options": [
+        {
+          "label": "自动（auto）",
+          "value": "auto"
+        },
+        {
+          "label": "矩形拼版（rect）",
+          "value": "rect"
+        },
+        {
+          "label": "异形排样（nest）",
+          "value": "nest"
+        }
+      ]
+    }
+  ],
+  "features": [
+    "box-structure",
+    "dieline",
+    "fold-animation",
+    "3d-model",
+    "imposition",
+    "sheet-cutting",
+    "print-process",
+    "offset",
+    "flexo",
+    "digital",
+    "finishing",
+    "bom",
+    "cost-estimate",
+    "quote",
+    "pack-scene",
+    "preview-provider",
+    "2d-drawings",
+    "dxf",
+    "svg"
+  ]
+}

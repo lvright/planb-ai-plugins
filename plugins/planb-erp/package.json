@@ -1,0 +1,43 @@
+{
+  "name": "planb-erp",
+  "version": "1.20.0",
+  "private": true,
+  "type": "module",
+  "description": "AI MOM 制造运营管理：业财一体勾稽、流程向导、财务、供应链、制造执行、订单全流程、条码追溯与 AI 助手；SQLite 本地存储、备份恢复。",
+  "main": "host/index.js",
+  "exports": {
+    ".": "./host/index.js",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "author": "iuniva",
+  "keywords": [
+    "planb",
+    "erp",
+    "finance",
+    "accounting",
+    "kingdee",
+    "sqlite",
+    "ERP",
+    "MOM",
+    "AI",
+    "制造运营管理"
+  ],
+  "files": [
+    "plugin.json",
+    "README.md",
+    "host",
+    "client/index.js",
+    "client/client.jsx",
+    "client/erp",
+    "scripts",
+    "benchmark"
+  ],
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "verify": "node benchmark/verify/verify-erp.mjs",
+    "verify:mom": "node benchmark/verify/verify-mom-v2.mjs",
+    "verify:e2e": "node benchmark/verify/verify-erp-e2e.mjs",
+    "verify:actions": "node benchmark/verify/verify-status-actions.mjs"
+  }
+}

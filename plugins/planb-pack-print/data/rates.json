@@ -1,0 +1,138 @@
+{
+  "schema": "planb-pack/rates/v1",
+  "updated": "2026-12-08",
+  "currency": "CNY",
+  "notes": [
+    "地区费率为参考区间，用于规则估算；不构成供应商报价。",
+    "管理费/利润/税率按含税前成本口径计算。"
+  ],
+  "defaults": {
+    "region": "shenzhen",
+    "managementPct": 8,
+    "profitPct": 12,
+    "taxPct": 13,
+    "freightCnyPerKg": 1.2,
+    "packagingCnyPerCarton": 2.5,
+    "quoteValidityDays": 15
+  },
+  "regions": {
+    "shenzhen": {
+      "id": "shenzhen",
+      "name": "深圳",
+      "laborHourCny": 75,
+      "printHourCny": 680,
+      "dieBaseCny": 900,
+      "dieCnyPerM2": 4200,
+      "freightCnyPerKg": 1.3,
+      "packagingCnyPerCarton": 2.8,
+      "managementPct": 8,
+      "profitPct": 12,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    },
+    "dongguan": {
+      "id": "dongguan",
+      "name": "东莞",
+      "laborHourCny": 65,
+      "printHourCny": 620,
+      "dieBaseCny": 800,
+      "dieCnyPerM2": 3800,
+      "freightCnyPerKg": 1.2,
+      "packagingCnyPerCarton": 2.4,
+      "managementPct": 7,
+      "profitPct": 12,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    },
+    "suzhou": {
+      "id": "suzhou",
+      "name": "苏州",
+      "laborHourCny": 70,
+      "printHourCny": 650,
+      "dieBaseCny": 950,
+      "dieCnyPerM2": 4000,
+      "freightCnyPerKg": 1.25,
+      "packagingCnyPerCarton": 2.7,
+      "managementPct": 8,
+      "profitPct": 12,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    },
+    "ningbo": {
+      "id": "ningbo",
+      "name": "宁波",
+      "laborHourCny": 68,
+      "printHourCny": 630,
+      "dieBaseCny": 850,
+      "dieCnyPerM2": 3900,
+      "freightCnyPerKg": 1.15,
+      "packagingCnyPerCarton": 2.5,
+      "managementPct": 7,
+      "profitPct": 12,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    },
+    "qingdao": {
+      "id": "qingdao",
+      "name": "青岛",
+      "laborHourCny": 62,
+      "printHourCny": 600,
+      "dieBaseCny": 800,
+      "dieCnyPerM2": 3600,
+      "freightCnyPerKg": 1.1,
+      "packagingCnyPerCarton": 2.3,
+      "managementPct": 7,
+      "profitPct": 11,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    },
+    "chengdu": {
+      "id": "chengdu",
+      "name": "成都",
+      "laborHourCny": 60,
+      "printHourCny": 590,
+      "dieBaseCny": 820,
+      "dieCnyPerM2": 3700,
+      "freightCnyPerKg": 1.25,
+      "packagingCnyPerCarton": 2.4,
+      "managementPct": 7,
+      "profitPct": 12,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    },
+    "chongqing": {
+      "id": "chongqing",
+      "name": "重庆",
+      "laborHourCny": 58,
+      "printHourCny": 580,
+      "dieBaseCny": 800,
+      "dieCnyPerM2": 3600,
+      "freightCnyPerKg": 1.3,
+      "packagingCnyPerCarton": 2.3,
+      "managementPct": 7,
+      "profitPct": 11,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    },
+    "other": {
+      "id": "other",
+      "name": "其他地区",
+      "laborHourCny": 65,
+      "printHourCny": 620,
+      "dieBaseCny": 900,
+      "dieCnyPerM2": 4000,
+      "freightCnyPerKg": 1.5,
+      "packagingCnyPerCarton": 2.5,
+      "managementPct": 8,
+      "profitPct": 12,
+      "taxPct": 13,
+      "quoteValidityDays": 15
+    }
+  },
+  "cost": {
+    "toolingAmortizeMinQty": 1000,
+    "scrapRecoveryPct": 0.15,
+    "electricityPct": 0.03,
+    "packagingLossPct": 0.01
+  }
+}

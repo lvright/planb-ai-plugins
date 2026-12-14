@@ -1,0 +1,193 @@
+{
+  "schema": "planb-pack/styles/v1",
+  "updated": "2026-12-08",
+  "styles": [
+    {
+      "id": "rte",
+      "code": "RTE",
+      "name": "反向插口盒",
+      "family": "folding-carton",
+      "closure": "tuck",
+      "tuck": "reverse",
+      "description": "四片盒身 + 粘口，上下插口分别位于前/后主面，两侧防尘翼。常见于化妆品、食品、药品与电子配件折叠盒。",
+      "defaults": {
+        "lengthMm": 90,
+        "widthMm": 55,
+        "depthMm": 130
+      },
+      "ranges": {
+        "lengthMm": [
+          25,
+          600
+        ],
+        "widthMm": [
+          15,
+          300
+        ],
+        "depthMm": [
+          30,
+          700
+        ]
+      },
+      "boardFamilies": [
+        "folding-carton"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 5000,
+      "notes": [
+        "插口深度按盒宽减 2 mm 纸厚与 1.5 mm 间隙估算。",
+        "上下插口反向布置，成型后开盒方向相反。",
+        "纸板越厚，压痕与插口间隙要越大；400g 以上建议先压痕打样。"
+      ]
+    },
+    {
+      "id": "ste",
+      "code": "STE",
+      "name": "正向插口盒",
+      "family": "folding-carton",
+      "closure": "tuck",
+      "tuck": "straight",
+      "description": "四片盒身 + 粘口，上下插口同在主面，两侧防尘翼。结构简单、成型快，适合日化与食品。",
+      "defaults": {
+        "lengthMm": 90,
+        "widthMm": 55,
+        "depthMm": 130
+      },
+      "ranges": {
+        "lengthMm": [
+          25,
+          600
+        ],
+        "widthMm": [
+          15,
+          300
+        ],
+        "depthMm": [
+          30,
+          700
+        ]
+      },
+      "boardFamilies": [
+        "folding-carton"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 5000,
+      "notes": [
+        "上下插口同向，成型后两侧开启方向一致。",
+        "插口深度与防尘翼宽度需按纸厚与设备调试；大批量建议做锁底/自动底结构评估。"
+      ]
+    },
+    {
+      "id": "sleeve",
+      "code": "SLEEVE",
+      "name": "封套 / 套筒",
+      "family": "folding-carton",
+      "closure": "open",
+      "tuck": "none",
+      "description": "四片盒身 + 粘口，上下开口无插口。用于套在产品外的封套、抽屉盒外 sleeve 或书型盒腰封。",
+      "defaults": {
+        "lengthMm": 120,
+        "widthMm": 45,
+        "depthMm": 170
+      },
+      "ranges": {
+        "lengthMm": [
+          30,
+          700
+        ],
+        "widthMm": [
+          15,
+          300
+        ],
+        "depthMm": [
+          40,
+          900
+        ]
+      },
+      "boardFamilies": [
+        "folding-carton"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 5000,
+      "notes": [
+        "封套无上下闭合，长度方向留 0.5–1 mm 推进间隙。",
+        "纸板太薄易塌边，建议 300g 以上或加内衬。"
+      ]
+    },
+    {
+      "id": "rsc",
+      "code": "RSC",
+      "name": "瓦楞开槽箱（RSC）",
+      "family": "corrugated",
+      "closure": "slotted",
+      "tuck": "none",
+      "description": "四片箱身 + 接舌，上下各两片长摇盖与两片短摇盖。FEFCO 0201 风格的通用运输箱。",
+      "defaults": {
+        "lengthMm": 400,
+        "widthMm": 300,
+        "depthMm": 300
+      },
+      "ranges": {
+        "lengthMm": [
+          80,
+          1600
+        ],
+        "widthMm": [
+          60,
+          1200
+        ],
+        "depthMm": [
+          80,
+          1800
+        ]
+      },
+      "boardFamilies": [
+        "corrugated"
+      ],
+      "grain": "flatX",
+      "defaultQuantity": 2000,
+      "notes": [
+        "长摇盖深度按盒宽一半；短摇盖按盒长一半并留 2 mm 间隙。",
+        "箱高与长宽比过大时堆码强度下降，建议做边压/堆码校核。",
+        "瓦楞楞向与箱体高度/摇盖方向相关，拼版数据会标注 grain 判定。"
+      ]
+    },
+    {
+      "id": "tray",
+      "code": "TRAY",
+      "name": "浅盘 / 托盘",
+      "family": "folding-carton",
+      "closure": "open",
+      "tuck": "none",
+      "description": "底板 + 前后左右四片墙，一体折起成开口浅盘。适合展示托盘、抽屉内衬、天地盖地盒或礼品内托。",
+      "defaults": {
+        "lengthMm": 180,
+        "widthMm": 120,
+        "depthMm": 50
+      },
+      "ranges": {
+        "lengthMm": [
+          40,
+          1000
+        ],
+        "widthMm": [
+          30,
+          800
+        ],
+        "depthMm": [
+          15,
+          400
+        ]
+      },
+      "boardFamilies": [
+        "folding-carton"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 2000,
+      "notes": [
+        "四墙折起后为开口结构，无顶盖；需要盖时另配天地盖盖板。",
+        "墙角为对接缝，纸厚与压痕位置影响缝隙；批量前需首件试折。"
+      ]
+    }
+  ]
+}

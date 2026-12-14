@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-injection-mold",
+  "name": "注塑模具工程",
+  "version": "2.4.0",
+  "description": "由产品图纸（STEP/IGES/STL/DXF/DWG/PDF）生成注塑模具方案：分型/排位/模架/浇注/冷却/顶出设计、标准件 BOM、模具工艺、报价、2D 模具图纸与 3D 装配；detail=machining 时输出加工级装配（模板开框/孔系/冷却钻孔/浇注切除、标准件实体、XCAF 装配 STEP、HLR 加工图、干涉/间隙检查）与 .mold 交互方案预览。",
+  "author": "iuniva",
+  "icon": "boxes",
+  "accent": "sky",
+  "category": "制造",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "scopes": [
+    "global"
+  ],
+  "configFields": [
+    {
+      "key": "pythonPath",
+      "label": "Python 解释器",
+      "type": "text",
+      "default": "",
+      "description": "需要 cadquery、OCP、ezdxf、numpy；PDF 输入另需 PyMuPDF，DXF 转 PDF 另需 matplotlib。留空自动探测，失败时填绝对路径，如 /opt/anaconda3/bin/python3。"
+    },
+    {
+      "key": "vendorCatalogPath",
+      "label": "供应商 STEP 目录索引",
+      "type": "text",
+      "default": "",
+      "description": "可选：index.json 绝对路径。目录内放标准件 STEP，条目带 code/category/spec/step；留空使用参数化标准件。"
+    },
+    {
+      "key": "timeoutSeconds",
+      "label": "单次几何超时",
+      "type": "number",
+      "default": 600,
+      "min": 60,
+      "max": 1800,
+      "unit": "秒",
+      "description": "单次几何/出图超时；detail=machining 的加工级装配与 HLR 图纸较慢，默认 600 秒。"
+    },
+    {
+      "key": "detailLevel",
+      "label": "默认几何精细度",
+      "type": "select",
+      "default": "machining",
+      "description": "machining 为加工级（开框/孔/冷却/浇注/干涉/HLR，较慢）；schematic 为快速示意装配与示意图纸。单次工具调用可用 detail 覆盖。",
+      "options": [
+        {
+          "label": "加工级（machining，推荐）",
+          "value": "machining"
+        },
+        {
+          "label": "快速示意（schematic）",
+          "value": "schematic"
+        }
+      ]
+    },
+    {
+      "key": "outputSubdir",
+      "label": "输出目录（相对工作区）",
+      "type": "text",
+      "default": "mold"
+    },
+    {
+      "key": "region",
+      "label": "默认地区费率",
+      "type": "select",
+      "default": "shenzhen",
+      "options": [
+        {
+          "label": "深圳",
+          "value": "shenzhen"
+        },
+        {
+          "label": "东莞",
+          "value": "dongguan"
+        },
+        {
+          "label": "苏州",
+          "value": "suzhou"
+        },
+        {
+          "label": "宁波",
+          "value": "ningbo"
+        },
+        {
+          "label": "青岛",
+          "value": "qingdao"
+        },
+        {
+          "label": "成都",
+          "value": "chengdu"
+        },
+        {
+          "label": "重庆",
+          "value": "chongqing"
+        },
+        {
+          "label": "其他",
+          "value": "other"
+        }
+      ]
+    },
+    {
+      "key": "defaultMaterial",
+      "label": "默认产品材料",
+      "type": "select",
+      "default": "ABS",
+      "options": [
+        {
+          "label": "ABS",
+          "value": "ABS"
+        },
+        {
+          "label": "PP",
+          "value": "PP"
+        },
+        {
+          "label": "PC",
+          "value": "PC"
+        },
+        {
+          "label": "PA66",
+          "value": "PA66"
+        },
+        {
+          "label": "POM",
+          "value": "POM"
+        },
+        {
+          "label": "PBT",
+          "value": "PBT"
+        },
+        {
+          "label": "PMMA",
+          "value": "PMMA"
+        },
+        {
+          "label": "PE",
+          "value": "PE"
+        },
+        {
+          "label": "PS",
+          "value": "PS"
+        },
+        {
+          "label": "PVC",
+          "value": "PVC"
+        },
+        {
+          "label": "TPE",
+          "value": "TPE"
+        },
+        {
+          "label": "PA6-GF30",
+          "value": "PA6-GF30"
+        }
+      ]
+    }
+  ],
+  "features": [
+    "injection-mold",
+    "product-analysis",
+    "dfm",
+    "parting-layout",
+    "mold-base",
+    "gating",
+    "cooling",
+    "ejection",
+    "standard-parts",
+    "bom",
+    "mold-process",
+    "cost-estimate",
+    "quote",
+    "mold-drawings-2d",
+    "mold-assembly-3d",
+    "mold-scene",
+    "preview-provider",
+    "dsh-ui",
+    "machining-detail",
+    "xcaf-assembly",
+    "hlr-drawings",
+    "interference-check",
+    "machining-plan",
+    "process-fit-gate",
+    "process-feasibility",
+    "product-type-gate",
+    "draft-compensation",
+    "shrinkage-compensation",
+    "interference-detail",
+    "hot-runner-geometry",
+    "quote-range",
+    "supplier-rfq",
+    "manufacturing-tab",
+    "p0-standard-mold-base",
+    "p0-standard-parts",
+    "p0-assembly-validation",
+    "p0-drafting",
+    "p1-mechanisms",
+    "p1-slider-lifter",
+    "p1-hot-runner",
+    "p1-cooling-baffle",
+    "p1-mechanism-validation",
+    "p2-cae",
+    "p2-calculix",
+    "p2-openfoam-case",
+    "p2-cae-report"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "planb-hardware-mold/standard-table/v1",
+  "standard": "GB/T 70.1",
+  "revision": "2008 系列（参考）",
+  "title": "内六角圆柱头螺钉参数系列",
+  "source": "公开标准资料整理，采购前核对最新版本",
+  "fieldNotes": {
+    "dMm": "螺纹公称直径（mm）",
+    "pitchMm": "粗牙螺距（mm）",
+    "headDiaMm": "头部直径 dk（mm）",
+    "headHeightMm": "头部高度 k（mm）",
+    "hexAcrossFlatsMm": "内六角对边宽度 s（mm）",
+    "socketDepthMm": "内六角孔深 t（mm）",
+    "lengthsMm": "常用公称长度系列（mm）"
+  },
+  "material": "SCM435",
+  "propertyClass": "12.9 级",
+  "standard": "GB/T 70.1-2008（参考）",
+  "sizes": [
+    { "size": "M3", "dMm": 3, "pitchMm": 0.5, "headDiaMm": 5.5, "headHeightMm": 3.0, "hexAcrossFlatsMm": 2.5, "socketDepthMm": 1.3, "lengthsMm": [5, 6, 8, 10, 12, 16, 20] },
+    { "size": "M4", "dMm": 4, "pitchMm": 0.7, "headDiaMm": 7.0, "headHeightMm": 4.0, "hexAcrossFlatsMm": 3.0, "socketDepthMm": 2.0, "lengthsMm": [6, 8, 10, 12, 16, 20, 25, 30] },
+    { "size": "M5", "dMm": 5, "pitchMm": 0.8, "headDiaMm": 8.5, "headHeightMm": 5.0, "hexAcrossFlatsMm": 4.0, "socketDepthMm": 2.5, "lengthsMm": [8, 10, 12, 16, 20, 25, 30, 35, 40] },
+    { "size": "M6", "dMm": 6, "pitchMm": 1.0, "headDiaMm": 10.0, "headHeightMm": 6.0, "hexAcrossFlatsMm": 5.0, "socketDepthMm": 3.0, "lengthsMm": [10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 60] },
+    { "size": "M8", "dMm": 8, "pitchMm": 1.25, "headDiaMm": 13.0, "headHeightMm": 8.0, "hexAcrossFlatsMm": 6.0, "socketDepthMm": 4.0, "lengthsMm": [12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80] },
+    { "size": "M10", "dMm": 10, "pitchMm": 1.5, "headDiaMm": 16.0, "headHeightMm": 10.0, "hexAcrossFlatsMm": 8.0, "socketDepthMm": 5.0, "lengthsMm": [16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80, 90, 100] },
+    { "size": "M12", "dMm": 12, "pitchMm": 1.75, "headDiaMm": 18.0, "headHeightMm": 12.0, "hexAcrossFlatsMm": 10.0, "socketDepthMm": 6.0, "lengthsMm": [20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120] },
+    { "size": "M16", "dMm": 16, "pitchMm": 2.0, "headDiaMm": 24.0, "headHeightMm": 16.0, "hexAcrossFlatsMm": 14.0, "socketDepthMm": 8.0, "lengthsMm": [30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 120, 140] },
+    { "size": "M20", "dMm": 20, "pitchMm": 2.5, "headDiaMm": 30.0, "headHeightMm": 20.0, "hexAcrossFlatsMm": 17.0, "socketDepthMm": 10.0, "lengthsMm": [40, 45, 50, 60, 70, 80, 90, 100, 120, 140, 160] }
+  ]
+}

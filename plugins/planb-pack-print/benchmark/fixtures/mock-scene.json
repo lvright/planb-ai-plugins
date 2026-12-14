@@ -1,0 +1,2357 @@
+{
+  "schema": "planb-pack/scene/v1",
+  "version": "0.1.0",
+  "id": "mock-rte-90x55x130",
+  "name": "RTE 反向插口盒 90×55×130",
+  "generatedAt": "2026-12-08T09:30:00.000Z",
+  "summary": {
+    "headline": "RTE 反向插口盒 · 90×55×130 mm · SBS 350g · 5000 件",
+    "styleName": "反向插口盒",
+    "styleCode": "RTE",
+    "family": "folding-carton",
+    "boardName": "SBS 单面白卡 350g",
+    "quantity": 5000,
+    "colorSummary": "4C + 1 专色",
+    "printMethod": "offset",
+    "printMethodName": "单张胶印",
+    "methodReason": "5000 件超过 300 件起印量，四色+专色用单张胶印版费摊销最优。",
+    "regionName": "深圳",
+    "totalCny": 8574.98,
+    "unitCny": 1.715,
+    "ups": 4,
+    "utilizationPct": 69.39,
+    "sheets": 1282,
+    "leadTimeDays": 12,
+    "lengthMm": 90,
+    "widthMm": 55,
+    "depthMm": 130,
+    "finishings": [
+      "哑膜",
+      "局部 UV"
+    ]
+  },
+  "spec": {
+    "schema": "planb-pack/spec/v1",
+    "style": "rte",
+    "styleName": "反向插口盒",
+    "styleCode": "RTE",
+    "family": "folding-carton",
+    "closure": "tuck",
+    "tuck": "reverse",
+    "boardId": "SBS-350",
+    "boardName": "SBS 单面白卡 350g",
+    "boardFamily": "folding-carton",
+    "material": "SBS-350",
+    "boardThicknessMm": 0.42,
+    "boardGsm": 350,
+    "lengthMm": 90,
+    "widthMm": 55,
+    "depthMm": 130,
+    "quantity": 5000,
+    "processColors": 4,
+    "spotColors": [
+      "PANTONE 185 C"
+    ],
+    "colorSummary": "4C + 1 专色",
+    "printMethod": "offset",
+    "printSides": 1,
+    "finishings": [
+      "laminate-matte",
+      "uv-spot"
+    ],
+    "region": "shenzhen",
+    "regionName": "深圳",
+    "bleedMm": 3,
+    "safeMm": 5,
+    "gapMm": 3,
+    "marginMm": 8,
+    "gripMm": 10,
+    "allowRotate": false,
+    "sheetParent": "auto",
+    "grain": "flatY",
+    "grainSource": "user",
+    "inkCoveragePct": null,
+    "notes": "",
+    "warnings": []
+  },
+  "box": {
+    "style": "rte",
+    "styleName": "反向插口盒",
+    "styleCode": "RTE",
+    "family": "folding-carton",
+    "closure": "tuck",
+    "tuck": "reverse",
+    "dimensions": {
+      "lengthMm": 90,
+      "widthMm": 55,
+      "depthMm": 130,
+      "boardThicknessMm": 0.42,
+      "innerLengthMm": 89.16,
+      "innerWidthMm": 54.16,
+      "innerDepthMm": 129.16
+    },
+    "board": {
+      "id": "SBS-350",
+      "name": "SBS 单面白卡 350g",
+      "shortName": "SBS 350g",
+      "family": "folding-carton",
+      "grade": "SBS",
+      "gsm": 350,
+      "caliperMm": 0.42,
+      "priceCnyPerM2": 3.5,
+      "coating": "单面涂布",
+      "maxBoxMm": 560
+    },
+    "flat": {
+      "widthMm": 303,
+      "heightMm": 246,
+      "minX": 0,
+      "minY": -53,
+      "paths": [
+        {
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              90,
+              0
+            ],
+            [
+              90,
+              -45
+            ],
+            [
+              145,
+              -45
+            ],
+            [
+              145,
+              -53
+            ],
+            [
+              235,
+              -53
+            ],
+            [
+              235,
+              -45
+            ],
+            [
+              290,
+              -45
+            ],
+            [
+              290,
+              0
+            ],
+            [
+              303,
+              0
+            ],
+            [
+              303,
+              130
+            ],
+            [
+              290,
+              130
+            ],
+            [
+              290,
+              175
+            ],
+            [
+              235,
+              175
+            ],
+            [
+              235,
+              130
+            ],
+            [
+              145,
+              130
+            ],
+            [
+              145,
+              175
+            ],
+            [
+              90,
+              175
+            ],
+            [
+              90,
+              130
+            ],
+            [
+              90,
+              183
+            ],
+            [
+              70,
+              183
+            ],
+            [
+              70,
+              193
+            ],
+            [
+              20,
+              193
+            ],
+            [
+              20,
+              183
+            ],
+            [
+              0,
+              183
+            ],
+            [
+              0,
+              0
+            ]
+          ],
+          "kind": "cut",
+          "label": "刀线（外轮廓）"
+        },
+        {
+          "points": [
+            [
+              90,
+              0
+            ],
+            [
+              90,
+              130
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 1"
+        },
+        {
+          "points": [
+            [
+              145,
+              0
+            ],
+            [
+              145,
+              130
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 2"
+        },
+        {
+          "points": [
+            [
+              235,
+              0
+            ],
+            [
+              235,
+              130
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 3"
+        },
+        {
+          "points": [
+            [
+              290,
+              0
+            ],
+            [
+              290,
+              130
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 4"
+        },
+        {
+          "points": [
+            [
+              0,
+              130
+            ],
+            [
+              90,
+              130
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 5"
+        },
+        {
+          "points": [
+            [
+              90,
+              130
+            ],
+            [
+              145,
+              130
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 6"
+        },
+        {
+          "points": [
+            [
+              235,
+              130
+            ],
+            [
+              290,
+              130
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 7"
+        },
+        {
+          "points": [
+            [
+              90,
+              0
+            ],
+            [
+              145,
+              0
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 8"
+        },
+        {
+          "points": [
+            [
+              145,
+              0
+            ],
+            [
+              235,
+              0
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 9"
+        },
+        {
+          "points": [
+            [
+              235,
+              0
+            ],
+            [
+              290,
+              0
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 10"
+        },
+        {
+          "points": [
+            [
+              20,
+              183
+            ],
+            [
+              70,
+              183
+            ]
+          ],
+          "kind": "crease",
+          "label": "压痕 11"
+        },
+        {
+          "points": [
+            [
+              -3,
+              -56
+            ],
+            [
+              306,
+              -56
+            ],
+            [
+              306,
+              196
+            ],
+            [
+              -3,
+              196
+            ]
+          ],
+          "kind": "bleed",
+          "label": "出血线"
+        },
+        {
+          "points": [
+            [
+              290,
+              0
+            ],
+            [
+              303,
+              0
+            ],
+            [
+              303,
+              130
+            ],
+            [
+              290,
+              130
+            ]
+          ],
+          "kind": "glue",
+          "label": "粘口"
+        }
+      ],
+      "labels": [
+        {
+          "x": 45,
+          "y": 65,
+          "text": "正面",
+          "size": 4.2,
+          "weight": 500,
+          "anchor": "middle"
+        },
+        {
+          "x": 117.5,
+          "y": 65,
+          "text": "右侧面",
+          "size": 3.6,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 190,
+          "y": 65,
+          "text": "背面",
+          "size": 4.2,
+          "weight": 500,
+          "anchor": "middle"
+        },
+        {
+          "x": 262.5,
+          "y": 65,
+          "text": "左侧面",
+          "size": 3.6,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 296.5,
+          "y": 65,
+          "text": "粘口",
+          "size": 2.8,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 117.5,
+          "y": -22.5,
+          "text": "下防尘翼",
+          "size": 2.8,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 207.5,
+          "y": -22.5,
+          "text": "下防尘翼",
+          "size": 2.8,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 190,
+          "y": -26.5,
+          "text": "下插口主翼",
+          "size": 2.8,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 117.5,
+          "y": 152.5,
+          "text": "上防尘翼",
+          "size": 2.8,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 262.5,
+          "y": 152.5,
+          "text": "上防尘翼",
+          "size": 2.8,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 45,
+          "y": 156.5,
+          "text": "上插口主翼",
+          "size": 2.8,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 45,
+          "y": 188,
+          "text": "插舌",
+          "size": 2.6,
+          "weight": 400,
+          "anchor": "middle"
+        },
+        {
+          "x": 151.5,
+          "y": 201,
+          "text": "RTE 反向插口盒 · 90 × 55 × 130 mm",
+          "size": 6,
+          "weight": 600,
+          "anchor": "middle"
+        },
+        {
+          "x": 151.5,
+          "y": 194,
+          "text": "刀模展开图 · SBS 350g · 1:1 mm",
+          "size": 4.2,
+          "weight": 400,
+          "anchor": "middle"
+        }
+      ],
+      "dims": [
+        {
+          "x1": 0,
+          "y1": -53,
+          "x2": 303,
+          "y2": -53,
+          "offset": -10,
+          "text": "展开宽 303",
+          "orientation": "h"
+        },
+        {
+          "x1": 0,
+          "y1": -53,
+          "x2": 0,
+          "y2": 193,
+          "offset": -12,
+          "text": "展开高 246",
+          "orientation": "v"
+        },
+        {
+          "x1": 0,
+          "y1": 0,
+          "x2": 90,
+          "y2": 0,
+          "offset": 6,
+          "text": "L 90",
+          "orientation": "h"
+        },
+        {
+          "x1": 0,
+          "y1": 0,
+          "x2": 0,
+          "y2": 130,
+          "offset": 6,
+          "text": "D 130",
+          "orientation": "v"
+        }
+      ],
+      "bleedOutline": [
+        [
+          -3,
+          -56
+        ],
+        [
+          306,
+          -56
+        ],
+        [
+          306,
+          196
+        ],
+        [
+          -3,
+          196
+        ]
+      ],
+      "metrics": {
+        "dielineAreaMm2": 59330,
+        "boardAreaMm2": 74538,
+        "printableAreaMm2": 57640,
+        "glueAreaMm2": 1690,
+        "panelCount": 5
+      }
+    },
+    "fold": {
+      "nodes": [
+        {
+          "id": "front",
+          "name": "正面",
+          "parentId": null,
+          "kind": "panel",
+          "role": "front",
+          "polygon": [
+            [
+              0,
+              0
+            ],
+            [
+              90,
+              0
+            ],
+            [
+              90,
+              130
+            ],
+            [
+              0,
+              130
+            ]
+          ],
+          "hinge": null,
+          "targetDeg": 0,
+          "stage": "body",
+          "color": "#c9d7e8",
+          "opacity": 1
+        },
+        {
+          "id": "right",
+          "name": "右侧面",
+          "parentId": "front",
+          "kind": "panel",
+          "role": "right",
+          "polygon": [
+            [
+              90,
+              0
+            ],
+            [
+              145,
+              0
+            ],
+            [
+              145,
+              130
+            ],
+            [
+              90,
+              130
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              90,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ]
+          },
+          "targetDeg": -90,
+          "stage": "body",
+          "color": "#c9d7e8",
+          "opacity": 1
+        },
+        {
+          "id": "back",
+          "name": "背面",
+          "parentId": "right",
+          "kind": "panel",
+          "role": "back",
+          "polygon": [
+            [
+              145,
+              0
+            ],
+            [
+              235,
+              0
+            ],
+            [
+              235,
+              130
+            ],
+            [
+              145,
+              130
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              145,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ]
+          },
+          "targetDeg": -90,
+          "stage": "body",
+          "color": "#c9d7e8",
+          "opacity": 1
+        },
+        {
+          "id": "left",
+          "name": "左侧面",
+          "parentId": "back",
+          "kind": "panel",
+          "role": "left",
+          "polygon": [
+            [
+              235,
+              0
+            ],
+            [
+              290,
+              0
+            ],
+            [
+              290,
+              130
+            ],
+            [
+              235,
+              130
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              235,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ]
+          },
+          "targetDeg": -90,
+          "stage": "body",
+          "color": "#c9d7e8",
+          "opacity": 1
+        },
+        {
+          "id": "glue",
+          "name": "粘口",
+          "parentId": "left",
+          "kind": "glue",
+          "role": "glue",
+          "polygon": [
+            [
+              290,
+              0
+            ],
+            [
+              303,
+              0
+            ],
+            [
+              303,
+              130
+            ],
+            [
+              290,
+              130
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              290,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ]
+          },
+          "targetDeg": -90,
+          "stage": "body",
+          "color": "#e4cfa8",
+          "opacity": 1
+        },
+        {
+          "id": "bottom-dust-right",
+          "name": "下防尘翼（右）",
+          "parentId": "right",
+          "kind": "dust",
+          "role": "bottom-dust",
+          "polygon": [
+            [
+              90,
+              -45
+            ],
+            [
+              145,
+              -45
+            ],
+            [
+              145,
+              0
+            ],
+            [
+              90,
+              0
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              90,
+              0,
+              0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ]
+          },
+          "targetDeg": -90,
+          "stage": "bottom-minor",
+          "color": "#b7d3c4",
+          "opacity": 1
+        },
+        {
+          "id": "bottom-dust-left",
+          "name": "下防尘翼（左）",
+          "parentId": "left",
+          "kind": "dust",
+          "role": "bottom-dust",
+          "polygon": [
+            [
+              235,
+              -45
+            ],
+            [
+              290,
+              -45
+            ],
+            [
+              290,
+              0
+            ],
+            [
+              235,
+              0
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              235,
+              0,
+              0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ]
+          },
+          "targetDeg": -90,
+          "stage": "bottom-minor",
+          "color": "#b7d3c4",
+          "opacity": 1
+        },
+        {
+          "id": "bottom-major",
+          "name": "下插口主翼",
+          "parentId": "back",
+          "kind": "major",
+          "role": "bottom-major",
+          "polygon": [
+            [
+              145,
+              -53
+            ],
+            [
+              235,
+              -53
+            ],
+            [
+              235,
+              0
+            ],
+            [
+              145,
+              0
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              145,
+              0,
+              0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ]
+          },
+          "targetDeg": -90,
+          "stage": "bottom-major",
+          "color": "#b9c9e8",
+          "opacity": 1
+        },
+        {
+          "id": "top-dust-right",
+          "name": "上防尘翼（右）",
+          "parentId": "right",
+          "kind": "dust",
+          "role": "top-dust",
+          "polygon": [
+            [
+              90,
+              130
+            ],
+            [
+              145,
+              130
+            ],
+            [
+              145,
+              175
+            ],
+            [
+              90,
+              175
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              90,
+              130,
+              0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ]
+          },
+          "targetDeg": 92,
+          "stage": "top-dust",
+          "color": "#b7d3c4",
+          "opacity": 1
+        },
+        {
+          "id": "top-dust-left",
+          "name": "上防尘翼（左）",
+          "parentId": "left",
+          "kind": "dust",
+          "role": "top-dust",
+          "polygon": [
+            [
+              235,
+              130
+            ],
+            [
+              290,
+              130
+            ],
+            [
+              290,
+              175
+            ],
+            [
+              235,
+              175
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              235,
+              130,
+              0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ]
+          },
+          "targetDeg": 92,
+          "stage": "top-dust",
+          "color": "#b7d3c4",
+          "opacity": 1
+        },
+        {
+          "id": "top-major",
+          "name": "上插口主翼",
+          "parentId": "front",
+          "kind": "major",
+          "role": "top-major",
+          "polygon": [
+            [
+              0,
+              130
+            ],
+            [
+              90,
+              130
+            ],
+            [
+              90,
+              183
+            ],
+            [
+              0,
+              183
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              0,
+              130,
+              0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ]
+          },
+          "targetDeg": 90,
+          "stage": "top-major",
+          "color": "#b9c9e8",
+          "opacity": 1
+        },
+        {
+          "id": "top-tuck",
+          "name": "上插舌",
+          "parentId": "top-major",
+          "kind": "tuck",
+          "role": "top-tuck",
+          "polygon": [
+            [
+              20,
+              183
+            ],
+            [
+              70,
+              183
+            ],
+            [
+              70,
+              193
+            ],
+            [
+              20,
+              193
+            ]
+          ],
+          "hinge": {
+            "origin": [
+              20,
+              183,
+              0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ]
+          },
+          "targetDeg": 180,
+          "stage": "top-tuck",
+          "color": "#b9c9e8",
+          "opacity": 1
+        }
+      ],
+      "stages": [
+        {
+          "id": "body",
+          "label": "盒身折合",
+          "start": 0,
+          "end": 0.3,
+          "description": "四片盒身沿竖向压痕依次折起，粘口内折贴合正面，形成开口盒体。",
+          "nodeIds": [
+            "front",
+            "right",
+            "back",
+            "left",
+            "glue"
+          ]
+        },
+        {
+          "id": "bottom-minor",
+          "label": "底部小翼",
+          "start": 0.3,
+          "end": 0.42,
+          "description": "左右防尘翼向内折 90°，先封住底部两侧。",
+          "nodeIds": [
+            "bottom-dust-right",
+            "bottom-dust-left"
+          ]
+        },
+        {
+          "id": "bottom-major",
+          "label": "底部主翼",
+          "start": 0.42,
+          "end": 0.56,
+          "description": "背面下插口主翼折 90° 覆盖底部，插舌压入盒内。",
+          "nodeIds": [
+            "bottom-major"
+          ]
+        },
+        {
+          "id": "top-dust",
+          "label": "顶部防尘翼",
+          "start": 0.56,
+          "end": 0.7,
+          "description": "左右上防尘翼向内折，为上插口做内衬。",
+          "nodeIds": [
+            "top-dust-right",
+            "top-dust-left"
+          ]
+        },
+        {
+          "id": "top-major",
+          "label": "顶部主翼",
+          "start": 0.7,
+          "end": 0.85,
+          "description": "正面上插口主翼折 90° 盖住顶部开口。",
+          "nodeIds": [
+            "top-major"
+          ]
+        },
+        {
+          "id": "top-tuck",
+          "label": "顶部插舌",
+          "start": 0.85,
+          "end": 1,
+          "description": "插舌反折 180° 插入盒内，完成成型。",
+          "nodeIds": [
+            "top-tuck"
+          ]
+        }
+      ],
+      "foldedBBox": {
+        "min": [
+          0,
+          0,
+          0
+        ],
+        "max": [
+          90,
+          130,
+          55
+        ],
+        "size": [
+          90,
+          130,
+          55
+        ]
+      },
+      "notes": [
+        "折叠为刚体运动学示意，不含纸张回弹、压痕恢复与粘胶固化。",
+        "纸厚 0.42 mm 按标称计入展开与间隙，首件仍需试折确认插口。"
+      ]
+    },
+    "mesh": {
+      "vertices": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          90,
+          0,
+          0
+        ],
+        [
+          90,
+          130,
+          0
+        ],
+        [
+          0,
+          130,
+          0
+        ],
+        [
+          90,
+          0,
+          0
+        ],
+        [
+          90,
+          0,
+          55
+        ],
+        [
+          90,
+          130,
+          55
+        ],
+        [
+          90,
+          130,
+          0
+        ],
+        [
+          90,
+          0,
+          55
+        ],
+        [
+          0,
+          0,
+          55
+        ],
+        [
+          0,
+          130,
+          55
+        ],
+        [
+          90,
+          130,
+          55
+        ],
+        [
+          0,
+          0,
+          55
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          130,
+          0
+        ],
+        [
+          0,
+          130,
+          55
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          13,
+          0,
+          0
+        ],
+        [
+          13,
+          130,
+          0
+        ],
+        [
+          0,
+          130,
+          0
+        ],
+        [
+          45,
+          0,
+          0
+        ],
+        [
+          45,
+          0,
+          55
+        ],
+        [
+          90,
+          0,
+          55
+        ],
+        [
+          90,
+          0,
+          0
+        ],
+        [
+          45,
+          0,
+          55
+        ],
+        [
+          45,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          55
+        ],
+        [
+          90,
+          0,
+          2
+        ],
+        [
+          0,
+          0,
+          2
+        ],
+        [
+          0,
+          0,
+          55
+        ],
+        [
+          90,
+          0,
+          55
+        ],
+        [
+          90,
+          130,
+          0
+        ],
+        [
+          90,
+          130,
+          55
+        ],
+        [
+          45.027,
+          128.43,
+          55
+        ],
+        [
+          45.027,
+          128.43,
+          0
+        ],
+        [
+          0,
+          130,
+          55
+        ],
+        [
+          0,
+          130,
+          0
+        ],
+        [
+          44.973,
+          128.43,
+          0
+        ],
+        [
+          44.973,
+          128.43,
+          55
+        ],
+        [
+          0,
+          130,
+          0
+        ],
+        [
+          90,
+          130,
+          0
+        ],
+        [
+          90,
+          130,
+          53
+        ],
+        [
+          0,
+          130,
+          53
+        ],
+        [
+          20,
+          130,
+          53
+        ],
+        [
+          70,
+          130,
+          53
+        ],
+        [
+          70,
+          130,
+          43
+        ],
+        [
+          20,
+          130,
+          43
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          3
+        ],
+        [
+          4,
+          5,
+          6
+        ],
+        [
+          4,
+          6,
+          7
+        ],
+        [
+          8,
+          9,
+          10
+        ],
+        [
+          8,
+          10,
+          11
+        ],
+        [
+          12,
+          13,
+          14
+        ],
+        [
+          12,
+          14,
+          15
+        ],
+        [
+          16,
+          17,
+          18
+        ],
+        [
+          16,
+          18,
+          19
+        ],
+        [
+          20,
+          21,
+          22
+        ],
+        [
+          20,
+          22,
+          23
+        ],
+        [
+          24,
+          25,
+          26
+        ],
+        [
+          24,
+          26,
+          27
+        ],
+        [
+          28,
+          29,
+          30
+        ],
+        [
+          28,
+          30,
+          31
+        ],
+        [
+          32,
+          33,
+          34
+        ],
+        [
+          32,
+          34,
+          35
+        ],
+        [
+          36,
+          37,
+          38
+        ],
+        [
+          36,
+          38,
+          39
+        ],
+        [
+          40,
+          41,
+          42
+        ],
+        [
+          40,
+          42,
+          43
+        ],
+        [
+          44,
+          45,
+          46
+        ],
+        [
+          44,
+          46,
+          47
+        ]
+      ],
+      "bbox": {
+        "min": [
+          0,
+          0,
+          0
+        ],
+        "max": [
+          90,
+          130,
+          55
+        ]
+      },
+      "triangleCount": 24,
+      "vertexCount": 48
+    },
+    "metrics": {
+      "lengthMm": 90,
+      "widthMm": 55,
+      "depthMm": 130,
+      "flatWidthMm": 303,
+      "flatHeightMm": 246,
+      "dielineAreaMm2": 59330,
+      "boardAreaMm2": 74538,
+      "materialUtilizationPct": 79.6,
+      "panelCount": 5,
+      "flapCount": 7,
+      "foldNodeCount": 12
+    }
+  },
+  "imposition": {
+    "parent": {
+      "id": "zhengdu",
+      "name": "正度全张",
+      "widthMm": 787,
+      "heightMm": 1092,
+      "grainAxis": "height"
+    },
+    "printSheet": {
+      "id": "zhengdu-half",
+      "name": "正度对开",
+      "widthMm": 787,
+      "heightMm": 546,
+      "cols": 1,
+      "rows": 2,
+      "cuts": 1
+    },
+    "piecesPerParent": 4,
+    "pieceWidthMm": 312,
+    "pieceHeightMm": 255,
+    "dielineWidthMm": 303,
+    "dielineHeightMm": 246,
+    "cols": 2,
+    "rows": 2,
+    "ups": 4,
+    "rotated": false,
+    "grainOk": true,
+    "grainNote": "纹向沿盒高方向（Y），与 SBS 350g 长纹一致。",
+    "utilizationPct": 69.39,
+    "sheetAreaM2": 0.4297,
+    "pieceAreaM2": 0.0745,
+    "sheetsRequired": 1250,
+    "grossSheets": 1282,
+    "spoilagePct": 2.5,
+    "placements": [
+      {
+        "index": 0,
+        "row": 0,
+        "col": 0,
+        "xMm": 8,
+        "yMm": 18,
+        "rotated": false
+      },
+      {
+        "index": 1,
+        "row": 0,
+        "col": 1,
+        "xMm": 320,
+        "yMm": 18,
+        "rotated": false
+      },
+      {
+        "index": 2,
+        "row": 1,
+        "col": 0,
+        "xMm": 8,
+        "yMm": 273,
+        "rotated": false
+      },
+      {
+        "index": 3,
+        "row": 1,
+        "col": 1,
+        "xMm": 320,
+        "yMm": 273,
+        "rotated": false
+      }
+    ],
+    "margins": {
+      "leftMm": 8,
+      "rightMm": 8,
+      "topMm": 8,
+      "bottomMm": 8,
+      "gripMm": 10
+    },
+    "marks": {
+      "cropMarks": true,
+      "registration": true,
+      "colorBar": true,
+      "foldMarks": false,
+      "note": "四角十字规矩线、色标条与咬口标记，咬口侧不排内容。"
+    },
+    "cutPlan": {
+      "parentSheets": 2,
+      "openingCuts": [
+        {
+          "direction": "v",
+          "positionMm": 393.5,
+          "note": "正度全张对开，沿长边中分。"
+        }
+      ],
+      "instructions": [
+        "正度全张 787×1092 mm 先对开为两张 787×546 mm 印刷纸。",
+        "印刷后按拼版十字线分切，2 张/版，4 个盒型单元/张。",
+        "咬口 10 mm 侧不得安排成品内容。"
+      ]
+    },
+    "candidates": [
+      {
+        "id": "zhengdu-half",
+        "name": "正度对开 787×546",
+        "ups": 4,
+        "utilizationPct": 69.39,
+        "sheets": 1282,
+        "grainOk": true
+      },
+      {
+        "id": "dadou-quarter",
+        "name": "大度四开 444.5×597",
+        "ups": 2,
+        "utilizationPct": 65.2,
+        "sheets": 2500,
+        "grainOk": true
+      },
+      {
+        "id": "sra3-full",
+        "name": "SRA3 320×450",
+        "ups": 1,
+        "utilizationPct": 55.8,
+        "sheets": 5000,
+        "grainOk": false
+      }
+    ],
+    "warnings": [
+      "专色 PANTONE 185 C 需单独签样，拼版色标条已预留。"
+    ]
+  },
+  "printing": {
+    "method": "offset",
+    "methodName": "单张胶印",
+    "reason": "5000 件超过 300 件起印量，四色+专色用单张胶印版费摊销最优。",
+    "colors": {
+      "process": 4,
+      "spots": [
+        "PANTONE 185 C"
+      ],
+      "total": 5,
+      "plateCount": 5,
+      "description": "CMYK 四色 + PANTONE 185 C 专色，专色单独签样。"
+    },
+    "printSides": 1,
+    "passes": 2,
+    "press": {
+      "name": "海德堡 CD102-5",
+      "speedSheetsPerHour": 13000,
+      "hourRateCny": 420,
+      "maxSheetMm": {
+        "width": 720,
+        "height": 1020
+      }
+    },
+    "ink": {
+      "coveragePct": 45,
+      "grams": 286,
+      "costCny": 172,
+      "note": "按平均 45% 网点覆盖估算，专色墨另计。"
+    },
+    "makeReady": {
+      "sheets": 150,
+      "hours": 1.2,
+      "costCny": 504
+    },
+    "run": {
+      "sheets": 1282,
+      "hours": 0.1,
+      "costCny": 1148
+    },
+    "spoilagePct": 2.5,
+    "finishing": [
+      {
+        "id": "laminate-matte",
+        "name": "哑膜",
+        "unit": "m²",
+        "quantity": 1680,
+        "amountCny": 520,
+        "setupCny": 120,
+        "note": "整版覆膜后模切"
+      },
+      {
+        "id": "uv-spot",
+        "name": "局部 UV",
+        "unit": "件",
+        "quantity": 5000,
+        "amountCny": 200,
+        "setupCny": 80,
+        "note": "LOGO 区域 20×30 mm"
+      }
+    ],
+    "steps": [
+      {
+        "seq": 1,
+        "id": "prepress",
+        "name": "印前检查",
+        "department": "印前",
+        "description": "检查出血 3 mm、安全线 5 mm、文字最小 5 pt、条码静区 4 mm。",
+        "hours": 0.5,
+        "quantity": "1 套文件",
+        "note": "刀模图与画面文件套准"
+      },
+      {
+        "seq": 2,
+        "id": "ctp",
+        "name": "拼版 / CTP",
+        "department": "制版",
+        "description": "按正度对开 2×2 拼版，5 张版（4C + 1 专色）。",
+        "hours": 0.8,
+        "quantity": "5 张版",
+        "note": "含色标条与规矩线"
+      },
+      {
+        "seq": 3,
+        "id": "makeready",
+        "name": "上版调机",
+        "department": "印刷",
+        "description": "校色、打样、过版纸约 150 张。",
+        "hours": 1.2,
+        "quantity": "1 次",
+        "note": "专色单独签样"
+      },
+      {
+        "seq": 4,
+        "id": "press",
+        "name": "胶印",
+        "department": "印刷",
+        "description": "13000 张/h，单面印刷，共约 1282 张。",
+        "hours": 0.6,
+        "quantity": "1282 张",
+        "note": "含放数 2.5%"
+      },
+      {
+        "seq": 5,
+        "id": "finishing",
+        "name": "表面整饰",
+        "department": "整饰",
+        "description": "哑膜整版覆膜，LOGO 区域局部 UV。",
+        "hours": 1.5,
+        "quantity": "1282 张",
+        "note": "覆膜后需静置再模切"
+      },
+      {
+        "seq": 6,
+        "id": "diecut",
+        "name": "模切压痕",
+        "department": "模切",
+        "description": "刀模 1 套，压痕线按 0.42 mm 纸厚调校。",
+        "hours": 1.8,
+        "quantity": "1282 张",
+        "note": "首件确认插口与防尘翼"
+      },
+      {
+        "seq": 7,
+        "id": "glue",
+        "name": "糊盒",
+        "department": "糊盒",
+        "description": "自动糊盒机折粘口，插口方向反向。",
+        "hours": 2.2,
+        "quantity": "5000 件",
+        "note": "每 500 件抽检一次"
+      },
+      {
+        "seq": 8,
+        "id": "inspect",
+        "name": "检验包装",
+        "department": "品检",
+        "description": "外观、尺寸、插口配合抽检，50 件/箱。",
+        "hours": 1.4,
+        "quantity": "5000 件",
+        "note": "附首件与抽检记录"
+      }
+    ],
+    "qc": [
+      {
+        "id": "qc-color",
+        "name": "颜色签样",
+        "criterion": "专色 ΔE ≤ 2，四色目视一致",
+        "method": "密度计 + 签样比对",
+        "stage": "印刷"
+      },
+      {
+        "id": "qc-die",
+        "name": "模切尺寸",
+        "criterion": "成品外尺寸 90×55×130 mm，误差 ±0.3 mm",
+        "method": "卡尺 + 首件",
+        "stage": "模切"
+      },
+      {
+        "id": "qc-tuck",
+        "name": "插口配合",
+        "criterion": "插舌插入顺畅，不爆线、不脱开",
+        "method": "首件试折 + 抽检",
+        "stage": "模切"
+      },
+      {
+        "id": "qc-glue",
+        "name": "粘口强度",
+        "criterion": "粘口剥离不失效，粘口宽 13 mm",
+        "method": "剥离抽检",
+        "stage": "糊盒"
+      }
+    ],
+    "artwork": {
+      "bleedMm": 3,
+      "safeMm": 5,
+      "guidelines": [
+        "出血 3 mm，文字与关键图案离刀线 ≥ 5 mm。",
+        "线条最小 0.25 mm（0.7 pt），文字最小 5 pt。",
+        "条码静区 ≥ 4 mm，四周不得压痕。",
+        "专色单独出片并标注 PANTONE 号。"
+      ],
+      "minLinePt": 0.7,
+      "barcodeQuietZoneMm": 4
+    },
+    "warnings": [
+      "专色 PANTONE 185 C 需单独签样。",
+      "纸厚 0.42 mm，插口间隙需首件确认。"
+    ]
+  },
+  "bom": [
+    {
+      "id": "bom-board",
+      "category": "材料",
+      "name": "SBS 单面白卡 350g",
+      "spec": "正度对开 787×546 mm",
+      "quantity": 1282,
+      "unit": "张",
+      "unitPriceCny": 1.5039,
+      "amountCny": 1928,
+      "note": "含 2.5% 放数"
+    },
+    {
+      "id": "bom-ink",
+      "category": "印刷",
+      "name": "CMYK 四色油墨",
+      "spec": "单张胶印",
+      "quantity": 1,
+      "unit": "批",
+      "unitPriceCny": 172,
+      "amountCny": 172,
+      "note": "按 45% 覆盖估算"
+    },
+    {
+      "id": "bom-spot",
+      "category": "印刷",
+      "name": "PANTONE 185 C 专色墨",
+      "spec": "5 色印刷",
+      "quantity": 1,
+      "unit": "批",
+      "unitPriceCny": 180,
+      "amountCny": 180,
+      "note": "需单独签样"
+    },
+    {
+      "id": "bom-plate",
+      "category": "工装",
+      "name": "CTP 版",
+      "spec": "4C + 1 专色",
+      "quantity": 5,
+      "unit": "张",
+      "unitPriceCny": 50,
+      "amountCny": 250,
+      "note": "一次性版费"
+    },
+    {
+      "id": "bom-die",
+      "category": "工装",
+      "name": "刀模",
+      "spec": "RTE 90×55×130 mm",
+      "quantity": 1,
+      "unit": "套",
+      "unitPriceCny": 620,
+      "amountCny": 620,
+      "note": "含压痕线，一次性"
+    },
+    {
+      "id": "bom-film",
+      "category": "整饰",
+      "name": "哑膜",
+      "spec": "BOPP 哑膜",
+      "quantity": 1680,
+      "unit": "m²",
+      "unitPriceCny": 0.31,
+      "amountCny": 520,
+      "note": "整版覆膜"
+    },
+    {
+      "id": "bom-uv",
+      "category": "整饰",
+      "name": "局部 UV 光油",
+      "spec": "LOGO 区域 20×30 mm",
+      "quantity": 5000,
+      "unit": "件",
+      "unitPriceCny": 0.04,
+      "amountCny": 200,
+      "note": "局部丝印"
+    },
+    {
+      "id": "bom-carton",
+      "category": "包装",
+      "name": "外箱与隔板",
+      "spec": "50 件/箱",
+      "quantity": 26,
+      "unit": "套",
+      "unitPriceCny": 10.77,
+      "amountCny": 280,
+      "note": "五层瓦楞外箱"
+    }
+  ],
+  "cost": {
+    "currency": "CNY",
+    "region": "shenzhen",
+    "regionName": "深圳",
+    "quantity": 5000,
+    "lines": [
+      {
+        "id": "material-board",
+        "group": "material",
+        "name": "SBS 350g 白卡（含放数）",
+        "quantity": 1282,
+        "unit": "张",
+        "unitPriceCny": 1.5039,
+        "amountCny": 1928,
+        "note": "正度对开 787×546 mm，3.5 元/m²"
+      },
+      {
+        "id": "print-offset",
+        "group": "printing",
+        "name": "四色胶印 + 1 专色",
+        "quantity": 1282,
+        "unit": "张",
+        "unitPriceCny": 1.29,
+        "amountCny": 1653.78,
+        "note": "含上版调机与过版纸"
+      },
+      {
+        "id": "finishing-matte",
+        "group": "finishing",
+        "name": "哑膜 + 局部 UV",
+        "quantity": 5000,
+        "unit": "件",
+        "unitPriceCny": 0.144,
+        "amountCny": 720,
+        "note": "按成品面积计"
+      },
+      {
+        "id": "tooling-die",
+        "group": "tooling",
+        "name": "刀模（含压痕线）",
+        "quantity": 1,
+        "unit": "套",
+        "unitPriceCny": 620,
+        "amountCny": 620,
+        "note": "一次性工装，按订单摊销"
+      },
+      {
+        "id": "tooling-plate",
+        "group": "tooling",
+        "name": "制版（4C + 1 专色）",
+        "quantity": 5,
+        "unit": "张",
+        "unitPriceCny": 50,
+        "amountCny": 250,
+        "note": "一次性版费"
+      },
+      {
+        "id": "labor-glue",
+        "group": "labor",
+        "name": "模切压痕 + 糊盒",
+        "quantity": 5000,
+        "unit": "件",
+        "unitPriceCny": 0.184,
+        "amountCny": 920,
+        "note": "含调机与首件"
+      },
+      {
+        "id": "pack-carton",
+        "group": "packaging",
+        "name": "外箱与隔板",
+        "quantity": 26,
+        "unit": "套",
+        "unitPriceCny": 10.77,
+        "amountCny": 280,
+        "note": "50 件/箱"
+      },
+      {
+        "id": "freight",
+        "group": "freight",
+        "name": "珠三角陆运",
+        "quantity": 1,
+        "unit": "批",
+        "unitPriceCny": 320,
+        "amountCny": 320,
+        "note": "不含运输保险"
+      }
+    ],
+    "groups": [
+      {
+        "id": "material",
+        "name": "材料",
+        "amountCny": 1928,
+        "pct": 22.5
+      },
+      {
+        "id": "printing",
+        "name": "印刷",
+        "amountCny": 1653.78,
+        "pct": 19.3
+      },
+      {
+        "id": "finishing",
+        "name": "表面整饰",
+        "amountCny": 720,
+        "pct": 8.4
+      },
+      {
+        "id": "tooling",
+        "name": "刀模/制版",
+        "amountCny": 870,
+        "pct": 10.1
+      },
+      {
+        "id": "labor",
+        "name": "模切糊盒",
+        "amountCny": 920,
+        "pct": 10.7
+      },
+      {
+        "id": "packaging",
+        "name": "包装",
+        "amountCny": 280,
+        "pct": 3.3
+      },
+      {
+        "id": "freight",
+        "name": "运费",
+        "amountCny": 320,
+        "pct": 3.7
+      },
+      {
+        "id": "management",
+        "name": "管理费",
+        "amountCny": 334.59,
+        "pct": 3.9
+      },
+      {
+        "id": "profit",
+        "name": "利润",
+        "amountCny": 562.11,
+        "pct": 6.6
+      },
+      {
+        "id": "tax",
+        "name": "税金",
+        "amountCny": 986.5,
+        "pct": 11.5
+      }
+    ],
+    "materialCny": 1928,
+    "printingCny": 1653.78,
+    "finishingCny": 720,
+    "toolingCny": 870,
+    "laborCny": 920,
+    "packagingCny": 280,
+    "freightCny": 320,
+    "managementCny": 334.59,
+    "profitCny": 562.11,
+    "taxCny": 986.5,
+    "totalCny": 8574.98,
+    "unitCny": 1.715,
+    "unitExTaxCny": 1.5177,
+    "toolingPerUnitCny": 0.174,
+    "estimateRange": {
+      "low": 1.578,
+      "high": 1.921,
+      "confidence": "medium",
+      "note": "规则估算区间，未含打样与专色墨调配。"
+    },
+    "terms": {
+      "currency": "CNY",
+      "taxRatePct": 13,
+      "deliveryDays": 12,
+      "moq": 1000,
+      "payment": "30% 定金 + 发货前结清",
+      "validDays": 15
+    },
+    "quoteNo": "PK-20261208-RTE-001",
+    "assumptions": [
+      "按外尺寸 90×55×130 mm、纸厚 0.42 mm 估算。",
+      "按深圳地区 2026 年常见费率，不含打样费、专色墨调配与运输保险。",
+      "一次性刀模/版费按本单全部摊销。"
+    ],
+    "drivers": [
+      "纸张克重与展开面积",
+      "印刷色数与专色数量",
+      "表面整饰面积",
+      "订单量摊薄的一次性工装"
+    ],
+    "bom": {}
+  },
+  "process": [
+    {
+      "seq": 1,
+      "id": "process-prepress",
+      "name": "印前文件检查与拼版",
+      "department": "印前",
+      "description": "检查出血/安全线/条码静区，按正度对开拼版并输出 CTP 文件。",
+      "hours": 1.3,
+      "quantity": "1 套",
+      "note": "刀模图与画面文件套准"
+    },
+    {
+      "seq": 2,
+      "id": "process-plate",
+      "name": "制版",
+      "department": "制版",
+      "description": "4C + 1 专色共 5 张版。",
+      "hours": 0.8,
+      "quantity": "5 张",
+      "note": "专色单独出片"
+    },
+    {
+      "seq": 3,
+      "id": "process-print",
+      "name": "单张胶印",
+      "department": "印刷",
+      "description": "上版调机、签样后批量印刷，含放数 2.5%。",
+      "hours": 1.8,
+      "quantity": "1282 张",
+      "note": "色标条监控墨色"
+    },
+    {
+      "seq": 4,
+      "id": "process-finishing",
+      "name": "覆膜与局部 UV",
+      "department": "整饰",
+      "description": "哑膜整版覆膜，LOGO 区域局部 UV。",
+      "hours": 1.5,
+      "quantity": "1282 张",
+      "note": "覆膜后静置"
+    },
+    {
+      "seq": 5,
+      "id": "process-diecut",
+      "name": "模切压痕",
+      "department": "模切",
+      "description": "刀模压痕，按纸厚 0.42 mm 调校压力。",
+      "hours": 1.8,
+      "quantity": "1282 张",
+      "note": "首件确认"
+    },
+    {
+      "seq": 6,
+      "id": "process-glue",
+      "name": "糊盒与检验包装",
+      "department": "糊盒",
+      "description": "糊粘口、检验、50 件/箱包装。",
+      "hours": 3.6,
+      "quantity": "5000 件",
+      "note": "每 500 件抽检"
+    }
+  ],
+  "risks": [
+    {
+      "severity": "high",
+      "code": "tuck-clearance",
+      "title": "350g 纸板插口与压痕间隙偏紧",
+      "detail": "纸厚 0.42 mm，反向插口盒上下插口需放大 0.1–0.15 mm 间隙，否则易爆线或插舌回弹。",
+      "suggestion": "首件试折确认；量产前按实际纸板回潮调整压痕深度，必要时把插舌圆角加大。"
+    },
+    {
+      "severity": "medium",
+      "code": "spot-color",
+      "title": "专色 PANTONE 185 C 需签样",
+      "detail": "专色油墨批次差异与纸张底色会影响色相，未签样直接量产有返工风险。",
+      "suggestion": "印制专色打样或印前数码样，客户签样后再批量上机。"
+    },
+    {
+      "severity": "low",
+      "code": "utilization",
+      "title": "拼版利用率 69.39%，仍有优化空间",
+      "detail": "正度对开 2×2 ups，利用率约 69.39%；换大度对开或调整间距可能提升，但需重算纹向。",
+      "suggestion": "批量稳定后可试算大度对开/特度对开方案，对比纸张单价与利用率。"
+    },
+    {
+      "severity": "low",
+      "code": "quote-scope",
+      "title": "报价不含打样与运输保险",
+      "detail": "当前报价为规则估算，不含打样费、专色墨调配费、运输保险与加急费。",
+      "suggestion": "下单前确认打样与交期要求，向供应商索取正式报价单。"
+    }
+  ],
+  "assumptions": [
+    "按外尺寸 90×55×130 mm、纸厚 0.42 mm 估算。",
+    "按深圳地区 2026 年常见费率，不含打样费、专色墨调配与运输保险。",
+    "一次性刀模/版费按本单全部摊销。"
+  ],
+  "warnings": [
+    "专色 PANTONE 185 C 需单独签样。",
+    "纸厚 0.42 mm，插口间隙需首件确认。",
+    "专色 PANTONE 185 C 需单独签样，拼版色标条已预留。",
+    "折叠为刚体运动学示意，不含纸张回弹、压痕恢复与粘胶固化。",
+    "纸厚 0.42 mm 按标称计入展开与间隙，首件仍需试折确认插口。"
+  ],
+  "boundaries": [
+    "3D 折叠为刚体运动学示意，不含纸张回弹、压痕恢复、粘胶固化与碰撞检测。",
+    "2D 刀模图为参数化工程示意图，未做刀模桥位、清废结构设计，下发刀模厂前必须由结构工程师复核。",
+    "报价按深圳地区参考费率规则估算，不含打样费、专色墨调配、加急费与运输保险。",
+    "不做结构强度、堆码与运输包装测试；瓦楞 ECT/耐破参数仅作展示。"
+  ],
+  "artifacts": [
+    {
+      "id": "pack",
+      "label": ".pack 交互预览",
+      "path": "pack/rte-90x55x130/rte-90x55x130.pack",
+      "format": "pack"
+    },
+    {
+      "id": "schema",
+      "label": "方案报告",
+      "path": "pack/rte-90x55x130/scheme.md",
+      "format": "md"
+    },
+    {
+      "id": "report",
+      "label": "HTML 报告",
+      "path": "pack/rte-90x55x130/report.html",
+      "format": "html"
+    },
+    {
+      "id": "dieline-svg",
+      "label": "刀模展开图",
+      "path": "pack/rte-90x55x130/dieline.svg",
+      "format": "svg"
+    },
+    {
+      "id": "dieline-dxf",
+      "label": "刀模 DXF",
+      "path": "pack/rte-90x55x130/dieline.dxf",
+      "format": "dxf"
+    },
+    {
+      "id": "imposition-svg",
+      "label": "拼版图",
+      "path": "pack/rte-90x55x130/imposition.svg",
+      "format": "svg"
+    },
+    {
+      "id": "cutting-svg",
+      "label": "开纸图",
+      "path": "pack/rte-90x55x130/cutting.svg",
+      "format": "svg"
+    },
+    {
+      "id": "obj",
+      "label": "3D 网格 OBJ",
+      "path": "pack/rte-90x55x130/model.obj",
+      "format": "obj"
+    },
+    {
+      "id": "stl",
+      "label": "3D 网格 STL",
+      "path": "pack/rte-90x55x130/model.stl",
+      "format": "stl"
+    },
+    {
+      "id": "bom-csv",
+      "label": "BOM CSV",
+      "path": "pack/rte-90x55x130/bom.csv",
+      "format": "csv"
+    },
+    {
+      "id": "process-csv",
+      "label": "工艺 CSV",
+      "path": "pack/rte-90x55x130/process.csv",
+      "format": "csv"
+    },
+    {
+      "id": "quote-csv",
+      "label": "报价 CSV",
+      "path": "pack/rte-90x55x130/quote.csv",
+      "format": "csv"
+    }
+  ],
+  "exportGuide": {
+    "directory": "pack/rte-90x55x130/",
+    "note": "方案目录可直接整包交付；DXF/SVG 给刀模厂，STL/OBJ 用于 3D 查看，CSV/报告用于报价与评审。",
+    "steps": [
+      "确认刀模 DXF 的刀线与压痕层正确，交给刀模厂前由结构工程师复核。",
+      "把拼版 SVG/DXF 与开纸图交给印刷厂，确认咬口与纹向。",
+      "用报价 CSV 与供应商正式报价对比，确认打样与交期。"
+    ]
+  }
+}

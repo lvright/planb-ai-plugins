@@ -1,0 +1,57 @@
+{
+  "schema": "planb-hardware-mold/standard-table/v1",
+  "standard": "公开资料整理（GB/T 2862 等参考）",
+  "revision": "2026-12（参考）",
+  "title": "卸料螺钉 / 限位块 / 挡料块 / 导正销等常用结构件参数",
+  "source": "公开标准资料与常见结构尺寸整理，不构成采购规格；采购前核对最新标准或供应商图纸",
+  "stripperBolts": {
+    "standard": "GB/T 2862.1（参考）",
+    "material": "45",
+    "sizes": [
+      { "size": "M6", "threadDiaMm": 6, "headDiaMm": 12, "headHeightMm": 5, "shoulderDiaMm": 8, "shoulderLengthMm": 16, "hexAcrossFlatsMm": 4, "lengthsMm": [40, 50, 60, 70] },
+      { "size": "M8", "threadDiaMm": 8, "headDiaMm": 16, "headHeightMm": 6, "shoulderDiaMm": 10, "shoulderLengthMm": 20, "hexAcrossFlatsMm": 5, "lengthsMm": [50, 60, 70, 80, 90] },
+      { "size": "M10", "threadDiaMm": 10, "headDiaMm": 20, "headHeightMm": 7, "shoulderDiaMm": 13, "shoulderLengthMm": 25, "hexAcrossFlatsMm": 6, "lengthsMm": [60, 70, 80, 90, 100, 110] },
+      { "size": "M12", "threadDiaMm": 12, "headDiaMm": 24, "headHeightMm": 8, "shoulderDiaMm": 16, "shoulderLengthMm": 30, "hexAcrossFlatsMm": 8, "lengthsMm": [80, 90, 100, 110, 120, 130] }
+    ]
+  },
+  "limitBlocks": {
+    "standard": "公开资料整理",
+    "material": "45",
+    "sizes": [
+      { "designation": "LB-32", "lengthMm": 32, "widthMm": 25, "heightMm": 16, "holeDiaMm": 6.6, "holeSpacingMm": 20, "chamferMm": 1.0 },
+      { "designation": "LB-40", "lengthMm": 40, "widthMm": 30, "heightMm": 20, "holeDiaMm": 9.0, "holeSpacingMm": 26, "chamferMm": 1.5 },
+      { "designation": "LB-50", "lengthMm": 50, "widthMm": 40, "heightMm": 25, "holeDiaMm": 11.0, "holeSpacingMm": 32, "chamferMm": 1.5 },
+      { "designation": "LB-63", "lengthMm": 63, "widthMm": 50, "heightMm": 32, "holeDiaMm": 13.0, "holeSpacingMm": 42, "chamferMm": 2.0 }
+    ]
+  },
+  "stockGuides": {
+    "standard": "公开资料整理",
+    "material": "Cr12MoV",
+    "sizes": [
+      { "designation": "SG-80", "lengthMm": 80, "widthMm": 25, "heightMm": 18, "slotWidthMm": 12, "slotDepthMm": 6, "holeDiaMm": 6.6, "holeSpacingMm": 56, "chamferMm": 1.0 },
+      { "designation": "SG-100", "lengthMm": 100, "widthMm": 30, "heightMm": 20, "slotWidthMm": 16, "slotDepthMm": 7, "holeDiaMm": 9.0, "holeSpacingMm": 72, "chamferMm": 1.5 },
+      { "designation": "SG-125", "lengthMm": 125, "widthMm": 35, "heightMm": 22, "slotWidthMm": 20, "slotDepthMm": 8, "holeDiaMm": 11.0, "holeSpacingMm": 92, "chamferMm": 1.5 },
+      { "designation": "SG-160", "lengthMm": 160, "widthMm": 40, "heightMm": 25, "slotWidthMm": 24, "slotDepthMm": 10, "holeDiaMm": 11.0, "holeSpacingMm": 120, "chamferMm": 2.0 }
+    ]
+  },
+  "pilotPins": {
+    "standard": "公开资料整理",
+    "material": "SKD11",
+    "sizes": [
+      { "designation": "PP-6", "pilotDiaMm": 6, "bodyDiaMm": 10, "headDiaMm": 14, "pilotLengthMm": 10, "bodyLengthMm": 30, "headHeightMm": 5, "chamferMm": 1.0 },
+      { "designation": "PP-8", "pilotDiaMm": 8, "bodyDiaMm": 12, "headDiaMm": 16, "pilotLengthMm": 12, "bodyLengthMm": 35, "headHeightMm": 6, "chamferMm": 1.0 },
+      { "designation": "PP-10", "pilotDiaMm": 10, "bodyDiaMm": 16, "headDiaMm": 20, "pilotLengthMm": 14, "bodyLengthMm": 40, "headHeightMm": 7, "chamferMm": 1.5 },
+      { "designation": "PP-12", "pilotDiaMm": 12, "bodyDiaMm": 18, "headDiaMm": 24, "pilotLengthMm": 16, "bodyLengthMm": 45, "headHeightMm": 8, "chamferMm": 1.5 },
+      { "designation": "PP-16", "pilotDiaMm": 16, "bodyDiaMm": 22, "headDiaMm": 28, "pilotLengthMm": 18, "bodyLengthMm": 50, "headHeightMm": 8, "chamferMm": 2.0 }
+    ]
+  },
+  "lifters": {
+    "standard": "公开资料整理",
+    "material": "45",
+    "sizes": [
+      { "designation": "LF-40", "lengthMm": 40, "widthMm": 25, "heightMm": 22, "riseMm": 8, "holeDiaMm": 6.6, "holeSpacingMm": 28 },
+      { "designation": "LF-50", "lengthMm": 50, "widthMm": 32, "heightMm": 28, "riseMm": 10, "holeDiaMm": 9.0, "holeSpacingMm": 36 },
+      { "designation": "LF-63", "lengthMm": 63, "widthMm": 40, "heightMm": 35, "riseMm": 12, "holeDiaMm": 11.0, "holeSpacingMm": 46 }
+    ]
+  }
+}

@@ -1,0 +1,576 @@
+{
+  "schema": "planb-pcb/project@1",
+  "generatedAt": 1795950409915,
+  "project": {
+    "name": "demo-buck",
+    "title": "Demo Buck Converter",
+    "dir": "/tmp/demo-buck",
+    "proFile": "/tmp/demo-buck/demo-buck.kicad_pro",
+    "boardFile": "/tmp/demo-buck/demo-buck.kicad_pcb",
+    "schematicFiles": [
+      "/tmp/demo-buck/demo-buck.kicad_sch"
+    ],
+    "generator": "openpe",
+    "formatVersion": "20260206",
+    "warnings": []
+  },
+  "board": {
+    "bbox": {
+      "x": 40,
+      "y": 50,
+      "w": 100,
+      "h": 80
+    },
+    "areaMm2": 8000,
+    "thicknessMm": 1.6,
+    "copperLayerCount": 2,
+    "layers": [
+      {
+        "name": "F.Cu",
+        "kind": "copper",
+        "visible": true
+      },
+      {
+        "name": "B.Cu",
+        "kind": "copper",
+        "visible": true
+      },
+      {
+        "name": "F.SilkS",
+        "kind": "silkscreen",
+        "visible": true
+      },
+      {
+        "name": "B.SilkS",
+        "kind": "silkscreen",
+        "visible": false
+      },
+      {
+        "name": "Edge.Cuts",
+        "kind": "edge",
+        "visible": true
+      }
+    ],
+    "stackup": [
+      {
+        "name": "F.Cu",
+        "type": "copper",
+        "thicknessMm": 0.035
+      },
+      {
+        "name": "Dielectric",
+        "type": "core",
+        "thicknessMm": 1.53
+      },
+      {
+        "name": "B.Cu",
+        "type": "copper",
+        "thicknessMm": 0.035
+      }
+    ],
+    "outlineClosed": true,
+    "stats": {
+      "footprints": 21,
+      "pads": 120,
+      "segments": 94,
+      "vias": 14,
+      "zones": 2,
+      "nets": 14,
+      "trackLengthMm": 123.4,
+      "drillCount": 30,
+      "componentCount": 21
+    }
+  },
+  "pcb": {
+    "items": [
+      {
+        "t": "poly",
+        "layer": "Edge.Cuts",
+        "points": [
+          [
+            40,
+            50
+          ],
+          [
+            140,
+            50
+          ],
+          [
+            140,
+            130
+          ],
+          [
+            40,
+            130
+          ],
+          [
+            40,
+            50
+          ]
+        ],
+        "width": 0.1,
+        "fill": false
+      },
+      {
+        "t": "line",
+        "layer": "F.Cu",
+        "x1": 60,
+        "y1": 70,
+        "x2": 80,
+        "y2": 70,
+        "width": 0.25,
+        "cap": "round"
+      },
+      {
+        "t": "line",
+        "layer": "B.Cu",
+        "x1": 62,
+        "y1": 90,
+        "x2": 96,
+        "y2": 90,
+        "width": 0.4,
+        "cap": "round"
+      },
+      {
+        "t": "zone",
+        "layer": "B.Cu",
+        "points": [
+          [
+            45,
+            55
+          ],
+          [
+            80,
+            55
+          ],
+          [
+            80,
+            75
+          ],
+          [
+            45,
+            75
+          ]
+        ],
+        "net": "GND",
+        "fill": true
+      },
+      {
+        "t": "pad",
+        "layer": "F.Cu",
+        "x": 70,
+        "y": 80,
+        "w": 1.5,
+        "h": 0.9,
+        "shape": "roundrect",
+        "rx": 0.2,
+        "angle": 0,
+        "drill": 0,
+        "net": "GND",
+        "pin": "1"
+      },
+      {
+        "t": "pad",
+        "layer": "F.Cu",
+        "x": 76,
+        "y": 80,
+        "w": 1.5,
+        "h": 0.9,
+        "shape": "rect",
+        "angle": 90,
+        "drill": 0,
+        "net": "/VIN",
+        "pin": "2"
+      },
+      {
+        "t": "pad",
+        "layer": "F.Cu",
+        "x": 90,
+        "y": 100,
+        "w": 2,
+        "h": 2,
+        "shape": "circle",
+        "drill": 1,
+        "net": "GND",
+        "pin": "3"
+      },
+      {
+        "t": "via",
+        "x": 100,
+        "y": 100,
+        "size": 0.6,
+        "drill": 0.3,
+        "net": "GND"
+      },
+      {
+        "t": "via",
+        "x": 110,
+        "y": 100,
+        "size": 0.6,
+        "drill": 0.3,
+        "net": "/VOUT"
+      },
+      {
+        "t": "rect",
+        "layer": "F.SilkS",
+        "x": 68,
+        "y": 78,
+        "w": 10,
+        "h": 5,
+        "width": 0.15,
+        "fill": false
+      },
+      {
+        "t": "text",
+        "layer": "F.SilkS",
+        "x": 73,
+        "y": 76,
+        "text": "U1",
+        "height": 1,
+        "angle": 0
+      },
+      {
+        "t": "text",
+        "layer": "F.SilkS",
+        "x": 50,
+        "y": 120,
+        "text": "Demo Buck",
+        "height": 1.5,
+        "angle": 0
+      },
+      {
+        "t": "circle",
+        "layer": "F.SilkS",
+        "x": 120,
+        "y": 116,
+        "cx": 120,
+        "cy": 116,
+        "r": 1.5,
+        "width": 0.15,
+        "fill": false
+      },
+      {
+        "t": "arc",
+        "layer": "Edge.Cuts",
+        "sx": 140,
+        "sy": 60,
+        "mx": 145,
+        "my": 70,
+        "ex": 140,
+        "ey": 80,
+        "width": 0.1
+      }
+    ],
+    "footprints": [
+      {
+        "ref": "U1",
+        "value": "LM25017",
+        "libId": "Package_SON:WSON-8",
+        "x": 73,
+        "y": 80,
+        "angle": 0,
+        "layer": "F.Cu"
+      },
+      {
+        "ref": "C1",
+        "value": "10uF",
+        "libId": "Capacitor_SMD:C_0805",
+        "x": 60,
+        "y": 70,
+        "angle": 0,
+        "layer": "F.Cu"
+      },
+      {
+        "ref": "R1",
+        "value": "10k",
+        "libId": "Resistor_SMD:R_0603",
+        "x": 90,
+        "y": 110,
+        "angle": 90,
+        "layer": "F.Cu"
+      }
+    ],
+    "nets": [
+      {
+        "id": 1,
+        "name": "GND",
+        "padCount": 40
+      },
+      {
+        "id": 2,
+        "name": "/VIN",
+        "padCount": 8
+      },
+      {
+        "id": 9,
+        "name": "/VOUT",
+        "padCount": 6
+      }
+    ],
+    "pins": [
+      {
+        "ref": "U1",
+        "pin": "1",
+        "net": "GND",
+        "x": 70,
+        "y": 80,
+        "layer": "F.Cu"
+      },
+      {
+        "ref": "U1",
+        "pin": "2",
+        "net": "/VIN",
+        "x": 76,
+        "y": 80,
+        "layer": "F.Cu"
+      }
+    ]
+  },
+  "schematic": {
+    "bbox": {
+      "x": 20,
+      "y": 20,
+      "w": 200,
+      "h": 120
+    },
+    "items": [
+      {
+        "t": "rect",
+        "layer": "sch",
+        "x": 80,
+        "y": 60,
+        "w": 20,
+        "h": 15,
+        "width": 0.2,
+        "fill": false
+      },
+      {
+        "t": "pin",
+        "x": 76,
+        "y": 65,
+        "x2": 80,
+        "y2": 65,
+        "name": "VIN",
+        "number": "1",
+        "length": 4,
+        "angle": 180
+      },
+      {
+        "t": "pin",
+        "x": 100,
+        "y": 70,
+        "x2": 104,
+        "y2": 70,
+        "name": "SW",
+        "number": "8",
+        "length": 4,
+        "angle": 0
+      },
+      {
+        "t": "line",
+        "layer": "sch-wire",
+        "x1": 104,
+        "y1": 70,
+        "x2": 120,
+        "y2": 70,
+        "width": 0.15
+      },
+      {
+        "t": "junction",
+        "x": 120,
+        "y": 70
+      },
+      {
+        "t": "label",
+        "x": 120,
+        "y": 70,
+        "text": "/VOUT",
+        "angle": 0,
+        "kind": "local"
+      },
+      {
+        "t": "circle",
+        "layer": "sch",
+        "cx": 160,
+        "cy": 100,
+        "r": 3,
+        "width": 0.2,
+        "fill": false
+      },
+      {
+        "t": "text",
+        "x": 84,
+        "y": 58,
+        "text": "U1 LM25017",
+        "height": 1.5,
+        "angle": 0
+      }
+    ],
+    "sheets": [
+      {
+        "path": "/",
+        "page": "1",
+        "name": "Root"
+      }
+    ],
+    "symbols": [
+      {
+        "ref": "U1",
+        "value": "LM25017",
+        "libId": "Regulator_Switching:LM25017",
+        "unit": 1,
+        "dnp": false,
+        "inBom": true,
+        "footprint": "Package_SON:WSON-8",
+        "x": 90,
+        "y": 67,
+        "angle": 0
+      }
+    ]
+  },
+  "bom": {
+    "rows": [
+      {
+        "value": "LM25017",
+        "footprint": "Package_SON:WSON-8",
+        "qty": 1,
+        "refs": [
+          "U1"
+        ],
+        "dnp": false,
+        "libId": "Regulator_Switching:LM25017"
+      },
+      {
+        "value": "10uF",
+        "footprint": "Capacitor_SMD:C_0805",
+        "qty": 3,
+        "refs": [
+          "C1",
+          "C2",
+          "C3"
+        ],
+        "dnp": false,
+        "libId": "Device:C"
+      },
+      {
+        "value": "10k",
+        "footprint": "Resistor_SMD:R_0603",
+        "qty": 2,
+        "refs": [
+          "R1",
+          "R2"
+        ],
+        "dnp": true,
+        "libId": "Device:R"
+      }
+    ],
+    "totals": {
+      "lines": 3,
+      "components": 6,
+      "dnp": 2
+    }
+  },
+  "nets": [
+    {
+      "name": "GND",
+      "pinCount": 40,
+      "pins": [
+        {
+          "ref": "U1",
+          "pin": "1"
+        },
+        {
+          "ref": "C1",
+          "pin": "2"
+        }
+      ]
+    },
+    {
+      "name": "/VIN",
+      "pinCount": 8,
+      "pins": [
+        {
+          "ref": "U1",
+          "pin": "2"
+        }
+      ]
+    }
+  ],
+  "checks": {
+    "items": [
+      {
+        "id": "outline-closed",
+        "level": "info",
+        "title": "板框闭合",
+        "detail": "板框首尾相接，闭合判定通过",
+        "refs": []
+      },
+      {
+        "id": "thin-track",
+        "level": "warn",
+        "title": "线宽偏小",
+        "detail": "2 段走线宽度 0.12 mm 小于阈值 0.15 mm",
+        "refs": []
+      },
+      {
+        "id": "single-pin-net",
+        "level": "warn",
+        "title": "单端网络",
+        "detail": "网络 Net-(C5-Pad1) 只有 1 个焊盘",
+        "refs": []
+      }
+    ],
+    "summary": {
+      "error": 0,
+      "warn": 2,
+      "info": 1
+    }
+  },
+  "quote": {
+    "inputs": {
+      "widthMm": 100,
+      "heightMm": 80,
+      "layers": 2,
+      "qty": 10,
+      "thicknessMm": 1.6,
+      "copperOz": 1,
+      "surface": "HASL",
+      "leadTimeDays": 5
+    },
+    "lines": [
+      {
+        "key": "engineering",
+        "label": "工程费",
+        "amount": 80,
+        "detail": "一次性"
+      },
+      {
+        "key": "material",
+        "label": "板材与开料",
+        "amount": 45.6,
+        "detail": "0.008 m² × 2 层"
+      },
+      {
+        "key": "drill",
+        "label": "钻孔",
+        "amount": 30,
+        "detail": "30 孔"
+      },
+      {
+        "key": "surface",
+        "label": "表面处理",
+        "amount": 12,
+        "detail": "HASL"
+      }
+    ],
+    "total": 167.6,
+    "unitPrice": 16.76,
+    "currency": "CNY",
+    "assumptions": [
+      "按 100 × 80 mm、2 层、10 片估算"
+    ],
+    "notes": [
+      "规则化工程估算，正式报价以厂商询价为准"
+    ]
+  }
+}

@@ -1,0 +1,281 @@
+{
+  "schema": "planb-pack/structures/v1",
+  "updated": "2026-12-10",
+  "sourceNotes": [
+    "结构命名与闭合方式参考 FEFCO/ECMA 常用盒型；参数是工程估算与常见刀模做法，不是标准原文或供应商图纸。",
+    "所有尺寸默认按外尺寸输入；带 t 的公式使用纸板标称厚度，实际生产需按压痕、刀模与材料回弹复核。",
+    "featureParams 中的数值是默认值，宿主会按盒型尺寸和纸厚解析成毫米参数。"
+  ],
+  "structures": [
+    {
+      "id": "rte",
+      "code": "RTE",
+      "name": "反向插口盒",
+      "standard": "FEFCO 0211 / reverse tuck end",
+      "family": "folding-carton",
+      "closure": "tuck",
+      "dimensionBasis": "outside",
+      "panelSequence": [
+        "front",
+        "right",
+        "back",
+        "left",
+        "glue"
+      ],
+      "features": {
+        "glue": {
+          "widthRatio": 0.22,
+          "minMm": 10,
+          "maxMm": 16,
+          "cornerCutMm": 2.5
+        },
+        "tuck": {
+          "clearanceMm": 1.5,
+          "minDepthMm": 10,
+          "lipDepthRatio": 0.18,
+          "lipMinMm": 8,
+          "lipMaxMm": 14,
+          "lipWidthRatio": 0.72,
+          "lipCornerMm": 2,
+          "foldDeg": 180
+        },
+        "dust": {
+          "depthRatio": 0.9,
+          "minMm": 12,
+          "insetRatio": 0.06,
+          "chamferMm": 3,
+          "clearanceMm": 1
+        },
+        "major": {
+          "chamferMm": 3,
+          "shoulderInsetMm": 0
+        },
+        "panel": {
+          "cornerReliefMm": 0
+        }
+      },
+      "reference": {
+        "blankFormula": "flatWidth = 2L + 2W + glue; flatHeight = D + max(dustDepth, tuckDepth + lipDepth) × 2",
+        "note": "上下插口反向布置；实际刀模还需锁扣/清废与压痕补偿。"
+      },
+      "knownSample": {
+        "lengthMm": 80,
+        "widthMm": 40,
+        "depthMm": 120,
+        "boardThicknessMm": 0.45,
+        "expected": {
+          "glueRangeMm": [
+            10,
+            16
+          ],
+          "lipWidthRatio": [
+            0.65,
+            0.8
+          ]
+        }
+      },
+      "notes": [
+        "上下插口反向，成型后开盒方向相反。",
+        "插口主翼深度约等于盒宽减纸厚与间隙；插舌宽度按主翼宽度比例生成。"
+      ]
+    },
+    {
+      "id": "ste",
+      "code": "STE",
+      "name": "正向插口盒",
+      "standard": "FEFCO 0210 / straight tuck end",
+      "family": "folding-carton",
+      "closure": "tuck",
+      "dimensionBasis": "outside",
+      "panelSequence": [
+        "front",
+        "right",
+        "back",
+        "left",
+        "glue"
+      ],
+      "features": {
+        "glue": {
+          "widthRatio": 0.22,
+          "minMm": 10,
+          "maxMm": 16,
+          "cornerCutMm": 2.5
+        },
+        "tuck": {
+          "clearanceMm": 1.5,
+          "minDepthMm": 10,
+          "lipDepthRatio": 0.18,
+          "lipMinMm": 8,
+          "lipMaxMm": 14,
+          "lipWidthRatio": 0.72,
+          "lipCornerMm": 2,
+          "foldDeg": 180
+        },
+        "dust": {
+          "depthRatio": 0.9,
+          "minMm": 12,
+          "insetRatio": 0.06,
+          "chamferMm": 3,
+          "clearanceMm": 1
+        },
+        "major": {
+          "chamferMm": 3,
+          "shoulderInsetMm": 0
+        },
+        "panel": {
+          "cornerReliefMm": 0
+        }
+      },
+      "reference": {
+        "blankFormula": "flatWidth = 2L + 2W + glue; flatHeight = D + max(dustDepth, tuckDepth + lipDepth) × 2",
+        "note": "上下插口同向；主翼与插舌结构同反向插口盒。"
+      },
+      "knownSample": {
+        "lengthMm": 80,
+        "widthMm": 40,
+        "depthMm": 120,
+        "boardThicknessMm": 0.45,
+        "expected": {
+          "glueRangeMm": [
+            10,
+            16
+          ],
+          "lipWidthRatio": [
+            0.65,
+            0.8
+          ]
+        }
+      },
+      "notes": [
+        "上下插口同向，成型后两侧开启方向一致。"
+      ]
+    },
+    {
+      "id": "sleeve",
+      "code": "SLEEVE",
+      "name": "封套 / 套筒",
+      "standard": "generic folded sleeve",
+      "family": "folding-carton",
+      "closure": "open",
+      "dimensionBasis": "outside",
+      "panelSequence": [
+        "front",
+        "right",
+        "back",
+        "left",
+        "glue"
+      ],
+      "features": {
+        "glue": {
+          "widthRatio": 0.2,
+          "minMm": 9,
+          "maxMm": 16,
+          "cornerCutMm": 1.5
+        },
+        "tuck": null,
+        "dust": null,
+        "major": null,
+        "panel": {
+          "cornerReliefMm": 0
+        }
+      },
+      "reference": {
+        "blankFormula": "flatWidth = 2L + 2W + glue; flatHeight = D",
+        "note": "无上下闭合；长度方向按推进间隙留量。"
+      },
+      "knownSample": null,
+      "notes": [
+        "封套无上下闭合，长度方向留 0.5–1 mm 推进间隙。"
+      ]
+    },
+    {
+      "id": "rsc",
+      "code": "RSC",
+      "name": "瓦楞开槽箱（RSC）",
+      "standard": "FEFCO 0201 / regular slotted container",
+      "family": "corrugated",
+      "closure": "slotted",
+      "dimensionBasis": "outside",
+      "panelSequence": [
+        "front",
+        "right",
+        "back",
+        "left",
+        "glue"
+      ],
+      "features": {
+        "glue": {
+          "widthRatio": 0.08,
+          "minMm": 25,
+          "maxMm": 40,
+          "cornerCutMm": 2
+        },
+        "tuck": null,
+        "dust": null,
+        "major": {
+          "depthRatio": 0.5,
+          "chamferMm": 2,
+          "gapMm": 2
+        },
+        "minor": {
+          "depthRatio": 0.5,
+          "insetRatio": 0.04,
+          "gapMm": 2
+        },
+        "panel": {
+          "cornerReliefMm": 0
+        }
+      },
+      "reference": {
+        "blankFormula": "flatWidth = 2L + 2W + joint; flatHeight = D + W",
+        "note": "长摇盖深度约 W/2，短摇盖约 L/2；箱高与长宽比需做堆码校核。"
+      },
+      "knownSample": {
+        "lengthMm": 400,
+        "widthMm": 300,
+        "depthMm": 300,
+        "boardThicknessMm": 3,
+        "expected": {
+          "flatWidthMm": 1425,
+          "flatHeightMm": 600
+        }
+      },
+      "notes": [
+        "长摇盖深度按盒宽一半；短摇盖按盒长一半并留 2 mm 间隙。"
+      ]
+    },
+    {
+      "id": "tray",
+      "code": "TRAY",
+      "name": "浅盘 / 托盘",
+      "standard": "generic open tray",
+      "family": "folding-carton",
+      "closure": "open",
+      "dimensionBasis": "outside",
+      "panelSequence": [
+        "base",
+        "front-wall",
+        "back-wall",
+        "left-wall",
+        "right-wall"
+      ],
+      "features": {
+        "wall": {
+          "cornerReliefMm": 1.5,
+          "wallInsetMm": 0
+        },
+        "panel": {
+          "cornerReliefMm": 1.5
+        }
+      },
+      "reference": {
+        "blankFormula": "flatWidth = L + 2D; flatHeight = W + 2D",
+        "note": "四墙折起，开放角；需要封闭角时另加锁角/贴角工艺。"
+      },
+      "knownSample": null,
+      "notes": [
+        "四墙折起后为开口结构，无顶盖；墙角为对接缝，纸厚与压痕位置影响缝隙。"
+      ]
+    }
+  ]
+}

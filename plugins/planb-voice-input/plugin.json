@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-voice-input",
+  "name": "语音输入",
+  "version": "0.2.1",
+  "description": "本机语音输入：输入框麦克风按钮录音，调用本机 Whisper 转写后写入当前草稿；模型与语言可配置。",
+  "author": "iuniva",
+  "icon": "mic",
+  "accent": "green",
+  "category": "输入",
+  "defaultEnabled": true,
+  "capabilities": [
+    "client",
+    "host",
+    "speech"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": true,
+    "shell": false,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "configFields": [
+    {
+      "key": "model",
+      "label": "Whisper 模型",
+      "description": "首次使用会下载对应模型（tiny 72 MB / base 139 MB / small 461 MB / medium 1.4 GB）。中文口述建议 small。",
+      "type": "select",
+      "default": "small",
+      "options": [
+        {
+          "label": "tiny（最快，准确率低）",
+          "value": "tiny"
+        },
+        {
+          "label": "base（较快）",
+          "value": "base"
+        },
+        {
+          "label": "small（推荐）",
+          "value": "small"
+        },
+        {
+          "label": "medium（更准，更慢）",
+          "value": "medium"
+        }
+      ]
+    },
+    {
+      "key": "prewarm",
+      "label": "预加载模型",
+      "description": "应用启动后在后台加载模型，第一次录音就能直接转写；会占用约 1 GB 内存。没有模型文件时不会触发下载。",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "language",
+      "label": "识别语言",
+      "description": "BCP-47 语言码；填 auto 让 Whisper 自行判断。",
+      "type": "text",
+      "default": "zh"
+    },
+    {
+      "key": "whisperPath",
+      "label": "Whisper CLI 路径",
+      "description": "留空自动探测 /opt/homebrew/bin/whisper、/usr/local/bin/whisper 与 PATH。",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "pythonPath",
+      "label": "Python 解释器",
+      "description": "必须已安装 openai-whisper（Python 模块）。留空从 whisper CLI 的 shebang 与 PATH 自动探测；只写 CLI 路径不够。",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "modelDir",
+      "label": "模型目录",
+      "description": "留空使用 <PLANB_HOME>/models/whisper。",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "timeoutSeconds",
+      "label": "单次转写超时",
+      "type": "number",
+      "default": 300,
+      "min": 30,
+      "max": 900,
+      "unit": "秒"
+    }
+  ],
+  "scopes": [
+    "global"
+  ]
+}

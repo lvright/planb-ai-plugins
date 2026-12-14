@@ -1,0 +1,50 @@
+{
+  "schema": "planb-hardware-mold/standard-table/v1",
+  "standard": "GB/T 2861",
+  "revision": "2008 系列（参考）",
+  "title": "冲模导向件参数系列（导柱 / 导套）",
+  "source": "公开标准资料整理，采购前核对最新版本",
+  "fieldNotes": {
+    "guideDiaMm": "导向段公称直径（与导套滑动配合，常取 H7/g6）",
+    "fixedDiaMm": "固定段直径（压入模座，常取 H7/r6），台阶式导柱用",
+    "fixedLengthMm": "固定段长度（mm）",
+    "chamferMm": "端部倒角（mm×45°）",
+    "outerDiaMm": "导套外圆直径（压入上模座）",
+    "flangeDiaMm": "法兰外径（mm）",
+    "flangeHeightMm": "法兰厚度（mm）",
+    "boreMm": "内孔直径（与导柱配合）",
+    "oilGrooveWidthMm": "油槽宽度（mm）",
+    "oilGrooveDepthMm": "油槽深度（mm）",
+    "oilGrooveCount": "油槽数量"
+  },
+  "guidePosts": {
+    "material": "GCr15",
+    "standard": "GB/T 2861.1-2008（参考）",
+    "sizeSeries": [
+      { "guideDiaMm": 16, "fixedDiaMm": 20, "fixedLengthMm": 32, "chamferMm": 1.5, "lengthsMm": [130, 140, 150, 160, 170, 180] },
+      { "guideDiaMm": 20, "fixedDiaMm": 25, "fixedLengthMm": 35, "chamferMm": 2.0, "lengthsMm": [140, 150, 160, 170, 180, 190, 200] },
+      { "guideDiaMm": 25, "fixedDiaMm": 32, "fixedLengthMm": 40, "chamferMm": 2.0, "lengthsMm": [160, 170, 180, 190, 200, 220, 240] },
+      { "guideDiaMm": 30, "fixedDiaMm": 38, "fixedLengthMm": 45, "chamferMm": 2.5, "lengthsMm": [180, 200, 220, 240, 260, 280] },
+      { "guideDiaMm": 35, "fixedDiaMm": 45, "fixedLengthMm": 50, "chamferMm": 2.5, "lengthsMm": [200, 220, 240, 260, 280, 300] },
+      { "guideDiaMm": 40, "fixedDiaMm": 50, "fixedLengthMm": 55, "chamferMm": 3.0, "lengthsMm": [220, 240, 260, 280, 300, 320] },
+      { "guideDiaMm": 45, "fixedDiaMm": 56, "fixedLengthMm": 60, "chamferMm": 3.0, "lengthsMm": [240, 260, 280, 300, 320, 350] },
+      { "guideDiaMm": 50, "fixedDiaMm": 62, "fixedLengthMm": 65, "chamferMm": 3.5, "lengthsMm": [260, 280, 300, 320, 350, 400] }
+    ],
+    "oilGroove": { "widthMm": 2.0, "depthMm": 0.5, "count": 2, "positionsFromGuideStartPct": [30, 65] }
+  },
+  "guideBushings": {
+    "material": "GCr15",
+    "standard": "GB/T 2861.3-2008（参考）",
+    "sizeSeries": [
+      { "boreMm": 16, "outerDiaMm": 28, "flangeDiaMm": 42, "flangeHeightMm": 6.0, "chamferMm": 1.5, "lengthsMm": [60, 70, 80, 90] },
+      { "boreMm": 20, "outerDiaMm": 32, "flangeDiaMm": 47, "flangeHeightMm": 6.0, "chamferMm": 2.0, "lengthsMm": [70, 80, 90, 100] },
+      { "boreMm": 25, "outerDiaMm": 38, "flangeDiaMm": 54, "flangeHeightMm": 7.0, "chamferMm": 2.0, "lengthsMm": [80, 90, 100, 110, 120] },
+      { "boreMm": 30, "outerDiaMm": 45, "flangeDiaMm": 62, "flangeHeightMm": 8.0, "chamferMm": 2.5, "lengthsMm": [90, 100, 110, 120, 130] },
+      { "boreMm": 35, "outerDiaMm": 50, "flangeDiaMm": 70, "flangeHeightMm": 8.0, "chamferMm": 2.5, "lengthsMm": [100, 110, 120, 130, 140] },
+      { "boreMm": 40, "outerDiaMm": 58, "flangeDiaMm": 78, "flangeHeightMm": 9.0, "chamferMm": 3.0, "lengthsMm": [110, 120, 130, 140, 150] },
+      { "boreMm": 45, "outerDiaMm": 65, "flangeDiaMm": 86, "flangeHeightMm": 9.0, "chamferMm": 3.0, "lengthsMm": [120, 130, 140, 150, 160] },
+      { "boreMm": 50, "outerDiaMm": 70, "flangeDiaMm": 92, "flangeHeightMm": 10.0, "chamferMm": 3.5, "lengthsMm": [130, 140, 150, 160, 180] }
+    ],
+    "oilGroove": { "widthMm": 2.0, "depthMm": 0.4, "count": 2, "positionsFromFlangePct": [25, 55] }
+  }
+}

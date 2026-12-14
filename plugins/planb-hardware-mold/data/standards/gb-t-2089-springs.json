@@ -1,0 +1,35 @@
+{
+  "schema": "planb-hardware-mold/standard-table/v1",
+  "standard": "GB/T 2089",
+  "revision": "2009 系列（参考）",
+  "title": "普通圆柱螺旋压缩弹簧参数系列",
+  "source": "公开标准资料整理，采购前核对最新版本",
+  "fieldNotes": {
+    "wireDiaMm": "材料直径 d（mm）",
+    "outerDiaMm": "弹簧外径 D（mm）",
+    "freeLengthMm": "自由长度 L0（mm）",
+    "activeTurns": "有效圈数 n（参考）",
+    "totalTurns": "总圈数（含两端并紧磨平）",
+    "loadClass": "载荷类型：light / medium / heavy",
+    "material": "65Mn，两端并紧磨平"
+  },
+  "material": "65Mn",
+  "standard": "GB/T 2089-2009（参考）",
+  "springs": [
+    { "designation": "DS-16-40-L", "wireDiaMm": 2.0, "outerDiaMm": 16, "freeLengthMm": 40, "activeTurns": 5.5, "totalTurns": 7.5, "loadClass": "light" },
+    { "designation": "DS-16-50-M", "wireDiaMm": 2.5, "outerDiaMm": 16, "freeLengthMm": 50, "activeTurns": 5.0, "totalTurns": 7.0, "loadClass": "medium" },
+    { "designation": "DS-20-40-L", "wireDiaMm": 2.5, "outerDiaMm": 20, "freeLengthMm": 40, "activeTurns": 5.0, "totalTurns": 7.0, "loadClass": "light" },
+    { "designation": "DS-20-50-M", "wireDiaMm": 3.0, "outerDiaMm": 20, "freeLengthMm": 50, "activeTurns": 5.0, "totalTurns": 7.0, "loadClass": "medium" },
+    { "designation": "DS-20-60-M", "wireDiaMm": 3.5, "outerDiaMm": 20, "freeLengthMm": 60, "activeTurns": 5.5, "totalTurns": 7.5, "loadClass": "medium" },
+    { "designation": "DS-25-50-M", "wireDiaMm": 3.0, "outerDiaMm": 25, "freeLengthMm": 50, "activeTurns": 5.5, "totalTurns": 7.5, "loadClass": "medium" },
+    { "designation": "DS-25-60-M", "wireDiaMm": 3.5, "outerDiaMm": 25, "freeLengthMm": 60, "activeTurns": 5.5, "totalTurns": 7.5, "loadClass": "medium" },
+    { "designation": "DS-25-80-H", "wireDiaMm": 4.0, "outerDiaMm": 25, "freeLengthMm": 80, "activeTurns": 6.0, "totalTurns": 8.0, "loadClass": "heavy" },
+    { "designation": "DS-30-60-M", "wireDiaMm": 3.5, "outerDiaMm": 30, "freeLengthMm": 60, "activeTurns": 5.5, "totalTurns": 7.5, "loadClass": "medium" },
+    { "designation": "DS-30-80-H", "wireDiaMm": 4.5, "outerDiaMm": 30, "freeLengthMm": 80, "activeTurns": 6.0, "totalTurns": 8.0, "loadClass": "heavy" },
+    { "designation": "DS-40-80-M", "wireDiaMm": 5.0, "outerDiaMm": 40, "freeLengthMm": 80, "activeTurns": 6.0, "totalTurns": 8.0, "loadClass": "medium" },
+    { "designation": "DS-40-100-H", "wireDiaMm": 6.0, "outerDiaMm": 40, "freeLengthMm": 100, "activeTurns": 6.5, "totalTurns": 8.5, "loadClass": "heavy" },
+    { "designation": "DS-50-100-M", "wireDiaMm": 6.0, "outerDiaMm": 50, "freeLengthMm": 100, "activeTurns": 6.5, "totalTurns": 8.5, "loadClass": "medium" },
+    { "designation": "DS-50-120-H", "wireDiaMm": 7.0, "outerDiaMm": 50, "freeLengthMm": 120, "activeTurns": 7.0, "totalTurns": 9.0, "loadClass": "heavy" },
+    { "designation": "DS-63-120-H", "wireDiaMm": 8.0, "outerDiaMm": 63, "freeLengthMm": 120, "activeTurns": 7.0, "totalTurns": 9.0, "loadClass": "heavy" }
+  ]
+}

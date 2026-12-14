@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="200mm" height="150mm" viewBox="0 0 200 150">
+  <g id="cut" stroke="#ff0000" fill="none" stroke-width="0.3">
+    <path d="M10 10 H190 V60 H150 V140 H10 Z"/>
+  </g>
+  <g id="crease" stroke="#0000ff" fill="none" stroke-width="0.25" stroke-dasharray="3 1.5">
+    <path d="M70 10 V140 M130 10 V60 M130 140 V60"/>
+  </g>
+  <g id="foil" stroke="#d4af37" fill="none" stroke-width="0.4">
+    <path d="M80 40 H120 V60 H80 Z"/>
+  </g>
+  <g id="uv" fill="#800080" stroke="none">
+    <circle cx="170" cy="30" r="8"/>
+  </g>
+  <g id="window">
+    <path d="M40 70 H80 V110 H40 Z" fill="none" stroke="#0e7490"/>
+  </g>
+  <g id="bleed" stroke="#00ff00" fill="none" stroke-width="0.2">
+    <path d="M7 7 H193 V57 H153 V143 H7 Z"/>
+  </g>
+  <text x="20" y="20">sample dieline</text>
+</svg>

@@ -1,0 +1,28 @@
+{
+  "schema": "planb-hardware-mold/standard-table/v1",
+  "standard": "GB/T 119.1",
+  "revision": "2000 系列（参考）",
+  "title": "圆柱销参数系列",
+  "source": "公开标准资料整理，采购前核对最新版本",
+  "fieldNotes": {
+    "dMm": "公称直径（mm）",
+    "chamferMm": "端部倒角（mm×45°）",
+    "lengthsMm": "常用公称长度系列（mm）",
+    "tolerance": "直径公差参考 m6 / h8，按配合要求选用"
+  },
+  "material": "GCr15",
+  "standard": "GB/T 119.1-2000（参考）",
+  "hardnessHRC": "58-62",
+  "sizes": [
+    { "dMm": 3, "chamferMm": 0.5, "lengthsMm": [6, 8, 10, 12, 16, 20] },
+    { "dMm": 4, "chamferMm": 0.5, "lengthsMm": [8, 10, 12, 16, 20, 25, 30] },
+    { "dMm": 5, "chamferMm": 0.6, "lengthsMm": [10, 12, 16, 20, 25, 30, 35, 40] },
+    { "dMm": 6, "chamferMm": 0.8, "lengthsMm": [12, 16, 20, 25, 30, 35, 40, 45, 50] },
+    { "dMm": 8, "chamferMm": 1.0, "lengthsMm": [16, 20, 25, 30, 35, 40, 45, 50, 60, 70] },
+    { "dMm": 10, "chamferMm": 1.2, "lengthsMm": [20, 25, 30, 35, 40, 45, 50, 60, 70, 80] },
+    { "dMm": 12, "chamferMm": 1.5, "lengthsMm": [25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100] },
+    { "dMm": 16, "chamferMm": 2.0, "lengthsMm": [30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 120] },
+    { "dMm": 20, "chamferMm": 2.5, "lengthsMm": [40, 45, 50, 60, 70, 80, 90, 100, 120, 140] },
+    { "dMm": 25, "chamferMm": 3.0, "lengthsMm": [50, 60, 70, 80, 90, 100, 120, 140, 160] }
+  ]
+}

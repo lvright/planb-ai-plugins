@@ -1,0 +1,95 @@
+{
+  "schema": "planb-hardware-mold/standard-table/v1",
+  "standard": "GB/T 2851",
+  "revision": "2008 系列（参考）",
+  "title": "冲模模架参数系列",
+  "source": "公开标准资料整理，采购前核对最新版本",
+  "fields": ["seriesId", "seriesName", "guidePostCount", "sizes"],
+  "fieldNotes": {
+    "code": "模架规格 W×L（mm）",
+    "heightRangeMm": "闭合高度范围（mm），随垫板与设备调整",
+    "upperShoeMm": "上模座厚度（mm）",
+    "lowerShoeMm": "下模座厚度（mm）",
+    "guidePostDiaMm": "导柱直径（mm）"
+  },
+  "series": [
+    {
+      "seriesId": "GB-T2851-1",
+      "seriesName": "后侧导柱模架",
+      "guidePostCount": 2,
+      "sizes": [
+        { "code": "100×80", "wMm": 100, "lMm": 80, "heightRangeMm": [140, 170], "upperShoeMm": 25, "lowerShoeMm": 30, "guidePostDiaMm": 20 },
+        { "code": "125×100", "wMm": 125, "lMm": 100, "heightRangeMm": [140, 180], "upperShoeMm": 25, "lowerShoeMm": 30, "guidePostDiaMm": 20 },
+        { "code": "160×125", "wMm": 160, "lMm": 125, "heightRangeMm": [150, 190], "upperShoeMm": 30, "lowerShoeMm": 35, "guidePostDiaMm": 25 },
+        { "code": "200×160", "wMm": 200, "lMm": 160, "heightRangeMm": [160, 210], "upperShoeMm": 30, "lowerShoeMm": 40, "guidePostDiaMm": 25 },
+        { "code": "250×200", "wMm": 250, "lMm": 200, "heightRangeMm": [170, 230], "upperShoeMm": 35, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "315×250", "wMm": 315, "lMm": 250, "heightRangeMm": [190, 250], "upperShoeMm": 40, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "400×315", "wMm": 400, "lMm": 315, "heightRangeMm": [210, 280], "upperShoeMm": 45, "lowerShoeMm": 55, "guidePostDiaMm": 35 },
+        { "code": "500×400", "wMm": 500, "lMm": 400, "heightRangeMm": [230, 300], "upperShoeMm": 50, "lowerShoeMm": 60, "guidePostDiaMm": 35 },
+        { "code": "630×500", "wMm": 630, "lMm": 500, "heightRangeMm": [260, 340], "upperShoeMm": 60, "lowerShoeMm": 70, "guidePostDiaMm": 45 },
+        { "code": "800×630", "wMm": 800, "lMm": 630, "heightRangeMm": [300, 390], "upperShoeMm": 70, "lowerShoeMm": 80, "guidePostDiaMm": 45 }
+      ]
+    },
+    {
+      "seriesId": "GB-T2851-2",
+      "seriesName": "对角导柱模架",
+      "guidePostCount": 2,
+      "sizes": [
+        { "code": "100×80", "wMm": 100, "lMm": 80, "heightRangeMm": [140, 170], "upperShoeMm": 25, "lowerShoeMm": 30, "guidePostDiaMm": 20 },
+        { "code": "125×100", "wMm": 125, "lMm": 100, "heightRangeMm": [140, 180], "upperShoeMm": 25, "lowerShoeMm": 30, "guidePostDiaMm": 20 },
+        { "code": "160×125", "wMm": 160, "lMm": 125, "heightRangeMm": [150, 190], "upperShoeMm": 30, "lowerShoeMm": 35, "guidePostDiaMm": 25 },
+        { "code": "200×160", "wMm": 200, "lMm": 160, "heightRangeMm": [160, 210], "upperShoeMm": 30, "lowerShoeMm": 40, "guidePostDiaMm": 25 },
+        { "code": "250×200", "wMm": 250, "lMm": 200, "heightRangeMm": [170, 230], "upperShoeMm": 35, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "315×250", "wMm": 315, "lMm": 250, "heightRangeMm": [190, 250], "upperShoeMm": 40, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "400×315", "wMm": 400, "lMm": 315, "heightRangeMm": [210, 280], "upperShoeMm": 45, "lowerShoeMm": 55, "guidePostDiaMm": 35 },
+        { "code": "500×400", "wMm": 500, "lMm": 400, "heightRangeMm": [230, 300], "upperShoeMm": 50, "lowerShoeMm": 60, "guidePostDiaMm": 35 },
+        { "code": "630×500", "wMm": 630, "lMm": 500, "heightRangeMm": [260, 340], "upperShoeMm": 60, "lowerShoeMm": 70, "guidePostDiaMm": 45 }
+      ]
+    },
+    {
+      "seriesId": "GB-T2851-3",
+      "seriesName": "中间导柱模架",
+      "guidePostCount": 2,
+      "sizes": [
+        { "code": "100×80", "wMm": 100, "lMm": 80, "heightRangeMm": [140, 170], "upperShoeMm": 25, "lowerShoeMm": 30, "guidePostDiaMm": 20 },
+        { "code": "125×100", "wMm": 125, "lMm": 100, "heightRangeMm": [140, 180], "upperShoeMm": 25, "lowerShoeMm": 30, "guidePostDiaMm": 20 },
+        { "code": "160×125", "wMm": 160, "lMm": 125, "heightRangeMm": [150, 190], "upperShoeMm": 30, "lowerShoeMm": 35, "guidePostDiaMm": 25 },
+        { "code": "200×160", "wMm": 200, "lMm": 160, "heightRangeMm": [160, 210], "upperShoeMm": 30, "lowerShoeMm": 40, "guidePostDiaMm": 25 },
+        { "code": "250×200", "wMm": 250, "lMm": 200, "heightRangeMm": [170, 230], "upperShoeMm": 35, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "315×250", "wMm": 315, "lMm": 250, "heightRangeMm": [190, 250], "upperShoeMm": 40, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "400×315", "wMm": 400, "lMm": 315, "heightRangeMm": [210, 280], "upperShoeMm": 45, "lowerShoeMm": 55, "guidePostDiaMm": 35 },
+        { "code": "500×400", "wMm": 500, "lMm": 400, "heightRangeMm": [230, 300], "upperShoeMm": 50, "lowerShoeMm": 60, "guidePostDiaMm": 35 },
+        { "code": "630×500", "wMm": 630, "lMm": 500, "heightRangeMm": [260, 340], "upperShoeMm": 60, "lowerShoeMm": 70, "guidePostDiaMm": 45 }
+      ]
+    },
+    {
+      "seriesId": "GB-T2851-4",
+      "seriesName": "四导柱模架",
+      "guidePostCount": 4,
+      "sizes": [
+        { "code": "160×125", "wMm": 160, "lMm": 125, "heightRangeMm": [150, 190], "upperShoeMm": 30, "lowerShoeMm": 35, "guidePostDiaMm": 25 },
+        { "code": "200×160", "wMm": 200, "lMm": 160, "heightRangeMm": [160, 210], "upperShoeMm": 30, "lowerShoeMm": 40, "guidePostDiaMm": 25 },
+        { "code": "250×200", "wMm": 250, "lMm": 200, "heightRangeMm": [170, 230], "upperShoeMm": 35, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "315×250", "wMm": 315, "lMm": 250, "heightRangeMm": [190, 250], "upperShoeMm": 40, "lowerShoeMm": 45, "guidePostDiaMm": 30 },
+        { "code": "400×315", "wMm": 400, "lMm": 315, "heightRangeMm": [210, 280], "upperShoeMm": 45, "lowerShoeMm": 55, "guidePostDiaMm": 35 },
+        { "code": "500×400", "wMm": 500, "lMm": 400, "heightRangeMm": [230, 300], "upperShoeMm": 50, "lowerShoeMm": 60, "guidePostDiaMm": 35 },
+        { "code": "630×500", "wMm": 630, "lMm": 500, "heightRangeMm": [260, 340], "upperShoeMm": 60, "lowerShoeMm": 70, "guidePostDiaMm": 45 },
+        { "code": "800×630", "wMm": 800, "lMm": 630, "heightRangeMm": [300, 390], "upperShoeMm": 70, "lowerShoeMm": 80, "guidePostDiaMm": 45 }
+      ]
+    },
+    {
+      "seriesId": "GB-T2851-5",
+      "seriesName": "后侧导柱窄形模架",
+      "guidePostCount": 2,
+      "sizes": [
+        { "code": "100×63", "wMm": 100, "lMm": 63, "heightRangeMm": [130, 160], "upperShoeMm": 22, "lowerShoeMm": 28, "guidePostDiaMm": 18 },
+        { "code": "125×80", "wMm": 125, "lMm": 80, "heightRangeMm": [140, 170], "upperShoeMm": 25, "lowerShoeMm": 30, "guidePostDiaMm": 20 },
+        { "code": "160×100", "wMm": 160, "lMm": 100, "heightRangeMm": [150, 190], "upperShoeMm": 28, "lowerShoeMm": 32, "guidePostDiaMm": 22 },
+        { "code": "200×125", "wMm": 200, "lMm": 125, "heightRangeMm": [160, 200], "upperShoeMm": 30, "lowerShoeMm": 35, "guidePostDiaMm": 25 },
+        { "code": "250×160", "wMm": 250, "lMm": 160, "heightRangeMm": [170, 220], "upperShoeMm": 35, "lowerShoeMm": 40, "guidePostDiaMm": 28 },
+        { "code": "315×200", "wMm": 315, "lMm": 200, "heightRangeMm": [190, 240], "upperShoeMm": 38, "lowerShoeMm": 42, "guidePostDiaMm": 30 },
+        { "code": "400×250", "wMm": 400, "lMm": 250, "heightRangeMm": [210, 270], "upperShoeMm": 42, "lowerShoeMm": 45, "guidePostDiaMm": 32 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-pcb",
+  "name": "PCB 工程",
+  "version": "0.1.0",
+  "description": "AI PCB 工程：tscircuit 引擎从电路描述生成真实连接与自动布线的 .kicad_pro/.kicad_pcb/.kicad_sch 与立创EDA 专业版 .eprj3 工程，并导出 Gerber/BOM/坐标/板级 STEP；点击 .kicad_* / .eprj3 在右侧预览 PCB/原理图/3D/层叠/BOM/网络/检查/报价。",
+  "author": "iuniva",
+  "icon": "circuit-board",
+  "accent": "sky",
+  "category": "制造",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": true,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "configFields": [
+    {
+      "key": "currency",
+      "label": "报价币种",
+      "description": "规则化报价使用的币种；正式报价以厂商询价为准。",
+      "type": "select",
+      "options": [
+        {
+          "label": "人民币（CNY）",
+          "value": "CNY"
+        },
+        {
+          "label": "美元（USD）",
+          "value": "USD"
+        }
+      ],
+      "default": "CNY"
+    },
+    {
+      "key": "defaultQuantity",
+      "label": "默认数量（片）",
+      "description": "报价与检查未指定数量时使用。",
+      "type": "number",
+      "default": 10,
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "key": "defaultLayers",
+      "label": "默认层数",
+      "description": "工程没有层叠信息时用于报价的层数。",
+      "type": "number",
+      "default": 2,
+      "min": 1,
+      "max": 32
+    },
+    {
+      "key": "minTraceWidthMm",
+      "label": "最小线宽（mm）",
+      "description": "检查低于该线宽的走线并给出警告。",
+      "type": "number",
+      "default": 0.15,
+      "min": 0.05,
+      "max": 2
+    },
+    {
+      "key": "minDrillMm",
+      "label": "最小孔径（mm）",
+      "description": "检查低于该孔径的钻孔并给出警告。",
+      "type": "number",
+      "default": 0.2,
+      "min": 0.1,
+      "max": 6
+    },
+    {
+      "key": "maxBoardMm",
+      "label": "单板最大边长（mm）",
+      "description": "超过该边长的板在检查中提示尺寸风险。",
+      "type": "number",
+      "default": 600,
+      "min": 50,
+      "max": 2000
+    }
+  ],
+  "features": [
+    "preview",
+    "3d-preview",
+    "circuit-generate",
+    "fab-export",
+    "eprj3",
+    "project-generate",
+    "schematic-preview",
+    "pcb-preview",
+    "layer-stackup",
+    "bom",
+    "netlist",
+    "design-check",
+    "quote",
+    "report"
+  ]
+}

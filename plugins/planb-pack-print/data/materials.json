@@ -1,0 +1,381 @@
+{
+  "schema": "planb-pack/materials/v1",
+  "updated": "2026-12-08",
+  "currency": "CNY",
+  "notes": [
+    "价格为 2026 年华南地区常见纸板采购参考区间，不含运费、税与最小起订量；实际报价以供应商为准。",
+    "克重、厚度与耐破/边压强度是标称值，批量与回潮会造成波动；结构计算只按标称厚度与克重估算。",
+    "折叠纸盒的纹向建议与盒高方向一致；瓦楞纸板的楞向按拼版数据中的 grain 字段校验。"
+  ],
+  "boards": [
+    {
+      "id": "SBS-250",
+      "name": "SBS 单面白卡 250g",
+      "shortName": "SBS 250g",
+      "family": "folding-carton",
+      "grade": "SBS",
+      "gsm": 250,
+      "caliperMm": 0.3,
+      "densityGCm3": 0.83,
+      "priceCnyPerKg": 10.5,
+      "priceCnyPerM2": 2.63,
+      "coating": "单面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss",
+        "window-patch"
+      ],
+      "maxBoxMm": 420,
+      "notes": "白度高、适印刷，适合化妆品/食品/药品折叠盒。"
+    },
+    {
+      "id": "SBS-300",
+      "name": "SBS 单面白卡 300g",
+      "shortName": "SBS 300g",
+      "family": "folding-carton",
+      "grade": "SBS",
+      "gsm": 300,
+      "caliperMm": 0.36,
+      "densityGCm3": 0.83,
+      "priceCnyPerKg": 10.2,
+      "priceCnyPerM2": 3.06,
+      "coating": "单面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss",
+        "window-patch"
+      ],
+      "maxBoxMm": 500,
+      "notes": "通用折叠盒主力克重。"
+    },
+    {
+      "id": "SBS-350",
+      "name": "SBS 单面白卡 350g",
+      "shortName": "SBS 350g",
+      "family": "folding-carton",
+      "grade": "SBS",
+      "gsm": 350,
+      "caliperMm": 0.42,
+      "densityGCm3": 0.83,
+      "priceCnyPerKg": 10,
+      "priceCnyPerM2": 3.5,
+      "coating": "单面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss",
+        "window-patch"
+      ],
+      "maxBoxMm": 560,
+      "notes": "挺度高，适合中大型折叠盒与插口盒。"
+    },
+    {
+      "id": "SBS-400",
+      "name": "SBS 单面白卡 400g",
+      "shortName": "SBS 400g",
+      "family": "folding-carton",
+      "grade": "SBS",
+      "gsm": 400,
+      "caliperMm": 0.48,
+      "densityGCm3": 0.84,
+      "priceCnyPerKg": 9.8,
+      "priceCnyPerM2": 3.92,
+      "coating": "单面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss",
+        "window-patch"
+      ],
+      "maxBoxMm": 620,
+      "notes": "高挺度，适合礼盒类插口盒；折痕需压痕，直接折易爆色。"
+    },
+    {
+      "id": "FBB-300",
+      "name": "FBB 白底白板 300g",
+      "shortName": "FBB 300g",
+      "family": "folding-carton",
+      "grade": "FBB",
+      "gsm": 300,
+      "caliperMm": 0.4,
+      "densityGCm3": 0.78,
+      "priceCnyPerKg": 8.8,
+      "priceCnyPerM2": 2.64,
+      "coating": "双面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss"
+      ],
+      "maxBoxMm": 480,
+      "notes": "白底白板，内印或展开可见内侧时更合适。"
+    },
+    {
+      "id": "FBB-350",
+      "name": "FBB 白底白板 350g",
+      "shortName": "FBB 350g",
+      "family": "folding-carton",
+      "grade": "FBB",
+      "gsm": 350,
+      "caliperMm": 0.46,
+      "densityGCm3": 0.78,
+      "priceCnyPerKg": 8.6,
+      "priceCnyPerM2": 3.01,
+      "coating": "双面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss"
+      ],
+      "maxBoxMm": 540,
+      "notes": "较挺且两面白，适合日化/电子配件包装。"
+    },
+    {
+      "id": "CCNB-350",
+      "name": "CCNB 灰底白板 350g",
+      "shortName": "CCNB 350g",
+      "family": "folding-carton",
+      "grade": "CCNB",
+      "gsm": 350,
+      "caliperMm": 0.46,
+      "densityGCm3": 0.76,
+      "priceCnyPerKg": 6.8,
+      "priceCnyPerM2": 2.38,
+      "coating": "单面涂布",
+      "recycled": true,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot"
+      ],
+      "maxBoxMm": 500,
+      "notes": "性价比高，灰底不印内侧；适合大批量普通包装。"
+    },
+    {
+      "id": "KRAFT-300",
+      "name": "牛卡纸 300g",
+      "shortName": "牛卡 300g",
+      "family": "folding-carton",
+      "grade": "KRAFT",
+      "gsm": 300,
+      "caliperMm": 0.38,
+      "densityGCm3": 0.8,
+      "priceCnyPerKg": 7.4,
+      "priceCnyPerM2": 2.22,
+      "coating": "本色",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss"
+      ],
+      "maxBoxMm": 450,
+      "notes": "本色纤维，适合环保/食品/文创包装；印刷色偏需打样确认。"
+    },
+    {
+      "id": "RECYCLED-300",
+      "name": "再生纸板 300g",
+      "shortName": "再生 300g",
+      "family": "folding-carton",
+      "grade": "RECYCLED",
+      "gsm": 300,
+      "caliperMm": 0.4,
+      "densityGCm3": 0.75,
+      "priceCnyPerKg": 6.4,
+      "priceCnyPerM2": 1.92,
+      "coating": "单面涂布",
+      "recycled": true,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "varnish-water",
+        "uv-spot"
+      ],
+      "maxBoxMm": 420,
+      "notes": "环保诉求优先；表面强度与白度低于原生纸板，精细网点需打样。"
+    },
+    {
+      "id": "CORR-E",
+      "name": "E 楞瓦楞纸板",
+      "shortName": "E 楞",
+      "family": "corrugated",
+      "grade": "E",
+      "flute": "E",
+      "gsm": 500,
+      "caliperMm": 1.5,
+      "densityGCm3": 0.33,
+      "priceCnyPerKg": 6.8,
+      "priceCnyPerM2": 3.4,
+      "coating": "牛卡/白牛",
+      "recycled": true,
+      "grain": "long",
+      "printMethods": [
+        "flexo",
+        "digital",
+        "offset"
+      ],
+      "finishings": [
+        "varnish-water"
+      ],
+      "ectLb": 32,
+      "burstKpa": 800,
+      "maxBoxMm": 700,
+      "notes": "薄型瓦楞，适合中小运输盒、彩盒外箱与展示盒。"
+    },
+    {
+      "id": "CORR-B",
+      "name": "B 楞瓦楞纸板",
+      "shortName": "B 楞",
+      "family": "corrugated",
+      "grade": "B",
+      "flute": "B",
+      "gsm": 650,
+      "caliperMm": 3,
+      "densityGCm3": 0.22,
+      "priceCnyPerKg": 6.6,
+      "priceCnyPerM2": 4.3,
+      "coating": "牛卡/白牛",
+      "recycled": true,
+      "grain": "long",
+      "printMethods": [
+        "flexo",
+        "digital",
+        "offset"
+      ],
+      "finishings": [
+        "varnish-water"
+      ],
+      "ectLb": 32,
+      "burstKpa": 900,
+      "maxBoxMm": 1000,
+      "notes": "通用运输包装，刚性好，适合 RSC/开槽箱。"
+    },
+    {
+      "id": "CORR-C",
+      "name": "C 楞瓦楞纸板",
+      "shortName": "C 楞",
+      "family": "corrugated",
+      "grade": "C",
+      "flute": "C",
+      "gsm": 750,
+      "caliperMm": 4,
+      "densityGCm3": 0.19,
+      "priceCnyPerKg": 6.5,
+      "priceCnyPerM2": 4.9,
+      "coating": "牛卡/白牛",
+      "recycled": true,
+      "grain": "long",
+      "printMethods": [
+        "flexo",
+        "digital",
+        "offset"
+      ],
+      "finishings": [
+        "varnish-water"
+      ],
+      "ectLb": 38,
+      "burstKpa": 1100,
+      "maxBoxMm": 1200,
+      "notes": "缓冲性较好，适合中大件运输包装。"
+    },
+    {
+      "id": "CORR-BC",
+      "name": "BC 双瓦楞纸板",
+      "shortName": "BC 双瓦",
+      "family": "corrugated",
+      "grade": "BC",
+      "flute": "BC",
+      "gsm": 1150,
+      "caliperMm": 7,
+      "densityGCm3": 0.16,
+      "priceCnyPerKg": 6.3,
+      "priceCnyPerM2": 7.2,
+      "coating": "牛卡",
+      "recycled": true,
+      "grain": "long",
+      "printMethods": [
+        "flexo",
+        "digital",
+        "offset"
+      ],
+      "finishings": [
+        "varnish-water"
+      ],
+      "ectLb": 51,
+      "burstKpa": 1600,
+      "maxBoxMm": 1600,
+      "notes": "重载/堆码场景；模切与开槽需按 7 mm 厚度留间隙。"
+    }
+  ]
+}

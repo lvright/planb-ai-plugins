@@ -1,0 +1,436 @@
+{
+  "schema": "planb-mold/materials/v1",
+  "disclaimer": "塑料收缩率、密度与工艺参数取行业常见参考区间，钢材价格为参考估算，不构成报价；实际以供应商当期牌价与来料实测为准。",
+  "plastics": [
+    {
+      "id": "ABS",
+      "name": "ABS",
+      "shrinkagePct": {
+        "min": 0.4,
+        "max": 0.7,
+        "typical": 0.5
+      },
+      "densityGCm3": 1.05,
+      "minWallMm": 1.2,
+      "recommendedWallMm": 2.2,
+      "maxWallMm": 4,
+      "minDraftDeg": 1,
+      "meltTempC": 230,
+      "moldTempC": 60,
+      "cavityPressureMPa": 35,
+      "gateType": "side",
+      "cycleSeconds": 25,
+      "priceCnyPerKg": 12,
+      "abrasive": false,
+      "transparent": false,
+      "note": "通用工程塑料，成型稳定，适合外观件与结构件"
+    },
+    {
+      "id": "PP",
+      "name": "PP",
+      "shrinkagePct": {
+        "min": 1.2,
+        "max": 2,
+        "typical": 1.6
+      },
+      "densityGCm3": 0.905,
+      "minWallMm": 0.8,
+      "recommendedWallMm": 1.8,
+      "maxWallMm": 3.5,
+      "minDraftDeg": 1.5,
+      "meltTempC": 230,
+      "moldTempC": 50,
+      "cavityPressureMPa": 30,
+      "gateType": "side",
+      "cycleSeconds": 22,
+      "priceCnyPerKg": 9,
+      "abrasive": false,
+      "transparent": false,
+      "note": "收缩率大、易变形，需加强筋与冷却控制"
+    },
+    {
+      "id": "PC",
+      "name": "PC",
+      "shrinkagePct": {
+        "min": 0.5,
+        "max": 0.8,
+        "typical": 0.65
+      },
+      "densityGCm3": 1.2,
+      "minWallMm": 1.5,
+      "recommendedWallMm": 2.5,
+      "maxWallMm": 4.5,
+      "minDraftDeg": 1.5,
+      "meltTempC": 300,
+      "moldTempC": 90,
+      "cavityPressureMPa": 45,
+      "gateType": "side",
+      "cycleSeconds": 35,
+      "priceCnyPerKg": 20,
+      "abrasive": false,
+      "transparent": true,
+      "note": "高黏度、高模温，需大浇口与充分干燥"
+    },
+    {
+      "id": "PA66",
+      "name": "PA66",
+      "shrinkagePct": {
+        "min": 1,
+        "max": 2,
+        "typical": 1.5
+      },
+      "densityGCm3": 1.14,
+      "minWallMm": 1,
+      "recommendedWallMm": 2,
+      "maxWallMm": 4,
+      "minDraftDeg": 1.5,
+      "meltTempC": 285,
+      "moldTempC": 80,
+      "cavityPressureMPa": 40,
+      "gateType": "side",
+      "cycleSeconds": 28,
+      "priceCnyPerKg": 25,
+      "abrasive": false,
+      "transparent": false,
+      "note": "吸水性强，需干燥；流动性好，适合薄壁与嵌件"
+    },
+    {
+      "id": "POM",
+      "name": "POM",
+      "shrinkagePct": {
+        "min": 1.8,
+        "max": 2.2,
+        "typical": 2
+      },
+      "densityGCm3": 1.41,
+      "minWallMm": 1.2,
+      "recommendedWallMm": 2.2,
+      "maxWallMm": 4.5,
+      "minDraftDeg": 1.5,
+      "meltTempC": 200,
+      "moldTempC": 90,
+      "cavityPressureMPa": 40,
+      "gateType": "side",
+      "cycleSeconds": 30,
+      "priceCnyPerKg": 18,
+      "abrasive": false,
+      "transparent": false,
+      "note": "结晶度高、收缩率大，易产生缩水与飞边"
+    },
+    {
+      "id": "PBT",
+      "name": "PBT",
+      "shrinkagePct": {
+        "min": 0.4,
+        "max": 0.9,
+        "typical": 0.6
+      },
+      "densityGCm3": 1.31,
+      "minWallMm": 1,
+      "recommendedWallMm": 2,
+      "maxWallMm": 4,
+      "minDraftDeg": 1.2,
+      "meltTempC": 250,
+      "moldTempC": 70,
+      "cavityPressureMPa": 38,
+      "gateType": "side",
+      "cycleSeconds": 26,
+      "priceCnyPerKg": 18,
+      "abrasive": false,
+      "transparent": false,
+      "note": "结晶快、流动性好，适合连接器等小件"
+    },
+    {
+      "id": "PMMA",
+      "name": "PMMA",
+      "shrinkagePct": {
+        "min": 0.3,
+        "max": 0.6,
+        "typical": 0.45
+      },
+      "densityGCm3": 1.19,
+      "minWallMm": 1.5,
+      "recommendedWallMm": 2.8,
+      "maxWallMm": 5,
+      "minDraftDeg": 1,
+      "meltTempC": 240,
+      "moldTempC": 70,
+      "cavityPressureMPa": 42,
+      "gateType": "side",
+      "cycleSeconds": 40,
+      "priceCnyPerKg": 16,
+      "abrasive": false,
+      "transparent": true,
+      "note": "透明件，型腔需高抛光与合理浇口避免流痕"
+    },
+    {
+      "id": "PE",
+      "name": "PE",
+      "shrinkagePct": {
+        "min": 1.5,
+        "max": 3,
+        "typical": 2.2
+      },
+      "densityGCm3": 0.95,
+      "minWallMm": 1,
+      "recommendedWallMm": 2,
+      "maxWallMm": 4.5,
+      "minDraftDeg": 1.5,
+      "meltTempC": 200,
+      "moldTempC": 40,
+      "cavityPressureMPa": 28,
+      "gateType": "side",
+      "cycleSeconds": 20,
+      "priceCnyPerKg": 9,
+      "abrasive": false,
+      "transparent": false,
+      "note": "收缩率最大，冷却与保压时间要留余量"
+    },
+    {
+      "id": "PS",
+      "name": "PS",
+      "shrinkagePct": {
+        "min": 0.4,
+        "max": 0.7,
+        "typical": 0.55
+      },
+      "densityGCm3": 1.05,
+      "minWallMm": 1,
+      "recommendedWallMm": 2,
+      "maxWallMm": 4,
+      "minDraftDeg": 1,
+      "meltTempC": 220,
+      "moldTempC": 45,
+      "cavityPressureMPa": 28,
+      "gateType": "side",
+      "cycleSeconds": 22,
+      "priceCnyPerKg": 10,
+      "abrasive": false,
+      "transparent": true,
+      "note": "流动性好、成型快，脆性大需注意脱模"
+    },
+    {
+      "id": "PVC",
+      "name": "PVC",
+      "shrinkagePct": {
+        "min": 0.3,
+        "max": 0.6,
+        "typical": 0.45
+      },
+      "densityGCm3": 1.38,
+      "minWallMm": 1.5,
+      "recommendedWallMm": 2.8,
+      "maxWallMm": 5,
+      "minDraftDeg": 1.5,
+      "meltTempC": 190,
+      "moldTempC": 40,
+      "cavityPressureMPa": 32,
+      "gateType": "side",
+      "cycleSeconds": 24,
+      "priceCnyPerKg": 8,
+      "abrasive": false,
+      "transparent": false,
+      "note": "腐蚀性气体，型腔建议耐蚀钢与镀层"
+    },
+    {
+      "id": "TPE",
+      "name": "TPE",
+      "shrinkagePct": {
+        "min": 0.8,
+        "max": 1.5,
+        "typical": 1.2
+      },
+      "densityGCm3": 1.1,
+      "minWallMm": 1,
+      "recommendedWallMm": 2,
+      "maxWallMm": 4,
+      "minDraftDeg": 1.5,
+      "meltTempC": 220,
+      "moldTempC": 40,
+      "cavityPressureMPa": 25,
+      "gateType": "side",
+      "cycleSeconds": 28,
+      "priceCnyPerKg": 22,
+      "abrasive": false,
+      "transparent": false,
+      "note": "软胶类，脱模易拉伤，需大圆角与合理顶出"
+    },
+    {
+      "id": "PA6-GF30",
+      "name": "PA6+30%GF",
+      "shrinkagePct": {
+        "min": 0.2,
+        "max": 0.6,
+        "typical": 0.4
+      },
+      "densityGCm3": 1.35,
+      "minWallMm": 1,
+      "recommendedWallMm": 2,
+      "maxWallMm": 3.5,
+      "minDraftDeg": 1,
+      "meltTempC": 270,
+      "moldTempC": 85,
+      "cavityPressureMPa": 55,
+      "gateType": "side",
+      "cycleSeconds": 30,
+      "priceCnyPerKg": 22,
+      "abrasive": true,
+      "transparent": false,
+      "note": "玻纤增强，磨蚀性强，型腔需 H13/2316 等耐磨钢"
+    }
+  ],
+  "steels": [
+    {
+      "id": "P20",
+      "name": "P20（1.2311）",
+      "priceCnyPerKg": 16,
+      "hardnessHRC": "28-32",
+      "preHardened": true,
+      "heatTreatment": null,
+      "usage": "普通中小批量塑件，通用型腔与型芯",
+      "wearResistance": 1,
+      "polishability": "中",
+      "machinability": 1
+    },
+    {
+      "id": "718H",
+      "name": "718H（1.2738H）",
+      "priceCnyPerKg": 26,
+      "hardnessHRC": "33-37",
+      "preHardened": true,
+      "heatTreatment": null,
+      "usage": "中大批量通用模具，预硬镜面钢",
+      "wearResistance": 1.2,
+      "polishability": "良",
+      "machinability": 1.05
+    },
+    {
+      "id": "2738",
+      "name": "2738（1.2738）",
+      "priceCnyPerKg": 30,
+      "hardnessHRC": "32-36",
+      "preHardened": true,
+      "heatTreatment": null,
+      "usage": "中大批量、厚大模块，预硬均匀",
+      "wearResistance": 1.15,
+      "polishability": "良",
+      "machinability": 1.05
+    },
+    {
+      "id": "NAK80",
+      "name": "NAK80",
+      "priceCnyPerKg": 78,
+      "hardnessHRC": "38-42",
+      "preHardened": true,
+      "heatTreatment": null,
+      "usage": "透明件与高光件，镜面抛光",
+      "wearResistance": 1.1,
+      "polishability": "优",
+      "machinability": 1.1
+    },
+    {
+      "id": "S136",
+      "name": "S136（1.2083）",
+      "priceCnyPerKg": 62,
+      "hardnessHRC": "预硬 28-32 / 淬火 48-52",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "48-52",
+        "priceCnyPerKg": 22
+      },
+      "usage": "透明件、高光、耐腐蚀场景",
+      "wearResistance": 1.35,
+      "polishability": "优",
+      "machinability": 1.15
+    },
+    {
+      "id": "H13",
+      "name": "H13（1.2344）",
+      "priceCnyPerKg": 45,
+      "hardnessHRC": "48-52",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "48-52",
+        "priceCnyPerKg": 20
+      },
+      "usage": "玻纤增强与磨蚀塑料，长寿命型腔",
+      "wearResistance": 1.6,
+      "polishability": "中",
+      "machinability": 1.25
+    },
+    {
+      "id": "2316",
+      "name": "2316（1.2316）",
+      "priceCnyPerKg": 58,
+      "hardnessHRC": "30-34",
+      "preHardened": true,
+      "heatTreatment": null,
+      "usage": "耐腐蚀镜面模具，中等批量",
+      "wearResistance": 1.25,
+      "polishability": "优",
+      "machinability": 1.1
+    },
+    {
+      "id": "8407",
+      "name": "8407（1.2344 改进）",
+      "priceCnyPerKg": 95,
+      "hardnessHRC": "50-54",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "50-54",
+        "priceCnyPerKg": 24
+      },
+      "usage": "高端长寿命型腔与热作件",
+      "wearResistance": 1.55,
+      "polishability": "良",
+      "machinability": 1.25
+    },
+    {
+      "id": "SKD61",
+      "name": "SKD61",
+      "priceCnyPerKg": 48,
+      "hardnessHRC": "48-52",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "淬火+回火",
+        "hardnessHRC": "48-52",
+        "priceCnyPerKg": 20
+      },
+      "usage": "顶针、镶件、滑块等高耐磨件",
+      "wearResistance": 1.5,
+      "polishability": "中",
+      "machinability": 1.2
+    },
+    {
+      "id": "45",
+      "name": "45# 钢",
+      "priceCnyPerKg": 8,
+      "hardnessHRC": "调质 22-28",
+      "preHardened": false,
+      "heatTreatment": {
+        "type": "调质",
+        "hardnessHRC": "22-28",
+        "priceCnyPerKg": 6
+      },
+      "usage": "模架与非成形结构件",
+      "wearResistance": 0.7,
+      "polishability": "差",
+      "machinability": 0.85
+    },
+    {
+      "id": "S50C",
+      "name": "S50C",
+      "priceCnyPerKg": 9,
+      "hardnessHRC": "供货态",
+      "preHardened": false,
+      "heatTreatment": null,
+      "usage": "标准模架板料",
+      "wearResistance": 0.6,
+      "polishability": "差",
+      "machinability": 0.8
+    }
+  ]
+}

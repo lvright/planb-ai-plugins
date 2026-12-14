@@ -1,0 +1,24 @@
+{
+  "name": "planb-trajectory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "运行轨迹：按轮查看思考、工具调用、上下文注入与耗时。",
+  "type": "module",
+  "exports": {
+    "./client": "./client/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "client/index.js",
+    "package.json",
+    "plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "planb",
+    "dsh-plugin",
+    "planb-plugin"
+  ],
+  "license": "MIT",
+  "author": "iuniva"
+}

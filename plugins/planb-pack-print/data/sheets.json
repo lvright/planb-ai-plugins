@@ -1,0 +1,252 @@
+{
+  "schema": "planb-pack/sheets/v1",
+  "updated": "2026-12-08",
+  "notes": [
+    "parent 是纸厂/开料的全张规格，split 是按开数切出的印刷用纸；cut 为从 parent 到 print sheet 的刀数。",
+    "拼版会在所有候选 parent/split 中计算利用率，优先纹向正确、ups 多、浪费少的方案。",
+    "印刷机可承印尺寸由 process 的 maxSheet 约束；数字印刷默认只考虑 SRA3。"
+  ],
+  "parents": [
+    {
+      "id": "dadou",
+      "name": "大度全张",
+      "family": "folding-carton",
+      "widthMm": 889,
+      "heightMm": 1194,
+      "grainAxis": "height",
+      "printMethods": [
+        "offset"
+      ],
+      "splits": [
+        {
+          "id": "dadou-full",
+          "name": "大度全张",
+          "widthMm": 889,
+          "heightMm": 1194,
+          "cols": 1,
+          "rows": 1,
+          "cuts": 0
+        },
+        {
+          "id": "dadou-half",
+          "name": "大度对开",
+          "widthMm": 889,
+          "heightMm": 597,
+          "cols": 1,
+          "rows": 2,
+          "cuts": 1
+        },
+        {
+          "id": "dadou-quarter",
+          "name": "大度四开",
+          "widthMm": 444.5,
+          "heightMm": 597,
+          "cols": 2,
+          "rows": 2,
+          "cuts": 2
+        }
+      ]
+    },
+    {
+      "id": "zhengdu",
+      "name": "正度全张",
+      "family": "folding-carton",
+      "widthMm": 787,
+      "heightMm": 1092,
+      "grainAxis": "height",
+      "printMethods": [
+        "offset"
+      ],
+      "splits": [
+        {
+          "id": "zhengdu-full",
+          "name": "正度全张",
+          "widthMm": 787,
+          "heightMm": 1092,
+          "cols": 1,
+          "rows": 1,
+          "cuts": 0
+        },
+        {
+          "id": "zhengdu-half",
+          "name": "正度对开",
+          "widthMm": 787,
+          "heightMm": 546,
+          "cols": 1,
+          "rows": 2,
+          "cuts": 1
+        },
+        {
+          "id": "zhengdu-quarter",
+          "name": "正度四开",
+          "widthMm": 393.5,
+          "heightMm": 546,
+          "cols": 2,
+          "rows": 2,
+          "cuts": 2
+        }
+      ]
+    },
+    {
+      "id": "tedu",
+      "name": "特度全张",
+      "family": "folding-carton",
+      "widthMm": 965,
+      "heightMm": 1194,
+      "grainAxis": "height",
+      "printMethods": [
+        "offset"
+      ],
+      "splits": [
+        {
+          "id": "tedu-full",
+          "name": "特度全张",
+          "widthMm": 965,
+          "heightMm": 1194,
+          "cols": 1,
+          "rows": 1,
+          "cuts": 0
+        },
+        {
+          "id": "tedu-half",
+          "name": "特度对开",
+          "widthMm": 965,
+          "heightMm": 597,
+          "cols": 1,
+          "rows": 2,
+          "cuts": 1
+        }
+      ]
+    },
+    {
+      "id": "sra3",
+      "name": "SRA3 数码纸",
+      "family": "folding-carton",
+      "widthMm": 320,
+      "heightMm": 450,
+      "grainAxis": "height",
+      "printMethods": [
+        "digital"
+      ],
+      "splits": [
+        {
+          "id": "sra3-full",
+          "name": "SRA3",
+          "widthMm": 320,
+          "heightMm": 450,
+          "cols": 1,
+          "rows": 1,
+          "cuts": 0
+        }
+      ]
+    },
+    {
+      "id": "corr-1200",
+      "name": "瓦楞全张 1200×2400",
+      "family": "corrugated",
+      "widthMm": 1200,
+      "heightMm": 2400,
+      "grainAxis": "width",
+      "printMethods": [
+        "flexo",
+        "digital",
+        "offset"
+      ],
+      "splits": [
+        {
+          "id": "corr-1200-full",
+          "name": "瓦楞全张 1200×2400",
+          "widthMm": 1200,
+          "heightMm": 2400,
+          "cols": 1,
+          "rows": 1,
+          "cuts": 0
+        },
+        {
+          "id": "corr-1200-half",
+          "name": "瓦楞对开 1200×1200",
+          "widthMm": 1200,
+          "heightMm": 1200,
+          "cols": 1,
+          "rows": 2,
+          "cuts": 1
+        },
+        {
+          "id": "corr-1200-quarter",
+          "name": "瓦楞四开 600×1200",
+          "widthMm": 600,
+          "heightMm": 1200,
+          "cols": 2,
+          "rows": 2,
+          "cuts": 2
+        }
+      ]
+    },
+    {
+      "id": "corr-1400",
+      "name": "瓦楞全张 1400×2200",
+      "family": "corrugated",
+      "widthMm": 1400,
+      "heightMm": 2200,
+      "grainAxis": "width",
+      "printMethods": [
+        "flexo",
+        "digital",
+        "offset"
+      ],
+      "splits": [
+        {
+          "id": "corr-1400-full",
+          "name": "瓦楞全张 1400×2200",
+          "widthMm": 1400,
+          "heightMm": 2200,
+          "cols": 1,
+          "rows": 1,
+          "cuts": 0
+        },
+        {
+          "id": "corr-1400-half",
+          "name": "瓦楞对开 1400×1100",
+          "widthMm": 1400,
+          "heightMm": 1100,
+          "cols": 1,
+          "rows": 2,
+          "cuts": 1
+        }
+      ]
+    },
+    {
+      "id": "corr-1600",
+      "name": "瓦楞全张 1600×2400",
+      "family": "corrugated",
+      "widthMm": 1600,
+      "heightMm": 2400,
+      "grainAxis": "width",
+      "printMethods": [
+        "flexo",
+        "digital",
+        "offset"
+      ],
+      "splits": [
+        {
+          "id": "corr-1600-full",
+          "name": "瓦楞全张 1600×2400",
+          "widthMm": 1600,
+          "heightMm": 2400,
+          "cols": 1,
+          "rows": 1,
+          "cuts": 0
+        },
+        {
+          "id": "corr-1600-half",
+          "name": "瓦楞对开 1600×1200",
+          "widthMm": 1600,
+          "heightMm": 1200,
+          "cols": 1,
+          "rows": 2,
+          "cuts": 1
+        }
+      ]
+    }
+  ]
+}

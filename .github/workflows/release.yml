@@ -26,7 +26,7 @@ jobs:
           PLUGIN="${TAG%-v*}"
           VERSION="${TAG##*-v}"
           if [ -z "${PLUGIN}" ] || [ "${PLUGIN}" = "${TAG}" ] || [ -z "${VERSION}" ]; then
-            echo "tag 必须是 <插件 id>-v<版本>，例如 fabbox-cnc-sim-v3.0.0" >&2
+            echo "tag 必须是 <插件 id>-v<版本>，例如 planb-erp-v1.20.0" >&2
             exit 1
           fi
           if [ ! -f "plugins/${PLUGIN}/plugin.json" ]; then

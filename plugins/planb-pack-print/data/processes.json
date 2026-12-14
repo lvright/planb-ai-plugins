@@ -1,0 +1,338 @@
+{
+  "schema": "planb-pack/processes/v1",
+  "updated": "2026-12-08",
+  "notes": [
+    "工时、速度、损耗与版费是规则化估算，不含实际机台排产、打样次数、专色墨调配与后道返工。",
+    "数字印刷按张计费更接近实际，本插件将数字机按速度与工时折算，并在报价中标注为估算。",
+    "表面整饰价格为常见批量区间；烫金/击凸按印次估算，复杂版费需供应商复核。"
+  ],
+  "printMethods": {
+    "offset": {
+      "id": "offset",
+      "name": "单张胶印",
+      "family": "folding-carton",
+      "description": "适合 300 件以上折叠纸盒，四色/专色网点质量稳定，版费与调机时间需摊销。",
+      "minQuantity": 300,
+      "maxColors": 8,
+      "plateCostCny": 120,
+      "plateSetupHours": 0.35,
+      "makeReadySheets": 150,
+      "makeReadyHours": 1.2,
+      "speedSheetsPerHour": 6500,
+      "setupCny": 0,
+      "inkCostCnyPerKg": 85,
+      "inkCoverageDefault": 0.62,
+      "spoilagePct": 2.5,
+      "maxSheetMm": {
+        "width": 1200,
+        "height": 1600
+      },
+      "minSheetMm": {
+        "width": 300,
+        "height": 400
+      },
+      "printSides": [
+        1,
+        2
+      ],
+      "plateLife": 100000
+    },
+    "digital": {
+      "id": "digital",
+      "name": "数字印刷",
+      "family": "folding-carton",
+      "description": "适合 1–500 件打样/小批量，无版费，按张打印；专色与大面积实地需评估色差。",
+      "minQuantity": 1,
+      "maxColors": 4,
+      "plateCostCny": 0,
+      "plateSetupHours": 0,
+      "makeReadySheets": 3,
+      "makeReadyHours": 0.2,
+      "speedSheetsPerHour": 1200,
+      "setupCny": 180,
+      "inkCostCnyPerKg": 360,
+      "inkCoverageDefault": 0.7,
+      "spoilagePct": 1.2,
+      "maxSheetMm": {
+        "width": 330,
+        "height": 488
+      },
+      "minSheetMm": {
+        "width": 200,
+        "height": 280
+      },
+      "printSides": [
+        1,
+        2
+      ],
+      "plateLife": 0
+    },
+    "flexo": {
+      "id": "flexo",
+      "name": "柔性版印刷",
+      "family": "corrugated",
+      "description": "适合瓦楞箱与大批量运输包装，水性墨、联线开槽/模切；网点精度低于胶印。",
+      "minQuantity": 500,
+      "maxColors": 4,
+      "plateCostCny": 380,
+      "plateSetupHours": 0.4,
+      "makeReadySheets": 300,
+      "makeReadyHours": 2,
+      "speedSheetsPerHour": 9000,
+      "setupCny": 500,
+      "inkCostCnyPerKg": 65,
+      "inkCoverageDefault": 0.28,
+      "spoilagePct": 3.5,
+      "maxSheetMm": {
+        "width": 1800,
+        "height": 2600
+      },
+      "minSheetMm": {
+        "width": 400,
+        "height": 600
+      },
+      "printSides": [
+        1
+      ],
+      "plateLife": 500000
+    }
+  },
+  "finishings": [
+    {
+      "id": "laminate-matte",
+      "name": "哑光覆膜",
+      "category": "覆膜",
+      "unit": "m2",
+      "rateCny": 1.1,
+      "setupCny": 280,
+      "minChargeCny": 380,
+      "families": [
+        "folding-carton"
+      ],
+      "stage": "表面整饰",
+      "description": "哑光 BOPP 覆膜，提升质感并保护印刷面；深压痕/糊盒前需确认膜层附着。"
+    },
+    {
+      "id": "laminate-gloss",
+      "name": "光膜覆膜",
+      "category": "覆膜",
+      "unit": "m2",
+      "rateCny": 1,
+      "setupCny": 260,
+      "minChargeCny": 350,
+      "families": [
+        "folding-carton"
+      ],
+      "stage": "表面整饰",
+      "description": "光膜提升色彩饱和度，注意与局部 UV/烫金的附着力。"
+    },
+    {
+      "id": "varnish-water",
+      "name": "水性上光",
+      "category": "上光",
+      "unit": "m2",
+      "rateCny": 0.45,
+      "setupCny": 120,
+      "minChargeCny": 180,
+      "families": [
+        "folding-carton",
+        "corrugated"
+      ],
+      "stage": "表面整饰",
+      "description": "低成本保护与耐磨，适合普通运输包装与大批量彩盒。"
+    },
+    {
+      "id": "uv-spot",
+      "name": "局部 UV",
+      "category": "上光",
+      "unit": "m2",
+      "rateCny": 2.4,
+      "setupCny": 450,
+      "minChargeCny": 600,
+      "families": [
+        "folding-carton"
+      ],
+      "stage": "表面整饰",
+      "description": "局部高光对比，需制作 UV 网版；套印公差约 ±0.2 mm。"
+    },
+    {
+      "id": "foil-stamp",
+      "name": "烫金",
+      "category": "烫印",
+      "unit": "piece",
+      "rateCny": 0.16,
+      "setupCny": 650,
+      "minChargeCny": 800,
+      "families": [
+        "folding-carton"
+      ],
+      "stage": "表面整饰",
+      "description": "电化铝烫印，按烫印面积与版数估算；细小文字需评估糊版。"
+    },
+    {
+      "id": "emboss",
+      "name": "击凸 / 压纹",
+      "category": "压凹凸",
+      "unit": "piece",
+      "rateCny": 0.07,
+      "setupCny": 520,
+      "minChargeCny": 680,
+      "families": [
+        "folding-carton"
+      ],
+      "stage": "表面整饰",
+      "description": "凹凸版需与刀模套准；纸板厚度不足时易透底。"
+    },
+    {
+      "id": "window-patch",
+      "name": "开窗贴膜",
+      "category": "贴窗",
+      "unit": "piece",
+      "rateCny": 0.18,
+      "setupCny": 600,
+      "minChargeCny": 750,
+      "families": [
+        "folding-carton"
+      ],
+      "stage": "表面整饰",
+      "description": "PET/PVC 窗口膜，按窗口数量与周长估算；异形窗口需激光刀模。"
+    }
+  ],
+  "processTemplates": {
+    "folding-carton": [
+      {
+        "id": "prepress",
+        "name": "文件检查与拼版",
+        "department": "印前",
+        "description": "检查出血/安全线/颜色/字体，输出拼版与刀模文件。"
+      },
+      {
+        "id": "plate-making",
+        "name": "制版",
+        "department": "印前",
+        "description": "CTP 出版与专色版；数字印刷跳过。"
+      },
+      {
+        "id": "printing",
+        "name": "印刷",
+        "department": "印刷",
+        "description": "按印刷方式与色数上机，控制密度、套印与色差。"
+      },
+      {
+        "id": "surface",
+        "name": "表面整饰",
+        "department": "后道",
+        "description": "覆膜/上光/烫金/击凸/贴窗，按所选工艺执行。"
+      },
+      {
+        "id": "die-cutting",
+        "name": "模切压痕",
+        "department": "模切",
+        "description": "刀模模切外形、压痕线、插口与锁扣；清废。"
+      },
+      {
+        "id": "gluing",
+        "name": "糊盒",
+        "department": "糊盒",
+        "description": "粘口涂胶、折叠成型；检查粘接强度与盒型方正度。"
+      },
+      {
+        "id": "packing",
+        "name": "检验包装",
+        "department": "包装",
+        "description": "按 AQL 抽检，计数装袋/装箱，贴标入库。"
+      }
+    ],
+    "corrugated": [
+      {
+        "id": "prepress",
+        "name": "文件检查与拼版",
+        "department": "印前",
+        "description": "检查楞向、开槽尺寸、印刷内容与出血。"
+      },
+      {
+        "id": "plate-making",
+        "name": "柔版制版",
+        "department": "印前",
+        "description": "柔性版制版与贴版；数字印刷跳过。"
+      },
+      {
+        "id": "printing",
+        "name": "印刷",
+        "department": "印刷",
+        "description": "柔印/数码印刷，控制水墨与套印。"
+      },
+      {
+        "id": "die-cutting",
+        "name": "开槽模切",
+        "department": "模切",
+        "description": "开槽、模切、压线；清废。"
+      },
+      {
+        "id": "bundling",
+        "name": "粘箱/打捆",
+        "department": "后道",
+        "description": "粘箱或钉箱，按堆码与运输要求打捆。"
+      },
+      {
+        "id": "packing",
+        "name": "检验包装",
+        "department": "包装",
+        "description": "按边压/耐破与外观抽检，计数打托。"
+      }
+    ]
+  },
+  "qcChecks": [
+    {
+      "id": "color",
+      "name": "色差与密度",
+      "criterion": "ΔE00 ≤ 2.5（合同样/签样对比），密度按签样控制",
+      "method": "分光密度计 + 目视签样",
+      "stage": "印刷"
+    },
+    {
+      "id": "register",
+      "name": "套印",
+      "criterion": "主色套印误差 ≤ 0.15 mm，局部 UV/烫金 ≤ 0.2 mm",
+      "method": "放大镜/套印标记",
+      "stage": "印刷/整饰"
+    },
+    {
+      "id": "die-cut",
+      "name": "模切尺寸",
+      "criterion": "外形与压痕位置公差 ±0.3 mm，插口配合间隙 1.5–2 mm",
+      "method": "卡尺/刀模首件",
+      "stage": "模切"
+    },
+    {
+      "id": "glue",
+      "name": "粘接强度",
+      "criterion": "粘口剥离破坏纸纤维，盒体方正度 ≤ 1.5 mm",
+      "method": "剥离抽检/平台量测",
+      "stage": "糊盒"
+    },
+    {
+      "id": "board",
+      "name": "纸板性能",
+      "criterion": "瓦楞边压/耐破不低于订单约定；纸板回潮率 6–9%",
+      "method": "边压/耐破试验机",
+      "stage": "来料"
+    },
+    {
+      "id": "surface",
+      "name": "表面整饰",
+      "criterion": "覆膜无气泡/起翘，烫金无漏烫，UV 无溢光",
+      "method": "目视 + 胶带测试",
+      "stage": "整饰"
+    }
+  ],
+  "artworkGuidelines": [
+    "折叠纸盒出血 3 mm，安全线距刀线 5 mm；瓦楞箱出血 5 mm。",
+    "印刷文件用 CMYK，专色单独命名（PANTONE + C/U）；黑色小字用单黑 K100，避免四色叠印。",
+    "最小正文字号 5 pt、最小线宽 0.25 pt；反白文字不小于 6 pt。",
+    "刀线/压痕线/出血线分图层，刀线 100% 洋红，压痕线虚线；不要合并到印刷图层。",
+    "条形码留白区 ≥ 3.5 mm，条码方向与印刷方向一致；二维码模块 ≥ 0.3 mm。",
+    "大面积实地与浅网渐变注意鬼影/墨杠；重要色签样后再批量。",
+    "瓦楞楞向与箱体高度关系在拼版文件中标注；楞向错误会显著降低堆码强度。"
+  ]
+}

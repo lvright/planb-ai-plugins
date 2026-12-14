@@ -1,0 +1,31 @@
+{
+  "name": "planb-pack-print",
+  "version": "0.3.0",
+  "private": true,
+  "description": "盒型尺寸或 SVG 刀版 -> 基于结构数据模型库的包装印刷方案：2D/3D 折盒、刀模图、工艺预检与分色图、拼版、开纸、印刷工艺、BOM、报价与 .pack 交互预览。",
+  "type": "module",
+  "main": "host/index.js",
+  "exports": {
+    ".": "./host/index.js",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "author": "iuniva",
+  "keywords": [
+    "packaging",
+    "printing",
+    "dieline",
+    "folding-carton",
+    "corrugated",
+    "imposition",
+    "bom",
+    "quote",
+    "dxf",
+    "svg",
+    "process",
+    "foil",
+    "uv",
+    "emboss",
+    "layout-validation"
+  ]
+}
