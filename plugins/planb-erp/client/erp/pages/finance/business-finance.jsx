@@ -87,7 +87,7 @@ function StepChip(props) {
       }}
     >
       <Icon name={meta.icon} size={11} style={{ color: meta.color }} />
-      <span style={{ fontSize: 11.5, fontWeight: 550 }}>{step.label || '业务步骤'}</span>
+      <span style={{ fontSize: 12, fontWeight: 500 }}>{step.label || '业务步骤'}</span>
       <span className="erp-small erp-num" style={{ color: 'var(--ink-3)' }}>{qty(count, 0)} 笔</span>
       <span className="erp-small erp-num" style={{ color: 'var(--ink-3)' }}>{money(amount)}</span>
       <span className="erp-small" style={{ color: meta.color }}>{meta.short}</span>
@@ -271,7 +271,7 @@ export default function BusinessFinancePage() {
     { key: 'group', title: '分组', width: 88, render: (row) => row.group || '—' },
     {
       key: 'label', title: '勾稽项目', width: 190,
-      render: (row) => <span style={{ fontWeight: 550 }}>{row.label || '—'}</span>,
+      render: (row) => <span style={{ fontWeight: 500 }}>{row.label || '—'}</span>,
     },
     { key: 'business_amount', title: '业务口径金额', align: 'right', width: 128, render: (row) => money(row.business_amount) },
     { key: 'gl_amount', title: '总账金额', align: 'right', width: 120, render: (row) => money(row.gl_amount) },
@@ -317,7 +317,7 @@ export default function BusinessFinancePage() {
   const unpostedColumns = [
     {
       key: 'label', title: '单据类型', width: 180,
-      render: (row) => <span style={{ fontWeight: 550 }}>{row.label || row.key || '—'}</span>,
+      render: (row) => <span style={{ fontWeight: 500 }}>{row.label || row.key || '—'}</span>,
     },
     { key: 'count', title: '数量', align: 'right', width: 76, render: (row) => <span className="erp-num">{qty(row.count, 0)} 张</span> },
     { key: 'amount', title: '涉及金额', align: 'right', width: 128, render: (row) => <span className="erp-num">{money(row.amount)}</span> },
@@ -482,7 +482,7 @@ export default function BusinessFinancePage() {
                 <div key={index} className="erp-row" style={{ gap: 8, alignItems: 'flex-start', flexWrap: 'nowrap' }}>
                   <span style={{
                     flex: '0 0 auto', width: 18, height: 18, borderRadius: 999, border: '1px solid var(--line)',
-                    background: 'var(--surface-muted)', color: 'var(--ink-3)', fontSize: 10,
+                    background: 'var(--surface-muted)', color: 'var(--ink-3)', fontSize: 12,
                     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                   }}>{index + 1}</span>
                   <span className="erp-small" style={{ color: 'var(--ink-2)', lineHeight: 1.7, minWidth: 0 }}>{item}</span>

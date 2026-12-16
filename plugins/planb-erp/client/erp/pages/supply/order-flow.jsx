@@ -228,7 +228,7 @@ function StepFlow(props) {
                   flex: '0 0 auto',
                   background: stepStateColor(state),
                   color: state === 'pending' ? 'var(--ink-3)' : '#fff',
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: 600,
                 }}
               >

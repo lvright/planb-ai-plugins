@@ -155,7 +155,7 @@ export default function BackupPage() {
           <div className="erp-divider" />
           <div className="erp-row is-between">
             <div>
-              <div className="erp-strong" style={{ fontSize: 12.5 }}>自动备份</div>
+              <div className="erp-strong" style={{ fontSize: 14 }}>自动备份</div>
               <div className="erp-small erp-muted">每天首次打开 ERP 时自动备份，保留最近 30 份。</div>
             </div>
             <Switch checked={Boolean(storage.autoBackup)} onChange={toggleAutoBackup} />

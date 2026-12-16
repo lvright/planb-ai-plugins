@@ -9,6 +9,7 @@ import { useErp, useQuery } from '../../hooks.js'
 import { BarChart, Donut, LineChart } from '../../charts.jsx'
 import { Badge, Button, DataTable, EmptyState, ErrorBlock, Kpi, LoadingBlock, PageHeader, Section, Select, Toolbar } from '../../ui.jsx'
 import { compact, money, periodLabel } from '../../format.js'
+import { FinanceReportActions } from '../../finance-report.jsx'
 
 const STATUS_LABEL = { good: '良好', watch: '关注', bad: '预警' }
 const STATUS_TONE = { good: 'success', watch: 'amber', bad: 'danger' }
@@ -86,7 +87,7 @@ export default function FinancialAnalysisPage() {
       actions={(
         <>
           <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
-          <Button icon="printer" onClick={() => window.print()} disabled={!data}>打印</Button>
+          <FinanceReportActions title="财务分析" period={period} orientation="portrait" disabled={!data} />
           <Button icon="chart-pie" onClick={() => navigate('balance-sheet')}>资产负债表</Button>
         </>
       )}

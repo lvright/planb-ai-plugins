@@ -4,7 +4,8 @@
  * 知识库文件预览渲染器
  *
  * 把图纸转成渲染层可以直接内嵌的图片：DXF/SVG 走矢量，PDF 走 pdftoppm 或 Quartz 兜底，
- * STL 画抽样线框，STEP 只画外包尺寸示意。预览是增强能力，所有失败路径都返回 null 而不是抛错：
+ * STL 画实际网格着色预览，STEP/IGES 优先用本机 OCP 网格化后画实际模型，缺 OCP 时 STEP 回退外包尺寸示意。
+ * 预览是增强能力，所有失败路径都返回 null 而不是抛错：
  * 缺 Poppler、缺 PyObjC、文件损坏、超时都不应该阻断知识库的其他功能。
  *
  * 契约：createPreviewRenderer(options) 返回 { generate(absPath, ext, hint) }，
@@ -25,7 +26,7 @@ const MAX_POINTS_PER_ENTITY = 6000
 const MAX_TRIANGLES = 4000
 const DEFAULT_TIMEOUT_MS = 8000
 const PDF_TIMEOUT_MS = 15000
-const STEP_TIMEOUT_MS = 15000
+const STEP_TIMEOUT_MS = 25000
 const MAX_TIMEOUT_MS = 60000
 const DEFAULT_MAX_OUTPUT_BYTES = 24 * 1024 * 1024
 const MAX_OUTPUT_BYTES_CAP = 128 * 1024 * 1024
@@ -39,9 +40,12 @@ const TEXT_COLOR = '#64748b'
 const PDF_DPI = 110
 const PDF_RENDER_TARGET = 'page'
 const SCRIPT_PDF = path.join(__dirname, '..', 'native', 'render_pdf.py')
+const SCRIPT_MODEL = path.join(__dirname, '..', 'native', 'model_preview.py')
 const PDFTOPPM_DIRS = ['/opt/homebrew/bin', '/usr/local/bin']
 const PYTHON_PROBE_ARGS = ['-c', 'import Quartz']
+const OCP_PROBE_ARGS = ['-c', 'from OCP.STEPControl import STEPControl_Reader; from OCP.BRepMesh import BRepMesh_IncrementalMesh']
 const PYTHON_PROBE_TIMEOUT = 5000
+const OCP_PROBE_TIMEOUT = 15000
 const PYTHON_CANDIDATES = [
   'python3',
   '/opt/anaconda3/bin/python3',
@@ -51,6 +55,8 @@ const PYTHON_CANDIDATES = [
 ]
 const CHILD_MAX_BUFFER = 2 * 1024 * 1024
 const PREVIEW_RESULT_PREFIX = 'PREVIEW_RESULT'
+const MODEL_RESULT_PREFIX = 'MODEL_PREVIEW_RESULT'
+const MODEL_PREVIEW_BUDGET = 4500
 const DEADLINE_SENTINEL = Symbol('preview-deadline')
 const SAMPLE_FONT = 'Helvetica, Arial, sans-serif'
 
@@ -64,7 +70,7 @@ const IMAGE_MIME = {
 }
 
 const SUPPORTED_EXTENSIONS = new Set([
-  'dxf', 'dwg', 'pdf', 'svg', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'stl', 'step', 'stp',
+  'dxf', 'dwg', 'pdf', 'svg', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'stl', 'step', 'stp', 'iges', 'igs',
 ])
 
 const GEOMETRY_ENTITY_TYPES = new Set(['LINE', 'LWPOLYLINE', 'POLYLINE', 'CIRCLE', 'ARC', 'SPLINE'])
@@ -712,10 +718,48 @@ function fitProjection(points, padding) {
   }
 }
 
-/** STL 三角面片 → 等轴测线框 SVG */
-function buildStlSvg(parsed) {
+function boundsFromTriangles(triangles) {
+  const bounds = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }
+  for (const triangle of triangles) {
+    for (const vertex of triangle) {
+      for (const [key, value] of [['minX', vertex[0]], ['maxX', vertex[0]], ['minY', vertex[1]], ['maxY', vertex[1]], ['minZ', vertex[2]], ['maxZ', vertex[2]]]) {
+        const lower = key.startsWith('min')
+        if (!Number.isFinite(value)) continue
+        if (lower ? value < bounds[key] : value > bounds[key]) bounds[key] = value
+      }
+    }
+  }
+  if (!Number.isFinite(bounds.minX) || !Number.isFinite(bounds.minY) || !Number.isFinite(bounds.minZ)) return null
+  return bounds
+}
+
+function normalizeVector(vector) {
+  const length = Math.sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]) || 1
+  return [vector[0] / length, vector[1] / length, vector[2] / length]
+}
+
+function shadeColor(first, second, third) {
+  const ux = second[0] - first[0]
+  const uy = second[1] - first[1]
+  const uz = second[2] - first[2]
+  const vx = third[0] - first[0]
+  const vy = third[1] - first[1]
+  const vz = third[2] - first[2]
+  const normal = normalizeVector([uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx])
+  const light = normalizeVector([0.4, 0.55, 0.75])
+  const intensity = 0.45 + 0.55 * Math.abs(normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2])
+  const red = Math.round(148 * intensity)
+  const green = Math.round(163 * intensity)
+  const blue = Math.round(184 * intensity)
+  return 'rgb(' + red + ',' + green + ',' + blue + ')'
+}
+
+/** 三角网格 → 等轴测着色 SVG（画家算法，按深度从远到近绘制） */
+function buildShadedMeshSvg(triangles, options = {}) {
+  if (!Array.isArray(triangles) || !triangles.length) return null
+  const bounds = options.bounds || boundsFromTriangles(triangles)
+  if (!bounds) return null
   const corners = []
-  const bounds = parsed.bounds
   for (let index = 0; index < 8; index += 1) {
     corners.push(projectIso(
       (index & 1) ? bounds.maxX : bounds.minX,
@@ -723,30 +767,42 @@ function buildStlSvg(parsed) {
       (index & 4) ? bounds.maxZ : bounds.minZ,
     ))
   }
-  const projection = fitProjection(corners, { left: CANVAS_PADDING, right: CANVAS_PADDING, top: CANVAS_PADDING, bottom: CANVAS_PADDING + 18 })
+  const projection = fitProjection(corners, { left: 80, right: 80, top: 96, bottom: 74 })
   if (!projection) return null
-  const seen = new Set()
-  const pathParts = []
-  for (const triangle of parsed.triangles) {
-    const screenPoints = triangle.map((vertex) => projection.map(projectIso(vertex[0], vertex[1], vertex[2])))
-    for (const [first, second] of [[0, 1], [1, 2], [2, 0]]) {
-      const from = screenPoints[first]
-      const to = screenPoints[second]
-      const fromKey = from[0].toFixed(2) + ',' + from[1].toFixed(2)
-      const toKey = to[0].toFixed(2) + ',' + to[1].toFixed(2)
-      const key = fromKey < toKey ? fromKey + '|' + toKey : toKey + '|' + fromKey
-      if (seen.has(key)) continue
-      seen.add(key)
-      pathParts.push('M' + formatNumber(from[0]) + ' ' + formatNumber(from[1])
-        + 'L' + formatNumber(to[0]) + ' ' + formatNumber(to[1]))
-    }
+  const faces = []
+  for (const triangle of triangles) {
+    if (!triangle || triangle.length !== 3) continue
+    const screen = triangle.map((vertex) => projection.map(projectIso(vertex[0], vertex[1], vertex[2])))
+    const depth = (triangle[0][0] + triangle[0][1] + triangle[0][2]
+      + triangle[1][0] + triangle[1][1] + triangle[1][2]
+      + triangle[2][0] + triangle[2][1] + triangle[2][2]) / 3
+    faces.push({ depth, screen, color: shadeColor(triangle[0], triangle[1], triangle[2]) })
   }
-  const parts = []
-  if (pathParts.length) {
-    parts.push('<path d="' + pathParts.join('') + '" fill="none" stroke="' + STROKE_COLOR
-      + '" stroke-width="0.4" stroke-linejoin="round" stroke-linecap="round"/>')
+  if (!faces.length) return null
+  faces.sort((left, right) => left.depth - right.depth)
+  const polygons = faces.map((face) => '<polygon points="'
+    + face.screen.map((point) => formatNumber(point[0]) + ',' + formatNumber(point[1])).join(' ')
+    + '" fill="' + face.color + '" stroke="' + face.color + '" stroke-width="0.25" stroke-linejoin="round"/>')
+  const parts = ['<g>' + polygons.join('') + '</g>']
+  const header = []
+  if (options.title) {
+    header.push('<text x="' + CANVAS_PADDING + '" y="38" font-size="13" fill="' + TEXT_COLOR + '">' + escapeXml(options.title) + '</text>')
   }
-  return wrapSvg(parts, '预览为抽样线框，不是完整网格')
+  if (options.subtitle) {
+    header.push('<text x="' + CANVAS_PADDING + '" y="64" font-size="18" fill="' + STROKE_COLOR + '">' + escapeXml(options.subtitle) + '</text>')
+  }
+  if (header.length) parts.unshift('<g font-family="' + SAMPLE_FONT + '">' + header.join('') + '</g>')
+  return wrapSvg(parts, options.caption || '')
+}
+
+/** STL 三角面片 → 等轴测着色 SVG */
+function buildStlSvg(parsed) {
+  return buildShadedMeshSvg(parsed.triangles, {
+    title: 'STL 网格预览',
+    subtitle: parsed.total ? '三角面 ' + parsed.total + ' 个' : '',
+    caption: '按实际三角网格抽样展示'
+      + (parsed.total && parsed.sampled ? '（抽样 ' + parsed.sampled + ' / ' + parsed.total + ' 个三角面）' : ''),
+  })
 }
 
 function normalizeHintSize(value) {
@@ -988,6 +1044,7 @@ function createPreviewRenderer(options = {}) {
   let cacheBytes = 0
   const pdftoppmState = { done: false, tool: '' }
   const pythonState = { done: false, path: '' }
+  const modelPythonState = { done: false, path: '' }
 
   function cacheDelete(key) {
     const entry = cache.get(key)
@@ -1068,6 +1125,39 @@ function createPreviewRenderer(options = {}) {
       }
     }
     pythonState.path = ''
+    return ''
+  }
+
+  /** 查找装有 OCP 的 Python：CAD 插件环境或显式 CAD/知识库 Python 路径，找不到返回空 */
+  function probeModelPython() {
+    if (modelPythonState.done) return modelPythonState.path
+    modelPythonState.done = true
+    const candidates = []
+    const push = (value) => {
+      if (typeof value !== 'string') return
+      const trimmed = value.trim()
+      if (trimmed && !candidates.includes(trimmed)) candidates.push(trimmed)
+    }
+    push(process.env.PLANB_CAD_PYTHON)
+    push(process.env.PLANB_CADQUERY_PYTHON)
+    push(settings.pythonPath)
+    push(process.env.PLANB_KB_PYTHON)
+    for (const candidate of PYTHON_CANDIDATES) push(candidate)
+    for (const candidate of candidates) {
+      try {
+        execFileSync(candidate, OCP_PROBE_ARGS, {
+          timeout: OCP_PROBE_TIMEOUT,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        })
+        modelPythonState.path = candidate
+        return candidate
+      } catch {
+        continue
+      }
+    }
+    modelPythonState.path = ''
     return ''
   }
 
@@ -1340,14 +1430,95 @@ function createPreviewRenderer(options = {}) {
     return {
       contentType: 'image/svg+xml',
       body: svg,
-      kind: 'stl-wireframe',
+      kind: 'stl-mesh',
       width: CANVAS_WIDTH,
       height: CANVAS_HEIGHT,
-      note: '预览为抽样线框，不是完整网格',
+      note: '按实际三角网格抽样展示，不是完整网格',
     }
   }
 
-  function buildStepPreview(hint) {
+  function parseModelOutput(stdout) {
+    const lines = String(stdout || '').split(/\r?\n/)
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const line = lines[index]
+      if (!line || !line.startsWith(MODEL_RESULT_PREFIX)) continue
+      try {
+        return JSON.parse(line.slice(MODEL_RESULT_PREFIX.length).trim())
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+
+  function trianglesFromPositions(positions) {
+    const triangles = []
+    for (let index = 0; index + 8 < positions.length; index += 9) {
+      const vertices = []
+      let valid = true
+      for (let vertex = 0; vertex < 3; vertex += 1) {
+        const base = index + vertex * 3
+        const point = [Number(positions[base]), Number(positions[base + 1]), Number(positions[base + 2])]
+        if (!point.every(Number.isFinite)) { valid = false; break }
+        vertices.push(point)
+      }
+      if (valid) triangles.push(vertices)
+    }
+    return triangles
+  }
+
+  function runModelPreview(python, resolved, ext, deadline) {
+    return new Promise((resolve) => {
+      if (!python) { resolve(null); return }
+      const remaining = Math.max(1000, deadline - Date.now())
+      execFile(python, [SCRIPT_MODEL, resolved, ext, String(MODEL_PREVIEW_BUDGET)], {
+        timeout: remaining,
+        maxBuffer: 32 * 1024 * 1024,
+        encoding: 'utf8',
+        windowsHide: true,
+      }, (error, stdout) => {
+        if (error) { resolve(null); return }
+        const result = parseModelOutput(stdout)
+        if (!result || result.ok !== true || !Array.isArray(result.positions) || result.positions.length < 9) {
+          resolve(null)
+          return
+        }
+        resolve(result)
+      })
+    })
+  }
+
+  async function buildModelMeshPreview(resolved, ext, deadline) {
+    const python = probeModelPython()
+    if (!python) return null
+    const mesh = await runModelPreview(python, resolved, ext, deadline)
+    if (!mesh) return null
+    const triangles = trianglesFromPositions(mesh.positions)
+    if (!triangles.length) return null
+    const isStep = ext === 'step' || ext === 'stp'
+    const dims = Array.isArray(mesh.bbox) && mesh.bbox.length === 3
+      ? mesh.bbox.map((value) => formatDimension(Number(value))).join(' × ') + ' mm'
+      : ''
+    const svg = buildShadedMeshSvg(triangles, {
+      title: (isStep ? 'STEP' : 'IGES') + ' 模型预览',
+      subtitle: dims,
+      caption: '按实际几何网格化展示（' + mesh.triangles + ' 个三角面'
+        + (Number(mesh.sampledEvery) > 1 ? '，每 ' + mesh.sampledEvery + ' 个取 1' : '') + '；复杂装配为抽样示意）',
+    })
+    if (!svg) return null
+    return {
+      contentType: 'image/svg+xml',
+      body: svg,
+      kind: isStep ? 'step-mesh' : 'iges-mesh',
+      width: CANVAS_WIDTH,
+      height: CANVAS_HEIGHT,
+      note: '按实际几何网格化预览；复杂模型为抽样示意，精确尺寸请在右侧 3D 查看',
+    }
+  }
+
+  async function buildStepPreview(resolved, deadline, hint) {
+    const mesh = await buildModelMeshPreview(resolved, 'step', deadline)
+    if (mesh) return mesh
     const svg = buildStepSvg(hint)
     if (!svg) return null
     return {
@@ -1356,14 +1527,18 @@ function createPreviewRenderer(options = {}) {
       kind: 'step-bbox',
       width: CANVAS_WIDTH,
       height: CANVAS_HEIGHT,
-      note: 'STEP 仅显示外包尺寸示意，真实几何请在右侧 3D 查看',
+      note: '本机没有可用的 OCP/Python，STEP 只能显示外包尺寸示意；真实几何请在右侧 3D 查看',
     }
+  }
+
+  async function buildIgesPreview(resolved, deadline) {
+    return buildModelMeshPreview(resolved, 'iges', deadline)
   }
 
   function timeoutForExt(ext) {
     const base = settings.timeoutMs
     if (ext === 'pdf') return Math.min(MAX_TIMEOUT_MS, Math.max(base, PDF_TIMEOUT_MS))
-    if (ext === 'step' || ext === 'stp') return Math.min(MAX_TIMEOUT_MS, Math.max(base, STEP_TIMEOUT_MS))
+    if (ext === 'step' || ext === 'stp' || ext === 'iges' || ext === 'igs') return Math.min(MAX_TIMEOUT_MS, Math.max(base, STEP_TIMEOUT_MS))
     return base
   }
 
@@ -1400,7 +1575,10 @@ function createPreviewRenderer(options = {}) {
         return buildStlPreview(resolved, deadline, stat)
       case 'step':
       case 'stp':
-        return buildStepPreview(hint)
+        return buildStepPreview(resolved, deadline, hint)
+      case 'iges':
+      case 'igs':
+        return buildIgesPreview(resolved, deadline)
       default:
         return null
     }
@@ -1441,7 +1619,9 @@ function createPreviewRenderer(options = {}) {
     return {
       pdftoppm: getPdftoppm(),
       python: probePython(),
+      modelPython: probeModelPython(),
       pdfScript: fs.existsSync(SCRIPT_PDF),
+      modelScript: fs.existsSync(SCRIPT_MODEL),
       cacheEntries: cache.size,
     }
   }

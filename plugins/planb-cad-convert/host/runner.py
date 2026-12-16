@@ -31,6 +31,11 @@ RESULT_PREFIX = 'PLANB_CAD_CONVERT_RESULT '
 # 内核缺失时退回本文件的保守字符宽度估算，保证 cad-convert 可独立安装运行。
 PLUGINS_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 CADQUERY_LAYOUT = os.path.join(PLUGINS_ROOT, 'planb-cadquery', 'host', 'drawing', 'layout')
+if not os.path.isdir(CADQUERY_LAYOUT):
+    # 运行时安装副本可能沿用旧品牌目录名（如 fabbox-cadquery），按同仓库插件目录名回退查找
+    candidate_root = os.path.join(PLUGINS_ROOT, 'fabbox-cadquery', 'host', 'drawing', 'layout')
+    if os.path.isdir(candidate_root):
+        CADQUERY_LAYOUT = candidate_root
 TEXT_METRICS = None
 TEXT_BOX = None
 KERNEL_TITLE = None
@@ -40,6 +45,9 @@ KERNEL_OCCUPANCY = None
 KERNEL_RECT = None
 KERNEL_PLACE_FREE = None
 KERNEL_PLACE_DIM = None
+KERNEL_TEMPLATE_SHEET = None
+KERNEL_ZONE_LAYOUT = None
+KERNEL_NOTES_HEIGHT = None
 try:
     if os.path.isdir(CADQUERY_LAYOUT) and CADQUERY_LAYOUT not in sys.path:
         sys.path.insert(0, CADQUERY_LAYOUT)
@@ -52,6 +60,9 @@ try:
     from layout.containers import Rect as KernelRect
     from layout.annotation import place_free_label as kernel_place_free
     from layout.annotation import place_dimension_text as kernel_place_dim
+    from layout import sheet_layout as kernel_template_sheet
+    from layout import zone_layout as kernel_zone_layout
+    from layout import notes_required_height as kernel_notes_height
     TEXT_METRICS = kernel_default_metrics()
     TEXT_BOX = KernelTextBox
     KERNEL_TITLE = kernel_title_layout
@@ -61,6 +72,9 @@ try:
     KERNEL_RECT = KernelRect
     KERNEL_PLACE_FREE = kernel_place_free
     KERNEL_PLACE_DIM = kernel_place_dim
+    KERNEL_TEMPLATE_SHEET = kernel_template_sheet
+    KERNEL_ZONE_LAYOUT = kernel_zone_layout
+    KERNEL_NOTES_HEIGHT = kernel_notes_height
 except Exception:
     TEXT_METRICS = None
     TEXT_BOX = None
@@ -71,6 +85,9 @@ except Exception:
     KERNEL_RECT = None
     KERNEL_PLACE_FREE = None
     KERNEL_PLACE_DIM = None
+    KERNEL_TEMPLATE_SHEET = None
+    KERNEL_ZONE_LAYOUT = None
+    KERNEL_NOTES_HEIGHT = None
 
 # HLR 视图定义：direction = 投影方向，xdir = 水平轴。
 VIEWS = {
@@ -852,10 +869,11 @@ def rects_overlap(first, second, pad=0.25):
 
 # 图纸布局
 LABEL_BAND = 8.5
-CELL_GAP_X = 8.0
-CELL_GAP_Y = 8.0
+CELL_GAP_X = 10.0
+CELL_GAP_Y = 10.0
 GROUP_TITLE_BAND = 7.0
-GROUP_GAP = 8.0
+GROUP_GAP = 10.0
+VIEW_CELL_MARGINS = {'left': 12.0, 'right': 12.0, 'top': 2.0, 'bottom': 12.0}
 TITLE_BLOCK_WIDTH = 180.0
 TITLE_BLOCK_HEIGHT = 56.0
 COMPANY_TEMPLATES = ('00-00', 'nogo', 'nuogao')
@@ -882,11 +900,34 @@ COMPACT_SIX_POSITIONS = {
     'bottom': (0, 1), 'back': (1, 1), 'left': (2, 1),
 }
 
-def layout_group(group, ratio):
+def annotation_extents(dimensions):
+    """
+    线性尺寸在模型空间需要的四向留白（mm），用于视图单元排版而不挤压几何
+    """
+    extents = {'left': 0.0, 'right': 0.0, 'top': 0.0, 'bottom': 0.0}
+    for dimension in dimensions or []:
+        offset = float(dimension.get('offset') or 0.0)
+        if not math.isfinite(offset):
+            continue
+        if dimension.get('type') == 'horizontal':
+            if offset >= 0:
+                extents['bottom'] = max(extents['bottom'], offset)
+            else:
+                extents['top'] = max(extents['top'], -offset)
+        else:
+            if offset >= 0:
+                extents['left'] = max(extents['left'], offset)
+            else:
+                extents['right'] = max(extents['right'], -offset)
+    return extents
+
+
+def layout_group(group, ratio, extents=None, title_band=GROUP_TITLE_BAND):
     """
     布局一组投影（局部毫米，y 向下，原点在左上角）。
 
-    每个视图占一个单元：顶部是两行标签带，下面是投影几何，标签不会压到视图或相邻视图
+    每个视图占一个单元：顶部是两行标签带，下面按标注需要的留白包住投影几何；
+    单元之间固定间距，视图互不重叠，也不会压到标题栏、说明栏或相邻尺寸
     """
     views = [view for view in group['views'] if view['name'] in VIEWS]
     dims = group_view_dims({'views': views}, ratio)
@@ -896,11 +937,15 @@ def layout_group(group, ratio):
     positions = COMPACT_SIX_POSITIONS if set(view['name'] for view in views) == set(SIX_VIEWS) else ortho_positions(views)
     col_w = {}
     row_h = {}
+    extra = extents or {}
+    margins = {}
+    for key in ('left', 'right', 'top', 'bottom'):
+        margins[key] = max(0.0, float(VIEW_CELL_MARGINS.get(key, 0.0)) + max(0.0, float(extra.get(key) or 0.0)) * ratio)
     for view in views:
         name = view['name']
         col, row = positions[name]
-        col_w[col] = max(col_w.get(col, 0.0), dims[name]['w'])
-        row_h[row] = max(row_h.get(row, 0.0), dims[name]['h'])
+        col_w[col] = max(col_w.get(col, 0.0), dims[name]['w'] + margins['left'] + margins['right'])
+        row_h[row] = max(row_h.get(row, 0.0), dims[name]['h'] + margins['top'] + margins['bottom'])
     cols = sorted(col_w.keys())
     rows = sorted(row_h.keys())
     col_x = {}
@@ -923,9 +968,10 @@ def layout_group(group, ratio):
         cell_h = row_h[row]
         item_w = dims[name]['w']
         item_h = dims[name]['h']
-        x = col_x[col] + (cell_w - item_w) / 2.0
-        cell_top = GROUP_TITLE_BAND + row_y[row]
-        y = cell_top + LABEL_BAND + (cell_h - item_h) / 2.0
+        x = col_x[col] + margins['left'] + (cell_w - margins['left'] - margins['right'] - item_w) / 2.0
+        cell_top = title_band + row_y[row]
+        y = (cell_top + LABEL_BAND + margins['top']
+             + (cell_h - margins['top'] - margins['bottom'] - item_h) / 2.0)
         placed.append({
             'name': name,
             'projection': view['projection'],
@@ -943,9 +989,19 @@ def layout_group(group, ratio):
         'title': group.get('title', ''),
         'ascii_title': group.get('ascii_title', ''),
         'width': width,
-        'height': max(0.01, GROUP_TITLE_BAND + content_height),
+        'height': max(0.01, title_band + content_height),
         'views': placed,
     }
+
+
+def layout_page_groups(page, ratio, extents=None):
+    """
+    页面级视图布局：单组页面去掉组标题带（版式与参考图一致），多组页面保留组标题
+    """
+    groups = [group for group in page.get('groups', []) if group]
+    title_band = GROUP_TITLE_BAND if len(groups) > 1 else 0.0
+    laid = [layout_group(group, ratio, extents, title_band) for group in groups]
+    return [group for group in laid if group]
 
 
 def page_metrics(laid_groups, gap=GROUP_GAP):
@@ -959,7 +1015,7 @@ def page_metrics(laid_groups, gap=GROUP_GAP):
     }
 
 
-def sheet_geometry(paper, orientation, template=None):
+def sheet_geometry(paper, orientation, template=None, notes_meta=None):
     """
     GB/T 14689 图框 + GB/T 10609.1 标题栏，单位图纸毫米（y 向下）。
 
@@ -1012,6 +1068,40 @@ def sheet_geometry(paper, orientation, template=None):
             'zone_columns': 0, 'zone_rows': 0,
         }
     width, height = paper_size(paper, orientation)
+    if KERNEL_TEMPLATE_SHEET is not None and TEXT_METRICS is not None:
+        lines = notes_lines(notes_meta) if notes_meta else None
+        tpl = KERNEL_TEMPLATE_SHEET(paper, orientation, template='part', notes_lines=lines,
+                                    heading='技术要求 / NOTES', notes_base_size=2.6,
+                                    title_height=TITLE_BLOCK_HEIGHT, metrics=TEXT_METRICS)
+        def to_frame(rect):
+            return {'left': rect.left, 'top': height - rect.top, 'right': rect.right,
+                    'bottom': height - rect.bottom, 'w': rect.width, 'h': rect.height}
+        def to_box(rect):
+            return {'x': rect.left, 'y': height - rect.top, 'w': rect.width, 'h': rect.height}
+        zone = KERNEL_ZONE_LAYOUT(tpl, TEXT_METRICS) if KERNEL_ZONE_LAYOUT is not None else None
+        zone_lines = []
+        zone_texts = []
+        if zone:
+            for x1, y1, x2, y2 in zone.get('lines') or []:
+                zone_lines.append((x1, height - y1, x2, height - y2))
+            for text in zone.get('texts') or []:
+                item = dict(text)
+                item['y'] = height - float(item['y'])
+                zone_texts.append(item)
+        return {
+            'width': width, 'height': height,
+            'frame': to_frame(tpl['frame']),
+            'outer': to_frame(tpl['outer']),
+            'title': to_box(tpl['title']),
+            'notes': to_box(tpl['notes']),
+            'area': {'left': tpl['content'].left, 'right': tpl['content'].right,
+                     'top': height - tpl['content'].top, 'bottom': height - tpl['content'].bottom},
+            'binding': bool(tpl.get('binding')),
+            'template': 'part', 'notes_above': bool(tpl.get('notesAbove')),
+            'zone_columns': tpl['zoneColumns'], 'zone_rows': tpl['zoneRows'],
+            'zone_lines': zone_lines, 'zone_texts': zone_texts,
+            'template_warnings': list(tpl.get('warnings') or []),
+        }
     left_margin = 25.0
     binding = True
     if width - left_margin - 10.0 < TITLE_BLOCK_WIDTH + 4.0:
@@ -1042,13 +1132,13 @@ def sheet_geometry(paper, orientation, template=None):
     }
 
 
-def pages_fit(pages, ratio, paper, orientation, template=None):
-    sheet = sheet_geometry(paper, orientation, template)
+def pages_fit(pages, ratio, paper, orientation, template=None, notes_meta=None, extents=None):
+    sheet = sheet_geometry(paper, orientation, template, notes_meta)
     area = sheet['area']
     area_w = area['right'] - area['left']
     area_h = area['bottom'] - area['top']
     for page in pages:
-        laid = [layout_group(group, ratio) for group in page['groups']]
+        laid = layout_page_groups(page, ratio, extents)
         laid = [group for group in laid if group]
         if not laid:
             continue
@@ -1058,22 +1148,22 @@ def pages_fit(pages, ratio, paper, orientation, template=None):
     return True
 
 
-def exact_fit_ratio(pages, paper, orientation, preferred, template=None):
+def exact_fit_ratio(pages, paper, orientation, preferred, template=None, notes_meta=None, extents=None):
     low, high = 0.0002, max(0.0002, preferred)
-    if pages_fit(pages, high, paper, orientation, template):
+    if pages_fit(pages, high, paper, orientation, template, notes_meta, extents):
         return high
-    if not pages_fit(pages, low, paper, orientation, template):
+    if not pages_fit(pages, low, paper, orientation, template, notes_meta, extents):
         return low
     for _ in range(44):
         mid = (low + high) / 2.0
-        if pages_fit(pages, mid, paper, orientation, template):
+        if pages_fit(pages, mid, paper, orientation, template, notes_meta, extents):
             low = mid
         else:
             high = mid
     return math.floor(low * 1000.0) / 1000.0
 
 
-def choose_page_setup(pages, request, warnings):
+def choose_page_setup(pages, request, warnings, notes_meta=None, extents=None):
     orientation = str(request.get('orientation') or 'landscape').lower()
     if orientation not in ('landscape', 'portrait'):
         orientation = 'landscape'
@@ -1101,25 +1191,37 @@ def choose_page_setup(pages, request, warnings):
             view_count += len(group.get('views', []))
     large_sheet = str(request.get('sheet') or 'views') in ('six', 'parts', 'combined') or view_count >= 4
     if paper_arg == 'auto':
-        base_paper = 'A2' if large_sheet else 'A4'
-        if pages_fit(pages, preferred, base_paper, orientation, template):
-            paper = base_paper
+        # 常见零件图在 A4/A3 间选最小图幅；六视图/多零件/装配图从 A2/A1 起。
+        # 只有连 1:5 都放不下时才继续换大图幅，避免普通零件直接跳到 A1/A0。
+        primary = 'A2' if large_sheet else 'A4'
+        secondary = 'A1' if large_sheet else 'A3'
+        paper = secondary
+        if pages_fit(pages, preferred, primary, orientation, template, notes_meta, extents):
+            paper = primary
+        elif pages_fit(pages, preferred, secondary, orientation, template, notes_meta, extents):
+            paper = secondary
         else:
-            paper = 'A1' if large_sheet else 'A3'
+            order = ['A4', 'A3', 'A2', 'A1', 'A0']
+            start = max(order.index(secondary), order.index(primary))
+            if not pages_fit(pages, 0.2, secondary, orientation, template, notes_meta, extents):
+                for candidate in order[start + 1:]:
+                    if pages_fit(pages, 0.2, candidate, orientation, template, notes_meta, extents):
+                        paper = candidate
+                        break
     else:
         paper = paper_arg
     if template in COMPANY_TEMPLATES:
         paper = 'A3'
         orientation = 'landscape'
 
-    if pages_fit(pages, preferred, paper, orientation, template):
+    if pages_fit(pages, preferred, paper, orientation, template, notes_meta, extents):
         # 没有显式比例时，利用图纸余量，而不是把 1:1 的小产品留在 A3/A2 大图框中央。
         # 限制自动放大倍数，避免小零件变成示意图。
         if not explicit_scale and preferred < 4.0:
             for ratio in (4.0, 3.0, 2.5, 2.0, 1.5):
                 if ratio <= preferred + 1e-9:
                     continue
-                if pages_fit(pages, ratio, paper, orientation, template):
+                if pages_fit(pages, ratio, paper, orientation, template, notes_meta, extents):
                     return paper, orientation, ratio
         return paper, orientation, preferred
 
@@ -1127,11 +1229,11 @@ def choose_page_setup(pages, request, warnings):
     for ratio in STANDARD_RATIOS:
         if ratio >= preferred - 1e-9:
             continue
-        if pages_fit(pages, ratio, paper, orientation, template):
+        if pages_fit(pages, ratio, paper, orientation, template, notes_meta, extents):
             chosen = ratio
             break
     if chosen is None:
-        chosen = exact_fit_ratio(pages, paper, orientation, preferred, template)
+        chosen = exact_fit_ratio(pages, paper, orientation, preferred, template, notes_meta, extents)
     if chosen <= 0.0003:
         fail('视图过多/过大，无法排入 ' + paper + ' 图纸')
     if abs(chosen - preferred) > 1e-9:
@@ -1142,6 +1244,20 @@ def choose_page_setup(pages, request, warnings):
 
 # 图纸绘制
 def draw_frame(drawing, sheet):
+    if sheet.get('zone_lines') is not None and sheet.get('outer'):
+        outer = sheet['outer']
+        frame = sheet['frame']
+        drawing.rect(outer['left'], outer['top'], outer['right'] - outer['left'],
+                     outer['bottom'] - outer['top'], layer='FRAME', line_width=0.25)
+        drawing.rect(frame['left'], frame['top'], frame['right'] - frame['left'],
+                     frame['bottom'] - frame['top'], layer='FRAME', line_width=0.7)
+        for x1, y1, x2, y2 in sheet.get('zone_lines') or []:
+            drawing.line([(x1, y1), (x2, y2)], layer='FRAME', width=0.35)
+        for item in sheet.get('zone_texts') or []:
+            drawing.text(item['x'], item['y'], item['text'], size=item.get('size', 2.4),
+                         anchor=item.get('anchor', 'middle'), layer='ZONE',
+                         prefer_ascii=bool(item.get('prefer_ascii')))
+        return
     frame = sheet['frame']
     width = sheet['width']
     height = sheet['height']
@@ -1805,7 +1921,8 @@ def dimension_v(drawing, x, y0, y1, label, offset=5.0):
     drawing.line([(dx, y0), (dx + 1.2, y0 + 2.2)], layer='GUIDE')
     drawing.line([(dx, y1), (dx - 1.2, y1 - 2.2)], layer='GUIDE')
     drawing.line([(dx, y1), (dx + 1.2, y1 - 2.2)], layer='GUIDE')
-    drawing.text(dx - 2.0, (y0 + y1) / 2.0, label, size=2.2, anchor='end', layer='TEXT', prefer_ascii=True)
+    drawing.text(dx - 1.8, (y0 + y1) / 2.0, label, size=2.2, anchor='middle',
+                 layer='TEXT', prefer_ascii=True, rotate=90)
 
 
 # 特征标注
@@ -2037,12 +2154,8 @@ def draw_linear_dimension(drawing, mapped, dimension):
     drawing.line([(x_line, top_y), (x_line + 1.2, top_y + 2.2)], layer='GUIDE')
     drawing.line([(x_line, bottom_y), (x_line - 1.2, bottom_y - 2.2)], layer='GUIDE')
     drawing.line([(x_line, bottom_y), (x_line + 1.2, bottom_y - 2.2)], layer='GUIDE')
-    if sign > 0:
-        drawing.text(x_line - 2.0, (top_y + bottom_y) / 2.0, label, size=DIMENSION_TEXT_SIZE,
-                     anchor='end', layer='DIM', prefer_ascii=True)
-    else:
-        drawing.text(x_line + 2.0, (top_y + bottom_y) / 2.0, label, size=DIMENSION_TEXT_SIZE,
-                     anchor='start', layer='DIM', prefer_ascii=True)
+    drawing.text(x_line - 1.6 * sign, (top_y + bottom_y) / 2.0, label, size=DIMENSION_TEXT_SIZE,
+                 anchor='middle', rotate=90, layer='DIM', prefer_ascii=True)
 
 
 
@@ -2438,9 +2551,10 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
                         callouts=None, warnings=None, callout_state=None,
                         dimensions=None, dimension_state=None,
                         gdt=None, gdt_state=None, datums=None, datum_state=None,
-                        part_index=None, part_name=None, template=None):
+                        part_index=None, part_name=None, template=None,
+                        extents=None, auto_scale=True):
     template = str(template or meta.get('template') or '').strip().lower()
-    sheet = sheet_geometry(paper, orientation, template)
+    sheet = sheet_geometry(paper, orientation, template, meta)
     width, height = sheet['width'], sheet['height']
     drawing = SheetDrawing(width, height)
     drawing.frame = sheet['frame']
@@ -2451,21 +2565,23 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
     balloon_requests = []
     # 每页按实际可用区域放大视图：总装页受多组视图限制，零件分页可单独用更大比例，
     # 避免 A3 上零件视图过小、标签被挤成“右…”这类截断
-    metrics_pre = page_metrics(laid_groups)
     area = sheet.get('area') or {}
-    avail_w = max(10.0, (float(area.get('right') or 0.0) - float(area.get('left') or 0.0)) - 8.0)
-    avail_h = max(10.0, (float(area.get('bottom') or 0.0) - float(area.get('top') or 0.0)) - 8.0)
-    if metrics_pre['width'] > 0.1 and metrics_pre['height'] > 0.1:
-        factor = min(avail_w / metrics_pre['width'], avail_h / metrics_pre['height'])
-        if factor > 1.08:
-            target = ratio * min(factor * 0.92, 4.0)
-            candidates = [value for value in PAGE_SCALE_LADDER if value <= target + 1e-9]
-            fitted_ratio = max(candidates) if candidates else ratio
-            if fitted_ratio > ratio * 1.08:
-                laid_groups = [layout_group(group, fitted_ratio) for group in laid_groups if group]
-                ratio = fitted_ratio
+    avail_w = max(10.0, float(area.get('right') or 0.0) - float(area.get('left') or 0.0))
+    avail_h = max(10.0, float(area.get('bottom') or 0.0) - float(area.get('top') or 0.0))
+    if auto_scale and ratio > 0 and ratio < 4.0:
+        ladder = sorted({value for value in ([4.0, 3.0] + list(PAGE_SCALE_LADDER))
+                         if value > ratio * 1.08 + 1e-9 and value <= 4.0}, reverse=True)
+        for candidate in ladder:
+            fitted_groups = layout_page_groups(page, candidate, extents)
+            if not fitted_groups:
+                continue
+            fitted_metrics = page_metrics(fitted_groups)
+            if fitted_metrics['width'] <= avail_w + 0.4 and fitted_metrics['height'] <= avail_h + 0.4:
+                laid_groups = fitted_groups
+                ratio = candidate
                 meta = dict(meta)
                 meta['drawing_scale'] = scale_label(ratio)
+                break
     if callout_state is None:
         callout_state = {'drawn': set(), 'warned': set(), 'count': 0}
     if dimension_state is None:
@@ -2490,18 +2606,23 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
         else:
             draw_title_block(drawing, sheet, meta)
             draw_notes(drawing, sheet, meta)
-        frame = sheet['frame']
-        header_y = frame['top'] + 7.0
-        header = 'PLANBAI ENGINEERING DRAWING'
-        drawing.text(frame['left'] + 4.0, header_y, header, size=3.6, weight='bold', layer='TEXT',
-                     prefer_ascii=True)
-        right_text = 'SHEET %d/%d  ·  %s  ·  %s' % (
-            meta.get('sheet_index', 1), meta.get('sheet_total', 1),
-            meta.get('paper', paper), scale_label(ratio))
-        available = (frame['right'] - 4.0) - (frame['left'] + 4.0 + text_width(header, 3.6, True) + 8.0)
-        right_size = max(2.2, fit_text_size(right_text, available, 2.8))
-        drawing.text(frame['right'] - 4.0, header_y, ellipsize(right_text, max(6.0, available), right_size),
-                     size=right_size, anchor='end', layer='TEXT', prefer_ascii=True)
+        if template in COMPANY_TEMPLATES:
+            frame = sheet['frame']
+            header_y = frame['top'] + 7.0
+            header = 'PLANBAI ENGINEERING DRAWING'
+            drawing.text(frame['left'] + 4.0, header_y, header, size=3.6, weight='bold', layer='TEXT',
+                         prefer_ascii=True)
+            right_text = 'SHEET %d/%d  ·  %s  ·  %s' % (
+                meta.get('sheet_index', 1), meta.get('sheet_total', 1),
+                meta.get('paper', paper), scale_label(ratio))
+            available = (frame['right'] - 4.0) - (frame['left'] + 4.0 + text_width(header, 3.6, True) + 8.0)
+            right_size = max(2.2, fit_text_size(right_text, available, 2.8))
+            drawing.text(frame['right'] - 4.0, header_y, ellipsize(right_text, max(6.0, available), right_size),
+                         size=right_size, anchor='end', layer='TEXT', prefer_ascii=True)
+        if template not in COMPANY_TEMPLATES and warnings is not None:
+            for message in sheet.get('template_warnings') or []:
+                if message not in warnings:
+                    warnings.append(message)
     frame = sheet['frame']
     area = sheet['area']
 
@@ -2509,12 +2630,13 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
     area_h = area['bottom'] - area['top']
     metrics = page_metrics(laid_groups)
     cursor_y = area['top'] + max(0.0, (area_h - metrics['height']) / 2.0)
+    show_group_title = len([group for group in page.get('groups', []) if group]) > 1
     for laid in laid_groups:
         if not laid:
             continue
         ox = area['left'] + max(0.0, (area_w - laid['width']) / 2.0)
         oy = cursor_y
-        title = ellipsize(laid.get('title', ''), laid['width'], 3.5)
+        title = ellipsize(laid.get('title', ''), laid['width'], 3.5) if show_group_title else ''
         if title:
             drawing.text(ox, oy + 3.8, title, size=3.5, weight='bold', layer='TEXT',
                          ascii_value=laid.get('ascii_title', ''))
@@ -5079,13 +5201,6 @@ def op_3d_to_2d(request):
     if not drawing_type:
         drawing_type = '总成图' if str(request.get('sheet') or '') in ('combined', 'parts') else '零件图'
     parts_list = normalize_parts_list(request.get('partsList'), warnings)
-    paper, orientation, ratio = choose_page_setup(pages, request, warnings)
-    if template in COMPANY_TEMPLATES and request.get('drawingScale') is None and request.get('scale') is None:
-        for candidate in (1.0, 0.8, 0.7, 0.6, 0.5, 0.4, 0.33, 0.25, 0.2, 0.15, 0.1):
-            if pages_fit(pages, candidate, paper, orientation, template):
-                ratio = candidate
-                break
-
     title = str(request.get('title') or name).strip() or name
     title_ascii = ascii_text(title)
     source_name = os.path.basename(path)
@@ -5104,6 +5219,22 @@ def op_3d_to_2d(request):
     dimensions = normalize_dimensions(request.get('dimensions'), warnings)
     gdt = normalize_gdt(request.get('gdt'), warnings)
     datums = normalize_datums(request.get('datums'), warnings)
+    notes_meta = {
+        'source_name': source_name,
+        'projection': projection,
+        'include_hidden': include_hidden,
+        'parts': [{'index': index + 1, 'name': part['name'], 'bbox': part['bbox']}
+                  for index, part in enumerate(parts)],
+        'solid_count': len(parts),
+    }
+    extents = annotation_extents(dimensions if include_dimensions else [])
+    auto_scale = parse_ratio(request.get('drawingScale')) is None
+    paper, orientation, ratio = choose_page_setup(pages, request, warnings, notes_meta, extents)
+    if template in COMPANY_TEMPLATES and request.get('drawingScale') is None and request.get('scale') is None:
+        for candidate in (1.0, 0.8, 0.7, 0.6, 0.5, 0.4, 0.33, 0.25, 0.2, 0.15, 0.1):
+            if pages_fit(pages, candidate, paper, orientation, template, notes_meta, extents):
+                ratio = candidate
+                break
     width, height = paper_size(paper, orientation)
 
     meta_base = {
@@ -5169,8 +5300,7 @@ def op_3d_to_2d(request):
     active_datums = datums if include_dimensions else []
     page_parts = []
     for page_index, page in enumerate(pages):
-        laid = [layout_group(group, ratio) for group in page['groups']]
-        laid = [group for group in laid if group]
+        laid = layout_page_groups(page, ratio, extents)
         if not laid:
             continue
         page_meta = dict(meta_base)
@@ -5193,7 +5323,8 @@ def op_3d_to_2d(request):
                                       dimension_state=dimension_state,
                                       gdt=active_gdt, gdt_state=gdt_state,
                                       datums=active_datums, datum_state=datum_state,
-                                      part_index=part_index, part_name=part_name, template=template)
+                                      part_index=part_index, part_name=part_name, template=template,
+                                      extents=extents, auto_scale=auto_scale)
         drawings.append(drawing)
         layout_issues.extend(audit_drawing(drawing))
         for group in page['groups']:

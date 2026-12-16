@@ -6,7 +6,10 @@
  * 图纸毫米坐标，SVG 自绘无脚本无外链，DXF 只含 LINE/CIRCLE/TEXT 供后续转 PDF。
  */
 import { clipText, fitTextSize as fitSize, textWidth, wrapText } from './layout-metrics.js'
+import { createLayoutKernel } from './layout-kernel.js'
 import { layoutFromDesign } from './meshes.js'
+
+const LAYOUT = createLayoutKernel({ textWidth })
 
 const SHEET_DEFS = [
   { id: '01-die-assembly', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 },
@@ -152,6 +155,73 @@ class Sheet {
     this.titleBlock = { x: this.frame.right - 180, y: this.frame.bottom, w: 180, h: 56 }
   }
 
+  /**
+   * 按共享图纸模板重算图框、标题栏与说明栏区域（内部用 y 向下算，再翻回 y 向上）
+   */
+  prepareTemplate(notes, heading, baseSize) {
+    const height = this.heightMm
+    const template = LAYOUT.sheetTemplate({
+      paper: this.sheetSize,
+      orientation: 'landscape',
+      notes: notes || [],
+      heading: heading || '技术要求',
+      notesBaseSize: baseSize || 2.2,
+      minNotesHeight: 56,
+      titleHeight: 56,
+    })
+    this.template = template
+    this.frame = {
+      left: template.frame.x,
+      bottom: height - (template.frame.y + template.frame.h),
+      right: template.frame.x + template.frame.w,
+      top: height - template.frame.y,
+    }
+    this.titleBlock = {
+      x: template.title.x,
+      y: height - (template.title.y + template.title.h),
+      w: template.title.w,
+      h: template.title.h,
+    }
+    this.notesRect = {
+      x: template.notes.x,
+      y: height - (template.notes.y + template.notes.h),
+      w: template.notes.w,
+      h: template.notes.h,
+    }
+    const contentBottom = height - (template.content.y + template.content.h)
+    this.content = {
+      x: template.content.x,
+      y: contentBottom,
+      bottom: contentBottom,
+      top: contentBottom + template.content.h,
+      left: template.content.x,
+      right: template.content.x + template.content.w,
+      w: template.content.w,
+      h: template.content.h,
+    }
+    this.layoutWarnings = template.warnings || []
+    return template
+  }
+
+  drawTemplateNotes(notes, heading, baseSize) {
+    const box = this.notesRect
+    if (!box) return
+    const layout = LAYOUT.notesLayout({
+      x: box.x,
+      yTop: this.heightMm - (box.y + box.h),
+      width: box.w,
+      height: box.h,
+      heading: heading || '技术要求',
+      notes: notes || [],
+      baseSize: baseSize || 2.2,
+      minFontSize: 1.8,
+    })
+    for (const segment of layout.lines) this.line('TITLE', segment[0], this.heightMm - segment[1], segment[2], this.heightMm - segment[3])
+    for (const item of layout.texts) {
+      this.text(item.bold ? 'TITLE' : 'TEXT', item.x, this.heightMm - item.baseline, item.text, item.size, item.anchor || 'start', Boolean(item.bold))
+    }
+  }
+
   line(layer, x1, y1, x2, y2) {
     if (![x1, y1, x2, y2].every(Number.isFinite)) return
     this.entities.push({ type: 'line', layer, x1, y1, x2, y2 })
@@ -259,94 +329,38 @@ class Sheet {
   }
 
   drawFrame() {
-    const frame = this.frame
-    this.rect('FRAME', frame.left, frame.bottom, frame.right - frame.left, frame.top - frame.bottom)
-    const spanX = frame.right - frame.left
-    const spanY = frame.top - frame.bottom
-    const columns = Math.round(clampNumber(spanX / 90, 4, 8))
-    const rows = Math.round(clampNumber(spanY / 90, 3, 6))
-    const letters = 'ABCDEFGH'
-    const titleLeft = this.titleBlock.x - 2
-    const titleRight = this.titleBlock.x + this.titleBlock.w + 2
-    for (let index = 1; index < columns; index += 1) {
-      const x = frame.left + spanX * index / columns
-      this.line('FRAME', x, frame.top, x, frame.top - 4)
-      if (x < titleLeft || x > titleRight) {
-        this.line('FRAME', x, frame.bottom, x, frame.bottom + 4)
-      }
+    if (!this.template) this.prepareTemplate([], '技术要求', 2.2)
+    const layout = LAYOUT.frameLayout(this.template)
+    for (const segment of layout.lines) {
+      this.line('FRAME', segment[0], this.heightMm - segment[1], segment[2], this.heightMm - segment[3])
     }
-    for (let index = 0; index < columns; index += 1) {
-      const x = frame.left + spanX * (index + 0.5) / columns
-      this.text('FRAME', x, frame.top - 4, String(index + 1), 2.6, 'middle')
-      // 标题栏占用的底部分区不画分区号，避免压住栏内文字
-      if (x < titleLeft || x > titleRight) {
-        this.text('FRAME', x, frame.bottom + 1.4, String(index + 1), 2.6, 'middle')
-      }
-    }
-    for (let index = 1; index < rows; index += 1) {
-      const y = frame.bottom + spanY * index / rows
-      this.line('FRAME', frame.left, y, frame.left - 4, y)
-      this.line('FRAME', frame.right, y, frame.right + 4, y)
-    }
-    for (let index = 0; index < rows; index += 1) {
-      const y = frame.bottom + spanY * (index + 0.5) / rows
-      const label = letters[index] || String(index + 1)
-      // 分区号放在刻线外侧，避免与中心标记的短刻线相交
-      this.text('FRAME', frame.left - 6, y - 1, label, 2.6, 'middle')
-      this.text('FRAME', frame.right + 6, y - 1, label, 2.6, 'middle')
+    for (const item of layout.texts) {
+      this.text('FRAME', item.x, this.heightMm - item.y, item.text, item.size, item.anchor || 'middle')
     }
   }
 
   drawTitleBlock(meta) {
-    const block = this.titleBlock
-    const rowHeight = block.h / 4
-    this.rect('TITLE', block.x, block.y, block.w, block.h)
-    for (let index = 1; index < 4; index += 1) {
-      const y = block.y + rowHeight * index
-      this.line('TITLE', block.x, y, block.x + block.w, y)
+    if (!this.template) this.prepareTemplate([], '技术要求', 2.2)
+    const block = this.template.title
+    const layout = LAYOUT.titleBlockLayout({
+      x: block.x,
+      y: block.y,
+      width: block.w,
+      height: block.h,
+      meta: {
+        ...meta,
+        version: meta.version || meta.revision || 'A',
+        hardness: meta.hardness || '',
+        stage: meta.stage || '设计',
+      },
+      minFontSize: 1.8,
+    })
+    for (const segment of layout.lines) {
+      this.line('TITLE', segment[0], this.heightMm - segment[1], segment[2], this.heightMm - segment[3])
     }
-    const cell = (x, y, width, label, value, valueSize, bold = false) => {
-      // 标签基线按 ascent 下移，避免文字上缘压到单元格上边框
-      if (label) this.text('TITLE', x + 1.4, y + rowHeight - 3.2, clipText(label, width - 2.8, 2.1), 2.1)
-      if (value == null || value === '') return
-      const size = clampNumber(valueSize, 2, 7, 3)
-      const fitted = fitSize(value, width - 2.8, size)
-      this.text('TITLE', x + 1.4, y + 2.6, clipText(value, width - 2.8, fitted), fitted, 'start', bold)
+    for (const item of layout.texts) {
+      this.text('TITLE', item.x, this.heightMm - item.y, item.text, item.size, item.anchor || 'start', Boolean(item.bold))
     }
-    const nameWidth = block.w * 0.56
-    cell(block.x, block.y + rowHeight * 3, nameWidth, '名称 / TITLE', meta.title, 5, true)
-    this.line('TITLE', block.x + nameWidth, block.y + rowHeight * 3, block.x + nameWidth, block.y + block.h)
-    cell(block.x + nameWidth, block.y + rowHeight * 3, block.w - nameWidth, '图样代号 / DWG NO', meta.drawingNo, 4)
-    const rowCells = (rowIndex, cells) => {
-      const y = block.y + rowHeight * rowIndex
-      let cursor = block.x
-      for (const item of cells) {
-        const width = block.w * item.fraction
-        this.line('TITLE', cursor, y, cursor, y + rowHeight)
-        cell(cursor, y, width, item.label, item.value, item.size || 2.9)
-        cursor += width
-      }
-    }
-    rowCells(2, [
-      { fraction: 0.14, label: '设计', value: meta.designer },
-      { fraction: 0.14, label: '审核', value: meta.checker },
-      { fraction: 0.14, label: '工艺', value: meta.process },
-      { fraction: 0.14, label: '标准化', value: '—' },
-      { fraction: 0.14, label: '批准', value: meta.approver },
-      { fraction: 0.3, label: '日期', value: meta.date },
-    ])
-    rowCells(1, [
-      { fraction: 0.34, label: '材料', value: meta.material, size: 3 },
-      { fraction: 0.14, label: '重量', value: meta.weight, size: 3 },
-      { fraction: 0.18, label: '比例', value: meta.scale, size: 3.4 },
-      { fraction: 0.17, label: '共张', value: String(meta.sheetTotal), size: 3 },
-      { fraction: 0.17, label: '第张', value: String(meta.sheetIndex), size: 3 },
-    ])
-    rowCells(0, [
-      { fraction: 0.56, label: '单位名称', value: meta.company, size: 3.2 },
-      { fraction: 0.24, label: '阶段标记', value: '设计', size: 3 },
-      { fraction: 0.2, label: '版本', value: 'A', size: 3 },
-    ])
   }
 
   notesBox(x, yTop, width, height, heading, notes, baseSize = 2.4) {
@@ -703,6 +717,34 @@ function sheetMeta(ctx, sheet) {
   }
 }
 
+function tableHeightOf(columns, rows, rowHeight, headerHeight, heading) {
+  const columnsWidth = (columns || []).reduce((sum, column) => sum + finiteNumber(column.width, 20), 0)
+  void columnsWidth
+  return (heading ? headerHeight : 0) + headerHeight + (rows || []).length * rowHeight
+}
+
+function drawTableFitted(sheet, x, yTop, columns, rows, rowHeight, headerHeight, heading, fontSize, maxHeight) {
+  let fittedRows = Array.isArray(rows) ? rows.slice() : []
+  const totalRowCount = fittedRows.length
+  let height = tableHeightOf(columns, fittedRows, rowHeight, headerHeight, heading)
+  while (fittedRows.length > 1 && maxHeight != null && height > maxHeight + 0.01) {
+    fittedRows.pop()
+    height = tableHeightOf(columns, fittedRows, rowHeight, headerHeight, heading)
+  }
+  if (maxHeight != null && height > maxHeight + 0.01) {
+    const headingHeight = heading ? headerHeight : 0
+    const room = Math.max(2, maxHeight - headingHeight - headerHeight)
+    rowHeight = Math.max(2, room / Math.max(1, fittedRows.length))
+    height = tableHeightOf(columns, fittedRows, rowHeight, headerHeight, heading)
+  }
+  sheet.table(x, yTop, columns, fittedRows, rowHeight, headerHeight, heading, fontSize)
+  if (fittedRows.length < totalRowCount) {
+    sheet.layoutWarnings = sheet.layoutWarnings || []
+    sheet.layoutWarnings.push('表格行数 ' + totalRowCount + ' 超出可用高度，仅绘制前 ' + fittedRows.length + ' 行')
+  }
+  return height
+}
+
 function mapPoint(mapper, x, y) {
   return [mapper.x + (x - mapper.minX) * mapper.scale, mapper.y + (y - mapper.minY) * mapper.scale]
 }
@@ -726,11 +768,67 @@ function fitScale(modelWidth, modelHeight, boxWidth, boxHeight) {
 
 function buildSheetAssembly(ctx, sheetIndex) {
   const sheet = new Sheet(SHEET_DEFS[0], ctx.drawingNo, sheetIndex)
-  sheet.drawFrame()
   const layout = ctx.layout
   const height = layout.heightMm
   const width = layout.widthMm
-  const frontBox = { x: 40, y: 100, w: 380, h: 430 }
+  const notes = [
+    '1. 未注公差按 ' + ctx.tolerance.label + '，未注圆角 R0.5。',
+    '2. 工作件（凹模镶块/凸模）淬火 HRC58-62，刃口粗糙度 ' + ctx.tolerance.working + '。',
+    '3. 本模 ' + String(ctx.openings.length) + ' 个开口（' + String(ctx.openings.filter((i) => i.shape === 'circle').length)
+      + ' 圆孔 + ' + String(ctx.profileOpenings.length) + ' 异形）在凹模面/排样图/镶块放大图中全部画出。',
+    '4. 上下模座、固定板、垫板配作销孔与螺纹孔，装配后导柱导套滑动无卡滞。',
+    '4. 落料间隙单边 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3) + ' mm，试模后按断面质量微调。',
+    '5. 装配后总装高度 ' + formatMm(height, 1) + ' mm，压力机装模高度校核通过前不得试冲。',
+    '6. 示意图纸为参数化估算，不是经审签的正式模具图纸。',
+  ]
+  sheet.prepareTemplate(notes, '技术要求', 2.1)
+  sheet.drawFrame()
+  const content = sheet.content
+  const gap = 8
+  const rightWidth = Math.min(230, Math.max(160, content.w * 0.35))
+  const rightX = content.x + content.w - rightWidth
+  const leftWidth = content.w - rightWidth - gap
+  const rows = []
+  for (const plate of layout.plates) {
+    rows.push([String(rows.length + 1), plate.name, formatMm(plate.thickness) + ' mm', '1', plate.material])
+  }
+  for (const punch of ctx.punches) {
+    const kind = String(punch.kind)
+    const spec = kind === 'blank' ? '按展开轮廓'
+      : (kind === 'profile' ? openingSizeLabel({
+        shape: punch.shape || 'polygon', diameterMm: 0,
+        widthMm: finiteNumber(punch.widthMm, 0), heightMm: finiteNumber(punch.heightMm, 0),
+        points: Array.isArray(punch.pointsMm) ? punch.pointsMm : [],
+      }) : 'Φ' + formatMm(punch.diameterMm, 1))
+    const name = kind === 'profile'
+      ? '异形冲头 ' + String(punch.shape || '') : (punch.name || '冲头')
+    rows.push([String(rows.length + 1), name, spec,
+      String(finiteNumber(punch.quantity, 1)), String(punch.materialId || 'Cr12MoV')])
+  }
+  for (const part of ctx.standardParts.slice(0, 8)) {
+    rows.push([String(rows.length + 1), part.name || '标准件', part.spec || '', String(finiteNumber(part.quantity, 1)), '外购'])
+  }
+  const bomColumns = [
+    { title: '序号', width: 10, align: 'middle' },
+    { title: '名称', width: 42 },
+    { title: '规格', width: 40 },
+    { title: '数量', width: 12, align: 'middle' },
+    { title: '材料', width: 28 },
+  ]
+  const bomRows = rows.slice(0, 16)
+  const forceRows = [
+    ['冲裁力', formatMm(ctx.force.shearingKn, 1) + ' kN'],
+    ['卸料力', formatMm(ctx.force.strippingKn, 1) + ' kN'],
+    ['总冲压力', formatMm(ctx.force.totalKn, 1) + ' kN'],
+    ['压力机', String(ctx.press.model || '') + ' / ' + formatMm(ctx.press.tonnageT, 0) + ' T'],
+    ['闭合高度', formatMm(height, 1) + ' mm'],
+  ]
+  const forceColumns = [{ title: '项目', width: 58 }, { title: '数值', width: 66, align: 'middle' }]
+  const bomHeight = tableHeightOf(bomColumns, bomRows, 4.6, 6, '明细表 / BOM')
+  const forceHeight = tableHeightOf(forceColumns, forceRows, 5, 6, '冲压力与设备')
+  const topBoxHeight = Math.max(120, content.h - 14 - bomHeight - forceHeight - gap * 2)
+  const topBox = { x: rightX, y: content.top - topBoxHeight, w: rightWidth, h: topBoxHeight }
+  const frontBox = { x: content.x + 16, y: content.bottom + 16, w: Math.max(160, leftWidth - 24), h: Math.max(120, content.h - 20) }
   const scale = fitScale(width, height, frontBox.w - 40, frontBox.h - 40)
   const offsetX = frontBox.x + (frontBox.w - width * scale) / 2
   const offsetY = frontBox.y + 20
@@ -790,7 +888,6 @@ function buildSheetAssembly(ctx, sheetIndex) {
   sheet.text('TEXT', frontBox.x - 2, frontBox.y + 6, '下模座底面 Z=0', 2.2)
 
   // 俯视
-  const topBox = { x: 450, y: 360, w: 230, h: 180 }
   const topScale = fitScale(width, layout.lengthMm, topBox.w - 20, topBox.h - 26)
   const top = makeMapper({ minX: -width / 2, minY: -layout.lengthMm / 2, maxX: width / 2, maxY: layout.lengthMm / 2 },
     { x: topBox.x, y: topBox.y + 8, w: topBox.w, h: topBox.h - 20 }, topScale)
@@ -820,63 +917,57 @@ function buildSheetAssembly(ctx, sheetIndex) {
   sheet.text('TEXT', topBox.x + topBox.w / 2, topBox.y - 9,
     '凹模面：镶件框 / 落料口 / ' + String(ctx.openings.length) + ' 处开口（圆孔 + 异形）/ 导柱', 2.2, 'middle')
 
-  // 明细表
-  const rows = []
-  for (const plate of layout.plates) {
-    rows.push([String(rows.length + 1), plate.name, formatMm(plate.thickness) + ' mm', '1', plate.material])
-  }
-  for (const punch of ctx.punches) {
-    const kind = String(punch.kind)
-    const spec = kind === 'blank' ? '按展开轮廓'
-      : (kind === 'profile' ? openingSizeLabel({
-        shape: punch.shape || 'polygon', diameterMm: 0,
-        widthMm: finiteNumber(punch.widthMm, 0), heightMm: finiteNumber(punch.heightMm, 0),
-        points: Array.isArray(punch.pointsMm) ? punch.pointsMm : [],
-      }) : 'Φ' + formatMm(punch.diameterMm, 1))
-    const name = kind === 'profile'
-      ? '异形冲头 ' + String(punch.shape || '') : (punch.name || '冲头')
-    rows.push([String(rows.length + 1), name, spec,
-      String(finiteNumber(punch.quantity, 1)), String(punch.materialId || 'Cr12MoV')])
-  }
-  for (const part of ctx.standardParts.slice(0, 8)) {
-    rows.push([String(rows.length + 1), part.name || '标准件', part.spec || '', String(finiteNumber(part.quantity, 1)), '外购'])
-  }
-  sheet.table(694, 540, [
-    { title: '序号', width: 10, align: 'middle' },
-    { title: '名称', width: 42 },
-    { title: '规格', width: 40 },
-    { title: '数量', width: 12, align: 'middle' },
-    { title: '材料', width: 28 },
-  ], rows.slice(0, 16), 4.6, 6, '明细表 / BOM', 2.2)
-  const forceRows = [
-    ['冲裁力', formatMm(ctx.force.shearingKn, 1) + ' kN'],
-    ['卸料力', formatMm(ctx.force.strippingKn, 1) + ' kN'],
-    ['总冲压力', formatMm(ctx.force.totalKn, 1) + ' kN'],
-    ['压力机', String(ctx.press.model || '') + ' / ' + formatMm(ctx.press.tonnageT, 0) + ' T'],
-    ['闭合高度', formatMm(height, 1) + ' mm'],
-  ]
-  sheet.table(694, 424, [{ title: '项目', width: 58 }, { title: '数值', width: 66, align: 'middle' }],
-    forceRows, 5, 6, '冲压力与设备', 2.2)
-  const notes = [
-    '1. 未注公差按 ' + ctx.tolerance.label + '，未注圆角 R0.5。',
-    '2. 工作件（凹模镶块/凸模）淬火 HRC58-62，刃口粗糙度 ' + ctx.tolerance.working + '。',
-    '3. 本模 ' + String(ctx.openings.length) + ' 个开口（' + String(ctx.openings.filter((i) => i.shape === 'circle').length)
-      + ' 圆孔 + ' + String(ctx.profileOpenings.length) + ' 异形）在凹模面/排样图/镶块放大图中全部画出。',
-    '4. 上下模座、固定板、垫板配作销孔与螺纹孔，装配后导柱导套滑动无卡滞。',
-    '4. 落料间隙单边 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3) + ' mm，试模后按断面质量微调。',
-    '5. 装配后总装高度 ' + formatMm(height, 1) + ' mm，压力机装模高度校核通过前不得试冲。',
-    '6. 示意图纸为参数化估算，不是经审签的正式模具图纸。',
-  ]
-  sheet.notesBox(450, 344, 230, 74, '技术要求', notes, 2.1)
+  const bomYTop = topBox.y - 14 - gap
+  const bomDrawn = drawTableFitted(sheet, rightX, bomYTop, bomColumns, bomRows, 4.6, 6, '明细表 / BOM', 2.2,
+    Math.max(40, bomYTop - content.bottom - forceHeight - gap))
+  const forceYTop = bomYTop - bomDrawn - gap
+  drawTableFitted(sheet, rightX, forceYTop, forceColumns, forceRows, 5, 6, '冲压力与设备', 2.2,
+    Math.max(20, forceYTop - content.bottom))
+  sheet.drawTemplateNotes(notes, '技术要求', 2.1)
   sheet.drawTitleBlock(sheetMeta(ctx, sheet))
   return sheet
 }
 
+
 function buildSheetStrip(ctx, sheetIndex) {
   const sheet = new Sheet(SHEET_DEFS[1], ctx.drawingNo, sheetIndex)
-  sheet.drawFrame()
   const layout = ctx.layout
-  const box = { x: 50, y: 118, w: 330, h: 118 }
+  const circleCount = ctx.openings.filter((item) => item.shape === 'circle').length
+  const profileCount = ctx.openings.length - circleCount
+  const notes = [
+    '1. 排样按规则排样生成，条宽取标准卷宽最近档；试模前按材料宽度复核送料。',
+    '2. 搭边与边距按板厚 ' + formatMm(ctx.thickness, 2) + ' mm 取经验值。',
+    '3. 图中每个工位画出 product.openings 的全部 ' + String(ctx.openings.length) + ' 个开口：'
+      + String(circleCount) + ' 个圆孔 + ' + String(profileCount) + ' 个异形/长槽/矩形端子口。',
+    '4. ' + (ctx.rotate ? '细长毛坯长边横跨条宽、短边沿送料方向步进。' : '毛坯长边沿送料方向布置。')
+      + '连续模另设导正销孔与侧刃。',
+    '5. 材料利用率为几何估算，不含头尾料与废料带。',
+  ]
+  sheet.prepareTemplate(notes, '排样说明', 2)
+  sheet.drawFrame()
+  const content = sheet.content
+  const per1000 = ctx.stripWidth * ctx.pitch * ctx.thickness * (String(ctx.material).toUpperCase().includes('SUS') ? 7.93 : 7.85) / 1000
+  const rows = [
+    ['排样方式', ctx.mode === 'none' ? '单件排样' : (ctx.mode === 'double-row' ? '双排' : '单排')],
+    ['条料宽度', formatMm(ctx.stripWidth, 1) + ' mm'],
+    ['步距', formatMm(ctx.pitch, 1) + ' mm'],
+    ['搭边 / 边距', formatMm(ctx.bridge, 1) + ' / ' + formatMm(ctx.edge, 1) + ' mm'],
+    ['材料利用率', formatMm(ctx.utilization, 1) + ' %'],
+    ['每千件条料重量', formatMm(per1000, 1) + ' kg'],
+    ['开口总数（圆 / 异形）', String(circleCount) + ' / ' + String(profileCount)
+      + '（共 ' + String(ctx.openings.length) + '）'],
+    ['工位数', String(ctx.stages)],
+    ['模具类型', String((ctx.design.dieType && ctx.design.dieType.name) || '复合模')],
+  ]
+  const tableColumns = [{ title: '项目', width: 68 }, { title: '数值', width: 62, align: 'middle' }]
+  const tableH = tableHeightOf(tableColumns, rows, 5, 6, '排样参数')
+  const tableTopY = content.y + tableH
+  const box = {
+    x: content.x + 10,
+    y: tableTopY + 16,
+    w: Math.max(120, content.w - 20),
+    h: Math.max(60, content.top - (tableTopY + 16) - 4),
+  }
   const stripLeft = -ctx.pitch / 2
   const stripRight = ctx.pitch * (ctx.stages - 1) + ctx.pitch / 2
   const bounds = { minX: stripLeft - 8, maxX: stripRight + 8, minY: -ctx.stripWidth / 2 - 8, maxY: ctx.stripWidth / 2 + 8 }
@@ -893,7 +984,6 @@ function buildSheetStrip(ctx, sheetIndex) {
       return mapPoint(mapper, centerX + x, y)
     })
     sheet.polyline('OUTLINE', mapped, true)
-    // 每个站位画出 product.openings 的全部开口（圆孔 + 异形）
     drawOpeningsJs(sheet, mapper, ctx.openings, ctx.rotate, centerX, stage === 0 ? 2 : 0)
     const center = mapPoint(mapper, centerX, 0)
     sheet.line('CENTER', center[0] - 4, center[1], center[0] + 4, center[1])
@@ -907,14 +997,12 @@ function buildSheetStrip(ctx, sheetIndex) {
     const top = mapPoint(mapper, x, ctx.stripWidth / 2)
     sheet.line('HIDDEN', bottom[0], bottom[1], top[0], top[1])
   }
-  const zero = mapPoint(mapper, 0, 0)
   sheet.dimH(mapPoint(mapper, 0, 0)[0], mapPoint(mapper, ctx.pitch, 0)[0],
     mapPoint(mapper, 0, -ctx.stripWidth / 2)[1] - 12, mapPoint(mapper, 0, -ctx.stripWidth / 2)[1] - 3,
     ctx.pitch, '步距 ' + formatMm(ctx.pitch, 1))
   sheet.dimH(mapPoint(mapper, -ctx.feedSize / 2, 0)[0], mapPoint(mapper, ctx.feedSize / 2, 0)[0],
     mapPoint(mapper, 0, ctx.stripWidth / 2)[1] + 10, mapPoint(mapper, 0, ctx.stripWidth / 2)[1] + 3,
     ctx.feedSize, '送料方向落料宽 ' + formatMm(ctx.feedSize, 1))
-  // 三层尺寸由内到外错开：落料长 / 条宽 / 边距，避免文字互相压住
   sheet.dimV(mapPoint(mapper, 0, -ctx.crossSize / 2)[1], mapPoint(mapper, 0, ctx.crossSize / 2)[1],
     mapPoint(mapper, stripLeft, 0)[0] - 6, mapPoint(mapper, stripLeft, 0)[0],
     ctx.crossSize, '落料长 ' + formatMm(ctx.crossSize, 1))
@@ -923,54 +1011,44 @@ function buildSheetStrip(ctx, sheetIndex) {
   sheet.dimV(mapPoint(mapper, stripLeft, -ctx.stripWidth / 2)[1],
     mapPoint(mapper, stripLeft, -ctx.stripWidth / 2 + ctx.edge)[1], corner[0] - 30, corner[0],
     ctx.edge, '边距 ' + formatMm(ctx.edge, 1))
-  void zero
-  const circleCount = ctx.openings.filter((item) => item.shape === 'circle').length
-  const profileCount = ctx.openings.length - circleCount
   sheet.text('TEXT', box.x + box.w / 2, box.y - 4, '排样图', 3.4, 'middle', true)
   sheet.text('TEXT', box.x + box.w / 2, box.y - 9,
     '条料 ' + formatMm(ctx.stripWidth, 1) + ' × 步距 ' + formatMm(ctx.pitch, 1) + ' mm · '
     + (ctx.mode === 'none' ? '单件排样' : (ctx.mode === 'double-row' ? '双排' : '单排'))
     + ' · ' + String(ctx.stages) + ' 工位 · 开口 ' + String(circleCount) + ' 圆 + '
     + String(profileCount) + ' 异形' + (ctx.rotate ? ' · 长边横跨条宽' : ''), 2.2, 'middle')
-  const per1000 = ctx.stripWidth * ctx.pitch * ctx.thickness * (String(ctx.material).toUpperCase().includes('SUS') ? 7.93 : 7.85) / 1000
-  const rows = [
-    ['排样方式', ctx.mode === 'none' ? '单件排样' : (ctx.mode === 'double-row' ? '双排' : '单排')],
-    ['条料宽度', formatMm(ctx.stripWidth, 1) + ' mm'],
-    ['步距', formatMm(ctx.pitch, 1) + ' mm'],
-    ['搭边 / 边距', formatMm(ctx.bridge, 1) + ' / ' + formatMm(ctx.edge, 1) + ' mm'],
-    ['材料利用率', formatMm(ctx.utilization, 1) + ' %'],
-    ['每千件条料重量', formatMm(per1000, 1) + ' kg'],
-    ['开口总数（圆 / 异形）', String(circleCount) + ' / ' + String(profileCount)
-      + '（共 ' + String(ctx.openings.length) + '）'],
-    ['工位数', String(ctx.stages)],
-    ['模具类型', String((ctx.design.dieType && ctx.design.dieType.name) || '复合模')],
-  ]
-  sheet.table(50, 92, [{ title: '项目', width: 68 }, { title: '数值', width: 62, align: 'middle' }],
-    rows, 5, 6, '排样参数', 2.4)
-  const notes = [
-    '1. 排样按规则排样生成，条宽取标准卷宽最近档；试模前按材料宽度复核送料。',
-    '2. 搭边与边距按板厚 ' + formatMm(ctx.thickness, 2) + ' mm 取经验值。',
-    '3. 图中每个工位画出 product.openings 的全部 ' + String(ctx.openings.length) + ' 个开口：'
-      + String(circleCount) + ' 个圆孔 + ' + String(profileCount) + ' 个异形/长槽/矩形端子口。',
-    '4. ' + (ctx.rotate ? '细长毛坯长边横跨条宽、短边沿送料方向步进。' : '毛坯长边沿送料方向布置。')
-      + '连续模另设导正销孔与侧刃。',
-    '5. 材料利用率为几何估算，不含头尾料与废料带。',
-  ]
-  sheet.notesBox(50, 282, 330, 42, '排样说明', notes, 2)
+  drawTableFitted(sheet, content.x, tableTopY, tableColumns, rows, 5, 6, '排样参数', 2.4, tableH)
+  sheet.drawTemplateNotes(notes, '排样说明', 2)
   sheet.drawTitleBlock(sheetMeta(ctx, sheet))
   return sheet
 }
 
+
 function buildSheetPunchDiePlate(ctx, sheetIndex) {
   const sheet = new Sheet(SHEET_DEFS[2], ctx.drawingNo, sheetIndex)
+  const notes = [
+    '1. 固定板与凹模板的销孔、螺纹孔配作，装配后同钻铰。',
+    '2. 冲孔凸模与固定板配合 ' + ctx.tolerance.fit + '；凹模镶块与凹模板框配合 H7/m6。',
+    '3. 凹模刃口与落料凸模单边间隙 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3) + ' mm。',
+    '4. 孔位坐标以模具中心为原点，X 向右、Y 向上（俯视）。',
+  ]
+  sheet.prepareTemplate(notes, '加工与配作要求', 2)
   sheet.drawFrame()
+  const content = sheet.content
   const layout = ctx.layout
   const retainer = layout.plates.find((plate) => plate.id === 'punch-retainer')
   const diePlate = layout.plates.find((plate) => plate.id === 'die-plate')
   const width = layout.widthMm
   const length = layout.lengthMm
-  const leftBox = { x: 44, y: 240, w: 230, h: 120 }
-  const rightBox = { x: 306, y: 240, w: 230, h: 120 }
+  const gap = 8
+  const rightW = Math.min(190, Math.max(150, content.w * 0.34))
+  const rightX = content.x + content.w - rightW
+  const leftW = content.w - rightW - 10
+  const innerX = content.x + 8
+  const colW = Math.max(100, (leftW - 24) / 2)
+  const topBoxY = content.top - 2 - 140
+  const leftBox = { x: innerX, y: topBoxY, w: colW, h: 140 }
+  const rightBox = { x: innerX + colW + 8, y: topBoxY, w: colW, h: 140 }
   const leftScale = fitScale(width, length, leftBox.w - 20, leftBox.h - 30)
   const left = makeMapper({ minX: -width / 2, minY: -length / 2, maxX: width / 2, maxY: length / 2 },
     { x: leftBox.x, y: leftBox.y + 8, w: leftBox.w, h: leftBox.h - 24 }, leftScale)
@@ -1031,7 +1109,12 @@ function buildSheetPunchDiePlate(ctx, sheetIndex) {
     insertCorner[0] - 8, insertCorner[0], ctx.insertLength, '镶件长 ' + formatMm(ctx.insertLength, 1))
   sheet.text('TEXT', rightBox.x, rightBox.y + rightBox.h - 4, '凹模板 t=' + formatMm(diePlate ? diePlate.thickness : 25, 1) + ' mm', 2.2)
   // 凹模镶块放大视图：全部开口（落料口 + 圆孔 + 异形）
-  const insertBox = { x: 44, y: 150, w: 230, h: 82 }
+  const insertBox = {
+    x: innerX,
+    y: content.bottom + 12,
+    w: Math.max(140, leftW - 8),
+    h: Math.max(80, topBoxY - gap - (content.bottom + 12)),
+  }
   const insertScale = fitScale(ctx.insertWidth, ctx.insertLength, insertBox.w - 24, insertBox.h - 26)
   const insertMapper = makeMapper({ minX: -ctx.insertWidth / 2, minY: -ctx.insertLength / 2,
     maxX: ctx.insertWidth / 2, maxY: ctx.insertLength / 2 },
@@ -1063,41 +1146,59 @@ function buildSheetPunchDiePlate(ctx, sheetIndex) {
   for (const item of ctx.profileOpenings) {
     openingRows.push([String(item.name), openingSizeLabel(item), '1', String(item.shape)])
   }
+  let tableY = content.top
   if (openingRows.length) {
-    sheet.table(306, 236, [
+    const openingColumns = [
       { title: '类型', width: 52 },
       { title: '尺寸 mm', width: 56, align: 'middle' },
       { title: '数量', width: 18, align: 'middle' },
       { title: '工序', width: 40, align: 'middle' },
-    ], openingRows.slice(0, 10), 4.8, 6, '镶块开口明细', 2.1)
+    ]
+    const rows = openingRows.slice(0, 10)
+    const openingHeight = drawTableFitted(sheet, rightX, tableY, openingColumns, rows, 4.8, 6, '镶块开口明细', 2.1,
+      Math.max(30, content.h * 0.55))
+    tableY -= openingHeight + gap
   }
-  sheet.table(306, 176, [{ title: '配合 / 项目', width: 46 }, { title: '规格', width: 48 }, { title: '公差 / 要求', width: 54 }], [
+  const fitColumns = [{ title: '配合 / 项目', width: 46 }, { title: '规格', width: 48 }, { title: '公差 / 要求', width: 54 }]
+  drawTableFitted(sheet, rightX, tableY, fitColumns, [
     ['导柱 / 导套', 'Φ' + formatMm(ctx.guideDiameter, 1), ctx.tolerance.fit],
     ['销钉 / 销孔', 'Φ8', 'H7/m6（压入）'],
     ['冲头 / 固定板', 'Φ' + formatMm(ctx.holes.length ? ctx.holes[0].diameterMm : 8, 1), 'H7/h6'],
     ['落料间隙', '单边 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3), '试模修正'],
     ['刃口粗糙度', '—', ctx.tolerance.working],
-  ], 5, 6, '配合与公差', 2.2)
-  sheet.notesBox(44, 108, 512, 40, '加工与配作要求', [
-    '1. 固定板与凹模板的销孔、螺纹孔配作，装配后同钻铰。',
-    '2. 冲孔凸模与固定板配合 ' + ctx.tolerance.fit + '；凹模镶块与凹模板框配合 H7/m6。',
-    '3. 凹模刃口与落料凸模单边间隙 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3) + ' mm。',
-    '4. 孔位坐标以模具中心为原点，X 向右、Y 向上（俯视）。',
-  ], 2)
+  ], 5, 6, '配合与公差', 2.2, Math.max(24, tableY - content.bottom))
+  sheet.drawTemplateNotes(notes, '加工与配作要求', 2)
   sheet.drawTitleBlock(sheetMeta(ctx, sheet))
   return sheet
 }
 
+
 function buildSheetPartsDetail(ctx, sheetIndex) {
   const sheet = new Sheet(SHEET_DEFS[3], ctx.drawingNo, sheetIndex)
+  const notes = [
+    '1. 未注公差按 ' + ctx.tolerance.label + '；未注表面粗糙度 ' + ctx.tolerance.roughness + '。',
+    '2. 工作件（凸模、凹模镶块）淬火 HRC58-62；垫板 HRC28-32；上下模座正火。',
+    '3. 装配后导柱导套滑动配合无卡滞，卸料板高出凹模面 ' + formatMm(ctx.layout.materialThicknessMm, 2) + ' mm。',
+    '4. 试模 ' + String(finiteNumber(ctx.options.tryoutRuns, 2)) + ' 轮，首件检查毛刺、断面质量与孔位。',
+    '5. 本图为参数化工程图，尺寸为参考尺寸，不是经审签的正式模具图纸。',
+    '6. 能力边界：无冲压仿真、无真实试模数据、无 GD&T 公差分配与 CAM 刀路。',
+  ]
+  sheet.prepareTemplate(notes, '技术要求与能力边界', 2.2)
   sheet.drawFrame()
+  const content = sheet.content
+  const gap = 8
+  const leftW = Math.min(250, Math.max(200, content.w * 0.45))
+  const rightX = content.x + leftW + gap
+  const rightW = content.w - leftW - gap
   const plateRows = ctx.layout.plates.map((plate, index) => [String(index + 1), plate.name,
     formatMm(plate.thickness, 1), formatMm(plate.w, 0) + '×' + formatMm(plate.l, 0), plate.material, '—'])
-  sheet.table(40, 400, [
+  const plateColumns = [
     { title: '序号', width: 12, align: 'middle' }, { title: '名称', width: 46 },
     { title: '厚度', width: 22, align: 'middle' }, { title: '外形', width: 56, align: 'middle' },
     { title: '材料', width: 32, align: 'middle' }, { title: '硬度 HRC', width: 30, align: 'middle' },
-  ], plateRows, 5.2, 6, '模板明细', 2.2)
+  ]
+  const plateHeight = drawTableFitted(sheet, content.x, content.top, plateColumns, plateRows, 5.2, 6, '模板明细', 2.2,
+    Math.max(30, content.h * 0.4))
   const detailRows = []
   const blankPunch = ctx.punches.find((punch) => String(punch.kind) === 'blank')
   if (blankPunch) {
@@ -1131,15 +1232,34 @@ function buildSheetPartsDetail(ctx, sheetIndex) {
       String(Math.max(1, Math.round(finiteNumber(part.quantity, 1)))), part.standard || '外购', '—'])
   }
   const displayDetailRows = detailRows.slice(0, 16)
-  sheet.table(40, 250, [
+  const detailColumns = [
     { title: '名称', width: 46 }, { title: '规格', width: 56, align: 'middle' },
     { title: '尺寸', width: 30, align: 'middle' }, { title: '数量', width: 16, align: 'middle' },
     { title: '材料', width: 30, align: 'middle' }, { title: '硬度', width: 26, align: 'middle' },
-  ], displayDetailRows, 4.6, 6, '冲头 / 标准件明细（共 ' + String(detailRows.length) + ' 行，异形 '
-    + String(ctx.profilePunches.length) + ' 件全列）', 2.1)
+  ]
+  const detailTop = content.top - plateHeight - gap
+  drawTableFitted(sheet, content.x, detailTop, detailColumns, displayDetailRows, 4.6, 6,
+    '冲头 / 标准件明细（共 ' + String(detailRows.length) + ' 行，异形 ' + String(ctx.profilePunches.length) + ' 件全列）',
+    2.1, Math.max(30, detailTop - content.bottom))
   // 冲头小图：优先画异形冲头（profile），否则退回圆孔冲头
   const punch = ctx.profilePunches[0] || ctx.punches.find((item) => String(item.kind) === 'hole') || ctx.punches[0]
-  const detailBox = { x: 330, y: 250, w: 220, h: 170 }
+  const forceRows = [
+    ['冲裁力', formatMm(ctx.force.shearingKn, 1) + ' kN'],
+    ['卸料力', formatMm(ctx.force.strippingKn, 1) + ' kN'],
+    ['总冲压力', formatMm(ctx.force.totalKn, 1) + ' kN'],
+    ['压力机吨位', formatMm(ctx.force.pressTonnageT || ctx.press.tonnageT, 0) + ' T'],
+    ['模架闭合高度', formatMm(ctx.layout.heightMm, 1) + ' mm'],
+  ]
+  const forceColumns = [{ title: '项目', width: 60 }, { title: '数值', width: 54, align: 'middle' }]
+  const forceHeight = tableHeightOf(forceColumns, forceRows, 5, 6, '冲压力与设备')
+  const forceTop = content.bottom + forceHeight
+  drawTableFitted(sheet, rightX, forceTop, forceColumns, forceRows, 5, 6, '冲压力与设备', 2.2, forceHeight)
+  const detailBox = {
+    x: rightX,
+    y: forceTop + 14 + gap,
+    w: rightW,
+    h: Math.max(100, content.top - (forceTop + 14 + gap)),
+  }
   if (punch && String(punch.kind) === 'profile') {
     const length = positive(punch.lengthMm, 60)
     const widthValue = positive(punch.widthMm, 30)
@@ -1192,26 +1312,11 @@ function buildSheetPartsDetail(ctx, sheetIndex) {
     sheet.text('TEXT', detailBox.x + detailBox.w / 2, detailBox.y - 4, '冲孔凸模（示意）', 3.2, 'middle', true)
     sheet.text('TEXT', detailBox.x + detailBox.w / 2, detailBox.y - 9, '头部与刃部尺寸', 2.1, 'middle')
   }
-  const forceRows = [
-    ['冲裁力', formatMm(ctx.force.shearingKn, 1) + ' kN'],
-    ['卸料力', formatMm(ctx.force.strippingKn, 1) + ' kN'],
-    ['总冲压力', formatMm(ctx.force.totalKn, 1) + ' kN'],
-    ['压力机吨位', formatMm(ctx.force.pressTonnageT || ctx.press.tonnageT, 0) + ' T'],
-    ['模架闭合高度', formatMm(ctx.layout.heightMm, 1) + ' mm'],
-  ]
-  sheet.table(330, 240, [{ title: '项目', width: 60 }, { title: '数值', width: 54, align: 'middle' }],
-    forceRows, 5, 6, '冲压力与设备', 2.2)
-  sheet.notesBox(40, 132, 360, 88, '技术要求与能力边界', [
-    '1. 未注公差按 ' + ctx.tolerance.label + '；未注表面粗糙度 ' + ctx.tolerance.roughness + '。',
-    '2. 工作件（凸模、凹模镶块）淬火 HRC58-62；垫板 HRC28-32；上下模座正火。',
-    '3. 装配后导柱导套滑动配合无卡滞，卸料板高出凹模面 ' + formatMm(ctx.layout.materialThicknessMm, 2) + ' mm。',
-    '4. 试模 ' + String(finiteNumber(ctx.options.tryoutRuns, 2)) + ' 轮，首件检查毛刺、断面质量与孔位。',
-    '5. 本图为参数化工程图，尺寸为参考尺寸，不是经审签的正式模具图纸。',
-    '6. 能力边界：无冲压仿真、无真实试模数据、无 GD&T 公差分配与 CAM 刀路。',
-  ], 2.2)
+  sheet.drawTemplateNotes(notes, '技术要求与能力边界', 2.2)
   sheet.drawTitleBlock(sheetMeta(ctx, sheet))
   return sheet
 }
+
 
 /**
  * 由设计方案生成 4 张示意图纸；SVG 与最小 R2010 DXF 同时返回

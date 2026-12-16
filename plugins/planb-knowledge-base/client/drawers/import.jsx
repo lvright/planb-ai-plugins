@@ -63,7 +63,7 @@ export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNoti
       width={600}
       footer={(
         <>
-          <label className="fkb-row" style={{ fontSize: 12.5, color: 'var(--ink-2)', cursor: 'pointer' }}>
+          <label className="fkb-row" style={{ fontSize: 14, color: 'var(--ink-2)', cursor: 'pointer' }}>
             <input className="fkb-check" type="checkbox" checked={force} onChange={(event) => setForce(event.target.checked)} />
             忽略缓存，全量重抽
           </label>
@@ -140,7 +140,7 @@ export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNoti
         <div className="fkb-notice">
           <Icon name="info" size={15} />
           <span>
-            训练会重新扫描以上范围：{roots.map((root) => shortPath(root, 34)).join('、')}。未变化的文件走缓存，只重抽新增与改动过的文件。
+            训练会重新扫描以上范围：{roots.map((root) => shortPath(root, 34)).join('、')}。未变化的文件走缓存，只重抽新增、改动过的文件，以及上次没做成 OCR 的图片。
           </span>
         </div>
       ) : (

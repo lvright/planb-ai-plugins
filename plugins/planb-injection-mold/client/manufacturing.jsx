@@ -121,7 +121,7 @@ function TimingCard({ manufacturing }) {
             ) : null}
           </div>
         ) : (
-          <div className="fmold-muted" style={{ fontSize: 11.5 }}>
+          <div className="fmold-muted" style={{ fontSize: 12 }}>
             方案未内联装配/出图耗时（旧版 .mold）；重新生成 detail=machining 后可见。
           </div>
         )}
@@ -162,7 +162,7 @@ function DrawingsCard({ manufacturing, scene }) {
             ))}
           </div>
         ) : (
-          <div className="fmold-muted" style={{ fontSize: 11.5, marginTop: 6 }}>方案没有内联图纸；2D 图纸以 drawings/ 下的 DXF/SVG/PDF 为准。</div>
+          <div className="fmold-muted" style={{ fontSize: 12, marginTop: 6 }}>方案没有内联图纸；2D 图纸以 drawings/ 下的 DXF/SVG/PDF 为准。</div>
         )}
       </div>
     </div>
@@ -396,7 +396,7 @@ function MechanismCard({ validation }) {
             </table>
           </div>
         ) : (
-          <div className="fmold-muted" style={{ fontSize: 11.5, padding: '8px 12px' }}>机构校核没有逐项记录；请重新生成 machining 方案。</div>
+          <div className="fmold-muted" style={{ fontSize: 12, padding: '8px 12px' }}>机构校核没有逐项记录；请重新生成 machining 方案。</div>
         )}
       </div>
     </div>

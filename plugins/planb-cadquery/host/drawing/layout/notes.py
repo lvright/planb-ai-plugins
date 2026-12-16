@@ -8,6 +8,40 @@ from .containers import Rect
 from .metrics import MIN_LABEL_MM, clamp_size, default_metrics, finite
 
 
+def notes_required_height(width, notes, heading="", metrics=None, base_size=2.4,
+                          min_font_size=MIN_LABEL_MM, heading_size=3.1, padding=2.0,
+                          gap=1.2):
+    """
+    注释框不裁切内容所需的最小框高
+
+    与 notes_box_layout 使用同一套换行与行高口径，调用方据此分配底部带或续页，
+    避免先给固定框高再静默裁掉末尾条目
+    """
+    metrics = metrics or default_metrics()
+    width = max(4.0, finite(width, 40.0))
+    padding = max(0.6, finite(padding, 2.0))
+    gap = max(0.0, finite(gap, 1.2))
+    body_size = clamp_size(finite(base_size, 2.4))
+    if body_size < min_font_size - 1e-6:
+        body_size = clamp_size(min_font_size)
+    inner_width = max(2.0, width - padding * 2.0)
+    heading = str(heading or "")
+    heading_block = 0.0
+    if heading:
+        heading_size = clamp_size(finite(heading_size, 3.1))
+        heading_metric = metrics.measure(heading, heading_size, True)
+        heading_block = heading_metric["ascent"] + heading_metric["descent"] + gap
+    body_metric = metrics.measure("样本", body_size, False)
+    lines = []
+    for note in notes or []:
+        lines.extend(metrics.wrap(note, inner_width, body_size, False))
+    if lines:
+        body_block = body_metric["ascent"] + body_metric["descent"] + (len(lines) - 1) * body_metric["lineHeight"]
+    else:
+        body_block = 0.0
+    return max(3.0, padding * 2.0 + heading_block + body_block + 0.4)
+
+
 def notes_box_layout(x, y_top, width, height, heading, notes, metrics=None, base_size=2.4,
                      min_font_size=MIN_LABEL_MM, heading_size=3.1, padding=2.0,
                      gap=1.2):

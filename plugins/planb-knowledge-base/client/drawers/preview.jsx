@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { kb, openInAppPreview, appPreviewSupported } from '../api.js'
 import { Button, Drawer, Empty, Icon, Modal, Tag, formatBytes, formatTime } from '../ui.jsx'
+import { ocrMetaField } from '../ocr-state.js'
 
 /** 可以交给 App 右侧查看器的文件类型；DWG 依赖宿主的同名 DXF/PDF 关联能力。 */
 const PREVIEWABLE = new Set(['dxf', 'dwg', 'step', 'stp', 'iges', 'igs', 'stl', 'svg', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
@@ -28,6 +29,17 @@ const PART_LABELS = {
   related: '同名文件',
   interpret: '图纸类型',
   meta: '文件信息',
+  ai: 'AI 解析',
+  features: '加工特征',
+}
+
+const FEATURE_LABELS = { hole: '孔', pocket: '口袋/槽', step: '台阶', passage: '通道', chamfer: '倒角', fillet: '圆角' }
+
+function featureSizeText(item) {
+  const parts = []
+  if (item.diameterMm !== undefined && item.diameterMm !== null) parts.push('Φ' + item.diameterMm + ' mm')
+  if (item.depthMm !== undefined && item.depthMm !== null) parts.push('深 ' + item.depthMm + ' mm')
+  return parts.join('，') || '—'
 }
 import { Markdown } from '../markdown.jsx'
 
@@ -117,6 +129,15 @@ export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, on
   const file = data && data.file
 
   const recognition = (file && file.meta && file.meta.recognition) || null
+  const ai = (file && file.meta && file.meta.ai) || null
+  const modelGeometry = (file && file.meta && file.meta.modelGeometry) || null
+  const hasRecognition = Boolean(recognition && (
+    recognition.product || recognition.drawingNo || recognition.size
+    || (recognition.parts && recognition.parts.length)
+    || (recognition.materials && recognition.materials.length)
+    || (recognition.dimensions && recognition.dimensions.length)
+    || (recognition.related && recognition.related.length)
+  ))
 
   const rows = useMemo(() => {
     const meta = (file && file.meta) || {}
@@ -147,20 +168,29 @@ export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, on
       push('单位', meta.units)
       push('图层数', meta.layerCount)
       push('文字实体', meta.textCount)
+      const geometry = meta.modelGeometry
+      if (geometry && typeof geometry === 'object') {
+        if (Array.isArray(geometry.bboxMm) && geometry.bboxMm.length === 3) push('模型外包尺寸', geometry.bboxMm.join(' × ') + ' mm')
+        if (geometry.volumeMm3 !== undefined) push('模型体积', geometry.volumeMm3 + ' mm³')
+        if (geometry.areaMm2 !== undefined) push('模型表面积', geometry.areaMm2 + ' mm²')
+        if (geometry.solidCount !== undefined) push('拓扑数量', '实体 ' + geometry.solidCount + ' / 壳 ' + geometry.shellCount + ' / 面 ' + geometry.faceCount + ' / 边 ' + geometry.edgeCount)
+        if (geometry.surfaceTypes && Object.keys(geometry.surfaceTypes).length) push('曲面类型', Object.entries(geometry.surfaceTypes).map(([key, value]) => key + ' ' + value).join('、'))
+        if (Array.isArray(geometry.holes) && geometry.holes.length) push('孔候选', geometry.holes.map((item) => 'Φ' + item.diameterMm + ' × ' + item.count).join('、'))
+      }
       if (meta.interpretation && meta.interpretation.kind) push('图纸类型', meta.interpretation.kind)
       if (meta.blocks && meta.blocks.length) push('图块', meta.blocks.slice(0, 8).join('、'))
     } else if (file.kind === 'image') {
       push('像素尺寸', meta.dimensions)
       push('格式', meta.format)
-      if (meta.ocr) push('OCR 识别', (meta.ocr.chars || 0) + ' 字（' + (meta.ocr.engine || 'macOS Vision') + '）')
-      else if (meta.ocrReason) push('OCR', meta.ocrReason)
+      const ocrField = ocrMetaField(meta)
+      if (ocrField.length) push(ocrField[0], ocrField[1])
     } else {
       push('标题', meta.title)
       push('页数', meta.pages)
       push('工作表', meta.sheets)
       push('段落', meta.paragraphs)
-      if (meta.ocr) push('OCR 识别', (meta.ocr.chars || 0) + ' 字（' + (meta.ocr.engine || 'macOS Vision') + '，' + (meta.ocr.pages || 1) + ' 页）')
-      else if (meta.ocrReason) push('OCR', meta.ocrReason)
+      const ocrField = ocrMetaField(meta, true)
+      if (ocrField.length) push(ocrField[0], ocrField[1])
     }
     return out
   }, [file])
@@ -294,15 +324,40 @@ export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, on
                   />
                 )}
                 <div className="fkb-pv-figure-note">
-                  <span>{file.ext === 'dxf' ? 'DXF 自动生成的平面预览' : file.ext === 'pdf' ? 'PDF 第一页预览' : file.kind === 'image' ? '图片预览' : file.ext === 'stl' ? 'STL 抽样线框预览' : file.ext === 'step' || file.ext === 'stp' ? 'STEP 外包尺寸示意' : '文件预览'}</span>
+                  <span>{file.ext === 'dxf' ? 'DXF 自动生成的平面预览' : file.ext === 'pdf' ? 'PDF 第一页预览' : file.kind === 'image' ? '图片预览' : file.ext === 'stl' ? 'STL 网格预览' : file.ext === 'step' || file.ext === 'stp' ? 'STEP 模型预览' : file.ext === 'iges' || file.ext === 'igs' ? 'IGES 模型预览' : '文件预览'}</span>
                   {file.meta && file.meta.recognition && file.meta.recognition.confidence === 'low' ? <em>识别置信度低</em> : null}
                 </div>
               </div>
             ) : null}
 
-            {recognition ? (
+            {ai ? (
               <div className="fkb-pv-card">
-                <div className="fkb-pv-card-title">图纸识别：产品 / 零件 / 尺寸</div>
+                <div className="fkb-pv-card-title">AI 内容分析</div>
+                <div className="fkb-pv-recog">
+                  {ai.documentType ? <div className="fkb-pv-recog-main"><span>资料类型</span><strong>{ai.documentType}</strong></div> : null}
+                  {ai.graphicType ? <div className="fkb-pv-recog-main"><span>图形类型</span><strong>{ai.graphicType}</strong></div> : null}
+                  {ai.visualSummary ? <div className="fkb-pv-recog-main"><span>画面描述</span><strong>{ai.visualSummary}</strong></div> : null}
+                  {typeof ai.isManufacturing === 'boolean' ? (
+                    <div className="fkb-pv-recog-main"><span>制造资料</span><strong>{ai.isManufacturing ? '是' : '否'}</strong></div>
+                  ) : null}
+                  {ai.summary ? <div className="fkb-pv-recog-main"><span>内容摘要</span><strong>{ai.summary}</strong></div> : null}
+                  {ai.process && ai.process.length ? (
+                    <div className="fkb-pv-tags"><span>工艺/工序</span><div>{ai.process.map((item) => <Tag key={item} tone="doc">{item}</Tag>)}</div></div>
+                  ) : null}
+                  {ai.features && ai.features.length ? (
+                    <div className="fkb-pv-tags"><span>结构/特征</span><div>{ai.features.map((item) => <Tag key={item} tone="doc">{item}</Tag>)}</div></div>
+                  ) : null}
+                  {ai.notes && ai.notes.length ? (
+                    <div className="fkb-pv-tags"><span>说明</span><div>{ai.notes.map((item) => <Tag key={item} tone="warn">{item}</Tag>)}</div></div>
+                  ) : null}
+                  <div className="fkb-pv-recog-main"><span>解析置信度</span><strong>{ai.confidence === 'high' ? '高' : ai.confidence === 'medium' ? '中' : '低'}</strong></div>
+                </div>
+              </div>
+            ) : null}
+
+            {hasRecognition ? (
+              <div className="fkb-pv-card">
+                <div className="fkb-pv-card-title">{file.kind === 'drawing' || file.kind === 'image' || file.ext === 'pdf' ? '图纸识别：产品 / 零件 / 尺寸' : '内容识别'}</div>
                 <div className="fkb-pv-recog">
                   {recognition.product ? <div className="fkb-pv-recog-main"><span>产品/图名</span><strong>{recognition.product}</strong></div> : null}
                   {recognition.drawingNo ? <div className="fkb-pv-recog-main"><span>图号/料号</span><strong>{recognition.drawingNo}</strong></div> : null}
@@ -320,6 +375,42 @@ export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, on
                     <div className="fkb-pv-tags"><span>同目录相关</span><div>{recognition.related.slice(0, 16).map((item) => <Tag key={item} tone="doc">{item}</Tag>)}</div></div>
                   ) : null}
                 </div>
+              </div>
+            ) : null}
+
+            {modelGeometry && (Array.isArray(modelGeometry.features) || modelGeometry.featureCounts) ? (
+              <div className="fkb-pv-card">
+                <div className="fkb-pv-card-title">加工特征清单（OCP 几何规则识别）</div>
+                <div className="fkb-pv-recog">
+                  {modelGeometry.featureCounts && Object.keys(modelGeometry.featureCounts).length ? (
+                    <div className="fkb-pv-recog-main"><span>特征统计</span><strong>{Object.entries(modelGeometry.featureCounts).map(([key, count]) => (FEATURE_LABELS[key] || key) + ' ' + count + ' 个').join('、')}</strong></div>
+                  ) : null}
+                  {modelGeometry.featureWarnings && modelGeometry.featureWarnings.length ? (
+                    <div className="fkb-pv-recog-main"><span>识别说明</span><strong>{modelGeometry.featureWarnings.slice(0, 4).join('；')}</strong></div>
+                  ) : null}
+                </div>
+                {Array.isArray(modelGeometry.features) && modelGeometry.features.length ? (
+                  <table className="fkb-pv-table">
+                    <thead>
+                      <tr><th>特征</th><th>主要尺寸</th><th>外廓 (mm)</th><th>置信度</th></tr>
+                    </thead>
+                    <tbody>
+                      {modelGeometry.features.slice(0, 100).map((item, index) => (
+                        <tr key={index}>
+                          <td>{FEATURE_LABELS[item.class] || item.class}</td>
+                          <td>{featureSizeText(item)}</td>
+                          <td>{Array.isArray(item.extentMm) ? item.extentMm.join(' × ') : '—'}</td>
+                          <td>{item.confidence === 'high' ? '高' : item.confidence === 'medium' ? '中' : '低'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div className="fkb-muted" style={{ marginTop: 6 }}>未识别到孔 / 口袋 / 台阶 / 通道 / 倒角 / 圆角特征。</div>
+                )}
+                {Array.isArray(modelGeometry.features) && modelGeometry.features.length > 100 ? (
+                  <div className="fkb-muted" style={{ marginTop: 6 }}>仅显示前 100 个特征。</div>
+                ) : null}
               </div>
             ) : null}
 

@@ -1044,6 +1044,23 @@ async function main() {
     expect('规划页返回库区、库位与容量汇总', planEmpty.zones.some((row) => Number(row.id) === Number(zone.zone.id) && row.locations.length === 2) &&
       planEmpty.summary.location_count >= 2 && planEmpty.summary.capacity_qty >= 2000,
     JSON.stringify({ zones: planEmpty.summary.zone_count, locations: planEmpty.summary.location_count, capacity: planEmpty.summary.capacity_qty }))
+    const singleLocation = await mustCall('POST', '/inventory/zones/' + zone.zone.id + '/locations', {
+      code: 'E2E-A-01-03', name: '补画库位', capacity_qty: 500, status: 'active', remark: '单个新增',
+    })
+    expect('单个新增库位并回写容量', Boolean(singleLocation.location) && singleLocation.location.code === 'E2E-A-01-03' &&
+      Number(singleLocation.location.capacity_qty) === 500 && Number(singleLocation.location.zone_id) === Number(zone.zone.id),
+    JSON.stringify({ code: singleLocation.location && singleLocation.location.code, capacity: singleLocation.location && singleLocation.location.capacity_qty }))
+    const zoneB = await mustCall('POST', '/inventory/zones', {
+      warehouse_id: Number(warehouseA.id), code: 'E2E-B', name: 'E2E 成品区', zone_type: 'finished', color: '#1f7a55',
+    })
+    await mustCall('PUT', '/inventory/zones/' + zone.zone.id, { sort_order: 9 })
+    const planOrdered = await mustCall('GET', '/inventory/planning?warehouseId=' + Number(warehouseA.id))
+    const e2eZones = planOrdered.zones.filter((row) => ['E2E-A', 'E2E-B'].includes(row.code))
+    expect('库区前后排序写入并影响 3D 排布顺序', e2eZones.length === 2 && e2eZones[0].code === 'E2E-B' &&
+      Number(e2eZones[0].sort_order) < Number(e2eZones[1].sort_order),
+    JSON.stringify(e2eZones.map((row) => ({ code: row.code, sort: row.sort_order }))))
+    expect('单个新增库位计入规划汇总', planOrdered.zones.find((row) => Number(row.id) === Number(zone.zone.id)).locations.length === 3 &&
+      planOrdered.summary.location_count >= 3)
     const unassignedMaterial = (planEmpty.unassigned || [])[0]
     expect('未规划物料带当前库存数量', Boolean(unassignedMaterial) && Number(unassignedMaterial.qty) > 0,
       unassignedMaterial ? unassignedMaterial.code + ' ' + unassignedMaterial.qty : '无库存物料')

@@ -467,7 +467,7 @@ export default function UsersPage() {
             <span>{resetError}</span>
           </div>
         ) : null}
-        <div style={{ fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.7, marginBottom: 10 }}>
+        <div style={{ fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.7, marginBottom: 10 }}>
           将重置账户「{resetTarget ? (resetTarget.display_name || resetTarget.username) : ''}」的登录密码。
         </div>
         <Field label="新密码" hint="留空重置为演示密码 123456；填写时至少 6 位。">

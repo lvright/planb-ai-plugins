@@ -502,7 +502,7 @@ export function Overview({ scene }) {
               ) : null}
             </div>
             {manufacturing.interference && manufacturing.interference.summary ? (
-              <div className="fhmold-muted" style={{ marginTop: 8, fontSize: 11 }}>{manufacturing.interference.summary}</div>
+              <div className="fhmold-muted" style={{ marginTop: 8, fontSize: 12 }}>{manufacturing.interference.summary}</div>
             ) : null}
           </div>
         </div>
@@ -630,7 +630,7 @@ function SceneErrorCard({ error, filePath, onRetry }) {
         <button type="button" className="fhmold-btn is-primary" onClick={onRetry}>
           <Icon name="refresh" size={12} />重新解析
         </button>
-        <span className="fhmold-muted" style={{ fontSize: 11 }}>若文件缺失，请在方案目录重新生成 .hmold 方案。</span>
+        <span className="fhmold-muted" style={{ fontSize: 12 }}>若文件缺失，请在方案目录重新生成 .hmold 方案。</span>
       </div>
     </div>
   )

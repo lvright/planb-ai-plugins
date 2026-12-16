@@ -10,6 +10,7 @@ import { Icon } from '../../icons.jsx'
 import {
   Badge, Button, DataTable, ErrorBlock, Kpi, PageHeader, Pagination, Section, Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { date, money, periodLabel } from '../../format.js'
 
 const ACCOUNT_CODE = '1001'
@@ -76,7 +77,7 @@ export default function CashJournalPage() {
         subtitle={(company.name || '公司') + ' · ' + account.name + '（科目 ' + account.code + '） · ' + periodLabel(period) + ' · 金额单位：元'}
         actions={(
           <>
-            <Button icon="printer" onClick={printJournal}>打印</Button>
+            <FinanceReportActions title="现金日记账" period={period} orientation="landscape" includeKpi disabled={!data} filename={'现金日记账-' + period} />
             <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
           </>
         )}

@@ -39,6 +39,7 @@ import {
   assignWarehouseMaterial,
   autoSlotWarehouse,
   clearWarehousePlanning,
+  createWarehouseLocation,
   createWarehouseZone,
   deleteWarehouseLocation,
   deleteWarehouseZone,
@@ -95,6 +96,12 @@ export const routes = [
   ['POST', '/inventory/zones/:id/locations/generate', (api) => {
     const result = generateWarehouseLocations(api.store, api.params.id, api.body)
     api.audit('warehouse.location.generate', 'warehouse_zone', String(api.params.id), '生成库位 ' + result.created + ' 个')
+    return result
+  }],
+  ['POST', '/inventory/zones/:id/locations', (api) => {
+    const result = createWarehouseLocation(api.store, api.params.id, api.body)
+    api.audit('warehouse.location.create', 'warehouse_location', String(result.location.id),
+      result.location.code + ' 容量 ' + result.location.capacity_qty)
     return result
   }],
   ['PUT', '/inventory/locations/:id', (api) => {

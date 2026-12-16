@@ -588,6 +588,16 @@ function productFromDir(dir) {
   return isProductName(value) ? value : ''
 }
 
+/** 图片没有结构化标题栏，OCR 文本里同时出现图号/材料等标识与工程制图标记才当作制造图纸 */
+function hasImageDrawingEvidence(context) {
+  if (context.hasTitleFields) return true
+  const text = context.sourceGroups.map((group) => group.lines.join('\n')).join('\n')
+  if (!text.trim()) return false
+  const identity = /图号|图名|零件名称|产品名称|产品名|品名|材料\s*[:：]|材质\s*[:：]|名称\s*[:：]/
+  const drafting = /未注公差|技术要求|表面粗糙度|表面处理|热处理|图幅|比例\s*[:：]?\s*\d+\s*[:：]\s*\d+|Ra\s*\d|±|Φ|φ|Ø|⌀|GB\/T|HRC|硬度|倒角|圆角|孔径|螺纹|SUS\s?\d{3}|AL\s?\d{4}|Q235|SECC|SPCC|DC0\d|45#/i
+  return identity.test(text) && drafting.test(text)
+}
+
 // ---------------------------------------------------------------------------
 // 各字段识别
 // ---------------------------------------------------------------------------
@@ -605,10 +615,14 @@ function extractProduct(context) {
   if (isProductName(partName)) return { value: partName, sources: ['titleFields'] }
   const title = extractTitleProduct(context)
   if (title) return title
-  const fromFile = productFromFileName(context.fileName)
-  if (fromFile) return { value: fromFile, sources: ['filename'] }
-  const fromDir = productFromDir(context.doc.dir || '')
-  if (fromDir) return { value: fromDir, sources: ['dirname'] }
+  // 普通照片、截图与文档不能只因为文件名像零件名就被当成产品；图纸/PDF 仍保留文件名线索
+  const allowFileHint = compact(context.doc.kind) === 'drawing' || compact(context.doc.ext).toLowerCase() === 'pdf'
+  if (allowFileHint) {
+    const fromFile = productFromFileName(context.fileName)
+    if (fromFile) return { value: fromFile, sources: ['filename'] }
+    const fromDir = productFromDir(context.doc.dir || '')
+    if (fromDir) return { value: fromDir, sources: ['dirname'] }
+  }
   return null
 }
 
@@ -742,8 +756,11 @@ function extractDrawingNo(context) {
     const code = findDrawingCode(group.lines)
     if (code) return { value: code, sources: group.isOcr ? ['text-code', 'ocr'] : ['text-code'] }
   }
-  const fromFile = findDrawingCode([stripExtension(context.fileName)])
-  if (fromFile) return { value: fromFile, sources: ['filename'] }
+  const allowFileHint = compact(context.doc.kind) === 'drawing' || compact(context.doc.ext).toLowerCase() === 'pdf'
+  if (allowFileHint) {
+    const fromFile = findDrawingCode([stripExtension(context.fileName)])
+    if (fromFile) return { value: fromFile, sources: ['filename'] }
+  }
   return null
 }
 
@@ -1082,6 +1099,10 @@ function cleanProductName(value) {
 function buildRecognition(doc, options = {}) {
   if (!isPlainObject(doc)) return emptyResult()
   const context = collectContext(doc, options)
+  if (compact(doc.kind) === 'image' && !hasImageDrawingEvidence(context)) {
+    const empty = emptyResult()
+    return empty
+  }
   const sources = createSourceBag()
   if (context.hasTitleFields) sources.add(['titleFields'])
 

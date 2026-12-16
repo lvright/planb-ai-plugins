@@ -836,7 +836,7 @@ export default function PlmDocumentsPage() {
               { label: '负责人', value: detailRow.owner || '—' },
               { label: '生效日期', value: detailRow.effective_date ? date(detailRow.effective_date) : '未生效' },
               { label: '文件名', value: detailRow.file_name || '—' },
-              { label: '文件路径 / 链接', value: detailRow.file_path ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, wordBreak: 'break-all' }}>{detailRow.file_path}</span> : '—' },
+              { label: '文件路径 / 链接', value: detailRow.file_path ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, wordBreak: 'break-all' }}>{detailRow.file_path}</span> : '—' },
               { label: '附件', value: detailRow.has_file ? attachmentTypeLabel(detailRow.file_type) + ' · ' + attachmentSizeText(detailRow.file_size) : '未上传附件' },
               { label: '备注', value: detailRow.remark || '—' },
               { label: '创建时间', value: dateTime(detailRow.created_at) },

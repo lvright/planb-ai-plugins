@@ -222,11 +222,11 @@ export function BarcodeLabelCard(props) {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <span style={{ fontSize: 10.5, letterSpacing: '0.04em', color: '#5b6573' }}>{company || 'AI MOM'}</span>
-        <span style={{ fontSize: 10.5, color: '#5b6573' }}>{typeInfo.label}标签</span>
+        <span style={{ fontSize: 12, letterSpacing: '0.04em', color: '#5b6573' }}>{company || 'AI MOM'}</span>
+        <span style={{ fontSize: 12, color: '#5b6573' }}>{typeInfo.label}标签</span>
       </div>
-      <div style={{ fontSize: 14, fontWeight: 650, lineHeight: 1.4, color: '#111111' }}>{name}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '2px 14px', fontSize: 11.5, color: '#333333' }}>
+      <div style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.4, color: '#111111' }}>{name}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '2px 14px', fontSize: 12, color: '#333333' }}>
         {fields.map((field) => (
           <span key={field.label}>{field.label}：{field.value || '—'}</span>
         ))}
@@ -234,7 +234,7 @@ export function BarcodeLabelCard(props) {
       <div style={{ marginTop: 2 }}>
         <Code128Barcode value={value} height={58} />
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderTop: '1px solid #e3e8ef', paddingTop: 5, fontSize: 10, color: '#6a7381' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderTop: '1px solid #e3e8ef', paddingTop: 5, fontSize: 12, color: '#6a7381' }}>
         <span>AI MOM 条码标签</span>
         <span>CODE128B · {value.length} 位</span>
       </div>

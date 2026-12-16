@@ -92,6 +92,8 @@ function parseResult(stdout) {
 /**
  * 创建知识库 OCR 运行器
  * @param {object} [options] pythonPath / scriptPath / maxPages / dpi / timeoutMs / languages / logger
+ * 识别方法成功时解析 native 脚本的协议结果；失败时返回 { ok: false, error }，
+ * 让调用方可以区分“OCR 没跑成”与“OCR 跑了但没识别到文字”。
  * @returns {{ status: Function, available: Function, recognizeImage: Function, recognizePdf: Function }}
  */
 function createOcrRunner(options = {}) {
@@ -123,8 +125,8 @@ function createOcrRunner(options = {}) {
   }
 
   /** 首次调用探测一次解释器并缓存：训练会大量识别，不能每张图都试一遍所有解释器。 */
-  function probe() {
-    if (cachedStatus) return cachedStatus
+  function probe(force) {
+    if (cachedStatus && !force) return cachedStatus
     if (!fs.existsSync(settings.scriptPath)) {
       cachedStatus = { available: false, python: '', engine: '', reason: '找不到 OCR 脚本：' + settings.scriptPath }
       logWarn('知识库 OCR 不可用：' + cachedStatus.reason)
@@ -171,7 +173,7 @@ function createOcrRunner(options = {}) {
     const target = typeof absPath === 'string' ? absPath.trim() : ''
     if (!target) {
       logWarn('知识库 OCR 跳过：路径为空')
-      return Promise.resolve(null)
+      return Promise.resolve({ ok: false, error: 'OCR 跳过：路径为空' })
     }
     const status = probe()
     if (!status.available) {
@@ -179,11 +181,11 @@ function createOcrRunner(options = {}) {
         unavailableWarned = true
         logWarn('知识库 OCR 不可用，图片与扫描件将按无文本层处理：' + status.reason)
       }
-      return Promise.resolve(null)
+      return Promise.resolve({ ok: false, error: 'OCR 不可用：' + status.reason })
     }
     if (!fs.existsSync(target)) {
       logWarn('知识库 OCR 跳过：文件不存在 ' + target)
-      return Promise.resolve(null)
+      return Promise.resolve({ ok: false, error: 'OCR 跳过：文件不存在' })
     }
     const timeoutMs = settings.timeoutMs || (mode === 'pdf' ? DEFAULT_PDF_TIMEOUT : DEFAULT_IMAGE_TIMEOUT)
     const payload = {
@@ -201,21 +203,22 @@ function createOcrRunner(options = {}) {
         windowsHide: true,
       }, (error, stdout, stderr) => {
         if (error) {
-          logWarn('知识库 OCR 失败（' + mode + '）：' + describeRunError(error, timeoutMs, stderr))
-          resolve(null)
+          const reason = describeRunError(error, timeoutMs, stderr)
+          logWarn('知识库 OCR 失败（' + mode + '）：' + reason)
+          resolve({ ok: false, error: reason })
           return
         }
         const result = parseResult(stdout)
         if (!result) {
           const text = typeof stderr === 'string' ? stderr.trim() : ''
           logWarn('知识库 OCR 失败（' + mode + '）：解析不到 KB_OCR_RESULT 输出' + (text ? '；' + text.slice(-300) : ''))
-          resolve(null)
+          resolve({ ok: false, error: '解析不到 OCR 输出' + (text ? '：' + text.slice(-200) : '') })
           return
         }
         if (result.ok !== true) {
-          logWarn('知识库 OCR 失败（' + mode + '）：' + String(result.error || '未知错误')
-            + (result.hint ? '；' + result.hint : ''))
-          resolve(null)
+          const reason = String(result.error || '未知错误') + (result.hint ? '；' + result.hint : '')
+          logWarn('知识库 OCR 失败（' + mode + '）：' + reason)
+          resolve({ ok: false, error: reason })
           return
         }
         resolve(result)
@@ -224,11 +227,11 @@ function createOcrRunner(options = {}) {
   }
 
   return {
-    status() {
-      return { ...probe() }
+    status(force) {
+      return { ...probe(Boolean(force)) }
     },
-    available() {
-      return probe().available
+    available(force) {
+      return probe(Boolean(force)).available
     },
     recognizeImage(absPath) {
       return recognize('image', absPath)

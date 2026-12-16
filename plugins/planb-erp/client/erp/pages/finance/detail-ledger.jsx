@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react'
 import { useErp, useQuery } from '../../hooks.js'
 import { Badge, Button, EmptyState, ErrorBlock, Input, LoadingBlock, PageHeader, Pagination, Select, Toolbar } from '../../ui.jsx'
 import { date, money, monthRange, periodLabel } from '../../format.js'
+import { FinanceReportActions } from '../../finance-report.jsx'
 
 function periodsOf(bootstrap) {
   const rows = bootstrap && Array.isArray(bootstrap.periods) ? bootstrap.periods : []
@@ -84,7 +85,7 @@ export default function DetailLedgerPage() {
       actions={(
         <>
           <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
-          <Button icon="printer" onClick={() => window.print()} disabled={!data}>打印当前页</Button>
+          <FinanceReportActions title="明细账" period={period} orientation="landscape" disabled={!data} />
         </>
       )}
     />

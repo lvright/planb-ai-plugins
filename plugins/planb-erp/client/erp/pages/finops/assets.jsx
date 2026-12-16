@@ -14,6 +14,7 @@ import {
   FormGrid, Input, Kpi, LoadingBlock, Modal, PageHeader, Pagination, RowActions,
   SearchInput, Section, Select, StatusBadge, Textarea, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions, listModelOf } from '../../finance-report.jsx'
 import { date, money, periodLabel, today } from '../../format.js'
 
 const STATUS_OPTIONS = [
@@ -101,7 +102,7 @@ function formOf(asset) {
 }
 
 export default function AssetsPage() {
-  const { toast, confirm, currentPeriod } = useErp()
+  const { bootstrap, toast, confirm, currentPeriod } = useErp()
   const { periods, closed } = usePeriodInfo()
   const [keyword, setKeyword] = useState('')
   const query = useDebounced(keyword)
@@ -370,6 +371,20 @@ export default function AssetsPage() {
     downloadCsv('固定资产卡片-' + date(today()) + '.csv', headers, data)
   }
 
+  const fetchReportModel = async () => {
+    const data = await api.get('/assets/assets', { q: query, category, status, departmentId, page: 1, pageSize: 500 })
+    const list = (data && Array.isArray(data.rows)) ? data.rows : []
+    return listModelOf({
+      title: '固定资产卡片', company: (bootstrap && bootstrap.company && bootstrap.company.name) || '', period: currentPeriod,
+      filename: '固定资产卡片-' + date(today()),
+      headers: [{ label: '资产编码' }, { label: '资产名称' }, { label: '类别' }, { label: '使用部门' }, { label: '存放地点' }, { label: '启用日期' },
+        { label: '原值', numeric: true }, { label: '累计折旧', numeric: true }, { label: '净值', numeric: true }, { label: '月折旧额', numeric: true }, { label: '状态' }],
+      rows: list.map((row) => [row.code, row.name, row.category, row.department_name || '', row.location || '', date(row.start_date),
+        Number(row.original_value || 0), Number(row.accumulated_dep || 0), Number(row.net_value || 0), Number(row.monthly_dep || 0),
+        row.status === 'disposed' ? '已处置' : row.status === 'idle' ? '闲置' : '使用中']),
+    })
+  }
+
   const columns = [
     { key: 'code', title: '资产编码', width: 106 },
     { key: 'name', title: '资产名称', width: 150, render: (row) => <span title={row.name}>{row.name}</span> },
@@ -408,7 +423,7 @@ export default function AssetsPage() {
         subtitle="按卡片管理原值、累计折旧与净值；购入与处置自动生成凭证，月折旧由折旧计提页统一过账。"
         actions={(
           <>
-            <Button icon="download" onClick={exportCsv} disabled={!rows.length}>导出当前页</Button>
+            <FinanceReportActions title="固定资产卡片" period={currentPeriod} orientation="landscape" disabled={!rows.length} filename={'固定资产卡片-' + currentPeriod}  fetchModel={fetchReportModel} />
             <Button icon="refresh" onClick={reloadAll}>刷新</Button>
             <Button icon="plus" variant="primary" disabled={closed} onClick={openCreate}>新增资产</Button>
           </>

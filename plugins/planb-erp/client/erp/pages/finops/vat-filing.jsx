@@ -11,6 +11,7 @@ import {
   Badge, Button, DataTable, ErrorBlock, LoadingBlock, PageHeader, RowActions, Section,
   Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { Icon } from '../../icons.jsx'
 import { money } from '../../format.js'
 import {
@@ -169,7 +170,7 @@ export default function VatFilingPage() {
       subtitle={(company.short_name || company.name || '公司') + ' · ' + targetPeriod + ' · 增值税与附加税费测算及申报'}
       actions={(
         <>
-          <Button icon="printer" onClick={printReport}>打印申报表</Button>
+          <FinanceReportActions title="增值税纳税申报表" period={period} orientation="landscape" disabled={!vatQuery.data} filename={'增值税申报表-' + period} />
           <Button icon="file-text" onClick={() => navigate('tax-invoices')}>发票管理</Button>
           <Button icon="refresh" onClick={reloadAll}>刷新</Button>
         </>

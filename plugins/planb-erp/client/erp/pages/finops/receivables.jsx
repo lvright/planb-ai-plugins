@@ -12,6 +12,7 @@ import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid,
   Input, Kpi, PageHeader, Pagination, SearchInput, Select, StatusBadge, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions, listModelOf } from '../../finance-report.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, money, periodLabel, statusLabel, today } from '../../format.js'
 
@@ -220,6 +221,19 @@ export default function ReceivablesPage() {
     }
   }
 
+  const fetchReportModel = async () => {
+    const data = await api.get('/ar/receivables', { q: search, customerId, status, from, to, page: 1, pageSize: 500 })
+    const list = (data && Array.isArray(data.rows)) ? data.rows : []
+    return listModelOf({
+      title: '应收单列表', company: company.name || company.short_name || '', period: currentPeriod,
+      filename: '应收单列表-' + today(),
+      headers: [{ label: '应收单号' }, { label: '单据日期' }, { label: '客户' }, { label: '到期日' },
+        { label: '价税合计', numeric: true }, { label: '已收', numeric: true }, { label: '未收余额', numeric: true }, { label: '逾期天数', numeric: true, format: 'qty' }, { label: '状态' }],
+      rows: list.map((row) => [row.number, row.date, ((row.customer_short_name || row.customer_name || '') + (row.customer_code ? ' · ' + row.customer_code : '')), row.due_date,
+        Number(row.amount || 0), Number(row.received_amount || 0), Number(row.balance || 0), row.is_overdue ? Number(row.overdue_days || 0) : 0, statusLabel(row.status)]),
+    })
+  }
+
   const columns = [
     { key: 'number', title: '应收单号', width: 138, render: (row) => <span className="erp-strong">{row.number}</span> },
     { key: 'date', title: '单据日期', width: 96, render: (row) => date(row.date) },
@@ -258,7 +272,7 @@ export default function ReceivablesPage() {
         subtitle={(company.short_name || company.name || '公司') + ' · ' + periodLabel(currentPeriod) + ' · 客户往来与账期管理'}
         actions={(
           <>
-            <Button icon="download" onClick={exportCsv} busy={exporting}>导出 CSV</Button>
+            <FinanceReportActions title="应收单列表" period={currentPeriod} orientation="landscape" disabled={!rows.length} filename={'应收单列表-' + currentPeriod}  fetchModel={fetchReportModel} />
             <Button
               icon="plus"
               variant="primary"

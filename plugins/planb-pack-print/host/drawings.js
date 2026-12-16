@@ -75,7 +75,8 @@ function svgStyles() {
 function svgOpen(width, height) {
   return '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + 'mm" height="' + height + 'mm" viewBox="0 0 ' + width + ' ' + height + '">\n' +
-    '<style><![CDATA[\n' + svgStyles() + '\n]]></style>\n'
+    '<style><![CDATA[\n' + svgStyles() + '\n]]></style>\n' +
+    '<rect x="0" y="0" width="' + width + '" height="' + height + '" fill="#ffffff"/>\n'
 }
 
 function flip(point, height, offsetY, offsetX) {
@@ -97,7 +98,8 @@ export function buildDielineFiles(box, spec) {
   const paperWidth = round(flat.widthMm + margin * 2 + 40, 2)
   const paperHeight = round(flat.heightMm + margin * 2 + titleHeight, 2)
   const originX = margin + 20
-  const originY = margin
+  // 展开几何底边要让开底部标题栏带（标题/副标题/底注/信息块），否则展开线会穿到文字上
+  const originY = margin + titleHeight
   const svg = [svgOpen(paperWidth, paperHeight)]
   const height = paperHeight
   const fy = (y) => height - (originY + (y - flat.minY)) - 0
@@ -335,7 +337,8 @@ export function buildCuttingPlanSvg(box, spec, imposition) {
   const paperWidth = round(Math.max(parent.widthMm, 420) + margin * 2, 2)
   const paperHeight = round(Math.max(parent.heightMm, 300) + margin * 2 + titleHeight, 2)
   const originX = margin
-  const originY = margin
+  // 开纸图几何区域落在底部标题栏带上方，避免全张/印刷纸框进入标题与说明文字区
+  const originY = margin + titleHeight
   const svg = [svgOpen(paperWidth, paperHeight)]
   const px = (x) => round(originX + x, 2)
   const py = (y) => round(paperHeight - originY - y, 2)

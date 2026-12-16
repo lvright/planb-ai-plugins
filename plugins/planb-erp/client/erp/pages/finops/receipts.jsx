@@ -13,6 +13,7 @@ import {
   Input, Kpi, PageHeader, Pagination, RowActions, SearchInput, Select, StatusBadge,
   Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions, listModelOf } from '../../finance-report.jsx'
 import { Icon } from '../../icons.jsx'
 import { DocumentPrintModal } from '../../doc-print.jsx'
 import { date, money, periodLabel, rmbUpper, statusLabel, today } from '../../format.js'
@@ -325,6 +326,19 @@ export default function ReceiptsPage() {
     return items
   }
 
+  const fetchReportModel = async () => {
+    const data = await api.get('/ar/receipts', { q: search, customerId, status, from, to, page: 1, pageSize: 500 })
+    const list = (data && Array.isArray(data.rows)) ? data.rows : []
+    return listModelOf({
+      title: '收款单列表', company: company.name || company.short_name || '', period: currentPeriod,
+      filename: '收款单列表-' + currentPeriod,
+      headers: [{ label: '收款单号' }, { label: '收款日期' }, { label: '客户' }, { label: '结算方式' },
+        { label: '收款金额', numeric: true }, { label: '已核销', numeric: true }, { label: '未核销', numeric: true }, { label: '状态' }],
+      rows: list.map((row) => [row.number, row.date, row.customer_short_name || row.customer_name || '', row.settlement_method || '',
+        Number(row.amount || 0), Number(row.allocated_amount || 0), Math.max(0, Number(row.amount || 0) - Number(row.allocated_amount || 0)), statusLabel(row.status)]),
+    })
+  }
+
   const columns = [
     { key: 'number', title: '收款单号', width: 138, render: (row) => <span className="erp-strong">{row.number}</span> },
     { key: 'date', title: '收款日期', width: 96, render: (row) => date(row.date) },
@@ -392,6 +406,8 @@ export default function ReceiptsPage() {
         title="收款单"
         subtitle={(company.short_name || company.name || '公司') + ' · ' + periodLabel(currentPeriod) + ' · 收款登记与应收核销'}
         actions={(
+          <>
+          <FinanceReportActions title="收款单列表" period={currentPeriod} orientation="landscape" hidePrint disabled={!rows.length} filename={'收款单列表-' + currentPeriod}  fetchModel={fetchReportModel} />
           <Button
             icon="plus"
             variant="primary"
@@ -399,6 +415,7 @@ export default function ReceiptsPage() {
             disabled={currentClosed}
             title={currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能登记收款' : '登记收款单'}
           >新增收款单</Button>
+          </>
         )}
       />
       {currentClosed ? (
@@ -498,7 +515,7 @@ export default function ReceiptsPage() {
             <div className="erp-divider" />
 
             <div className="erp-row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-              <b style={{ fontSize: 12.5 }}>核销未收应收单</b>
+              <b style={{ fontSize: 14 }}>核销未收应收单</b>
               <div className="erp-row" style={{ gap: 6 }}>
                 <Button size="xs" icon="sort" onClick={autoAllocate} disabled={!form.customer_id || amountValue <= 0} title="按到期日先到期先核销，自动填满本次收款金额">自动核销</Button>
                 <Button size="xs" variant="ghost" onClick={clearAllocations} disabled={!pickedIds.length}>清空</Button>
@@ -615,7 +632,7 @@ export default function ReceiptsPage() {
             </div>
             <div className="erp-divider" />
             <div className="erp-row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-              <b style={{ fontSize: 12.5 }}>核销明细</b>
+              <b style={{ fontSize: 14 }}>核销明细</b>
               <span className="erp-small erp-muted">共 {allocations.length} 笔</span>
             </div>
             <DataTable

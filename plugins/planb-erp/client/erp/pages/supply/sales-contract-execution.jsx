@@ -48,7 +48,7 @@ function StatusTag(props) {
 function RateText(props) {
   const rate = Number(props && props.value) || 0
   return (
-    <span className="erp-num" style={rate >= 100 ? { color: 'var(--success)', fontWeight: 550 } : undefined}>
+    <span className="erp-num" style={rate >= 100 ? { color: 'var(--success)', fontWeight: 500 } : undefined}>
       {pctRaw(rate)}
     </span>
   )

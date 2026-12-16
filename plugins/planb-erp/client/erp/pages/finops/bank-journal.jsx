@@ -11,6 +11,7 @@ import {
   Badge, Button, DataTable, DescriptionList, EmptyState, ErrorBlock, Kpi, LoadingBlock,
   PageHeader, Pagination, Section, Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { date, money, periodLabel } from '../../format.js'
 
 const MAX_ROWS = 500
@@ -121,7 +122,7 @@ export default function BankJournalPage() {
         subtitle={(company.name || '公司') + ' · ' + (account ? account.name : '银行账户') + ' · ' + periodLabel(period) + ' · 金额单位：元'}
         actions={(
           <>
-            <Button icon="printer" onClick={printJournal}>打印</Button>
+            <FinanceReportActions title="银行存款日记账" period={period} orientation="landscape" includeKpi disabled={!data} filename={'银行存款日记账-' + period} />
             <Button icon="refresh" onClick={() => { accountsQuery.reload(); journalQuery.reload() }}>刷新</Button>
           </>
         )}

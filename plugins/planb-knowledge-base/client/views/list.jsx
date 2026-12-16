@@ -352,7 +352,7 @@ export function ListView({ state, loading, error, onOpen, onRefresh, onNotify })
           </>
         )}
       >
-        <p style={{ margin: 0, color: 'var(--ink-2)', fontSize: 12.5, lineHeight: 1.7 }}>
+        <p style={{ margin: 0, color: 'var(--ink-2)', fontSize: 14, lineHeight: 1.7 }}>
           将删除「{removing ? removing.name : ''}」及其索引（{(removing && removing.stats ? removing.stats.chunks : 0) || 0} 个分段）。
           原始图纸和文档不会被删除。
         </p>

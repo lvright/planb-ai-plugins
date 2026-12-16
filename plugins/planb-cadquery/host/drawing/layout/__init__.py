@@ -12,10 +12,13 @@ from .annotation import (place_balloon, place_balloon_group, place_dimension_tex
 from .containers import Grid, HStack, Rect, VStack
 from .dimension import assign_levels, level_offset, short_dimension_layout
 from .metrics import MAX_FONT_MM, MIN_BODY_MM, MIN_LABEL_MM, TextMetrics, default_metrics
-from .notes import notes_box_layout
+from .notes import notes_box_layout, notes_required_height
 from .occupancy import Occupancy
 from .sheet import DEFAULT_MARGINS, ReservedAreas, SheetLayout
 from .table import table_layout
+from .template import (fit_view_grid, layout_view_grid, notes_layout_for, paper_size,
+                       sheet_commands, sheet_layout, stack_blocks, title_layout_for,
+                       zone_layout)
 from .textbox import TextBox
 from .titleblock import title_block_layout
 
@@ -33,6 +36,7 @@ __all__ = [
     "level_offset",
     "short_dimension_layout",
     "notes_box_layout",
+    "notes_required_height",
     "DEFAULT_MARGINS",
     "ReservedAreas",
     "SheetLayout",
@@ -46,4 +50,13 @@ __all__ = [
     "place_free_label",
     "place_leader_label",
     "place_view_label",
+    "fit_view_grid",
+    "layout_view_grid",
+    "notes_layout_for",
+    "paper_size",
+    "sheet_commands",
+    "sheet_layout",
+    "stack_blocks",
+    "title_layout_for",
+    "zone_layout",
 ]

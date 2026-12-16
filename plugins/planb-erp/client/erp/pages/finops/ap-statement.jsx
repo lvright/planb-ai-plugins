@@ -9,6 +9,7 @@ import { useQuery, useErp, useLocalState } from '../../hooks.js'
 import {
   Button, EmptyState, ErrorBlock, Input, LoadingBlock, PageHeader, Section, Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { Icon } from '../../icons.jsx'
 import { amount, monthRange, rmbUpper, today } from '../../format.js'
 
@@ -54,7 +55,7 @@ export default function ApStatementPage() {
         actions={(
           <>
             <Button icon="refresh" onClick={() => { suppliersQuery.reload(); if (supplierId) statementQuery.reload() }}>刷新</Button>
-            <Button icon="printer" variant="primary" onClick={print} disabled={!statement}>打印</Button>
+            <FinanceReportActions title="供应商对账单" period={from + ' 至 ' + to} orientation="landscape" disabled={!statement} filename={'供应商对账单-' + from + '-' + to} />
           </>
         )}
       />
@@ -101,7 +102,7 @@ export default function ApStatementPage() {
       ) : statement ? (
         <div className="erp-report-paper erp-print">
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 18, fontWeight: 650, letterSpacing: '0.04em' }}>{company.name || '公司名称'}</div>
+            <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '0.04em' }}>{company.name || '公司名称'}</div>
             <div className="erp-small erp-muted" style={{ marginTop: 4 }}>
               {[company.address, company.phone ? '电话 ' + company.phone : '', company.tax_no ? '税号 ' + company.tax_no : ''].filter(Boolean).join(' · ')}
             </div>
@@ -157,7 +158,7 @@ export default function ApStatementPage() {
               </tr>
             </tbody>
           </table>
-          <div style={{ marginTop: 10, fontSize: 11.5 }}>
+          <div style={{ marginTop: 10, fontSize: 12 }}>
             期末余额（大写）：{rmbUpper(closing)}
           </div>
           <div className="erp-small erp-muted" style={{ marginTop: 6, lineHeight: 1.8 }}>

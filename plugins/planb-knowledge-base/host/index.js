@@ -25,6 +25,10 @@ let recognizeModule = null
 try { recognizeModule = require('./recognize') } catch { recognizeModule = null }
 let previewModule = null
 try { previewModule = require('./preview') } catch { previewModule = null }
+let aiModule = null
+try { aiModule = require('./ai') } catch { aiModule = null }
+let modelGeometryModule = null
+try { modelGeometryModule = require('./model_geometry') } catch { modelGeometryModule = null }
 
 const PLUGIN_ID = 'planb-knowledge-base'
 const INDEX_DIR = '.planb-kb'
@@ -32,7 +36,9 @@ const INDEX_VERSION = 5
 /** 抽取器 schema 版本；升级后增量训练会重新抽取缓存文件，而不是只复用旧分段。 */
 const EXTRACT_VERSION = 12
 /** host 侧构建标记：改完 host.js 必须完全退出应用才生效（宿主不清 require 缓存）。 */
-const HOST_BUILD = '2026-12-02 17:45'
+const HOST_BUILD = '2026-12-15 20:10'
+/** 模型几何/特征 meta 结构版本；升级后增量训练会补算缓存里的三维模型 */
+const MODEL_GEOMETRY_VERSION = 2
 const MAX_FILES = 12000
 const MAX_DEPTH = 10
 // 按格式分级的单文件上限：DXF/STEP/IGES 走流式解析，只受内存与扫描时间约束；
@@ -1978,6 +1984,7 @@ function labelOf(key) {
 function recognitionChunks(doc) {
   const recognition = doc.meta && doc.meta.recognition
   if (!recognition) return []
+  if (recognition.isManufacturing === false) return []
   // 只给图纸/图片/PDF 生成产品识别分段；普通文档（README/HTML/JSON）可能被文件名误识别，不进入检索
   const visualDoc = doc.kind === 'drawing' || doc.kind === 'image' || doc.ext === 'pdf'
   if (!visualDoc) return []
@@ -2029,8 +2036,67 @@ const FIELD_LABELS = {
   process: '工序名',
 }
 
+const FEATURE_LABELS = {
+  hole: '孔',
+  pocket: '口袋/槽',
+  step: '台阶',
+  passage: '通道',
+  chamfer: '倒角',
+  fillet: '圆角',
+}
+
+/** 把加工特征计数拼成一行可读文本 */
+function featureSummaryText(counts) {
+  if (!counts || typeof counts !== 'object') return ''
+  return Object.entries(counts)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([key, count]) => (FEATURE_LABELS[key] || key) + ' ' + count + ' 个')
+    .join('、')
+}
+
+/** 三维模型在没有 AI 结果时的确定性说明：是什么模型、有哪些零件与特征 */
+function modelInterpretationOf(doc) {
+  const meta = (doc && doc.meta) || {}
+  const ext = String((doc && doc.ext) || '').toLowerCase()
+  const parts = Array.isArray(meta.parts) ? meta.parts.filter(Boolean) : []
+  const geometry = meta.modelGeometry
+  const isAssembly = meta.isAssembly === '是' || Boolean(geometry && Number(geometry.solidCount) > 1)
+  let kind = '三维零件模型'
+  if (ext === 'stl') kind = '三维网格模型'
+  else if (ext === 'iges' || ext === 'igs') kind = isAssembly ? '三维曲面装配模型' : '三维曲面模型'
+  else if (isAssembly) kind = '三维装配模型'
+  const lines = []
+  if (parts.length) lines.push('零件/产品：' + parts.slice(0, 10).join('、') + (parts.length > 10 ? ' 等 ' + parts.length + ' 个' : ''))
+  if (meta.sizeMm) lines.push('外形尺寸：' + meta.sizeMm)
+  if (geometry) {
+    const featureText = featureSummaryText(geometry.featureCounts)
+    lines.push(featureText ? '识别到加工特征：' + featureText : '未识别到规则加工特征')
+    if (geometry.solidCount !== undefined) {
+      lines.push('拓扑：实体 ' + geometry.solidCount + ' / 壳 ' + geometry.shellCount + ' / 面 ' + geometry.faceCount)
+    }
+  }
+  if (!lines.length) lines.push('文件名线索：' + (doc && doc.name ? doc.name : ''))
+  return { kind, summary: lines.join('；'), source: 'model' }
+}
+
+/** 读取数据集的分段参数，限制在界面允许的范围里，非法值回退默认 */
+function chunkBoundsOf(options) {
+  const source = options && typeof options === 'object' ? options : {}
+  const rawSize = Number(source.chunkSize)
+  const rawOverlap = Number(source.overlap)
+  const size = Number.isFinite(rawSize) && rawSize >= 200 ? Math.min(2400, Math.round(rawSize)) : CHUNK_SIZE
+  const overlap = Number.isFinite(rawOverlap) && rawOverlap >= 0 ? Math.min(600, Math.round(rawOverlap)) : CHUNK_OVERLAP
+  return { size, overlap }
+}
+
+/** 附加 AI 分析生成的分段；没有 AI 结果时返回空数组 */
+function aiChunkList(doc) {
+  if (!aiModule || typeof aiModule.aiChunks !== 'function') return []
+  try { return aiModule.aiChunks(doc) } catch { return [] }
+}
+
 /** 把图纸元数据按“可检索的分段”拆开：概况 / 标题栏 / 几何 / 孔位 / 尺寸 / 图层 / 工艺 / 技术要求 / 文字。 */
-function buildDrawingChunks(doc) {
+function buildDrawingChunks(doc, options = {}) {
   const meta = doc.meta || {}
   const fields = meta.titleFields || {}
   const geometry = meta.geometry || {}
@@ -2074,6 +2140,10 @@ function buildDrawingChunks(doc) {
   if (meta.preprocessor) overview.push('- 导出工具：' + meta.preprocessor)
   if (meta.description) overview.push('- 说明：' + meta.description)
   if (meta.title) overview.push('- 标题：' + meta.title)
+  if (meta.modelGeometry) {
+    const featureText = featureSummaryText(meta.modelGeometry.featureCounts)
+    if (featureText) overview.push('- 加工特征：' + featureText)
+  }
   push('图纸概况', overview, 'overview')
 
   if (doc.ext === 'dxf') {
@@ -2158,6 +2228,49 @@ function buildDrawingChunks(doc) {
       meta.sizeMm ? '- 外包尺寸：' + meta.sizeMm : '',
     ], 'model')
   }
+  if (meta.modelGeometry && ['step', 'stp', 'iges', 'igs', 'stl'].includes(doc.ext)) {
+    const geometry = meta.modelGeometry
+    const lines = ['## 三维几何统计（OCP/OCCT）']
+    if (Array.isArray(geometry.bboxMm) && geometry.bboxMm.length === 3) lines.push('- 外包尺寸：' + geometry.bboxMm.join(' × ') + ' mm')
+    if (geometry.volumeMm3 !== undefined) lines.push('- 体积：' + geometry.volumeMm3 + ' mm³')
+    if (geometry.areaMm2 !== undefined) lines.push('- 表面积：' + geometry.areaMm2 + ' mm²')
+    if (geometry.solidCount !== undefined) {
+      lines.push('- 实体 / 壳 / 面 / 边：' + [geometry.solidCount, geometry.shellCount, geometry.faceCount, geometry.edgeCount].join(' / '))
+    }
+    if (geometry.surfaceTypes && typeof geometry.surfaceTypes === 'object' && Object.keys(geometry.surfaceTypes).length) {
+      lines.push('- 曲面类型：' + Object.entries(geometry.surfaceTypes).map(([key, value]) => key + ' ' + value).join('、'))
+    }
+    if (geometry.cylinderFaces !== undefined) lines.push('- 圆柱面：' + geometry.cylinderFaces + ' 个')
+    if (Array.isArray(geometry.holes) && geometry.holes.length) {
+      lines.push('- 孔候选（整圈向内的圆柱面）：' + geometry.holes.map((item) => 'Φ' + item.diameterMm + ' × ' + item.count).join('、'))
+    } else if (geometry.engine) {
+      lines.push('- 孔候选：未发现整圈向内的圆柱面')
+    }
+    push('三维几何统计', lines, 'model')
+  }
+  if (meta.modelGeometry && ['step', 'stp', 'iges', 'igs', 'stl'].includes(doc.ext) && (Array.isArray(meta.modelGeometry.features) || meta.modelGeometry.featureCounts)) {
+    const geometry = meta.modelGeometry
+    const featureLines = ['## 加工特征清单（OCP 几何规则识别）']
+    const featureText = featureSummaryText(geometry.featureCounts)
+    featureLines.push('- 特征统计：' + (featureText || '未识别到孔/口袋/台阶/通道/倒角/圆角特征'))
+    if (geometry.healing && geometry.healing.accepted === false) featureLines.push('- 几何清理：未通过校验，特征按原始形状识别')
+    if (Array.isArray(geometry.featureWarnings) && geometry.featureWarnings.length) featureLines.push('- 说明：' + geometry.featureWarnings.slice(0, 4).join('；'))
+    const features = Array.isArray(geometry.features) ? geometry.features : []
+    if (features.length) {
+      featureLines.push('', '| 序号 | 特征 | 置信度 | 面数 | 主要尺寸 | 外廓 (mm) | 开口 |')
+      featureLines.push('| --- | --- | --- | --- | --- | --- | --- |')
+      features.slice(0, 80).forEach((item, index) => {
+        const sizes = []
+        if (item.diameterMm !== undefined && item.diameterMm !== null) sizes.push('Φ' + item.diameterMm + ' mm')
+        if (item.depthMm !== undefined && item.depthMm !== null) sizes.push('深 ' + item.depthMm + ' mm')
+        const extent = Array.isArray(item.extentMm) ? item.extentMm.join(' × ') : '—'
+        const confidence = item.confidence === 'high' ? '高' : item.confidence === 'medium' ? '中' : '低'
+        featureLines.push('| ' + (index + 1) + ' | ' + (FEATURE_LABELS[item.class] || item.class) + ' | ' + confidence + ' | ' + (item.faceCount || 0) + ' | ' + (sizes.join('，') || '—') + ' | ' + extent + ' | ' + (item.openings === undefined ? '—' : item.openings) + ' |')
+      })
+      if (features.length > 80) featureLines.push('', '仅列出前 80 个特征，共 ' + features.length + ' 个')
+    }
+    push('加工特征', featureLines, 'features')
+  }
 
   if (meta.entities && meta.entities.length) {
     const layerLines = ['## 图层与图块', '| 实体 | 数量 | 含义 |', '| --- | --- | --- |']
@@ -2187,7 +2300,8 @@ function buildDrawingChunks(doc) {
   if (groups.numbers && groups.numbers.length) textLines.push('数值/尺寸文字：' + groups.numbers.slice(0, 120).join('、'))
   if (groups.other && groups.other.length) textLines.push('其他文字：' + groups.other.slice(0, 120).join('；'))
   if (textLines.length) {
-    const pieces = chunkText(textLines.join('\n\n'))
+    const bounds = chunkBoundsOf(options)
+    const pieces = chunkText(textLines.join('\n\n'), bounds.size, bounds.overlap)
     pieces.forEach((piece, index) => chunks.push({ title: doc.name + ' · 图纸文字清单' + (pieces.length > 1 ? ' ' + (index + 1) : ''), text: piece, part: 'text' }))
   }
   // 分类有上限，已抽取但没进任何分类的文字用“全文补充分段”兜底，保证都能被检索到
@@ -2200,7 +2314,8 @@ function buildDrawingChunks(doc) {
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter((line) => line && !included.has(line))
   if (remainder.length) {
-    chunkText(remainder.join('\n')).forEach((piece, index) => {
+    const remainderBounds = chunkBoundsOf(options)
+    chunkText(remainder.join('\n'), remainderBounds.size, remainderBounds.overlap).forEach((piece, index) => {
       chunks.push({ title: doc.name + ' · 图纸文字全文' + (remainder.length > 1 ? ' ' + (index + 1) : ''), text: piece, part: 'text' })
     })
   }
@@ -2217,10 +2332,44 @@ function buildDrawingChunks(doc) {
   if (meta.interpretation && meta.interpretation.summary) {
     push('这张图是什么', ['## 图纸类型', '', meta.interpretation.summary], 'interpret')
   }
+  chunks.push(...aiChunkList(doc))
   return chunks
 }
 
-function buildChunks(doc) {
+const OCR_UNAVAILABLE_REASON = /没有可 import|OCR 不可用|OCR 已在插件设置里关闭|OCR 模块未加载|找不到 OCR 脚本/
+
+/** 读取 OCR 结果状态，兼容没有 ocrState 字段的历史数据 */
+function ocrStateOfMeta(meta) {
+  if (!meta || typeof meta !== 'object') return ''
+  if (typeof meta.ocrState === 'string' && meta.ocrState) return meta.ocrState
+  if (meta.ocr) return 'done'
+  const reason = typeof meta.ocrReason === 'string' ? meta.ocrReason : ''
+  if (!reason) return ''
+  if (OCR_UNAVAILABLE_REASON.test(reason)) return 'unavailable'
+  if (reason.indexOf('未识别到文字') >= 0) return 'empty'
+  return 'error'
+}
+
+/** OCR 可用后，只补抽上次没跑成 OCR 的图片与扫描 PDF；已识别或确认无文字的缓存不再重跑 */
+function ocrNeedsRefresh(doc, ready) {
+  if (!ready || !doc) return false
+  if (doc.kind !== 'image' && doc.ext !== 'pdf') return false
+  const state = ocrStateOfMeta(doc.meta)
+  return !state || state === 'unavailable' || state === 'disabled' || state === 'error'
+}
+
+/** OCP 可用后，只补算缓存里还没有真实几何统计的三维模型 */
+function modelGeometryNeedsRefresh(doc) {
+  if (!doc) return false
+  const ext = String(doc.ext || '').toLowerCase()
+  if (!['step', 'stp', 'iges', 'igs', 'stl'].includes(ext)) return false
+  const meta = doc.meta || {}
+  if (meta.modelGeometryMissed) return false
+  const geometry = meta.modelGeometry
+  return !(geometry && typeof geometry === 'object' && geometry.engine && geometry.version === MODEL_GEOMETRY_VERSION)
+}
+
+function buildChunks(doc, options = {}) {
   const chunks = []
   if (doc.kind === 'image') {
     const meta = doc.meta || {}
@@ -2236,27 +2385,34 @@ function buildChunks(doc) {
       const nameHint = doc.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
       if (nameHint) lines.push('- 文件名线索：' + nameHint)
     }
+    const ocrState = ocrStateOfMeta(meta)
     if (ocr) {
       lines.push('- OCR：' + (ocr.engine || 'macOS Vision') + '，识别 ' + (ocr.chars || 0) + ' 字')
       lines.push('', '图片里的文字来自 OCR 识别（可能有误差）；标题栏、材料、尺寸等文字请以原图为准。')
+    } else if (ocrState === 'disabled') {
+      lines.push('- OCR 未启用：插件设置里关闭了 OCR，图片里的文字未进入检索')
     } else if (meta.ocrReason) {
-      lines.push('- OCR 不可用：' + meta.ocrReason)
+      const label = ocrState === 'empty' ? 'OCR 未识别到文字' : ocrState === 'error' ? 'OCR 执行失败' : 'OCR 不可用'
+      lines.push('- ' + label + '：' + meta.ocrReason)
     } else {
       lines.push('', '图片未做 OCR：图里的文字与尺寸不会进入检索；需要检索图片内容时，请先确认 OCR 组件可用并重新训练。')
     }
     chunks.push({ title: doc.name + ' · 图片概况', text: lines.join('\n'), part: 'image' })
     chunks.push(...recognitionChunks(doc))
     if (doc.text) {
-      const pieces = chunkText(doc.text)
+      const imageBounds = chunkBoundsOf(options)
+      const pieces = chunkText(doc.text, imageBounds.size, imageBounds.overlap)
       pieces.forEach((piece, index) => {
         chunks.push({ title: doc.name + ' · 图片识别文字' + (pieces.length > 1 ? ' ' + (index + 1) : ''), text: piece, part: 'image-text' })
       })
     }
+    chunks.push(...aiChunkList(doc))
     return chunks
   }
-  if (doc.kind === 'drawing') return buildDrawingChunks(doc)
+  if (doc.kind === 'drawing') return buildDrawingChunks(doc, options)
   const meta = doc.meta || {}
-  const pieces = chunkText(doc.text || '')
+  const documentBounds = chunkBoundsOf(options)
+  const pieces = chunkText(doc.text || '', documentBounds.size, documentBounds.overlap)
   if (!pieces.length) {
     chunks.push({ title: doc.name, text: doc.rel + '（' + (DOC_FORMATS[doc.ext] || doc.ext) + '，无可抽取正文）', part: 'meta' })
   } else {
@@ -2272,12 +2428,13 @@ function buildChunks(doc) {
       part: 'ocr',
     })
   }
+  chunks.push(...aiChunkList(doc))
   return chunks
 }
 
 const REGISTRY_FILE = 'datasets.json'
 const DATA_DIR = 'data'
-const DEFAULT_CONFIG = { chunkSize: CHUNK_SIZE, overlap: CHUNK_OVERLAP, topK: 6 }
+const DEFAULT_CONFIG = { chunkSize: CHUNK_SIZE, overlap: CHUNK_OVERLAP, topK: 6, aiEnabled: true }
 
 const msg = (error) => (error && error.message ? error.message : String(error))
 
@@ -2512,6 +2669,18 @@ function llmOf(ctx) {
   return null
 }
 
+/** 从宿主暴露的模型列表里挑一个同时支持视觉、允许发图且可用的模型 */
+function pickVisionModel(model) {
+  if (!model || typeof model.models !== 'function') return null
+  try {
+    const list = model.models()
+    if (!Array.isArray(list)) return null
+    return list.find((item) => item && item.vision && item.allowImages && item.available !== false) || null
+  } catch {
+    return null
+  }
+}
+
 function createStore(ctx) {
   const store = {
     wsRoot: '',
@@ -2532,60 +2701,135 @@ function createStore(ctx) {
     }
   }
   let ocrRunner = null
+  let ocrRunnerKey = ''
   const getOcrRunner = () => {
     if (!ocrModule || typeof ocrModule.createOcrRunner !== 'function') return null
-    if (!ocrRunner) {
-      const options = ocrOptions()
+    const options = ocrOptions()
+    const key = options.pythonPath + '|' + options.maxPages
+    if (!ocrRunner || ocrRunnerKey !== key) {
       const logger = ctx.logger && typeof ctx.logger.warn === 'function' ? ctx.logger : null
       ocrRunner = ocrModule.createOcrRunner({ pythonPath: options.pythonPath, maxPages: options.maxPages, logger })
+      ocrRunnerKey = key
     }
     return ocrRunner
   }
-  const ocrStatus = () => {
+  const ocrStatus = (force) => {
     if (!ocrOptions().enabled) return { available: false, engine: '', python: '', reason: 'OCR 已在插件设置里关闭' }
     const runner = getOcrRunner()
     if (!runner) return { available: false, engine: '', python: '', reason: 'OCR 模块未加载（缺少 host/ocr.js 或 native/ocr_drawings.py）' }
-    try { return runner.status() } catch (error) { return { available: false, engine: '', python: '', reason: msg(error) } }
+    try { return runner.status(force) } catch (error) { return { available: false, engine: '', python: '', reason: msg(error) } }
+  }
+
+  let modelInspector = null
+  const getModelInspector = () => {
+    if (!modelGeometryModule || typeof modelGeometryModule.createModelInspector !== 'function') return null
+    if (!modelInspector) {
+      const options = ocrOptions()
+      modelInspector = modelGeometryModule.createModelInspector({
+        pythonPath: options.pythonPath,
+        logger: ctx.logger || null,
+      })
+    }
+    return modelInspector
+  }
+  const modelGeometryStatus = (force) => {
+    const inspector = getModelInspector()
+    if (!inspector) return { available: false, engine: '', python: '', reason: '几何解析模块未加载（缺少 host/model_geometry.js 或 native/model_inspect.py）' }
+    try { return inspector.status(force) } catch (error) { return { available: false, engine: '', python: '', reason: msg(error) } }
+  }
+
+  /** 把 OCP 几何统计合并进抽取结果；只补更准确的三维数值，不覆盖已有文字与图纸字段 */
+  const mergeModelGeometry = (base, ext, geometry) => {
+    const meta = Object.assign({}, base.meta)
+    const bbox = Array.isArray(geometry.bboxMm) ? geometry.bboxMm.map((value) => Number(value)) : null
+    meta.modelGeometry = {
+      version: MODEL_GEOMETRY_VERSION,
+      engine: geometry.engine || 'OCP/OCCT',
+      bboxMm: bbox && bbox.length === 3 && bbox.every((value) => Number.isFinite(value)) ? bbox : undefined,
+      volumeMm3: Number.isFinite(Number(geometry.volumeMm3)) ? Number(geometry.volumeMm3) : undefined,
+      areaMm2: Number.isFinite(Number(geometry.areaMm2)) ? Number(geometry.areaMm2) : undefined,
+      solidCount: Number(geometry.solidCount) || 0,
+      shellCount: Number(geometry.shellCount) || 0,
+      faceCount: Number(geometry.faceCount) || 0,
+      edgeCount: Number(geometry.edgeCount) || 0,
+      surfaceTypes: geometry.surfaceTypes && typeof geometry.surfaceTypes === 'object' ? geometry.surfaceTypes : {},
+      cylinderFaces: Number(geometry.cylinderFaces) || 0,
+      holes: Array.isArray(geometry.holes) ? geometry.holes.slice(0, 80) : [],
+      features: Array.isArray(geometry.features) ? geometry.features.slice(0, 200) : [],
+      featureCounts: geometry.featureCounts && typeof geometry.featureCounts === 'object' ? geometry.featureCounts : {},
+      featureWarnings: Array.isArray(geometry.featureWarnings) ? geometry.featureWarnings.slice(0, 12) : [],
+      healing: geometry.healing && typeof geometry.healing === 'object' ? geometry.healing : undefined,
+    }
+    const isStep = ext === 'step' || ext === 'stp'
+    if ((isStep || ext === 'iges' || ext === 'igs') && meta.modelGeometry.bboxMm) {
+      meta.bbox = meta.modelGeometry.bboxMm
+      meta.sizeMm = meta.modelGeometry.bboxMm.join(' × ') + ' mm'
+      meta.bboxNote = isStep ? 'OCP 几何计算（含装配变换）' : 'OCP 几何计算'
+    }
+    if (Number(geometry.solidCount) > 0) meta.bodies = Number(geometry.solidCount)
+    return { ...base, meta }
   }
 
   /** 同步抽取后，对图片/无文本层 PDF 追加 macOS Vision OCR 文本；OCR 不可用时如实降级。 */
   const extractWithOcr = async (absPath, ext) => {
     const base = extractFile(absPath, ext)
-    const options = ocrOptions()
-    if (!options.enabled) return base
     const isImage = Boolean(IMAGE_FORMATS[ext])
     const isPdf = ext === 'pdf'
-    if (!isImage && !isPdf) return base
+    const isModel = ['step', 'stp', 'iges', 'igs', 'stl'].includes(ext)
+    if (!isImage && !isPdf) {
+      if (!isModel) return base
+      const inspector = getModelInspector()
+      if (!inspector) return base
+      let geometry = null
+      try { geometry = await inspector.inspect(absPath, ext) } catch { geometry = null }
+      if (!geometry) {
+        // OCP 可用但文件解析失败时记录已尝试，增量训练不再每次重抽；全量重训或文件改动后会重试
+        if (typeof inspector.available === 'function' && inspector.available()) {
+          return { ...base, meta: Object.assign({}, base.meta, { modelGeometryMissed: true }) }
+        }
+        return base
+      }
+      return mergeModelGeometry(base, ext, geometry)
+    }
+    const withMeta = (extra, note) => {
+      const next = { ...base, meta: Object.assign({}, base.meta, extra) }
+      if (note !== undefined) next.note = note
+      return next
+    }
     if (isPdf) {
       const textLength = String(base.text || '').trim().length
       const missingGlyphs = Number(base.meta && base.meta.missingGlyphs) || 0
       const cleanTextLayer = textLength >= 20 && missingGlyphs === 0 && (base.confidence === 'high' || base.confidence === 'medium')
       // 无文本层、或文本层质量差（低置信/缺字形）时才回退 OCR；正常文本层不重复识别
       const shouldOcr = !cleanTextLayer && textLength < 500
-      if (!shouldOcr) return base
+      if (!shouldOcr) return withMeta({ ocrState: 'not-needed' })
     }
+    if (!ocrOptions().enabled) return withMeta({ ocrState: 'disabled' })
     const status = ocrStatus()
     if (!status.available) {
-      return { ...base, meta: Object.assign({}, base.meta, { ocrReason: status.reason || 'OCR 不可用' }) }
+      return withMeta({ ocrState: 'unavailable', ocrReason: status.reason || 'OCR 不可用' })
     }
     try {
       const result = isImage
         ? await getOcrRunner().recognizeImage(absPath)
         : await getOcrRunner().recognizePdf(absPath)
-      if (!result || !result.ok || !String(result.text || '').trim()) {
-        const reason = (result && result.error) ? String(result.error) : 'OCR 未识别到文字（纯图形/渲染图可能没有文字）'
-        return {
-          ...base,
-          meta: Object.assign({}, base.meta, { ocrReason: reason }),
-          note: isImage ? '图片 OCR 已执行，但没有识别到文字；可能是纯图形/3D 渲染图，或文字过小、过模糊' : base.note,
-        }
+      if (!result || result.ok !== true) {
+        const reason = result && result.error ? String(result.error) : 'OCR 执行失败'
+        return withMeta({ ocrState: 'error', ocrReason: reason })
       }
-      const ocrText = String(result.text).trim()
+      const ocrText = String(result.text || '').trim()
+      if (!ocrText) {
+        return withMeta(
+          { ocrState: 'empty', ocrReason: '未识别到文字（可能是纯图形/渲染图，或文字过小、过模糊）' },
+          isImage ? '图片 OCR 已执行，但没有识别到文字；可能是纯图形/3D 渲染图，或文字过小、过模糊' : base.note,
+        )
+      }
       return {
         ...base,
         text: [String(base.text || '').trim(), ocrText].filter(Boolean).join('\n').trim(),
         meta: Object.assign({}, base.meta, {
           pages: base.meta && base.meta.pages ? base.meta.pages : result.pages,
+          ocrState: 'done',
           ocr: {
             engine: result.engine || 'macOS Vision',
             mode: isImage ? 'image' : 'pdf',
@@ -2600,7 +2844,7 @@ function createStore(ctx) {
           : 'PDF 没有可抽取的文本层，已用 macOS Vision OCR 识别，可能有误差',
       }
     } catch (error) {
-      return { ...base, meta: Object.assign({}, base.meta, { ocrReason: msg(error) }) }
+      return withMeta({ ocrState: 'error', ocrReason: msg(error) })
     }
   }
   store.ocrStatus = ocrStatus
@@ -2646,6 +2890,28 @@ function createStore(ctx) {
     const result = await renderer.generate(abs, ext, { size: (doc.meta && doc.meta.sizeMm) || '', name: doc.name })
     if (!result) throw new Error('这个格式暂时不能生成预览图')
     return { ...result, note: result.note || note, abs, ext }
+  }
+
+  /** 给视觉模型准备输入：图片用原图，PDF 渲染第一页 PNG；失败或超限返回空数组 */
+  const visualAttachmentsOf = async (id, doc) => {
+    try {
+      const ext = String((doc && doc.ext) || '').toLowerCase()
+      const abs = store.resolveAbs(id, doc.path)
+      if (!abs || !fs.existsSync(abs)) return []
+      if (IMAGE_FORMATS[ext]) return [{ path: abs, name: doc.name }]
+      if (ext === 'pdf') {
+        const renderer = getPreviewRenderer()
+        if (!renderer) return []
+        const preview = await renderer.generate(abs, 'pdf', {})
+        if (!preview || preview.contentType !== 'image/png' || !preview.body) return []
+        const buffer = Buffer.isBuffer(preview.body) ? preview.body : Buffer.from(preview.body)
+        if (!buffer.length || buffer.length > 4 * 1024 * 1024) return []
+        return [{ dataUrl: 'data:image/png;base64,' + buffer.toString('base64'), name: doc.name + ' 首页' }]
+      }
+      return []
+    } catch {
+      return []
+    }
   }
   // 索引留在用户工作区之外：放在插件数据目录下，并按工作区哈希分目录，项目与会话不会共享注册表。
   const dataRoot = () => (ctx && typeof ctx.dir === 'string' && ctx.dir
@@ -2813,6 +3079,7 @@ function createStore(ctx) {
         chunkSize: Number(patch.config.chunkSize) > 100 ? Math.min(2400, Number(patch.config.chunkSize)) : dataset.config.chunkSize,
         overlap: Number(patch.config.overlap) >= 0 ? Math.min(600, Number(patch.config.overlap)) : dataset.config.overlap,
         topK: Number(patch.config.topK) > 0 ? Math.min(30, Number(patch.config.topK)) : dataset.config.topK,
+        aiEnabled: typeof patch.config.aiEnabled === 'boolean' ? patch.config.aiEnabled : dataset.config.aiEnabled !== false,
       }
     }
     dataset.updatedAt = nowIso()
@@ -2843,7 +3110,15 @@ function createStore(ctx) {
     } catch {
       available = false
     }
-    return { ok: true, hostBuild: HOST_BUILD, present: true, available, reason: available ? 'ok' : 'no-key' }
+    const vision = available ? pickVisionModel(model) : null
+    return {
+      ok: true,
+      hostBuild: HOST_BUILD,
+      present: true,
+      available,
+      reason: available ? 'ok' : 'no-key',
+      vision: vision ? { key: vision.key, name: vision.name || vision.key } : null,
+    }
   }
 
   /**
@@ -3036,7 +3311,7 @@ function createStore(ctx) {
       const skippedReasons = Object.assign(emptySkippedReasons(), walked.skippedReasons)
       const skipped = walked.skipped + excluded
       job.total = files.length
-      job.phase = '抽取与分段'
+      job.phase = '抽取与识别'
       const reasonParts = Object.entries(skippedReasons)
         .filter(([, count]) => Number(count) > 0)
         .map(([key, count]) => SKIP_REASON_LABELS[key] + ' ' + count + ' 个')
@@ -3048,21 +3323,64 @@ function createStore(ctx) {
       if (walked.capped) {
         pushLog('已达到单库文件数量上限 ' + MAX_FILES + '，部分目录未扫描；建议按项目/工序拆成多个知识库')
       }
-      const ocr = ocrStatus()
+      // 每次训练都重新探测解释器：用户可能刚装好 PyObjC 或改了 pythonPath；探测有缓存，只在训练开始时强制刷新
+      const ocr = ocrStatus(true)
       if (ocrOptions().enabled) {
         pushLog(ocr.available
           ? 'OCR 可用：' + (ocr.engine || 'macOS Vision') + '（图片与扫描 PDF 会识别文字）'
           : 'OCR 不可用：' + (ocr.reason || '未知原因') + '；图片/扫描 PDF 只索引文件名与元数据')
       }
+      const hasModelFiles = files.some((file) => ['step', 'stp', 'iges', 'igs', 'stl'].includes(file.ext))
+      let modelReady = false
+      if (hasModelFiles) {
+        const geometry = modelGeometryStatus(true)
+        modelReady = Boolean(geometry && geometry.available)
+        pushLog(modelReady
+          ? '三维几何解析可用：' + (geometry.engine || 'OCP/OCCT') + '（STEP/IGES/STL 会读取真实几何统计）'
+          : '三维几何解析不可用：' + ((geometry && geometry.reason) || '未知原因') + '；STEP/IGES/STL 只使用文件头统计')
+      }
+      const aiEnabled = !dataset.config || dataset.config.aiEnabled !== false
+      const aiModel = llmOf(ctx)
+      let aiAvailable = false
+      if (!aiEnabled) {
+        pushLog('AI 内容分析已在知识库设置里关闭')
+      } else if (!aiModule) {
+        pushLog('AI 内容分析模块未加载，继续使用规则抽取')
+      } else if (!aiModel) {
+        pushLog('AI 内容分析未启用：宿主没有提供模型服务，继续使用规则抽取')
+      } else {
+        try {
+          aiAvailable = typeof aiModel.available === 'function' ? Boolean(await aiModel.available()) : true
+        } catch {
+          aiAvailable = false
+        }
+        pushLog(aiAvailable
+          ? 'AI 内容分析可用：会用模型判断资料类型、抽取要点并按格式生成分段'
+          : 'AI 内容分析不可用：尚未配置可用的模型或 API Key，继续使用规则抽取')
+      }
+      const visionModel = aiAvailable ? pickVisionModel(aiModel) : null
+      if (aiAvailable) {
+        if (visionModel) {
+          pushLog('图形分析可用：' + (visionModel.name || visionModel.key) + '（图片与 PDF 首页会附带图像给模型识别）')
+        } else {
+          pushLog('图形分析不可用：没有同时支持图片输入且已配置 Key 的模型，图片/PDF 只按 OCR 与文字分析')
+        }
+      }
+      const aiSignature = aiModule && typeof aiModule.aiSignature === 'function'
+        ? aiModule.aiSignature(visionModel ? 'vision:' + visionModel.key : '')
+        : ''
       const docs = []
-      const analyses = []
       let bytes = 0
       let lowConfidence = 0
+      const ocrReady = ocrOptions().enabled && Boolean(ocr && ocr.available)
       for (const file of files) {
         job.current = file.display
         const cached = !options.force ? cache.get(file.display) : null
+        const cachedFresh = Boolean(cached && cached.size === file.size && cached.mtime === file.mtime && cached.extractVersion === EXTRACT_VERSION)
+        const ocrRefresh = cachedFresh && ocrNeedsRefresh(cached, ocrReady)
+        const modelRefresh = cachedFresh && modelReady && modelGeometryNeedsRefresh(cached)
         let doc = null
-        if (cached && cached.size === file.size && cached.mtime === file.mtime && cached.extractVersion === EXTRACT_VERSION) {
+        if (cachedFresh && !ocrRefresh && !modelRefresh) {
           doc = cached
           bytes += file.size
           if (cached.confidence === 'low') lowConfidence += 1
@@ -3102,13 +3420,76 @@ function createStore(ctx) {
               // 识别是增强信息，失败不影响文件入索引。
             }
           }
-          const chunks = buildChunks(doc)
-          doc.chunks = chunks.map((chunk, index) => ({ i: index, title: chunk.title, text: chunk.text, part: chunk.part }))
           if (doc.confidence === 'low') lowConfidence += 1
           bytes += file.size
         }
-        // 结构化知识与图谱块可以重复生成：先移除上一轮 kg 块，再按当前规则重建。
-        doc.chunks = (doc.chunks || []).filter((chunk) => !String(chunk.part || '').startsWith('kg:'))
+        if (['step', 'stp', 'iges', 'igs', 'stl'].includes(doc.ext) && doc.meta) {
+          const interpretation = doc.meta.interpretation
+          if (!interpretation || interpretation.source === 'model') {
+            doc.meta.interpretation = modelInterpretationOf(doc)
+          }
+        }
+        docs.push(doc)
+        job.done += 1
+        pushLog((ocrRefresh ? 'OCR 补识别 ' : modelRefresh ? '三维几何补算 ' : (doc && cached === doc ? '复用索引 ' : '抽取完成 ')) + file.display)
+        // 让出事件循环，训练进度才能被状态轮询看到
+        if (job.done % 3 === 0) await new Promise((resolve) => setImmediate(resolve))
+      }
+      if (aiAvailable && aiModule) {
+        const targets = docs.filter((doc) => options.force || !aiModule.hasFreshAnalysis(doc, aiSignature))
+        if (targets.length) {
+          job.phase = 'AI 内容分析'
+          job.done = 0
+          job.total = targets.length
+          let cursor = 0
+          let failures = 0
+          const failedNames = []
+          const worker = async () => {
+            while (cursor < targets.length) {
+              const index = cursor
+              cursor += 1
+              const doc = targets[index]
+              job.current = doc.name
+              try {
+                const images = visionModel ? await visualAttachmentsOf(id, doc) : []
+                let result
+                try {
+                  result = await aiModule.analyzeDocWithModel(aiModel, doc, images.length ? { model: visionModel.key, images } : {})
+                } catch (error) {
+                  if (!images.length) throw error
+                  result = await aiModule.analyzeDocWithModel(aiModel, doc, {})
+                  pushLog('图形分析失败，已回退文字分析：' + doc.name + '：' + msg(error))
+                }
+                aiModule.applyAiToDoc(doc, result, { signature: aiSignature })
+              } catch (error) {
+                failures += 1
+                if (failedNames.length < 5) failedNames.push(doc.name)
+                pushLog('AI 分析失败：' + doc.name + '：' + msg(error))
+              }
+              job.done += 1
+              if (job.done % 2 === 0) pushLog('AI 分析 ' + doc.name)
+              if (job.done % 3 === 0) await new Promise((resolve) => setImmediate(resolve))
+            }
+          }
+          const workers = Math.max(1, Math.min(3, targets.length))
+          await Promise.all(Array.from({ length: workers }, () => worker()))
+          if (failures) {
+            pushLog('AI 分析结束：成功 ' + (targets.length - failures) + ' 个，失败 ' + failures + ' 个'
+              + (failedNames.length ? '（' + failedNames.join('、') + '）' : '') + '；失败文件继续使用规则抽取结果')
+          } else {
+            pushLog('AI 分析结束：' + targets.length + ' 个文件')
+          }
+        }
+      }
+      job.phase = '构建分段与图谱'
+      job.current = ''
+      job.done = files.length
+      job.total = files.length
+      const chunkOptions = chunkBoundsOf(dataset.config)
+      const analyses = []
+      for (const doc of docs) {
+        const chunks = buildChunks(doc, chunkOptions)
+        doc.chunks = chunks.map((chunk, index) => ({ i: index, title: chunk.title, text: chunk.text, part: chunk.part }))
         const knowledge = kg.analyzeDoc(doc)
         const offset = doc.chunks.length
         if (knowledge.chunks.length) {
@@ -3120,11 +3501,6 @@ function createStore(ctx) {
           })))
         }
         analyses.push(knowledge)
-        docs.push(doc)
-        job.done += 1
-        pushLog((doc && cached === doc ? '复用索引 ' : '抽取完成 ') + file.display)
-        // 让出事件循环，训练进度才能被状态轮询看到
-        if (job.done % 3 === 0) await new Promise((resolve) => setImmediate(resolve))
       }
       // DWG 没有可解析正文，但它旁边常同时躺着同名 DXF/PDF：把可解析的同名文件写进分段，
       // 这样“搜到 dwg 文件名 → 直接知道还有哪份能查正文”。
@@ -3164,6 +3540,7 @@ function createStore(ctx) {
       for (const doc of docs) {
         doc.chunks = (doc.chunks || []).filter((chunk) => chunk.part !== 'siblings')
         if (!previewKinds.has(doc.kind) && doc.ext !== 'pdf') continue
+        if (doc.meta && doc.meta.ai && doc.meta.ai.isManufacturing === false) continue
         const siblings = (dirGroups.get(doc.dir || '') || []).filter((item) => item !== doc).slice(0, 20)
         if (!siblings.length) continue
         const names = siblings.map((item) => item.name)

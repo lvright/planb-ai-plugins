@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 import { layoutMetricsInfo as hardwareMetricsInfo, textWidth as hardwareTextWidth } from '../../../planb-hardware-mold/host/layout-metrics.js'
 import { layoutMetricsInfo as injectionMetricsInfo, textWidth as injectionTextWidth } from '../../../planb-injection-mold/host/layout-metrics.js'
+import { createLayoutKernel } from '../../host/drawing/layout-js/index.js'
 import { formatLayoutAudit, resolveAuditPython, runLayoutAudit } from './layout-audit.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -257,6 +258,35 @@ check('字宽表未漂移：export_layout_widths.py --check', () => {
   const result = spawnSync(python, [exportScript, '--check'], { encoding: 'utf8', timeout: 60000 })
   assert.equal(result.status, 0, '字宽表漂移：\n' + String(result.stderr || result.stdout || '').slice(-800))
   return String(result.stdout || '').trim()
+})
+
+check('共享模板：JS 内核几何与副本同步', () => {
+  const kernel = createLayoutKernel({ textWidth: hardwareTextWidth })
+  const notes = ['1. 尺寸单位为毫米（mm），未注公差按 GB/T 1804-m。', '2. 未注圆角 R1，未注倒角 C0.5。']
+  const sheet = kernel.sheetTemplate({ paper: 'A3', orientation: 'landscape', notes, notesBaseSize: 2.6 })
+  assert.ok(sheet.frame && sheet.title && sheet.notes && sheet.content, '模板几何字段缺失')
+  assert.ok(sheet.title.y >= sheet.content.y + sheet.content.h - 0.01, '内容区不得侵入标题栏')
+  assert.ok(sheet.notes.y >= sheet.content.y + sheet.content.h - 0.01, '内容区不得侵入说明栏')
+  assert.ok(sheet.title.x >= sheet.notes.x + sheet.notes.w, '说明栏不得与标题栏重叠')
+  const frame = kernel.frameLayout(sheet)
+  assert.ok(frame.lines.length > 10 && frame.texts.length > 10, '图框分区未生成')
+  const title = kernel.titleBlockLayout({ x: sheet.title.x, y: sheet.title.y, width: sheet.title.w, height: sheet.title.h, meta: { title: '测试', drawingNo: 'T-1', company: 'iuniva' } })
+  assert.ok(title.texts.length >= 10 && title.lines.length >= 10, '标题栏未生成')
+  const noteLayout = kernel.notesLayout({ x: sheet.notes.x, yTop: sheet.notes.y, width: sheet.notes.w, height: sheet.notes.h, heading: '技术要求 / NOTES', notes, baseSize: 2.6 })
+  assert.ok(noteLayout.texts.length >= 3, '说明栏未生成')
+  const source = fs.readFileSync(path.resolve(here, '../../host/drawing/layout-js/index.js'), 'utf8')
+  const copies = [
+    '../../../planb-injection-mold/host/layout-kernel.js',
+    '../../../planb-hardware-mold/host/layout-kernel.js',
+    '../../../planb-pack-print/host/layout-kernel.js',
+  ]
+  for (const relative of copies) {
+    const copyPath = path.resolve(here, relative)
+    assert.ok(fs.existsSync(copyPath), '缺少同步内核副本：' + relative)
+    const body = fs.readFileSync(copyPath, 'utf8').replace(/^\/\/[^\n]*\n/, '')
+    assert.equal(body, source, '内核副本未同步：' + relative)
+  }
+  return 'A3 内容区 ' + Math.round(sheet.content.w) + 'x' + Math.round(sheet.content.h) + ' · ' + copies.length + ' 个副本已同步'
 })
 
 check('排版内核自检：度量/TextBox/容器/标题栏/表格/注释框/保留区/标注求解/尺寸降级', () => {

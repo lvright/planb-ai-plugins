@@ -143,7 +143,7 @@ export function BomTable({ rows }) {
             </button>
           ))}
         </div>
-        <span className="fmold-muted" style={{ marginLeft: 'auto', fontSize: 10.5, whiteSpace: 'nowrap' }}>
+        <span className="fmold-muted" style={{ marginLeft: 'auto', fontSize: 12, whiteSpace: 'nowrap' }}>
           单价与金额为参考估算（CNY）
         </span>
       </div>
@@ -213,7 +213,7 @@ export function ProcessTable({ route, leadTimeDays }) {
   return (
     <div>
       <div className="fmold-table-toolbar fmold-process-toolbar">
-        <span className="fmold-muted" style={{ fontSize: 10.5 }}>
+        <span className="fmold-muted" style={{ fontSize: 12 }}>
           共 {rows.length} 道工序 · 合计 {formatHours(totals.hours)} · {formatCny(totals.amount)}
         </span>
         <span className="fmold-badge is-accent" style={{ marginLeft: 'auto' }}>交期 {formatDays(leadTimeDays)}</span>
@@ -389,7 +389,7 @@ export function QuotePanel({ cost }) {
         </div>
         <div className="fmold-stat">
           <span className="fmold-stat-label">报价单号</span>
-          <span className="fmold-stat-value fmold-mono" style={{ fontSize: 12.5 }}>{data.quoteNo || '—'}</span>
+          <span className="fmold-stat-value fmold-mono" style={{ fontSize: 14 }}>{data.quoteNo || '—'}</span>
           <span className="fmold-stat-sub">由输入内容确定性派生</span>
         </div>
         <div className="fmold-stat">
@@ -561,7 +561,7 @@ export function RiskList({ risks }) {
           <span className="fmold-badge is-medium">中 {counts.medium}</span>
           <span className="fmold-badge is-low">低 {counts.low}</span>
         </span>
-        <span className="fmold-muted" style={{ marginLeft: 'auto', fontSize: 10.5 }}>按严重程度排序</span>
+        <span className="fmold-muted" style={{ marginLeft: 'auto', fontSize: 12 }}>按严重程度排序</span>
       </div>
       <div className="fmold-panel" style={{ padding: '12px 12px 20px' }}>
         <div className="fmold-risk-list">

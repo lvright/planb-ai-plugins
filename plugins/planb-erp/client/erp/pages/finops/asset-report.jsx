@@ -1,5 +1,5 @@
 /**
- * 固定资产报表：类别结构、净值分布、月度折旧趋势与资产清单，支持导出 CSV 与打印。
+ * 固定资产报表：类别结构、净值分布、月度折旧趋势与资产清单，支持导出完整 Excel 与正式打印。
  *
  * 汇总取 /assets/summary（在册资产口径），趋势由 /assets/depreciations 的
  * 已过账记录按月聚合；资产清单走 /assets/assets 分页。所有金额两位小数。
@@ -12,6 +12,7 @@ import {
   Badge, Button, DataTable, ErrorBlock, Kpi, LoadingBlock, PageHeader, Pagination,
   Section, Select, StatusBadge, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { date, money, pct, periodLabel, today } from '../../format.js'
 
 const PALETTE = [
@@ -184,8 +185,7 @@ export default function AssetReportPage() {
         subtitle={(company.name || '公司') + ' · 在册资产 ' + (summary ? summary.count : 0) + ' 项 · 金额单位：人民币元'}
         actions={(
           <>
-            <Button icon="printer" onClick={printReport}>打印</Button>
-            <Button icon="download" onClick={exportCsv} busy={exporting}>导出 CSV</Button>
+            <FinanceReportActions title="固定资产报表" period={'截止 ' + period} orientation="landscape" includeKpi disabled={!summary} filename={'固定资产报表-' + period} />
             <Button icon="refresh" onClick={() => { summaryQuery.reload(); depreciationsQuery.reload(); assetsQuery.reload() }}>刷新</Button>
             <Button icon="building" onClick={() => navigate('assets')}>资产卡片</Button>
           </>

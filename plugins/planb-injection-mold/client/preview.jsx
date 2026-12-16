@@ -552,7 +552,7 @@ function SceneErrorCard({ error, filePath, onRetry }) {
         <button type="button" className="fmold-btn is-primary" onClick={onRetry}>
           <Icon name="refresh" size={12} />重新解析
         </button>
-        <span className="fmold-muted" style={{ fontSize: 11 }}>若文件缺失，请在方案目录重新生成 .mold 方案。</span>
+        <span className="fmold-muted" style={{ fontSize: 12 }}>若文件缺失，请在方案目录重新生成 .mold 方案。</span>
       </div>
     </div>
   )

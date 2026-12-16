@@ -12,6 +12,7 @@ import {
   Badge, Button, DataTable, EmptyState, ErrorBlock, LoadingBlock, PageHeader, Section,
   Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { money } from '../../format.js'
 import {
   ClosedPeriodNotice, isPeriodClosed, printReport, ReportPaper, ReportSignature, todayText, yearOptionsOf,
@@ -111,7 +112,7 @@ export default function PayrollPage() {
       subtitle={(company.short_name || company.name || '公司') + ' · ' + (selectedPeriod || '未选择期间') + ' · 应发、代扣、实发与计提过账'}
       actions={(
         <>
-          <Button icon="printer" onClick={printReport}>打印工资表</Button>
+          <FinanceReportActions title="工资表" period={selectedPeriod} orientation="landscape" disabled={!detailRows.length} filename={'工资表-' + selectedPeriod} />
           <Button icon="refresh" onClick={() => { periodsQuery.reload(); detailQuery.reload() }}>刷新</Button>
           <Button icon="calculator" onClick={recalculate} busy={busy === 'calculate'} disabled={closed || posted}
             title={closed ? '期间已结账，不能重算' : posted ? '工资已过账，不能重算' : '按在职员工重算工资'}>重算工资</Button>
@@ -162,8 +163,8 @@ export default function PayrollPage() {
                   }}
                 >
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <b style={{ display: 'block', fontSize: 12, fontWeight: 550 }}>{row.period}</b>
-                    <span style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
+                    <b style={{ display: 'block', fontSize: 12, fontWeight: 500 }}>{row.period}</b>
+                    <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>
                       {row.employee_count} 人 · 实发 {money(row.total_net)}
                     </span>
                   </div>
@@ -184,7 +185,7 @@ export default function PayrollPage() {
       </Section>
       <div style={{ height: 12 }} />
       <Section title="口径说明" icon="info">
-        <div style={{ fontSize: 11.5, color: 'var(--ink-3)', lineHeight: 1.8 }}>
+        <div style={{ fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.8 }}>
           <div>应发 = 基本工资 + 12% 奖金 + 800 津贴。</div>
           <div>个人社保按应发 10.5%，公积金 7%，个税按简化累进公式估算。</div>
           <div>生产部门工资计入 5001 生产成本，其余按部门进入销售、管理、研发费用。</div>

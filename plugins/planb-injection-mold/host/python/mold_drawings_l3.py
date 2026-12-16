@@ -52,12 +52,17 @@ EXIT_DEPENDENCY = 2
 # 共享排版内核在 planb-cadquery 插件里；与 mold_analyze 复用 CAD 模块同一套目录约定
 PLUGINS_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 CADQUERY_PLUGIN = os.path.join(PLUGINS_ROOT, "planb-cadquery")
+if not os.path.isdir(CADQUERY_PLUGIN):
+    fallback_cadquery = os.path.join(PLUGINS_ROOT, "fabbox-cadquery")
+    if os.path.isdir(fallback_cadquery):
+        CADQUERY_PLUGIN = fallback_cadquery
 LAYOUT_PATH = os.path.join(CADQUERY_PLUGIN, "host", "drawing")
 if os.path.isdir(LAYOUT_PATH) and LAYOUT_PATH not in sys.path:
     sys.path.insert(0, LAYOUT_PATH)
 
 try:
     from layout import notes_box_layout, table_layout, title_block_layout
+    from layout.template import zone_count, zone_layout
     from layout.annotation import (place_balloon, place_balloon_group, place_dimension_text,
                                    place_free_label, place_leader_label, place_view_label,
                                    rect_contains, segment_hits_box)
@@ -72,6 +77,8 @@ except Exception as layout_import_error:
     notes_box_layout = None
     table_layout = None
     title_block_layout = None
+    zone_count = None
+    zone_layout = None
     place_balloon = None
     place_balloon_group = None
     rect_contains = None
@@ -1361,13 +1368,15 @@ class Sheet:
         self.stats["texts"] += 1
         if mtext:
             self.stats["mtexts"] += 1
+        # 标注字号不得低于共享审计下限 1.8 mm，宁可让求解器挪位也不压到不可读
+        resolved_size = clamp(finite(size, 2.5), 1.8, 40.0)
         self.emit({"type": "text", "layer": layer, "x": x, "y": y, "text": content,
-                   "size": clamp(finite(size, 2.5), 1.2, 40.0), "anchor": anchor,
+                   "size": resolved_size, "anchor": anchor,
                    "bold": bool(bold), "rotate": finite(rotate), "color": color, "glyph": glyph,
                    "mtext": bool(mtext)})
         index = len(self.entities) - 1
         self.text_records.append({"index": index, "text": content, "x": float(x), "y": float(y),
-                                  "size": clamp(finite(size, 2.5), 1.2, 40.0),
+                                  "size": resolved_size,
                                   "anchor": str(anchor), "rotate": finite(rotate),
                                   "layer": str(layer), "movable": bool(movable)})
         if movable:
@@ -1649,6 +1658,23 @@ class Sheet:
 
     def draw_frame(self):
         frame = self.frame
+        if zone_layout is not None and self.metrics is not None and LayoutRect is not None:
+            outer = LayoutRect(5.0, 5.0, self.width_mm - 5.0, self.height_mm - 5.0)
+            inner = LayoutRect(frame["left"], frame["bottom"], frame["right"], frame["top"])
+            info = {
+                "width": self.width_mm, "height": self.height_mm,
+                "outer": outer, "frame": inner,
+                "zoneColumns": zone_count(inner.width), "zoneRows": zone_count(inner.height),
+            }
+            self.rect("FRAME", inner.left, inner.bottom, inner.width, inner.height)
+            self.rect("FRAME", outer.left, outer.bottom, outer.width, outer.height)
+            layout = zone_layout(info, self.metrics)
+            for x1, y1, x2, y2 in layout["lines"]:
+                self.line("FRAME", x1, y1, x2, y2)
+            for item in layout["texts"]:
+                self.text("FRAME", item["x"], item["y"], item["text"], item["size"],
+                          anchor=item.get("anchor", "middle"))
+            return
         self.rect("FRAME", frame["left"], frame["bottom"],
                   frame["right"] - frame["left"], frame["top"] - frame["bottom"])
         span_x = frame["right"] - frame["left"]
@@ -1681,6 +1707,7 @@ class Sheet:
         self.line("FRAME", middle_x, frame["bottom"], middle_x, frame["bottom"] - 5.0)
         self.line("FRAME", frame["left"], middle_y, frame["left"] - 3.0, middle_y)
         self.line("FRAME", frame["right"], middle_y, frame["right"] + 3.0, middle_y)
+
 
     def draw_title_block(self, meta):
         kernel = self.layout_kernel_or_fail()
@@ -3904,10 +3931,10 @@ def sheet_meta(ctx, sheet, title, material=None):
 def draw_furniture(ctx, sheet, title, material=None):
     sheet.draw_frame()
     sheet.draw_title_block(sheet_meta(ctx, sheet, title, material))
-    sheet.text("TEXT", sheet.frame["left"], sheet.frame["bottom"] - 6.0,
+    sheet.text("TEXT", sheet.frame["left"], sheet.frame["bottom"] - 7.4,
                "iuniva 注塑模具工程 · L3-A 加工级图纸 · OCC HLR 真实投影 · 未做模流 / CAE 仿真",
                2.2)
-    sheet.text("TEXT", sheet.frame["right"], sheet.frame["bottom"] - 6.0,
+    sheet.text("TEXT", sheet.frame["right"], sheet.frame["bottom"] - 7.4,
                "图纸单位 mm · 未注公差按 " + ctx.tolerance["label"], 2.2, anchor="end")
     sheet.notes = list(BOUNDARIES)
 
@@ -5452,7 +5479,8 @@ def draw_hot_runner_section(ctx, sheet, x, y_bottom, width, height, hot_runner):
         sheet.line("HIDDEN", px(thermo_u + 6.0), py(cavity_top + manifold_t * 0.5),
                    px(thermo_u + 16.0), py(cavity_top + manifold_t * 1.5))
         sheet.text("TEXT", px(thermo_u + 17.0), py(cavity_top + manifold_t * 1.6), "热电偶", 1.4)
-    sheet.text("TEXT", px(manifold_w / 2.0 - 18.0), py(cavity_top + manifold_t + 14.0), "接线盒", 1.4)
+    sheet.text("TEXT", px(manifold_w / 2.0 - 18.0), py(cavity_top + manifold_t + 14.0), "接线盒", 1.8,
+               movable=True)
     # 尺寸与注记
     sheet.active_scale = scale
     sheet.dim_v(py(cavity_top), py(cavity_top + manifold_t), px(-manifold_w / 2.0) - 6.0,
@@ -5584,7 +5612,7 @@ def draw_junction_block_detail(ctx, sheet, x, y_bottom, width, height):
         sheet.text("TEXT", x + 4.0, y_bottom + 4.0,
                    "集水块 %s×%s×%s，接口 %d 个（%s）" % (
                        format_mm(block_l), format_mm(block_w), format_mm(block_h), len(ports),
-                       junction.get("type") or "集水块"), 1.5)
+                       junction.get("type") or "集水块"), 1.8, movable=True)
     else:
         sheet.text("TEXT", x + 4.0, y_bottom + 4.0,
                    "加工计划未包含集水块/水排，接口布置需按实际水路确认", 1.5)
@@ -5859,7 +5887,7 @@ def build_sheet_cooling(ctx, sheet_index):
         {"title": "X", "width": 18.0, "align": "end"},
         {"title": "Y", "width": 18.0, "align": "end"},
         {"title": "孔长", "width": 16.0, "align": "end"},
-        {"title": "用途", "width": 40.0},
+        {"title": "用途", "width": 37.0},
     ]
     bore_rows = [[str(index + 1), record["circuit"], "Φ%s" % format_mm(record["diaMm"], 2),
                   format_mm(record["xMm"]), format_mm(record["yMm"]), format_mm(record["depthMm"]),

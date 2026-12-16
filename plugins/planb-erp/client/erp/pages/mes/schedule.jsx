@@ -205,9 +205,9 @@ export default function MesSchedulePage() {
                           }}
                         >
                           <div className="erp-small" style={{ color: isToday ? 'var(--accent-strong)' : 'var(--ink-3)' }}>{day.weekday}</div>
-                          <div className="erp-small erp-dim" style={{ fontSize: 10 }}>{day.label}</div>
-                          <div className="erp-num" style={{ fontSize: 13, fontWeight: 600, marginTop: 2 }}>{dayOps.length}</div>
-                          <div className="erp-small erp-dim" style={{ fontSize: 10 }}>{qty(dayHours)} h</div>
+                          <div className="erp-small erp-dim" style={{ fontSize: 12 }}>{day.label}</div>
+                          <div className="erp-num" style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{dayOps.length}</div>
+                          <div className="erp-small erp-dim" style={{ fontSize: 12 }}>{qty(dayHours)} h</div>
                         </div>
                       )
                     })}

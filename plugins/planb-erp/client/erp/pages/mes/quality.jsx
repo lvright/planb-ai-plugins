@@ -260,7 +260,7 @@ export default function MesQualityPage() {
             {error ? <div className="erp-warning-box is-danger" style={{ marginBottom: 12 }}><Icon name="alert-circle" size={14} />{error}</div> : null}
             <FormGrid columns={1}>
               <Field label="不良类型 / 数量">
-                <div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>
+                <div style={{ fontSize: 14, color: 'var(--ink-2)' }}>
                   {(handleTarget.defect_type || '未分类') + ' · ' + qty(handleTarget.qty) + ' 件'}
                   {handleTarget.reason ? <div className="erp-small erp-muted" style={{ marginTop: 4 }}>原因：{handleTarget.reason}</div> : null}
                 </div>

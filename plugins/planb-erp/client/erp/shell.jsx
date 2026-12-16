@@ -96,7 +96,7 @@ function PeriodMenu(props) {
         boxShadow: 'var(--shadow-lg)', padding: 5,
       }}
     >
-      <div style={{ padding: '6px 9px 7px', fontSize: 10.5, color: 'var(--ink-3)' }}>选择查看期间（已结账期间为只读）</div>
+      <div style={{ padding: '6px 9px 7px', fontSize: 12, color: 'var(--ink-3)' }}>选择查看期间（已结账期间为只读）</div>
       {periods.map((period) => (
         <button
           key={period.id}
@@ -142,7 +142,7 @@ function OrganizationMenu(props) {
         boxShadow: 'var(--shadow-lg)', padding: 5,
       }}
     >
-      <div style={{ padding: '6px 9px 7px', fontSize: 10.5, color: 'var(--ink-3)' }}>切换组织（切换后回工作台，单据与报表按新账套显示）</div>
+      <div style={{ padding: '6px 9px 7px', fontSize: 12, color: 'var(--ink-3)' }}>切换组织（切换后回工作台，单据与报表按新账套显示）</div>
       {organizations.map((org, index) => {
         const id = org && org.id !== undefined && org.id !== null ? String(org.id) : ''
         const active = id !== '' && id === String(value)
@@ -164,7 +164,7 @@ function OrganizationMenu(props) {
           >
             <Icon name={active ? 'check-circle' : 'building'} size={13} />
             <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
-            {org && org.code ? <span style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>{org.code}</span> : null}
+            {org && org.code ? <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{org.code}</span> : null}
             {active ? <span className="erp-badge is-success">当前</span> : busy ? <span className="erp-spinner" /> : null}
           </button>
         )
@@ -229,7 +229,7 @@ function UserMenu(props) {
       }}
     >
       <div className="erp-user-menu-head">
-        <span className="erp-avatar" style={{ width: 34, height: 34, fontSize: 13 }}>{initials(name).slice(0, 1)}</span>
+        <span className="erp-avatar" style={{ width: 34, height: 34, fontSize: 14 }}>{initials(name).slice(0, 1)}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="erp-user-menu-name">{name}</div>
           <div className="erp-user-menu-sub">
@@ -763,7 +763,7 @@ function ErpWorkspace(props) {
       <div className="erp-root" style={{ padding: 24 }}>
         <div style={{ maxWidth: 720, margin: '48px auto' }}>
           <ErrorBlock title="ERP 数据服务暂不可用" error={bootstrapQuery.error} onRetry={() => bootstrapQuery.reload()} />
-          <div style={{ marginTop: 12, fontSize: 11.5, color: 'var(--ink-3)' }}>
+          <div style={{ marginTop: 12, fontSize: 12, color: 'var(--ink-3)' }}>
             请确认 planb-erp 插件宿主半部已启用；数据库默认位于 iuniva 数据目录的 erp 子目录。
           </div>
         </div>
@@ -1123,7 +1123,7 @@ function ErpWorkspace(props) {
         <ConfirmDialog
           open={Boolean(confirmState)}
           title={confirmState ? confirmState.options.title : ''}
-          description={confirmState ? confirmState.options.description : ''}
+          description={confirmState ? (confirmState.options.description || confirmState.options.message || '') : ''}
           confirmText={confirmState ? confirmState.options.confirmText : '确认'}
           cancelText={confirmState ? confirmState.options.cancelText : '取消'}
           danger={confirmState ? confirmState.options.danger : false}

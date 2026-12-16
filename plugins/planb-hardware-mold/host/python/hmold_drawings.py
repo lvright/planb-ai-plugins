@@ -49,12 +49,17 @@ EXIT_DEPENDENCY = 2
 # 共享排版内核在 planb-cadquery 插件；与五金其他 Python 模块复用同一套插件目录约定
 PLUGINS_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 CADQUERY_PLUGIN = os.path.join(PLUGINS_ROOT, "planb-cadquery")
+if not os.path.isdir(CADQUERY_PLUGIN):
+    fallback_cadquery = os.path.join(PLUGINS_ROOT, "fabbox-cadquery")
+    if os.path.isdir(fallback_cadquery):
+        CADQUERY_PLUGIN = fallback_cadquery
 LAYOUT_PATH = os.path.join(CADQUERY_PLUGIN, "host", "drawing")
 if os.path.isdir(LAYOUT_PATH) and LAYOUT_PATH not in sys.path:
     sys.path.insert(0, LAYOUT_PATH)
 
 try:
     from layout import notes_box_layout, table_layout, title_block_layout
+    from layout.template import zone_count, zone_layout
     from layout.annotation import (place_dimension_text, place_free_label,
                                    place_leader_label, place_view_label,
                                    rect_contains, segment_hits_box)
@@ -68,6 +73,8 @@ except Exception as layout_import_error:
     notes_box_layout = None
     table_layout = None
     title_block_layout = None
+    zone_count = None
+    zone_layout = None
     place_dimension_text = None
     place_free_label = None
     rect_contains = None
@@ -965,6 +972,24 @@ class Sheet:
 
     def draw_frame(self):
         frame = self.frame
+        if zone_layout is not None and self.metrics is not None and LayoutRect is not None:
+            outer = LayoutRect(5.0, 5.0, self.width_mm - 5.0, self.height_mm - 5.0)
+            inner = LayoutRect(frame["left"], frame["bottom"], frame["right"], frame["top"])
+            info = {
+                "width": self.width_mm, "height": self.height_mm,
+                "outer": outer, "frame": inner,
+                "zoneColumns": zone_count(inner.width), "zoneRows": zone_count(inner.height),
+            }
+            self.rect("FRAME", inner.left, inner.bottom, inner.width, inner.height)
+            self.rect("FRAME", outer.left, outer.bottom, outer.width, outer.height)
+            layout = zone_layout(info, self.metrics)
+            for x1, y1, x2, y2 in layout["lines"]:
+                self.line("FRAME", x1, y1, x2, y2)
+            for item in layout["texts"]:
+                self.text("FRAME", item["x"], item["y"], item["text"], item["size"],
+                          anchor=item.get("anchor", "middle"))
+            return
+        frame = self.frame
         self.rect("FRAME", frame["left"], frame["bottom"],
                   frame["right"] - frame["left"], frame["top"] - frame["bottom"])
         span_x = frame["right"] - frame["left"]
@@ -1151,7 +1176,7 @@ def draw_hlr(sheet, result, mapper, visible_layer="OUTLINE", hidden_layer="HIDDE
 
 
 def draw_hlr_in_box(sheet, shapes, view, box, label="", sub_label="", with_hidden=True,
-                    visible_layer="OUTLINE", hidden_layer="HIDDEN"):
+                    visible_layer="OUTLINE", hidden_layer="HIDDEN", label_y=None):
     """
     把一组实体的 HLR 投影缩放到图纸框内，返回 (mapper, result)
     """
@@ -1171,7 +1196,8 @@ def draw_hlr_in_box(sheet, shapes, view, box, label="", sub_label="", with_hidde
     sheet.active_scale = old_scale
     sheet.add_view_box(box["x"], box["y"], box["w"], box["h"], label or view)
     if label:
-        sheet.view_label(box["x"] + box["w"] / 2.0, box["y"] - 2.0, label, sub_label)
+        y = box["y"] - 2.0 if label_y is None else label_y
+        sheet.view_label(box["x"] + box["w"] / 2.0, y, label, sub_label)
     return mapper, result
 
 
@@ -2074,12 +2100,12 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
     insert_openings = ctx.insert_openings()
     insert_holes = ctx.insert_holes()
 
-    def hlr_or_fallback(label, shape, view, box, sub_label, dims_callback):
+    def hlr_or_fallback(label, shape, view, box, sub_label, dims_callback, label_y=None):
         mapper = None
         if shape is not None:
             try:
                 mapper, result = draw_hlr_in_box(sheet, [shape], view, box,
-                                                 label, sub_label, with_hidden=False)
+                                                 label, sub_label, with_hidden=False, label_y=label_y)
                 if mapper is not None:
                     ctx.hlr_used = True
                     sheet.stats["hlrMs"] += result.get("ms", 0.0)
@@ -2100,9 +2126,9 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
             dims_callback(mapper)
         return mapper
 
-    box_retainer = {"x": 40.0, "y": 300.0, "w": 240.0, "h": 108.0,
+    box_retainer = {"x": 40.0, "y": 300.0, "w": 240.0, "h": 100.0,
                     "modelWidth": width, "modelLength": length}
-    box_die = {"x": 314.0, "y": 300.0, "w": 240.0, "h": 108.0,
+    box_die = {"x": 314.0, "y": 300.0, "w": 240.0, "h": 100.0,
                "modelWidth": width, "modelLength": length}
     box_insert = {"x": 40.0, "y": 180.0, "w": 240.0, "h": 112.0,
                   "modelWidth": insert_width, "modelLength": insert_length}
@@ -2130,7 +2156,7 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
     insert_shape = ctx.insert_shape()
     retainer_mapper = hlr_or_fallback("凸模固定板（HLR 真实投影）", retainer_shape, "top", box_retainer,
                                       "落料凸模型孔 / 冲孔凸模让位 / 导向孔",
-                                      retainer_dims)
+                                      retainer_dims, label_y=box_retainer["y"] - 12.0)
     if retainer_mapper is not None:
         retainer_dims(retainer_mapper)
         blank_punch = ctx.blank_punch()
@@ -2145,7 +2171,8 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
                        "凸模固定板 t=" + format_mm(retainer.get("thicknessMm"), 1) + " mm", 2.2)
 
     die_mapper = hlr_or_fallback("凹模板（HLR 真实投影）", die_shape, "top", box_die,
-                                 "镶件框 / 落料口 / 圆孔 / 异形开口（叠画）", die_dims)
+                                 "镶件框 / 落料口 / 圆孔 / 异形开口（叠画）", die_dims,
+                                 label_y=box_die["y"] - 12.0)
     if die_mapper is not None:
         die_dims(die_mapper)
         insert_corner = map_point(die_mapper, -insert_width / 2.0, -insert_length / 2.0)
@@ -2198,8 +2225,9 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         {"title": "数量", "width": 16, "align": "middle"},
         {"title": "工序", "width": 33, "align": "middle"},
     ]
-    sheet.draw_table(314.0, 292.0, opening_columns, opening_rows, row_height=4.8, header_height=6.0,
-                     heading="镶块开口明细（共 " + str(len(opening_rows)) + " 行）", font_size=2.0)
+    fit_columns = [{"title": "配合 / 项目", "width": 46},
+                   {"title": "规格", "width": 48},
+                   {"title": "公差 / 要求", "width": 54}]
     fit_rows = [
         ["导柱 / 导套", "Φ" + format_mm((ctx.guides.get("posts") or [{}])[0].get("diameterMm"), 1),
          ctx.tolerance["fit"]],
@@ -2210,11 +2238,6 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         ["异形冲头 / 镶件", "单边 0.08–0.10", "配作"],
         ["刃口粗糙度", "—", ctx.tolerance["workingRoughness"]],
     ]
-    sheet.draw_table(314.0, 228.0, [{"title": "配合 / 项目", "width": 46},
-                                    {"title": "规格", "width": 48},
-                                    {"title": "公差 / 要求", "width": 54}],
-                     fit_rows, row_height=5.0, header_height=6.0,
-                     heading="配合与公差", font_size=2.1)
     # P4 同源：板件 features[] 汇总表 + 注记，与 3D/BOM/报告共用同一份加工计划
     feature_total = 0
     feature_rows = []
@@ -2224,15 +2247,12 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
             continue
         counts = {}
         fits = set()
-        purposes = set()
         for feature in features:
             item = feature if isinstance(feature, dict) else {}
             kind = str(item.get("kind") or "other")
             counts[kind] = counts.get(kind, 0) + 1
             if item.get("fit"):
                 fits.add(str(item.get("fit")))
-            if item.get("purpose"):
-                purposes.add(str(item.get("purpose")))
         feature_total += len(features)
         feature_rows.append([
             str(plate.get("name") or plate.get("id") or ""),
@@ -2240,15 +2260,34 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
             str(len(features)),
             " / ".join(sorted(fits)) or "—",
         ])
+    feature_columns = [
+        {"title": "板件", "width": 54},
+        {"title": "特征类型", "width": 96},
+        {"title": "数量", "width": 14, "align": "middle"},
+        {"title": "配合 / 公差", "width": 64},
+    ]
+    feature_heading = "板件加工特征（features[] 共 " + str(feature_total) + " 条）"
+    feature_height = 5.5 + 5.5 + len(feature_rows) * 4.2 if feature_rows else 0.0
+    fit_height_nominal = 6.0 + 6.0 + len(fit_rows) * 5.0
+    gap = 8.0
+    right_x = 314.0
+    bottom_limit = 72.0
+    cursor_top = 272.0
+    opening_heading = "镶块开口明细（共 " + str(len(opening_rows)) + " 行）"
+    opening_max = cursor_top - bottom_limit - fit_height_nominal - gap - (feature_height + gap if feature_rows else 0.0)
+    opening_height = sheet.draw_table(right_x, cursor_top, opening_columns, opening_rows,
+                                      row_height=4.8, header_height=6.0, heading=opening_heading,
+                                      font_size=2.0, max_height=max(24.0, opening_max))
+    cursor_top -= opening_height + gap
+    fit_max = cursor_top - bottom_limit - (feature_height + gap if feature_rows else 0.0)
+    fit_height = sheet.draw_table(right_x, cursor_top, fit_columns, fit_rows,
+                                  row_height=5.0, header_height=6.0, heading="配合与公差",
+                                  font_size=2.1, max_height=max(24.0, fit_max))
+    cursor_top -= fit_height + gap
     if feature_rows:
-        sheet.draw_table(300.0, 112.0, [
-            {"title": "板件", "width": 54},
-            {"title": "特征类型", "width": 96},
-            {"title": "数量", "width": 14, "align": "middle"},
-            {"title": "配合 / 公差", "width": 64},
-        ], feature_rows, row_height=4.2, header_height=5.5,
-            heading="板件加工特征（features[] 共 " + str(feature_total) + " 条）", font_size=1.9)
-
+        sheet.draw_table(right_x, cursor_top, feature_columns, feature_rows, row_height=4.2,
+                         header_height=5.5, heading=feature_heading, font_size=1.9,
+                         max_height=max(24.0, cursor_top - bottom_limit))
     notes = [
         "1. 凹模板视图按加工计划叠画镶块全部开口；镶块子视图用 OCP HLR 真实投影，开口形状与冲头轮廓一致。",
         "2. 本模共 " + str(len(ctx.openings)) + " 个端子开口：" + str(circle_count) + " 个圆孔 + "
@@ -2258,7 +2297,7 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         "5. 加工前须与镶块实物、冲头轮廓和试模毛刺复核。",
         "6. 本模加工特征 " + str(feature_total) + " 条（machining-plan.plates[].features），与 3D/BOM/报告同源；逐板孔系/沉孔/螺纹/销孔/开框/导向孔见加工计划。",
     ]
-    sheet.draw_notes_box(40.0, 172.0, 520.0, 60.0, "加工与配作要求", notes, base_size=2.0)
+    sheet.draw_notes_box(40.0, 172.0, 250.0, 60.0, "加工与配作要求", notes, base_size=2.0)
     return sheet
 
 

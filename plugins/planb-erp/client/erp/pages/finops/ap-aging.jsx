@@ -11,6 +11,7 @@ import {
   Badge, Button, DataTable, Drawer, ErrorBlock, Kpi, LoadingBlock, PageHeader,
   RowActions, Section, StatusBadge, Toolbar, Input,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, money, pct, today } from '../../format.js'
 
@@ -136,7 +137,7 @@ export default function ApAgingPage() {
         subtitle={(company.short_name || company.name || '公司') + ' · 截至 ' + asOf + ' 的供应商未结清应付分档'}
         actions={(
           <>
-            <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
+            <FinanceReportActions title="应付账龄表" period={'截至 ' + asOf} orientation="landscape" includeKpi disabled={!rows.length} filename={'应付账龄-' + asOf} />
             <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
           </>
         )}

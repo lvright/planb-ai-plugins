@@ -208,7 +208,7 @@ export function Donut(props) {
       </svg>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7, minWidth: 120, flex: 1 }}>
         {data.map((item, index) => (
-          <div key={index} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11 }}>
+          <div key={index} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12 }}>
             <i style={{ width: 8, height: 8, borderRadius: 2, background: item.color || 'var(--accent)', display: 'inline-block' }} />
             <span style={{ color: 'var(--ink-2)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
             <span className="erp-num" style={{ color: 'var(--ink-3)' }}>{((Number(item.value) || 0) / total * 100).toFixed(1)}%</span>
@@ -259,7 +259,7 @@ export function TrendBadge(props) {
   const number = Number(value) || 0
   const up = number >= 0
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: up ? 'var(--success)' : 'var(--danger)', fontSize: 10.5 }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: up ? 'var(--success)' : 'var(--danger)', fontSize: 12 }}>
       <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true"><path d={up ? 'M2 8l4-4 4 4' : 'M2 4l4 4 4-4'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
       {Math.abs(number).toFixed(1)}{suffix || '%'}
     </span>

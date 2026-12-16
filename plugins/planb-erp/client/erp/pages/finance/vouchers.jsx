@@ -16,6 +16,7 @@ import {
 import { Icon } from '../../icons.jsx'
 import VoucherPaper from './voucher-paper.jsx'
 import { date, money, periodLabel, rmbUpper, statusLabel } from '../../format.js'
+import { downloadFinanceXlsx } from '../../finance-excel.js'
 
 const TYPE_OPTIONS = [
   { value: '记', label: '记账凭证' },
@@ -266,12 +267,39 @@ export default function VouchersPage() {
     try {
       const data = await api.get('/accounting/vouchers', { period, status, type, q: search, page: 1, pageSize: 500 })
       const list = Array.isArray(data.rows) ? data.rows : []
-      downloadCsv(
-        '凭证列表-' + (period || '全部') + '.csv',
-        ['凭证字号', '日期', '凭证类型', '摘要', '分录数', '金额', '制单', '审核', '状态'],
-        list.map((row) => [row.number, row.date, row.type_name, row.summary, row.entry_count, row.amount, row.maker, row.auditor, statusLabel(row.status)]),
-      )
-      toast('已导出 ' + list.length + ' 张凭证', 'success')
+      const model = {
+        title: '凭证列表',
+        company: company.name || company.short_name || '',
+        period: period || '全部期间',
+        unit: '元',
+        orientation: 'landscape',
+        filename: '凭证列表-' + (period || '全部'),
+        metaLines: [
+          '编制单位：' + (company.name || company.short_name || '—'),
+          '期间：' + (period || '全部期间'),
+          '状态：' + (status || '全部') + ' · 凭证字：' + (type || '全部'),
+          '打印日期：' + new Date().toISOString().slice(0, 10),
+        ],
+        tables: [{
+          headers: ['凭证字号', '日期', '凭证类型', '摘要', '分录数', '金额', '制单', '审核', '状态'],
+          rows: list.map((row) => ({
+            cells: [
+              { text: row.number || '' },
+              { text: row.date || '' },
+              { text: row.type_name || '' },
+              { text: row.summary || '' },
+              { text: String(row.entry_count || 0), numeric: true, value: Number(row.entry_count || 0), format: 'qty' },
+              { text: money(row.amount || 0), numeric: true, value: Number(row.amount || 0), format: 'amount' },
+              { text: row.maker || '' },
+              { text: row.auditor || '' },
+              { text: statusLabel(row.status) },
+            ],
+          })),
+        }],
+        signatures: ['制表：财务部', '审核：', '打印日期：' + new Date().toISOString().slice(0, 10)],
+      }
+      const filename = downloadFinanceXlsx(model)
+      toast('已导出 Excel：' + filename + '（共 ' + list.length + ' 张凭证）', 'success')
     } catch (error) {
       toast(error.message || '导出失败', 'danger')
     }
@@ -354,7 +382,7 @@ export default function VouchersPage() {
         subtitle="按期间、状态、凭证字与关键词查询记账凭证；支持查看、复制、审核、过账、导出与打印。"
         actions={(
           <>
-            <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
+            <Button icon="download" onClick={exportCsv}>导出 Excel</Button>
             <Button icon="refresh" onClick={() => listQuery.reload()}>刷新</Button>
             <Button icon="plus" variant="primary" onClick={() => navigate('voucher-entry')}>录入凭证</Button>
           </>

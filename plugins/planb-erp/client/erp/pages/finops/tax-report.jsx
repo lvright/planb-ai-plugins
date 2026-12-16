@@ -2,13 +2,14 @@
  * 税务报表：按年度展示各月销项、进项与应纳增值税，并汇总年度税负。
  *
  * 数据来自 /reports/tax（已过账凭证的应交增值税明细发生额），
- * 报表可打印并按月导出 CSV。
+ * 报表支持正式 A4 打印与完整格式化 Excel 导出。
  */
 import React, { useMemo, useState } from 'react'
 import { useErp, useQuery } from '../../hooks.js'
 import {
   Badge, Button, DataTable, ErrorBlock, LoadingBlock, PageHeader, Section, Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { BarChart, LineChart } from '../../charts.jsx'
 import { money, pctRaw } from '../../format.js'
 import {
@@ -56,8 +57,7 @@ export default function TaxReportPage() {
       subtitle={(company.short_name || company.name || '公司') + ' · ' + year + ' 年度 · 按月销项、进项与应纳增值税汇总'}
       actions={(
         <>
-          <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-          <Button icon="printer" onClick={printReport}>打印</Button>
+          <FinanceReportActions title="税务报表" period={year + ' 年'} orientation="landscape" disabled={!reportQuery.data} filename={'税务报表-' + year} />
           <Button icon="refresh" onClick={() => reportQuery.reload()}>刷新</Button>
         </>
       )}

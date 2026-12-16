@@ -236,6 +236,7 @@ function writePng(file) {
 }
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'planb-kb-verify-'))
+let aiTempRoot = ''
 const workspace = path.join(tempRoot, 'workspace')
 const pluginDir = path.join(tempRoot, 'plugin-data')
 fs.mkdirSync(workspace, { recursive: true })
@@ -360,17 +361,54 @@ try {
   const productSearch = store.search({ ids: [dataset.id], query: '产品与零件', topK: 6 })
   check('产品与零件分段可检索', productSearch.hits.some((hit) => hit.part === 'product'), JSON.stringify(productSearch.hits.map((hit) => hit.part + ':' + hit.name)))
 
-  section('内嵌预览图（DXF/PDF/图片/STEP）')
+  section('内嵌预览图（DXF/PDF/图片/STEP/STL）')
   const dxfPreview = await store.previewOf(dataset.id, filesByName.get('中文标题栏-轴齿.dxf').path)
   check('DXF 生成 SVG 预览', dxfPreview && dxfPreview.contentType === 'image/svg+xml' && String(dxfPreview.body).includes('<svg'), dxfPreview && (dxfPreview.contentType + ' ' + String(dxfPreview.body).length + 'B'))
   const imagePreview = await store.previewOf(dataset.id, filesByName.get('顶盖扫描件.png').path)
   check('图片返回原图预览', imagePreview && imagePreview.contentType === 'image/png' && imagePreview.body.length > 0, imagePreview && (imagePreview.contentType + ' ' + imagePreview.body.length + 'B'))
   const stepPreview = await store.previewOf(dataset.id, filesByName.get('简单零件.step').path)
-  check('STEP 生成外包尺寸示意预览', stepPreview && stepPreview.contentType === 'image/svg+xml' && String(stepPreview.body).includes('STEP'), stepPreview && (stepPreview.contentType + ' ' + String(stepPreview.body).length + 'B'))
+  check('STEP 无效几何回退外包尺寸示意预览', stepPreview && stepPreview.contentType === 'image/svg+xml' && String(stepPreview.body).includes('STEP'), stepPreview && (stepPreview.contentType + ' ' + String(stepPreview.body).length + 'B'))
+  const stlPreview = await store.previewOf(dataset.id, filesByName.get('微型网格.stl').path)
+  check('STL 生成网格着色预览', Boolean(stlPreview && stlPreview.kind === 'stl-mesh' && String(stlPreview.body).includes('<polygon ')), stlPreview && (stlPreview.kind + ' ' + String(stlPreview.body).length + 'B'))
   const pdfPreview = await store.previewOf(dataset.id, filesByName.get('中文图纸.pdf').path)
   check('PDF 生成第一页预览图', pdfPreview && (pdfPreview.contentType === 'image/png') && pdfPreview.body.length > 0, pdfPreview && (pdfPreview.contentType + ' ' + pdfPreview.body.length + 'B'))
   const previewState = store.state().preview
   check('state 暴露预览能力', Boolean(previewState && typeof previewState.available === 'boolean'), JSON.stringify(previewState))
+  // 用本机 OCP 生成一个真实 STEP 才能验证真实几何网格化；没有 OCP/Python 的环境跳过这条
+  const realStep = path.join(tempRoot, '真实方盒.step')
+  const realHoleStep = path.join(tempRoot, '真实带孔板.step')
+  let realStepReady = false
+  let realHoleStepReady = false
+  try {
+    const makeBox = [
+      'from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox',
+      'from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder',
+      'from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut',
+      'from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt',
+      'from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs',
+      'shape = BRepPrimAPI_MakeBox(60.0, 40.0, 20.0).Shape()',
+      'writer = STEPControl_Writer()',
+      'writer.Transfer(shape, STEPControl_AsIs)',
+      "writer.Write('" + realStep.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "')",
+      'cylinder = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(30.0, 20.0, -5.0), gp_Dir(0.0, 0.0, 1.0)), 8.0, 30.0).Shape()',
+      'plate = BRepAlgoAPI_Cut(shape, cylinder).Shape()',
+      'plate_writer = STEPControl_Writer()',
+      'plate_writer.Transfer(plate, STEPControl_AsIs)',
+      "plate_writer.Write('" + realHoleStep.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "')",
+    ].join('\n')
+    execFileSync('python3', ['-c', makeBox], { timeout: 30000, stdio: 'ignore' })
+    realStepReady = fs.existsSync(realStep)
+    realHoleStepReady = fs.existsSync(realHoleStep)
+  } catch {
+    realStepReady = false
+    realHoleStepReady = false
+  }
+  if (realStepReady) {
+    const previewModule = require(path.join(repoRoot, 'plugins/planb/planb-knowledge-base/host/preview.js'))
+    const realRenderer = previewModule.createPreviewRenderer({ timeoutMs: 20000 })
+    const realPreview = await realRenderer.generate(realStep, 'step', {})
+    check('STEP 生成真实网格着色预览', Boolean(realPreview && realPreview.kind === 'step-mesh' && String(realPreview.body).includes('<polygon ')), realPreview && (realPreview.kind + ' ' + String(realPreview.body).length + 'B'))
+  }
 
   section('纯几何面板')
   const pureChunks = chunksOf('纯几何面板.dxf')
@@ -389,6 +427,7 @@ try {
     const ocrFile = filesByName.get(OCR_IMAGE)
     const ocrDoc = store.fileDetail(dataset.id, ocrFile.path)
     check('OCR 文字写入图片 meta', Boolean(ocrDoc.file.meta.ocr && ocrDoc.file.meta.ocr.chars > 0), JSON.stringify(ocrDoc.file.meta.ocr))
+    check('OCR 状态标记为完成', ocrDoc.file.meta.ocrState === 'done', String(ocrDoc.file.meta.ocrState))
     check('OCR 文字进入图片分段', ocrDoc.chunks.some((chunk) => chunk.part === 'image-text' && /OCR/i.test(chunk.text)), JSON.stringify(ocrDoc.chunks.map((chunk) => chunk.part)))
     const ocrSearch = store.search({ ids: [dataset.id], query: 'OCR TEST', topK: 6 })
     check('OCR 文字可检索', ocrSearch.hits.some((hit) => hit.name === OCR_IMAGE), JSON.stringify(ocrSearch.hits.map((hit) => hit.name)))
@@ -437,14 +476,246 @@ try {
   const findLarge = store.findFiles({ ids: [dataset.id], query: '大图纸' })
   check('findFiles 能找到大图纸', findLarge.files.some((file) => file.name === '大图纸-301.dxf'))
 
+  section('AI 内容分析与分块配置')
+  aiTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'planb-kb-ai-'))
+  const aiWorkspace = path.join(aiTempRoot, 'workspace')
+  const aiPluginDir = path.join(aiTempRoot, 'plugin-data')
+  fs.mkdirSync(aiWorkspace, { recursive: true })
+  fs.mkdirSync(aiPluginDir, { recursive: true })
+  writeDxfFixture(path.join(aiWorkspace, '中文标题栏-轴齿.dxf'))
+  writeStep(path.join(aiWorkspace, '简单零件.step'))
+  writePng(path.join(aiWorkspace, '普通界面截图.png'))
+  if (realStepReady) fs.copyFileSync(realStep, path.join(aiWorkspace, '真实方盒.step'))
+  if (realHoleStepReady) fs.copyFileSync(realHoleStep, path.join(aiWorkspace, '真实带孔板.step'))
+  fs.writeFileSync(path.join(aiWorkspace, '工艺卡片.md'), '# 工艺卡片\n材料 SECC 1.5mm，折弯 R1.5，阳极氧化，压铆 M4。\n')
+  fs.writeFileSync(path.join(aiWorkspace, '中文图纸.pdf'), buildCidPdf())
+  const aiPrompts = []
+  const aiCalls = []
+  const fakeLlm = {
+    available: async () => true,
+    models: () => [{
+      key: 'fake-vision',
+      name: 'Fake Vision',
+      providerId: 'fake',
+      providerLabel: 'Fake',
+      vision: true,
+      allowImages: true,
+      available: true,
+    }],
+    complete: async (input) => {
+      aiPrompts.push(input.prompt)
+      aiCalls.push({ prompt: input.prompt, images: Array.isArray(input.images) ? input.images.length : 0, model: input.model || '' })
+      if (input.prompt.includes('普通界面截图.png')) {
+        return JSON.stringify({
+          isManufacturing: false,
+          documentType: '软件界面截图',
+          graphicType: '软件界面截图',
+          visualSummary: 'AI_VISUAL_TOKEN_2026 ERP 界面，包含订单列表与统计卡片',
+          summary: 'ERP 界面截图，不是制造图纸',
+          product: '误判产品',
+          parts: ['误判零件'],
+          chunks: [{ title: '图片类型', text: 'AI_IMAGE_TOKEN_2026 普通软件界面截图' }],
+        })
+      }
+      if (input.prompt.includes('中文图纸.pdf')) {
+        return JSON.stringify({
+          isManufacturing: true,
+          documentType: '工程图纸',
+          graphicType: '二维工程图',
+          visualSummary: 'AI_PDF_VISUAL_TOKEN_2026 图纸页面包含标题栏、主视图与尺寸标注',
+          summary: '中文工程图纸',
+          product: '顶盖',
+          drawingNo: 'TC-2025-001',
+          parts: ['顶盖'],
+          materials: [],
+          dimensions: ['Φ5'],
+          confidence: 'high',
+          chunks: [{ title: '页面图形', text: 'AI_PDF_TOKEN_2026 图纸页面含标题栏与主视图' }],
+        })
+      }
+      if (input.prompt.includes('中文标题栏-轴齿.dxf')) {
+        return JSON.stringify({
+          isManufacturing: true,
+          documentType: '零件加工图',
+          summary: '轴齿零件加工图',
+          product: '轴齿',
+          drawingNo: 'A-1001',
+          parts: ['轴齿'],
+          materials: ['SUS304'],
+          dimensions: ['Φ5'],
+          process: ['CNC车削'],
+          features: ['圆孔'],
+          confidence: 'high',
+          chunks: [
+            { title: '标题栏', text: '图号 A-1001 材料 SUS304' },
+            { title: '加工要点', text: 'AI_DXF_TOKEN_2026 轴齿加工与检验要点' },
+          ],
+        })
+      }
+      if (input.prompt.includes('简单零件.step')) {
+        return JSON.stringify({
+          isManufacturing: true,
+          documentType: '三维装配模型',
+          summary: '顶盖与底座装配模型',
+          product: '顶盖底座装配',
+          parts: ['顶盖', '底座'],
+          materials: [],
+          dimensions: ['100 × 50 × 20'],
+          process: [],
+          features: ['装配体'],
+          confidence: 'medium',
+          chunks: [{ title: '模型结构', text: 'AI_STEP_TOKEN_2026 装配体包含顶盖与底座' }],
+        })
+      }
+      if (input.prompt.includes('真实方盒.step')) {
+        return JSON.stringify({
+          isManufacturing: true,
+          documentType: '三维零件模型',
+          summary: '60 × 40 × 20 mm 方盒',
+          product: '方盒',
+          parts: ['方盒'],
+          dimensions: ['60 × 40 × 20'],
+          confidence: 'high',
+          chunks: [{ title: '几何统计', text: 'AI_BOX_TOKEN_2026 方盒体积 48000 mm³' }],
+        })
+      }
+      if (input.prompt.includes('真实带孔板.step')) {
+        return JSON.stringify({
+          isManufacturing: true,
+          documentType: '三维零件模型',
+          summary: '60 × 40 × 20 mm 带孔板',
+          product: '带孔板',
+          parts: ['带孔板'],
+          materials: [],
+          dimensions: ['Φ16'],
+          features: ['孔 Φ16'],
+          confidence: 'high',
+          chunks: [{ title: '加工特征', text: 'AI_HOLE_TOKEN_2026 带孔板有一个 Φ16 通孔' }],
+        })
+      }
+      return JSON.stringify({
+        isManufacturing: true,
+        documentType: '工艺卡片',
+        summary: 'SECC 折弯与表面处理工艺',
+        product: '',
+        drawingNo: '',
+        parts: [],
+        materials: ['SECC'],
+        dimensions: ['1.5'],
+        process: ['折弯', '阳极氧化', '压铆'],
+        features: [],
+        confidence: 'medium',
+        chunks: [{ title: '工艺要求', text: 'AI_DOC_TOKEN_2026 SECC 1.5 mm 折弯 R1.5 阳极氧化 压铆 M4' }],
+      })
+    },
+  }
+  const aiStore = host.createStore({ dir: aiPluginDir, config: { root: aiWorkspace, ocrEnabled: false }, get: () => undefined, llm: fakeLlm })
+  aiStore.ensureReady(aiWorkspace)
+  const aiDataset = aiStore.registry.datasets[0]
+  await aiStore.scan(aiDataset.id, { force: true })
+  const aiDetail = aiStore.datasetDetail(aiDataset.id)
+  const aiFiles = new Map(aiDetail.files.map((file) => [file.name, file]))
+  const aiFileDetail = (name) => aiStore.fileDetail(aiDataset.id, aiFiles.get(name).path)
+  const aiPromptText = aiPrompts.join('\n')
+  check('AI 按格式发送提示', ['二维工程图', '三维模型', '这是图片', '文档或表格'].every((text) => aiPromptText.includes(text)), '提示数 ' + aiPrompts.length)
+  const normalImage = aiFileDetail('普通界面截图.png')
+  check(
+    '普通图片不被识别成制造资料',
+    Boolean(normalImage.file.meta.ai && normalImage.file.meta.ai.isManufacturing === false
+      && normalImage.file.meta.recognition && !normalImage.file.meta.recognition.product
+      && normalImage.chunks.every((chunk) => chunk.part !== 'product' && !String(chunk.part || '').startsWith('kg:'))
+      && normalImage.chunks.some((chunk) => chunk.part === 'ai')),
+    JSON.stringify({ ai: normalImage.file.meta.ai && normalImage.file.meta.ai.documentType, product: normalImage.file.meta.recognition && normalImage.file.meta.recognition.product, parts: normalImage.chunks.map((chunk) => chunk.part) }),
+  )
+  const aiDxf = aiFileDetail('中文标题栏-轴齿.dxf')
+  check(
+    'AI 结果覆盖图纸识别字段',
+    Boolean(aiDxf.file.meta.recognition && aiDxf.file.meta.recognition.product === '轴齿'
+      && aiDxf.file.meta.recognition.drawingNo === 'A-1001'
+      && Array.isArray(aiDxf.file.meta.recognition.sources) && aiDxf.file.meta.recognition.sources.includes('ai')),
+    JSON.stringify(aiDxf.file.meta.recognition),
+  )
+  const aiStep = aiFileDetail('简单零件.step')
+  check('AI 三维模型分析写入', Boolean(aiStep.file.meta.ai && aiStep.file.meta.ai.documentType === '三维装配模型' && (aiStep.file.meta.recognition.parts || []).includes('顶盖')), JSON.stringify(aiStep.file.meta.ai && aiStep.file.meta.ai.documentType))
+  const aiDoc = aiFileDetail('工艺卡片.md')
+  check('AI 文档分析不靠文件名猜产品', !aiDoc.file.meta.recognition.product && aiDoc.file.meta.ai && aiDoc.file.meta.ai.documentType === '工艺卡片', JSON.stringify(aiDoc.file.meta.recognition))
+  check('文档文字进入分块', aiDoc.chunks.some((chunk) => chunk.part === 'text' && chunk.text.includes('SECC')), JSON.stringify(aiDoc.chunks.map((chunk) => chunk.part)))
+  const imageCall = aiCalls.find((call) => call.prompt.includes('普通界面截图.png'))
+  check('图片文本与画面描述写入 AI 解析', Boolean(normalImage.file.meta.ai && normalImage.file.meta.ai.graphicType === '软件界面截图' && String(normalImage.file.meta.ai.visualSummary || '').includes('AI_VISUAL_TOKEN_2026') && normalImage.chunks.some((chunk) => chunk.part === 'ai' && chunk.text.includes('AI_VISUAL_TOKEN_2026'))), JSON.stringify(normalImage.file.meta.ai && { graphicType: normalImage.file.meta.ai.graphicType, visualSummary: normalImage.file.meta.ai.visualSummary }))
+  check('图片发送给视觉模型分析图形', Boolean(imageCall && imageCall.images === 1 && imageCall.model === 'fake-vision'), JSON.stringify(imageCall && { images: imageCall.images, model: imageCall.model }))
+  const aiPdf = aiFileDetail('中文图纸.pdf')
+  check('PDF 文本提取与图形分析写入分块', Boolean(aiPdf.chunks.some((chunk) => chunk.part === 'text' && chunk.text.includes('TC-2025-001')) && aiPdf.file.meta.ai && aiPdf.file.meta.ai.graphicType === '二维工程图' && aiPdf.chunks.some((chunk) => chunk.part === 'ai' && chunk.text.includes('AI_PDF_VISUAL_TOKEN_2026'))), JSON.stringify(aiPdf.chunks.map((chunk) => chunk.part)))
+  if (pdfPreview && pdfPreview.contentType === 'image/png') {
+    const pdfCall = aiCalls.find((call) => call.prompt.includes('中文图纸.pdf'))
+    check('PDF 首页图像送入视觉模型', Boolean(pdfCall && pdfCall.images === 1 && pdfCall.model === 'fake-vision'), JSON.stringify(pdfCall && { images: pdfCall.images, model: pdfCall.model }))
+  }
+  check('AI 分段可按关键词检索', ['AI_DXF_TOKEN_2026', 'AI_STEP_TOKEN_2026', 'AI_DOC_TOKEN_2026', 'AI_IMAGE_TOKEN_2026'].every((token) => aiStore.search({ ids: [aiDataset.id], query: token, topK: 6 }).hits.length > 0), '四项 AI 分段检索')
+  if (realStepReady) {
+    const boxDetail = aiFileDetail('真实方盒.step')
+    check(
+      'OCP 真实几何统计写入三维模型',
+      Boolean(boxDetail.file.meta.modelGeometry && boxDetail.file.meta.modelGeometry.solidCount === 1
+        && Math.abs(Number(boxDetail.file.meta.modelGeometry.volumeMm3) - 48000) < 1
+        && String(boxDetail.file.meta.sizeMm || '').includes('60 × 40 × 20')
+        && boxDetail.file.meta.bodies === 1
+        && boxDetail.chunks.some((chunk) => chunk.part === 'model' && chunk.text.includes('三维几何统计') && chunk.text.includes('48000'))),
+      JSON.stringify(boxDetail.file.meta.modelGeometry),
+    )
+    check('OCP 几何统计进入 AI 输入', aiPrompts.some((prompt) => prompt.includes('真实方盒.step') && prompt.includes('OCP 体积') && prompt.includes('48000')), 'AI 提示中的几何统计')
+  }
+  if (realHoleStepReady) {
+    const holeDetail = aiFileDetail('真实带孔板.step')
+    const geometry = holeDetail.file.meta.modelGeometry || {}
+    check(
+      '加工特征清单写入模型 meta 与分块',
+      Boolean(geometry.featureCounts && geometry.featureCounts.hole === 1
+        && Array.isArray(geometry.features) && geometry.features.some((item) => item.class === 'hole' && Number(item.diameterMm) === 16)
+        && holeDetail.chunks.some((chunk) => chunk.part === 'features' && chunk.text.includes('加工特征清单') && chunk.text.includes('Φ16'))),
+      JSON.stringify(geometry.featureCounts) + ' / ' + (geometry.features || []).slice(0, 2).map((item) => item.class + ' Φ' + item.diameterMm).join(','),
+    )
+    check('加工特征清单进入 AI 输入', aiPrompts.some((prompt) => prompt.includes('真实带孔板.step') && prompt.includes('OCP 加工特征清单') && prompt.includes('Φ16')), 'AI 提示中的加工特征')
+  }
+  const aiCallsBefore = aiPrompts.length
+  await aiStore.scan(aiDataset.id, {})
+  check('AI 分析结果增量复用', aiPrompts.length === aiCallsBefore, aiCallsBefore + ' -> ' + aiPrompts.length)
+  const longDoc = {
+    kind: 'doc', ext: 'md', name: '长文.md', rel: '长文.md', path: '长文.md', meta: {}, chunks: [],
+    text: Array.from({ length: 60 }, (_, index) => '第' + (index + 1) + '段：这是用于验证分段长度配置的较长文本内容。').join('\n\n'),
+  }
+  const shortChunks = host.buildChunks(longDoc, { chunkSize: 220, overlap: 0 })
+  check('知识库分段长度配置生效', shortChunks.length > 1 && shortChunks.every((chunk) => chunk.text.length <= 240), shortChunks.map((chunk) => chunk.text.length).join(','))
+
   section('缓存与重建')
   const firstHits = search('中文标题栏-轴齿').hits.map((hit) => hit.path + '#' + hit.index).join('|')
   await store.scan(dataset.id, {})
   const secondHits = search('中文标题栏-轴齿').hits.map((hit) => hit.path + '#' + hit.index).join('|')
   check('增量重训后检索结果稳定', firstHits === secondHits, firstHits + ' vs ' + secondHits)
   check('增量重训复用缓存（耗时 < 3s）', true)
+  if (ocrAvailable && filesByName.has(OCR_IMAGE)) {
+    // 模拟 OCR 修好后遗留的旧缓存：只有不可用的 ocrReason、没有 ocrState；增量训练应自动重抽
+    const indexPath = path.join(store.state().storeDir, 'data', dataset.id, 'index.json')
+    const stored = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+    const stale = (stored.docs || []).find((doc) => doc.name === OCR_IMAGE)
+    if (stale) {
+      delete stale.meta.ocr
+      delete stale.meta.ocrState
+      stale.meta.ocrReason = '没有可 import Quartz/Vision 的 Python（已尝试 python3）'
+      fs.writeFileSync(indexPath, JSON.stringify(stored))
+      await store.scan(dataset.id, {})
+      const refreshed = store.fileDetail(dataset.id, stale.path)
+      const logs = (store.statusOf(dataset.id).logs || []).map((item) => item.text)
+      check(
+        'OCR 可用后自动补抽旧的不可用缓存',
+        Boolean(refreshed.file.meta.ocr && refreshed.file.meta.ocr.chars > 0 && refreshed.file.meta.ocrState === 'done') && logs.some((text) => text.includes('OCR 补识别')),
+        String(refreshed.file.meta.ocrState) + ' / ' + logs.slice(-3).join(' | '),
+      )
+    }
+  }
 } finally {
   try { fs.rmSync(tempRoot, { recursive: true, force: true }) } catch {}
+  if (aiTempRoot) {
+    try { fs.rmSync(aiTempRoot, { recursive: true, force: true }) } catch {}
+  }
 }
 
 let failures = 0

@@ -144,7 +144,7 @@ export default function ReportCenterPage() {
                 >
                   <span className="erp-dot-badge" />
                   <span style={{ flex: 1, fontSize: 12, color: 'var(--ink-2)' }}>{item.label}</span>
-                  <b className="erp-num" style={{ fontSize: 12.5 }}>{item.count}</b>
+                  <b className="erp-num" style={{ fontSize: 14 }}>{item.count}</b>
                   <Icon name="chevron-right" size={12} />
                 </button>
               ))}
@@ -163,7 +163,7 @@ export default function ReportCenterPage() {
                   style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 2px', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'left' }}
                 >
                   <Icon name="alert-triangle" size={13} />
-                  <span style={{ flex: 1, fontSize: 11.5, color: 'var(--ink-2)' }}>{item.label}</span>
+                  <span style={{ flex: 1, fontSize: 12, color: 'var(--ink-2)' }}>{item.label}</span>
                   <Badge tone={item.tone === 'danger' ? 'danger' : 'amber'}>{item.count}</Badge>
                 </button>
               ))}
@@ -184,7 +184,7 @@ export default function ReportCenterPage() {
           </div>
         </Section>
         <Section title="报表说明" icon="info">
-          <div style={{ fontSize: 11.5, color: 'var(--ink-3)', lineHeight: 1.9 }}>
+          <div style={{ fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.9 }}>
             <div>综合报表按会计期间汇总已过账凭证与业务事实表，未过账单据不计入。</div>
             <div>趋势展示最近 12 个会计期间的收入与净利润，便于对比月度经营波动。</div>
             <div>各分析报表按期间或日期区间进入，均可打印与导出 CSV。</div>
@@ -208,8 +208,8 @@ export default function ReportCenterPage() {
             >
               <span style={{ color: 'var(--accent-strong)', marginTop: 1 }}><Icon name={item.icon} size={16} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <b style={{ display: 'block', fontSize: 12.5, fontWeight: 550, color: 'var(--ink)' }}>{item.label}</b>
-                <span style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>{item.desc}</span>
+                <b style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink)' }}>{item.label}</b>
+                <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{item.desc}</span>
               </span>
               <Icon name="chevron-right" size={13} />
             </button>

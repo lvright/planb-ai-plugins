@@ -13,6 +13,7 @@ import {
   Badge, Button, DataTable, ErrorBlock, Field, FormGrid, Input, Kpi, LoadingBlock,
   PageHeader, Section, Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { date, dateTime, money, statusLabel } from '../../format.js'
 
 function periodOfRow(row) {
@@ -181,7 +182,7 @@ export default function ReconciliationPage() {
         subtitle="核对银行存款账面余额与银行对账单余额；未达账项按金额与方向自动配对，调整项可手工录入。"
         actions={(
           <>
-            <Button icon="printer" onClick={printReport}>打印</Button>
+            <FinanceReportActions title="银行存款余额调节表" period={period} orientation="landscape" disabled={!data} filename={'银行存款余额调节表-' + period} />
             <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
             <Button icon="save" variant="primary" onClick={save} busy={saving} disabled={closed || query.loading || !data}>保存</Button>
           </>

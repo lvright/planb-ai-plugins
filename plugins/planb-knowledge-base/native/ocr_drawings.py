@@ -106,13 +106,12 @@ def load_cgimage(path):
     return image, width, height
 
 
-def recognize_cgimage(image, width, height, languages, page):
+def run_vision_request(Vision, image, languages, level):
     """
-    对 CGImage 执行 Vision 文字识别，返回按阅读顺序排序、带像素坐标的行
+    按给定识别级别执行一次 Vision 请求，返回是否成功、错误文本与请求对象
     """
-    Quartz, Vision, NSURL = import_pyobjc()
     request = Vision.VNRecognizeTextRequest.alloc().init()
-    request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    request.setRecognitionLevel_(level)
     request.setUsesLanguageCorrection_(True)
     try:
         request.setRecognitionLanguages_(list(languages))
@@ -120,8 +119,23 @@ def recognize_cgimage(image, width, height, languages, page):
         pass
     handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(image, None)
     ok, error = handler.performRequests_error_([request], None)
+    if ok:
+        return True, '', request
+    return False, str(error) if error else '未知错误', request
+
+
+def recognize_cgimage(image, width, height, languages, page):
+    """
+    对 CGImage 执行 Vision 文字识别，返回按阅读顺序排序、带像素坐标的行
+    """
+    Quartz, Vision, NSURL = import_pyobjc()
+    ok, error, request = run_vision_request(Vision, image, languages, Vision.VNRequestTextRecognitionLevelAccurate)
     if not ok:
-        raise RuntimeError('Vision 识别失败：' + str(error))
+        # 个别 macOS 版本的 Accurate 模型不可用会返回 unknownError，退回 Fast 保住识别能力
+        fast_ok, fast_error, fast_request = run_vision_request(Vision, image, languages, Vision.VNRequestTextRecognitionLevelFast)
+        if not fast_ok:
+            raise RuntimeError('Vision 识别失败：Accurate ' + (error or '未知错误') + '；Fast ' + (fast_error or '未知错误'))
+        request = fast_request
     items = []
     for observation in request.results() or []:
         candidates = observation.topCandidates_(1)

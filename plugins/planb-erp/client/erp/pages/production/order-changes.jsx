@@ -884,7 +884,7 @@ export default function OrderChangesPage() {
               </>
             ) : null}
             {!sourceLoading && !sourceRow ? (
-              <div style={{ padding: '18px 0', color: 'var(--ink-3)', fontSize: 12.5 }}>
+              <div style={{ padding: '18px 0', color: 'var(--ink-3)', fontSize: 14 }}>
                 选择源订单后加载当前订单头与明细。{form.order_type === 'purchase_order' ? '采购订单' : form.order_type === 'work_order' ? '生产订单' : '销售订单'}
                 列表最多展示最近 300 张，源订单已关闭时不能发起变更。
               </div>

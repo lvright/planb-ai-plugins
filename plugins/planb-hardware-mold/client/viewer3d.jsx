@@ -850,7 +850,7 @@ export function Viewer3D({ scene, docPath = '' }) {
           <ToolButton disabled={!interactive} title="相机回到初始视图" onClick={() => viewerRef.current && viewerRef.current.resetView()}>重置视图</ToolButton>
           <ToolButton disabled={!interactive} title="恢复默认显隐、分解与显示模式" onClick={resetDisplay}>重置显示</ToolButton>
           <span className="fhmold-toolbar-spacer" />
-          <span className="fhmold-muted" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+          <span className="fhmold-muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
             {renderable.length} / {parts.length} 个零件 · 单位 mm
           </span>
         </div>
@@ -921,7 +921,7 @@ export function Viewer3D({ scene, docPath = '' }) {
       <aside className="fhmold-parts">
         <div className="fhmold-parts-head">
           <span className="fhmold-parts-title">零件列表</span>
-          <span className="fhmold-muted" style={{ fontSize: 10.5 }}>{parts.length}</span>
+          <span className="fhmold-muted" style={{ fontSize: 12 }}>{parts.length}</span>
           <span className="fhmold-parts-actions">
             <button type="button" className="fhmold-chip is-sm" onClick={resetDisplay} title="全部显示并恢复默认状态">全部显示</button>
             {isolated ? (

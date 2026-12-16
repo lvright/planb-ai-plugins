@@ -14,6 +14,7 @@ import {
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { money, periodLabel } from '../../format.js'
+import { FinanceReportActions } from '../../finance-report.jsx'
 
 const CATEGORY_OPTIONS = ['资产', '负债', '权益', '成本', '收入', '费用'].map((value) => ({ value, label: value }))
 
@@ -244,7 +245,7 @@ export default function OpeningBalancesPage() {
         <>
           {canEdit && rows.length ? <Button icon="edit" variant="primary" onClick={beginEdit}>编辑期初</Button> : null}
           <Button icon="refresh" onClick={() => query.reload()} disabled={!period}>刷新</Button>
-          <Button icon="printer" onClick={() => window.print()} disabled={!data || !rows.length}>打印</Button>
+          <FinanceReportActions title="期初余额表" period={period} orientation="landscape" disabled={!data || !rows.length} />
         </>
       )}
     />

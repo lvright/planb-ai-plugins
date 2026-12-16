@@ -6,6 +6,9 @@
  * 浇注、冷却、顶出、滑块），process/cost 只用于标题栏与明细摘要，缺失时自动降级。
  */
 import { clipText, fitTextSize, textWidth, wrapText } from './layout-metrics.js'
+import { createLayoutKernel } from './layout-kernel.js'
+
+const LAYOUT = createLayoutKernel({ textWidth })
 
 const STANDARD_SCALES = [2, 1, 0.5, 0.4, 0.25, 0.2, 0.1]
 
@@ -118,6 +121,82 @@ function createSheet(definition) {
     stats: { lines: 0, circles: 0, texts: 0, dims: 0 },
   }
   return sheet
+}
+
+/**
+ * 按共享图纸模板重算图框、标题栏与说明栏区域：说明栏先量高度再占用底部带，
+ * 内容区始终避开标题栏与说明栏，出图器不再手写固定坐标
+ */
+function prepareSheet(sheet, notes, heading, baseSize) {
+  const template = LAYOUT.sheetTemplate({
+    paper: sheet.sheetSize,
+    orientation: 'landscape',
+    notes: notes || [],
+    heading: heading || '技术要求 / NOTES',
+    notesBaseSize: baseSize || 2.5,
+    minNotesHeight: 56,
+    titleHeight: 56,
+  })
+  sheet.template = template
+  sheet.frame = {
+    left: template.frame.x,
+    top: template.frame.y,
+    right: template.frame.x + template.frame.w,
+    bottom: template.frame.y + template.frame.h,
+  }
+  sheet.titleBlock = { x: template.title.x, y: template.title.y, w: template.title.w, h: template.title.h }
+  sheet.notesBox = template.notes
+  sheet.contentBox = template.content
+  sheet.notesAbove = template.notesAbove
+  sheet.layoutWarnings = template.warnings || []
+  return template
+}
+
+function tableHeight(options) {
+  const rowHeight = finite(options.rowHeight, 5.6)
+  const headerHeight = finite(options.headerHeight, rowHeight)
+  const rows = Array.isArray(options.rows) ? options.rows.length : 0
+  const heading = toText(options.heading, '') !== ''
+  return (heading ? headerHeight : 0) + headerHeight + rows * rowHeight
+}
+
+function drawTableBlock(sheet, options, maxHeight) {
+  const fitted = { ...options, rows: Array.isArray(options.rows) ? options.rows.slice() : [] }
+  if (maxHeight != null && maxHeight > 0) {
+    let height = tableHeight(fitted)
+    while (fitted.rows.length > 1 && height > maxHeight + 0.01) {
+      fitted.rows.pop()
+      height = tableHeight(fitted)
+    }
+    if (height > maxHeight + 0.01) {
+      const rowHeight = finite(fitted.rowHeight, 5.6)
+      const headerHeight = finite(fitted.headerHeight, rowHeight)
+      const headingHeight = toText(fitted.heading, '') ? headerHeight : 0
+      const room = Math.max(2, maxHeight - headingHeight - headerHeight)
+      fitted.rowHeight = Math.max(2, room / Math.max(1, fitted.rows.length))
+    }
+  }
+  return drawTable(sheet, fitted)
+}
+
+function drawNotesFromTemplate(sheet, notes, heading, baseSize) {
+  const box = sheet.notesBox
+  if (!box) return
+  const layout = LAYOUT.notesLayout({
+    x: box.x,
+    yTop: box.y,
+    width: box.w,
+    height: box.h,
+    heading: heading || '技术要求 / NOTES',
+    notes: notes || [],
+    baseSize: baseSize || 2.5,
+    minFontSize: 1.9,
+  })
+  for (const segment of layout.lines) line(sheet, 'TITLE', segment[0], segment[1], segment[2], segment[3])
+  for (const item of layout.texts) {
+    text(sheet, item.bold ? 'TITLE' : 'TEXT', item.x, item.baseline, item.text, item.size,
+      { anchor: item.anchor || 'start', bold: Boolean(item.bold) })
+  }
 }
 
 function emit(sheet, entity) {
@@ -270,91 +349,27 @@ function leader(sheet, fromX, fromY, elbowX, elbowY, toX, toY, label) {
 }
 
 function drawFrame(sheet) {
-  const frame = sheet.frame
-  rect(sheet, 'FRAME', frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top)
-  const spanX = frame.right - frame.left
-  const spanY = frame.bottom - frame.top
-  const columns = clamp(Math.round(spanX / 90), 4, 8)
-  const rows = clamp(Math.round(spanY / 90), 3, 6)
-  const letters = 'ABCDEFGH'
-  for (let index = 1; index < columns; index += 1) {
-    const x = frame.left + (spanX * index) / columns
-    line(sheet, 'FRAME', x, frame.top, x, frame.top - 4)
-    line(sheet, 'FRAME', x, frame.bottom, x, frame.bottom + 4)
-  }
-  for (let index = 0; index < columns; index += 1) {
-    const x = frame.left + (spanX * (index + 0.5)) / columns
-    text(sheet, 'FRAME', x, frame.top - 1.4, String(index + 1), 2.6, { anchor: 'middle' })
-    text(sheet, 'FRAME', x, frame.bottom + 3.4, String(index + 1), 2.6, { anchor: 'middle' })
-  }
-  for (let index = 1; index < rows; index += 1) {
-    const y = frame.top + (spanY * index) / rows
-    line(sheet, 'FRAME', frame.left, y, frame.left - 4, y)
-    line(sheet, 'FRAME', frame.right, y, frame.right + 4, y)
-  }
-  for (let index = 0; index < rows; index += 1) {
-    const y = frame.top + (spanY * (index + 0.5)) / rows
-    const label = letters[index] || String(index + 1)
-    // 分区号放在刻线外侧，避免与中心标记的短刻线相交
-    text(sheet, 'FRAME', frame.left - 6, y + 1, label, 2.6, { anchor: 'middle' })
-    text(sheet, 'FRAME', frame.right + 6, y + 1, label, 2.6, { anchor: 'middle' })
-  }
-  const midX = (frame.left + frame.right) / 2
-  const midY = (frame.top + frame.bottom) / 2
-  line(sheet, 'FRAME', midX, frame.top - 5, midX, frame.top)
-  line(sheet, 'FRAME', midX, frame.bottom, midX, frame.bottom + 5)
-  line(sheet, 'FRAME', frame.left - 3, midY, frame.left, midY)
-  line(sheet, 'FRAME', frame.right, midY, frame.right + 3, midY)
+  if (!sheet.template) prepareSheet(sheet, [], '技术要求 / NOTES', 2.4)
+  const layout = LAYOUT.frameLayout(sheet.template)
+  for (const item of layout.lines) line(sheet, 'FRAME', item[0], item[1], item[2], item[3])
+  for (const item of layout.texts) text(sheet, 'FRAME', item.x, item.y, item.text, item.size, { anchor: item.anchor || 'middle' })
 }
 
 function drawTitleBlock(sheet, meta) {
-  const block = sheet.titleBlock
-  const rowHeight = block.h / 4
-  rect(sheet, 'TITLE', block.x, block.y, block.w, block.h)
-  for (let index = 1; index < 4; index += 1) {
-    line(sheet, 'TITLE', block.x, block.y + rowHeight * index, block.x + block.w, block.y + rowHeight * index)
+  if (!sheet.template) prepareSheet(sheet, [], '技术要求 / NOTES', 2.4)
+  const layout = LAYOUT.titleBlockLayout({
+    x: sheet.titleBlock.x,
+    y: sheet.titleBlock.y,
+    width: sheet.titleBlock.w,
+    height: sheet.titleBlock.h,
+    meta: { ...meta, version: meta.version || meta.revision || '', hardness: meta.hardness || '' },
+    minFontSize: 1.9,
+  })
+  for (const item of layout.lines) line(sheet, 'TITLE', item[0], item[1], item[2], item[3])
+  for (const item of layout.texts) {
+    text(sheet, 'TITLE', item.x, item.y, item.text, item.size,
+      { anchor: item.anchor || 'start', bold: Boolean(item.bold) })
   }
-  const cell = (x, y, width, height, label, value, valueSize, bold) => {
-    const inner = 1.4
-    const size = clamp(finite(valueSize, 3.4), 2, 7)
-    if (label) text(sheet, 'TITLE', x + inner, y + 3.1, clipText(label, width - inner * 2, 2.2), 2.2, { color: '#6b7280' })
-    if (!value) return
-    const fitted = fitTextSize(String(value), width - inner * 2, size)
-    text(sheet, 'TITLE', x + inner, y + height - 2.6, clipText(value, width - inner * 2, fitted), fitted, { bold })
-  }
-  const nameWidth = block.w * 0.56
-  cell(block.x, block.y, nameWidth, rowHeight, '名称 / TITLE', meta.title, 5.4, true)
-  line(sheet, 'TITLE', block.x + nameWidth, block.y, block.x + nameWidth, block.y + rowHeight)
-  cell(block.x + nameWidth, block.y, block.w - nameWidth, rowHeight, '图样代号 / DWG NO', meta.drawingNo, 4.2)
-  const rowCells = (top, cells) => {
-    let cursor = block.x
-    for (const item of cells) {
-      const width = block.w * item.fraction
-      line(sheet, 'TITLE', cursor, top, cursor, top + rowHeight)
-      cell(cursor, top, width, rowHeight, item.label, item.value, item.size || 3)
-      cursor += width
-    }
-  }
-  rowCells(block.y + rowHeight, [
-    { fraction: 0.14, label: '设计 / DESIGN', value: meta.designer, size: 2.8 },
-    { fraction: 0.14, label: '审核 / CHECK', value: meta.checker, size: 2.8 },
-    { fraction: 0.14, label: '工艺 / PROCESS', value: meta.process, size: 2.8 },
-    { fraction: 0.14, label: '标准化 / STD', value: meta.standardizer, size: 2.8 },
-    { fraction: 0.14, label: '批准 / APPROVE', value: meta.approver, size: 2.8 },
-    { fraction: 0.30, label: '日期 / DATE', value: meta.date, size: 2.8 },
-  ])
-  rowCells(block.y + rowHeight * 2, [
-    { fraction: 0.34, label: '材料 / MATERIAL', value: meta.material, size: 3 },
-    { fraction: 0.14, label: '重量 / WEIGHT', value: meta.weight, size: 3 },
-    { fraction: 0.18, label: '比例 / SCALE', value: meta.scale, size: 3.4 },
-    { fraction: 0.17, label: '共 张 / TOTAL', value: String(meta.sheetTotal), size: 3 },
-    { fraction: 0.17, label: '第 张 / SHEET', value: String(meta.sheetIndex), size: 3 },
-  ])
-  rowCells(block.y + rowHeight * 3, [
-    { fraction: 0.56, label: '单位名称 / COMPANY', value: meta.company, size: 3.4 },
-    { fraction: 0.24, label: '阶段标记 / STAGE', value: meta.stage, size: 3 },
-    { fraction: 0.20, label: '版本 / REV', value: meta.revision, size: 3 },
-  ])
 }
 
 function drawNotesBox(sheet, box, heading, notes, baseSize) {
@@ -1271,7 +1286,7 @@ function drawEjectorLayoutView(sheet, design, box) {
   pins.forEach((pin, index) => {
     const point = mapper.map(pin.xMm, pin.yMm)
     circle(sheet, 'EJECTOR', point[0], point[1], Math.max(0.8, (pin.diaMm / 2) * scale))
-    text(sheet, 'EJECTOR', point[0] + 1.6, point[1] - 1.4, 'EJ' + String(index + 1), 1.6)
+    text(sheet, 'EJECTOR', point[0] + 1.6, point[1] - 1.4, 'EJ' + String(index + 1), 1.9)
   })
   const springRadius = 2.1
   const base = moldBaseOf(design)
@@ -1593,49 +1608,71 @@ function drawingMetaBase(design, options, prefix) {
 
 function buildSheetOne(design, options, process, cost, metaBase) {
   const sheet = createSheet({ id: '01-mold-assembly', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 })
+  const notes = assemblyNotes(design, options, process, cost)
+  prepareSheet(sheet, notes, '技术要求 / NOTES', 2.5)
   drawFrame(sheet)
-  const section = drawSectionView(sheet, design, { x: 35, y: 25, w: 340, h: 430 })
-  const topScale = drawAssemblyTopView(sheet, design, { x: 392, y: 25, w: 248, h: 300 })
-  drawTable(sheet, {
-    x: 392,
-    y: 340,
-    heading: '设计参数 / DESIGN DATA',
-    columns: [{ title: '项目', width: 45 }, { title: '参数', width: 203 }],
-    rows: designParameterRows(design, options, process, cost),
-    rowHeight: 7,
-    headerHeight: 9,
-    fontSize: 2.3,
-    layer: 'BOM',
-  })
-  drawNotesBox(sheet, { x: 651, y: 25, w: 180, h: 285 }, '技术要求 / NOTES', assemblyNotes(design, options, process, cost), 2.5)
+  const content = sheet.contentBox
+  const gap = 10
   const bomRows = bomRowsOf(design)
   const bomTotal = bomRows.reduce((total, row) => total + finite(String(row[8]).replace(/[^0-9.-]/g, ''), 0), 0)
   if (bomRows.length > 0) {
     bomRows.push(['', '', '合计', '', '', '', '', '', formatMm(round2(bomTotal), 2), ''])
   }
-  const bomHeight = 8 + 8 + Math.max(1, bomRows.length) * 6
-  drawTable(sheet, {
-    x: 25,
-    y: 584 - bomHeight,
+  const bomColumns = [
+    { title: '序号', width: 12, align: 'middle' },
+    { title: '类别', width: 20, align: 'middle' },
+    { title: '名称', width: 34 },
+    { title: '规格', width: 96 },
+    { title: '材料', width: 40 },
+    { title: '数量', width: 14, align: 'middle' },
+    { title: '单位', width: 12, align: 'middle' },
+    { title: '单价', width: 22, align: 'end' },
+    { title: '金额', width: 24, align: 'end' },
+    { title: '备注', width: 60 },
+  ]
+  const bomOptions = {
+    x: content.x,
     heading: '明细表 / BOM（外购标准件前 15 行）',
-    columns: [
-      { title: '序号', width: 12, align: 'middle' },
-      { title: '类别', width: 20, align: 'middle' },
-      { title: '名称', width: 34 },
-      { title: '规格', width: 96 },
-      { title: '材料', width: 40 },
-      { title: '数量', width: 14, align: 'middle' },
-      { title: '单位', width: 12, align: 'middle' },
-      { title: '单价', width: 22, align: 'end' },
-      { title: '金额', width: 24, align: 'end' },
-      { title: '备注', width: 60 },
-    ],
+    columns: bomColumns,
     rows: bomRows,
     rowHeight: 6,
     headerHeight: 8,
     fontSize: 1.9,
     layer: 'BOM',
-  })
+  }
+  const bomHeight = tableHeight(bomOptions)
+  const bomY = content.y + content.h - bomHeight
+  const sectionBox = {
+    x: content.x,
+    y: content.y + 4,
+    w: Math.max(200, content.w - 258),
+    h: Math.max(120, bomY - gap - content.y - 4),
+  }
+  const section = drawSectionView(sheet, design, sectionBox)
+  const rightWidth = Math.min(248, content.w - sectionBox.w - gap)
+  const rightX = content.x + content.w - rightWidth
+  const designOptions = {
+    x: rightX,
+    heading: '设计参数 / DESIGN DATA',
+    columns: [{ title: '项目', width: 45 }, { title: '参数', width: Math.max(40, rightWidth - 45) }],
+    rows: designParameterRows(design, options, process, cost),
+    rowHeight: 7,
+    headerHeight: 9,
+    fontSize: 2.3,
+    layer: 'BOM',
+  }
+  const designHeight = tableHeight(designOptions)
+  const topBox = {
+    x: rightX,
+    y: content.y + 4,
+    w: rightWidth,
+    h: Math.max(100, content.h - designHeight - gap - 18),
+  }
+  const topScale = drawAssemblyTopView(sheet, design, topBox)
+  const designY = content.y + content.h - designHeight
+  drawTableBlock(sheet, { ...designOptions, y: designY }, content.h)
+  drawTableBlock(sheet, { ...bomOptions, y: bomY }, Math.max(30, content.h - 160))
+  drawNotesFromTemplate(sheet, notes, '技术要求 / NOTES', 2.5)
   const meta = {
     ...metaBase,
     title: '模具总装图',
@@ -1646,30 +1683,36 @@ function buildSheetOne(design, options, process, cost, metaBase) {
   sheet.drawingNo = meta.drawingNo
   sheet.scaleLabel = meta.scale
   drawTitleBlock(sheet, meta)
-  text(sheet, 'TEXT', 25, 18, '记录号 ' + meta.drawingNo + '   共 5 张 第 1 张', 2.2)
-  text(sheet, 'TEXT', 392, 333, '顶视比例 ' + scaleLabelOf(topScale), 2.2)
+  void topScale
   return sheet
 }
 
 function buildSheetTwo(design, options, metaBase) {
   const sheet = createSheet({ id: '02-cavity-insert', title: '型腔镶件图', sheetSize: 'A2', widthMm: 594, heightMm: 420 })
+  const notes = insertNotes(design, 'cavity', options)
+  prepareSheet(sheet, notes, '技术要求 / NOTES', 2.2)
   drawFrame(sheet)
-  const detail = drawInsertDetailSheet(sheet, design, 'cavity', {
-    main: { x: 35, y: 38, w: 330, h: 260 },
-    side: { x: 372, y: 45, w: 60, h: 150 },
-  })
-  drawTable(sheet, {
-    x: 372,
-    y: 205,
+  const content = sheet.contentBox
+  const gap = 10
+  const rightWidth = Math.min(210, Math.max(120, content.w * 0.4))
+  const mainWidth = Math.max(140, content.w - rightWidth - gap)
+  const mainBox = { x: content.x, y: content.y + 4, w: mainWidth, h: Math.max(120, content.h - 24) }
+  const sideBox = { x: content.x + content.w - rightWidth, y: content.y + 8, w: 70, h: Math.min(150, Math.max(60, content.h * 0.45)) }
+  const detail = drawInsertDetailSheet(sheet, design, 'cavity', { main: mainBox, side: sideBox })
+  const tableOptions = {
+    x: content.x + content.w - rightWidth,
     heading: '参数表 / INSERT DATA',
-    columns: [{ title: '项目', width: 40 }, { title: '参数', width: 170 }],
+    columns: [{ title: '项目', width: 40 }, { title: '参数', width: Math.max(40, rightWidth - 40) }],
     rows: insertParameterRows(design, detail.record, 'cavity'),
     rowHeight: 6.6,
     headerHeight: 8,
     fontSize: 2.1,
     layer: 'BOM',
-  })
-  drawNotesBox(sheet, { x: 35, y: 308, w: 330, h: 92 }, '技术要求 / NOTES', insertNotes(design, 'cavity', options), 2.2)
+  }
+  const tableH = tableHeight(tableOptions)
+  const tableY = Math.max(sideBox.y + sideBox.h + gap, content.y + content.h - tableH)
+  drawTableBlock(sheet, { ...tableOptions, y: tableY }, Math.max(30, content.y + content.h - tableY))
+  drawNotesFromTemplate(sheet, notes, '技术要求 / NOTES', 2.2)
   const meta = {
     ...metaBase,
     title: '型腔镶件图',
@@ -1680,29 +1723,35 @@ function buildSheetTwo(design, options, metaBase) {
   sheet.drawingNo = meta.drawingNo
   sheet.scaleLabel = meta.scale
   drawTitleBlock(sheet, meta)
-  text(sheet, 'TEXT', 25, 22, '记录号 ' + meta.drawingNo + '   共 5 张 第 2 张', 2.2)
   return sheet
 }
 
 function buildSheetThree(design, options, metaBase) {
   const sheet = createSheet({ id: '03-core-insert', title: '型芯镶件图', sheetSize: 'A2', widthMm: 594, heightMm: 420 })
+  const notes = insertNotes(design, 'core', options)
+  prepareSheet(sheet, notes, '技术要求 / NOTES', 2.2)
   drawFrame(sheet)
-  const detail = drawInsertDetailSheet(sheet, design, 'core', {
-    main: { x: 35, y: 38, w: 330, h: 260 },
-    side: { x: 372, y: 45, w: 60, h: 150 },
-  })
-  drawTable(sheet, {
-    x: 372,
-    y: 205,
+  const content = sheet.contentBox
+  const gap = 10
+  const rightWidth = Math.min(210, Math.max(120, content.w * 0.4))
+  const mainWidth = Math.max(140, content.w - rightWidth - gap)
+  const mainBox = { x: content.x, y: content.y + 4, w: mainWidth, h: Math.max(120, content.h - 24) }
+  const sideBox = { x: content.x + content.w - rightWidth, y: content.y + 8, w: 70, h: Math.min(150, Math.max(60, content.h * 0.45)) }
+  const detail = drawInsertDetailSheet(sheet, design, 'core', { main: mainBox, side: sideBox })
+  const tableOptions = {
+    x: content.x + content.w - rightWidth,
     heading: '参数表 / INSERT DATA',
-    columns: [{ title: '项目', width: 40 }, { title: '参数', width: 170 }],
+    columns: [{ title: '项目', width: 40 }, { title: '参数', width: Math.max(40, rightWidth - 40) }],
     rows: insertParameterRows(design, detail.record, 'core'),
     rowHeight: 6.6,
     headerHeight: 8,
     fontSize: 2.1,
     layer: 'BOM',
-  })
-  drawNotesBox(sheet, { x: 35, y: 308, w: 330, h: 92 }, '技术要求 / NOTES', insertNotes(design, 'core', options), 2.2)
+  }
+  const tableH = tableHeight(tableOptions)
+  const tableY = Math.max(sideBox.y + sideBox.h + gap, content.y + content.h - tableH)
+  drawTableBlock(sheet, { ...tableOptions, y: tableY }, Math.max(30, content.y + content.h - tableY))
+  drawNotesFromTemplate(sheet, notes, '技术要求 / NOTES', 2.2)
   const meta = {
     ...metaBase,
     title: '型芯镶件图',
@@ -1713,26 +1762,31 @@ function buildSheetThree(design, options, metaBase) {
   sheet.drawingNo = meta.drawingNo
   sheet.scaleLabel = meta.scale
   drawTitleBlock(sheet, meta)
-  text(sheet, 'TEXT', 25, 22, '记录号 ' + meta.drawingNo + '   共 5 张 第 3 张', 2.2)
   return sheet
 }
 
 function buildSheetFour(design, options, metaBase) {
   const sheet = createSheet({ id: '04-ejector-layout', title: '顶针布置图', sheetSize: 'A3', widthMm: 420, heightMm: 297 })
+  const notes = ejectorNotes(design)
+  prepareSheet(sheet, notes, '技术要求 / NOTES', 2.2)
   drawFrame(sheet)
-  const view = drawEjectorLayoutView(sheet, design, { x: 30, y: 35, w: 185, h: 205 })
+  const content = sheet.contentBox
+  const gap = 10
+  const viewWidth = Math.max(150, Math.min(content.w * 0.48, content.w - 164))
+  const viewBox = { x: content.x, y: content.y + 8, w: viewWidth, h: Math.max(100, content.h - 28) }
+  const view = drawEjectorLayoutView(sheet, design, viewBox)
   const ejection = design && design.ejection && typeof design.ejection === 'object' ? design.ejection : {}
   const pinSummary = ejection.pinSummary && typeof ejection.pinSummary === 'object' ? ejection.pinSummary : {}
   const springs = Array.isArray(ejection.springs) ? ejection.springs : []
   const pinRows = [
     ['顶针', 'Φ' + formatMm(pinSummary.diaMm) + '×' + formatMm(pinSummary.lengthMm), formatMm(pinSummary.count, 0), 'SKD61', formatMm(round2(ejection.pins && ejection.pins[0] ? ejection.pins[0].unitPriceCny : 0), 2)],
-    ['回针', 'Φ' + formatMm(Math.max(12, finite(moldBaseOf(design).guide && moldBaseOf(design).guide.pinDiaMm, 20) - 6)) + '×' + formatMm(pinSummary.lengthMm), '4', 'S45C', '—'],
+    ['回针', 'Φ' + formatMm(Math.max(12, finite(moldBaseOf(design).guide && moldBaseOf(design).guide.pinDiaMm, 20) - 6)) + '×' + formatMm(pinSummary.lengthMm), '4', '45#', '—'],
     ['复位弹簧', springs.length > 0 ? toText(springs[0].spec, '—') : '—', '4', '60Si2Mn', springs.length > 0 ? formatMm(round2(springs[0].unitPriceCny), 2) : '—'],
     ['KO 孔', 'Φ' + formatMm(ejection.koHole && ejection.koHole.diaMm, 0), formatMm(ejection.koHole && ejection.koHole.count, 0), '—', '—'],
   ]
-  drawTable(sheet, {
-    x: 228,
-    y: 35,
+  const tableOptions = {
+    x: content.x + viewWidth + gap,
+    y: content.y,
     heading: '顶出明细 / EJECTOR DATA',
     columns: [
       { title: '零件', width: 24 },
@@ -1746,8 +1800,9 @@ function buildSheetFour(design, options, metaBase) {
     headerHeight: 9,
     fontSize: 2.1,
     layer: 'BOM',
-  })
-  drawNotesBox(sheet, { x: 228, y: 120, w: 182, h: 100 }, '技术要求 / NOTES', ejectorNotes(design), 2.2)
+  }
+  drawTableBlock(sheet, tableOptions, content.h)
+  drawNotesFromTemplate(sheet, notes, '技术要求 / NOTES', 2.2)
   const meta = {
     ...metaBase,
     title: '顶针布置图',
@@ -1758,14 +1813,19 @@ function buildSheetFour(design, options, metaBase) {
   sheet.drawingNo = meta.drawingNo
   sheet.scaleLabel = meta.scale
   drawTitleBlock(sheet, meta)
-  text(sheet, 'TEXT', 25, 22, '记录号 ' + meta.drawingNo + '   共 5 张 第 4 张', 2.2)
   return sheet
 }
 
 function buildSheetFive(design, options, metaBase) {
   const sheet = createSheet({ id: '05-cooling', title: '冷却水路图', sheetSize: 'A3', widthMm: 420, heightMm: 297 })
+  const notes = coolingNotes(design)
+  prepareSheet(sheet, notes, '技术要求 / NOTES', 2.1)
   drawFrame(sheet)
-  const view = drawCoolingLayoutView(sheet, design, { x: 30, y: 35, w: 185, h: 205 })
+  const content = sheet.contentBox
+  const gap = 10
+  const viewWidth = Math.max(150, Math.min(content.w * 0.48, content.w - 164))
+  const viewBox = { x: content.x, y: content.y + 8, w: viewWidth, h: Math.max(100, content.h - 28) }
+  const view = drawCoolingLayoutView(sheet, design, viewBox)
   const cooling = coolingInfo(design)
   const circuitRows = cooling.circuits.map((circuit, index) => [
     toText(circuit.id, 'C' + (index + 1)),
@@ -1774,9 +1834,10 @@ function buildSheetFive(design, options, metaBase) {
     formatMm(circuit.lengthMm),
     toText(circuit.baffle, '—'),
   ])
-  drawTable(sheet, {
-    x: 228,
-    y: 35,
+  const rightX = content.x + viewWidth + gap
+  const coolingTable = {
+    x: rightX,
+    y: content.y,
     heading: '冷却参数 / COOLING DATA',
     columns: [
       { title: '回路', width: 24, align: 'middle' },
@@ -1790,7 +1851,8 @@ function buildSheetFive(design, options, metaBase) {
     headerHeight: 9,
     fontSize: 2.1,
     layer: 'BOM',
-  })
+  }
+  const coolingHeight = drawTableBlock(sheet, coolingTable, Math.max(40, content.h * 0.55))
   const summaryRows = [
     ['水路口径', 'Φ' + formatMm(cooling.diameterMm) + ' mm'],
     ['回路总数', formatMm(cooling.circuits.length, 0) + ' 组'],
@@ -1798,17 +1860,19 @@ function buildSheetFive(design, options, metaBase) {
     ['距型面 / 间距', formatMm(cooling.distanceMm) + ' / ' + formatMm(cooling.pitchMm) + ' mm'],
     ['试压要求', toText(cooling.pressureTest, '1.0 MPa 保压 30 分钟')],
   ]
-  drawTable(sheet, {
-    x: 228,
-    y: 126,
+  const summaryY = content.y + coolingHeight + gap
+  const summaryOptions = {
+    x: rightX,
+    y: summaryY,
     columns: [{ title: '项目', width: 32 }, { title: '参数', width: 112 }],
     rows: summaryRows,
     rowHeight: 6.4,
     headerHeight: 8,
     fontSize: 2,
     layer: 'BOM',
-  })
-  drawNotesBox(sheet, { x: 228, y: 172, w: 182, h: 52 }, '技术要求 / NOTES', coolingNotes(design), 2.1)
+  }
+  drawTableBlock(sheet, summaryOptions, Math.max(20, content.y + content.h - summaryY))
+  drawNotesFromTemplate(sheet, notes, '技术要求 / NOTES', 2.1)
   const meta = {
     ...metaBase,
     title: '冷却水路图',
@@ -1819,9 +1883,9 @@ function buildSheetFive(design, options, metaBase) {
   sheet.drawingNo = meta.drawingNo
   sheet.scaleLabel = meta.scale
   drawTitleBlock(sheet, meta)
-  text(sheet, 'TEXT', 25, 22, '记录号 ' + meta.drawingNo + '   共 5 张 第 5 张', 2.2)
   return sheet
 }
+
 
 /**
  * 生成 5 张模具图纸。design 缺失或字段不全时按默认参数降级绘制并写 warnings，

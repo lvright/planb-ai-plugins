@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react'
 import { useErp, useQuery } from '../../hooks.js'
 import { Badge, Button, EmptyState, ErrorBlock, LoadingBlock, PageHeader, Select, Toolbar } from '../../ui.jsx'
 import { money, periodLabel } from '../../format.js'
+import { FinanceReportActions } from '../../finance-report.jsx'
 
 const SECTION_KEYS = ['operating', 'investing', 'financing']
 
@@ -43,7 +44,7 @@ export default function CashFlowPage() {
       actions={(
         <>
           <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
-          <Button icon="printer" onClick={() => window.print()} disabled={!data}>打印</Button>
+          <FinanceReportActions title="现金流量表" period={period} orientation="portrait" disabled={!data} />
         </>
       )}
     />

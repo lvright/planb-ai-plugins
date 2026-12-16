@@ -299,7 +299,7 @@ export default function OrganizationsPage() {
         </div>
         <div className="erp-card" style={{ padding: 12 }}>
           <div className="erp-kpi-label">当前组织</div>
-          <div className="erp-kpi-value" style={{ fontSize: 15, lineHeight: 1.4, marginTop: 3 }}>
+          <div className="erp-kpi-value" style={{ fontSize: 16, lineHeight: 1.4, marginTop: 3 }}>
             {currentRow ? currentRow.name : '未指定'}
           </div>
         </div>

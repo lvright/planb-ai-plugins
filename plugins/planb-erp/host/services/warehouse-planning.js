@@ -225,8 +225,10 @@ export function updateWarehouseZone(store, id, body = {}) {
     const status = body.status === undefined ? text(current.status) : text(body.status)
     if (!ZONE_STATUSES.includes(status)) throw new Error('库区状态只能是启用或停用。')
     const color = body.color === undefined ? text(current.color) : (COLOR_PATTERN.test(text(body.color)) ? text(body.color) : '#2f6fed')
-    run(db, 'UPDATE warehouse_zones SET code = ?, name = ?, zone_type = ?, color = ?, status = ?, remark = ?, updated_at = ? WHERE id = ?',
-      [code, name, zoneType, color, status, body.remark === undefined ? text(current.remark) : text(body.remark), nowStamp(), Number(current.id)])
+    // 库区排序用于 3D 场景排布：允许单张库区前后移动（交换 sort_order），不传保持原值
+    const sortOrder = body.sort_order === undefined ? Number(current.sort_order) || 0 : Math.max(0, int(body.sort_order))
+    run(db, 'UPDATE warehouse_zones SET code = ?, name = ?, zone_type = ?, color = ?, sort_order = ?, status = ?, remark = ?, updated_at = ? WHERE id = ?',
+      [code, name, zoneType, color, sortOrder, status, body.remark === undefined ? text(current.remark) : text(body.remark), nowStamp(), Number(current.id)])
     return { zone: zoneByRow(get(db, 'SELECT * FROM warehouse_zones WHERE id = ?', [Number(current.id)])) }
   })
 }
@@ -277,6 +279,32 @@ export function generateWarehouseLocations(store, zoneId, body = {}) {
         " VALUES (?, ?, ?, ?, ?, 'active', '', ?, ?)", [Number(zone.id), code, code, capacity, sort, stamp, stamp])
     }
     return { created: codes.length, codes, zone_id: Number(zone.id) }
+  })
+}
+
+/** 新增单个库位：用于 3D 场景中补画库位或调整布局，编码在库区内唯一。 */
+export function createWarehouseLocation(store, zoneId, body = {}) {
+  const db = store.requireDb()
+  return transaction(db, () => {
+    const zone = zoneRowOf(db, zoneId)
+    const code = normalizeCode(body.code, '库位编码')
+    if (get(db, 'SELECT id FROM warehouse_locations WHERE zone_id = ? AND code = ?', [Number(zone.id), code])) {
+      throw new Error('库位编码「' + code + '」在该库区已存在。')
+    }
+    const name = text(body.name, code).trim() || code
+    const capacity = round2(body.capacity_qty)
+    if (capacity < 0) throw new Error('库位容量不能为负数。')
+    const status = text(body.status, 'active')
+    if (!LOCATION_STATUSES.includes(status)) throw new Error('库位状态只能是启用或停用。')
+    const total = get(db, 'SELECT COUNT(*) AS n FROM warehouse_locations l JOIN warehouse_zones z ON z.id = l.zone_id WHERE z.warehouse_id = ?',
+      [Number(zone.warehouse_id)])
+    if (Number(total.n) >= 200) throw new Error('单个仓库库位不能超过 200 个。')
+    const maxSort = get(db, 'SELECT COALESCE(MAX(sort_order), 0) AS n FROM warehouse_locations WHERE zone_id = ?', [Number(zone.id)])
+    const stamp = nowStamp()
+    const result = run(db, 'INSERT INTO warehouse_locations (zone_id, code, name, capacity_qty, sort_order, status, remark, created_at, updated_at)' +
+      ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [Number(zone.id), code, name, capacity, (maxSort ? Number(maxSort.n) : 0) + 1, status, text(body.remark), stamp, stamp])
+    return { location: locationRowOf(db, Number(result.lastInsertRowid)), zone_id: Number(zone.id) }
   })
 }
 

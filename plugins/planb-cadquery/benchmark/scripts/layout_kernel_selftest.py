@@ -20,6 +20,8 @@ from layout import (Grid, HStack, Rect, VStack, notes_box_layout, table_layout,
                     place_view_label)
 from layout.dimension import assign_levels, level_offset, short_dimension_layout
 from layout.metrics import MIN_BODY_MM, TextMetrics, default_metrics
+from layout.template import (fit_view_grid, layout_view_grid, notes_required_height,
+                             sheet_commands, sheet_layout, stack_blocks, zone_layout)
 from layout.textbox import TextBox
 
 RESULTS = []
@@ -360,6 +362,85 @@ def main():
         return "偏移 %.1f mm" % placed["moved"]
 
     check("标注求解：尺寸文字避让注记", dim_text_case)
+
+    def template_sheets_case():
+        notes = ["1. 尺寸单位为毫米（mm），未注公差按 GB/T 1804-m。",
+                 "2. 未注圆角 R1，未注倒角 C0.5；去毛刺、锐边倒钝。"]
+        for paper, orientation in (("A4", "landscape"), ("A4", "portrait"), ("A3", "landscape"), ("A1", "landscape")):
+            sheet = sheet_layout(paper, orientation, notes_lines=notes, notes_base_size=2.6)
+            frame = sheet["frame"]
+            title = sheet["title"]
+            body = sheet["notes"]
+            content = sheet["content"]
+            assert_true(frame.contains(title, 0.01), paper + " 标题栏应落在图框内")
+            assert_true(frame.contains(body, 0.01), paper + " 说明栏应落在图框内")
+            assert_true(title.intersection_area(body) < 1e-6, paper + " 标题栏与说明栏不得重叠")
+            assert_true(title.intersection_area(content) < 1e-6, paper + " 标题栏不得侵入内容区")
+            assert_true(body.intersection_area(content) < 1e-6, paper + " 说明栏不得侵入内容区")
+            assert_true(content.height > 40.0, paper + " 内容区过小")
+        long_notes = ["技术要求说明第 %d 条：长文本用于验证说明栏自动上移且不裁切内容，覆盖多行换行。" % i
+                      for i in range(14)]
+        grown = sheet_layout("A3", "landscape", notes_lines=long_notes, notes_base_size=2.6)
+        assert_true(grown["bandHeight"] > 56.0, "长说明应扩展底部带高度")
+        assert_true(grown["notes"].height >= notes_required_height(
+            grown["notes"].width, long_notes, "技术要求 / NOTES", default_metrics(), 2.6) - 0.1,
+            "扩展后的说明栏应容纳全部文本")
+        assert_true(grown["notes"].intersection_area(grown["content"]) < 1e-6, "扩展后不得侵入内容区")
+        return "4 种图幅 + 长说明扩展"
+
+    check("图纸模板：标题栏/说明栏/内容区互不重叠", template_sheets_case)
+
+    def template_commands_case():
+        sheet = sheet_layout("A3", "landscape", notes_lines=["1. 技术要求"], notes_base_size=2.4)
+        commands = sheet_commands(sheet, {"title": "测试", "drawingNo": "T-1", "company": "iuniva"},
+                                  ["1. 技术要求"], metrics=default_metrics())
+        assert_true(len(commands["lines"]) > 20 and len(commands["texts"]) > 10, "模板应产出图框、分区与标题栏")
+        zones = zone_layout(sheet, default_metrics())
+        assert_true(zones["columns"] >= 2 and zones["rows"] >= 2, "分区数量不足")
+        for item in zones["texts"]:
+            box = TextBox(item["text"], item["x"], item["y"], item["size"], "middle", False,
+                          metrics=default_metrics()).bbox()
+            assert_true(sheet["outer"].contains_point(box[0], box[1], 0.5)
+                        and sheet["outer"].contains_point(box[2], box[3], 0.5), "分区号应落在图框与图纸边框之间")
+        return "%d 线 · %d 文本" % (len(commands["lines"]), len(commands["texts"]))
+
+    check("图纸模板：图框分区与标题栏组合", template_commands_case)
+
+    def view_grid_case():
+        area = Rect(29, 70, 406, 283)
+        views = [
+            {"id": "top", "w": 120, "h": 40, "col": 1, "row": 0, "margin": {"left": 12, "right": 12, "top": 2, "bottom": 12}},
+            {"id": "front", "w": 120, "h": 80, "col": 1, "row": 1, "margin": {"left": 12, "right": 12, "top": 2, "bottom": 12}},
+            {"id": "right", "w": 30, "h": 80, "col": 2, "row": 1, "margin": {"left": 12, "right": 12, "top": 2, "bottom": 12}},
+        ]
+        fitted = fit_view_grid(views, area, preferred=2.0)
+        assert_true(fitted["fits"], "三视图应在 A3 内容区内放下")
+        assert_true(fitted["ratio"] in [2.0, 1.5, 1.0, 2.0 / 3.0, 0.5, 0.4, 1.0 / 3.0, 0.25, 0.2], "应选标准比例")
+        for result in fitted["placements"]:
+            assert_true(area.contains(Rect(result["cellX"], result["cellY"],
+                                           result["cellX"] + result["cellW"], result["cellY"] + result["cellH"]), 0.01),
+                        "视图单元应落在内容区内")
+            assert_true(abs(result["w"] / max(0.01, result["h"]) - 0) > 0, "视图尺寸无效")
+        placements = fitted["placements"]
+        for index, first in enumerate(placements):
+            for second in placements[index + 1:]:
+                overlap_w = min(first["cellX"] + first["cellW"], second["cellX"] + second["cellW"]) - max(first["cellX"], second["cellX"])
+                overlap_h = min(first["cellY"] + first["cellH"], second["cellY"] + second["cellH"]) - max(first["cellY"], second["cellY"])
+                assert_true(overlap_w <= 0.01 or overlap_h <= 0.01, "视图单元不得互压")
+        too_big = layout_view_grid(views, area, 4.0)
+        assert_true(not too_big["fits"], "放大后应报告放不下而不是挤压")
+        return "比例 %s · %d 视图" % (fitted["ratio"], len(placements))
+
+    check("视图网格：标准比例、不重叠、不挤压", view_grid_case)
+
+    def stack_case():
+        area = Rect(0, 0, 100, 60)
+        result = stack_blocks(area, [20, 20, 20], gap=4)
+        assert_true(result["overflow"] > 0, "超出高度应报告 overflow")
+        assert_true(all(item["bottom"] >= area.bottom - 1e-6 for item in result["placements"]), "堆叠块不得越出区域")
+        return "溢出 %.1f mm" % result["overflow"]
+
+    check("堆叠区：溢出可见且不越界", stack_case)
 
     failed = [item for item in RESULTS if not item[1]]
     print("")

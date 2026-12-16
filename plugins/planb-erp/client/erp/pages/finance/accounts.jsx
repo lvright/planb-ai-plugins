@@ -62,7 +62,7 @@ function balanceCell(value) {
   return (
     <span className="erp-num">
       {money(Math.abs(number))}
-      <span className="erp-dim" style={{ marginLeft: 4, fontSize: 10.5 }}>{number > 0 ? '借' : '贷'}</span>
+      <span className="erp-dim" style={{ marginLeft: 4, fontSize: 12 }}>{number > 0 ? '借' : '贷'}</span>
     </span>
   )
 }

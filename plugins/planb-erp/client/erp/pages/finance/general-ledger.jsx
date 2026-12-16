@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react'
 import { useErp, useQuery } from '../../hooks.js'
 import { Badge, Button, DataTable, EmptyState, ErrorBlock, LoadingBlock, PageHeader, Select, Toolbar } from '../../ui.jsx'
 import { money, periodLabel } from '../../format.js'
+import { FinanceReportActions } from '../../finance-report.jsx'
 
 function periodsOf(bootstrap) {
   const rows = bootstrap && Array.isArray(bootstrap.periods) ? bootstrap.periods : []
@@ -24,7 +25,7 @@ function balanceCell(value) {
   return (
     <span className="erp-num">
       {money(Math.abs(number))}
-      <span className="erp-dim" style={{ marginLeft: 4, fontSize: 10.5 }}>{number > 0 ? '借' : '贷'}</span>
+      <span className="erp-dim" style={{ marginLeft: 4, fontSize: 12 }}>{number > 0 ? '借' : '贷'}</span>
     </span>
   )
 }
@@ -65,7 +66,7 @@ export default function GeneralLedgerPage() {
       render: (row) => (
         <span>
           {row.account_name}
-          {row.direction ? <span className="erp-dim" style={{ fontSize: 10.5, marginLeft: 6 }}>{row.direction === 'credit' ? '贷' : '借'}</span> : null}
+          {row.direction ? <span className="erp-dim" style={{ fontSize: 12, marginLeft: 6 }}>{row.direction === 'credit' ? '贷' : '借'}</span> : null}
         </span>
       ),
     },
@@ -85,6 +86,7 @@ export default function GeneralLedgerPage() {
       actions={(
         <>
           <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
+          <FinanceReportActions title="总账" period={period} orientation="landscape" disabled={!data} />
           <Button icon="table" onClick={() => navigate('trial-balance')}>科目余额表</Button>
         </>
       )}

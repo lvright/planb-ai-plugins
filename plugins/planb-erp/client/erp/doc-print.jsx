@@ -175,29 +175,29 @@ const PAGE_STYLE = {
 const BASE_STYLE = [
   '.erp-doc-print-mask { padding: 16px; }',
   '.erp-doc-print-dialog { width: 1000px; max-width: 100%; max-height: 94vh; display: flex; flex-direction: column;',
-  '  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lg); overflow: hidden; }',
+  '  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lg); overflow: hidden; }',
   '.erp-doc-print-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }',
   '.erp-doc-print-head-main { flex: 1 1 auto; min-width: 0; }',
-  '.erp-doc-print-head-title { font-size: 13.5px; font-weight: 600; }',
-  '.erp-doc-print-head-sub { margin-top: 2px; font-size: 11.5px; color: var(--ink-3); }',
+  '.erp-doc-print-head-title { font-size: 14px; font-weight: 600; }',
+  '.erp-doc-print-head-sub { margin-top: 2px; font-size: 12px; color: var(--ink-3); }',
   '.erp-doc-print-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; }',
   '.erp-doc-print-state { padding: 22px; }',
   '.erp-doc-print-settings { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 9px 16px;',
   '  border-bottom: 1px solid var(--line); background: var(--surface-muted); flex: 0 0 auto; }',
-  '.erp-doc-print-settings-label { font-size: 11.5px; color: var(--ink-3); }',
-  '.erp-doc-print-settings-hint { margin-left: auto; font-size: 10.5px; color: var(--ink-3); }',
+  '.erp-doc-print-settings-label { font-size: 12px; color: var(--ink-3); }',
+  '.erp-doc-print-settings-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }',
   '.erp-doc-print-preview { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px; background: var(--surface-muted); }',
   '.erp-doc-print-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 11px 16px;',
   '  border-top: 1px solid var(--line); background: var(--surface-muted); flex: 0 0 auto; }',
-  '.erp-doc-print-foot-hint { margin-right: auto; font-size: 11px; color: var(--ink-3); }',
+  '.erp-doc-print-foot-hint { margin-right: auto; font-size: 12px; color: var(--ink-3); }',
   '.erp-doc-print-sheet { background: #fff; color: #111; box-sizing: border-box; margin: 0 auto; width: 210mm; min-height: 297mm;',
   '  padding: 12mm 14mm; border: 1px solid #e3e8ef; box-shadow: var(--shadow-md); font-size: 12px; line-height: 1.5; }',
-  '.erp-doc-print-sheet.is-a5 { width: 148mm; min-height: 210mm; padding: 8mm 9mm; font-size: 10.5px; }',
+  '.erp-doc-print-sheet.is-a5 { width: 148mm; min-height: 210mm; padding: 8mm 9mm; font-size: 12px; }',
   '.erp-doc-print-company { text-align: center; }',
-  '.erp-doc-print-company-name { font-size: 1.4em; font-weight: 650; letter-spacing: 0.06em; }',
+  '.erp-doc-print-company-name { font-size: 1.4em; font-weight: 600; letter-spacing: 0.06em; }',
   '.erp-doc-print-company-sub { margin-top: 3px; font-size: 0.72em; color: #555; }',
   '.erp-doc-print-rule { margin: 8px 0 0; border: 0; border-top: 2px solid #111; }',
-  '.erp-doc-print-title { margin: 12px 0; text-align: center; font-size: 1.55em; font-weight: 650; letter-spacing: 0.3em; }',
+  '.erp-doc-print-title { margin: 12px 0; text-align: center; font-size: 1.55em; font-weight: 600; letter-spacing: 0.3em; }',
   '.erp-doc-print-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 20px; margin-bottom: 10px; font-size: 0.88em; }',
   '.erp-doc-print-meta-item { display: flex; gap: 6px; min-width: 0; }',
   '.erp-doc-print-meta-label { flex: 0 0 auto; color: #555; }',
@@ -212,7 +212,7 @@ const BASE_STYLE = [
   '.erp-doc-print-totals { display: flex; justify-content: flex-end; margin-top: 7px; }',
   '.erp-doc-print-totals-box { width: 48%; min-width: 210px; font-size: 0.88em; }',
   '.erp-doc-print-total-row { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }',
-  '.erp-doc-print-total-row.is-strong { margin-top: 3px; border-top: 1px solid #9aa4b2; padding-top: 5px; font-weight: 650; }',
+  '.erp-doc-print-total-row.is-strong { margin-top: 3px; border-top: 1px solid #9aa4b2; padding-top: 5px; font-weight: 600; }',
   '.erp-doc-print-upper { margin-top: 8px; border: 1px solid #9aa4b2; padding: 5px 8px; font-size: 0.88em; }',
   '.erp-doc-print-remark { margin-top: 8px; font-size: 0.82em; color: #333; }',
   '.erp-doc-print-sign { display: flex; justify-content: space-between; gap: 16px; margin-top: 24px; font-size: 0.88em; }',
@@ -228,8 +228,8 @@ const BASE_STYLE = [
   '  .erp-doc-print-body { display: block !important; overflow: visible !important; }',
   '  .erp-doc-print-preview { overflow: visible !important; padding: 0 !important; background: #fff !important; }',
   '  .erp-doc-print-sheet { width: auto !important; min-height: auto !important; padding: 0 !important; border: 0 !important;',
-  '    box-shadow: none !important; margin: 0 !important; font-size: 10.5px; }',
-  '  .erp-doc-print-sheet.is-a5 { font-size: 9.5px; }',
+  '    box-shadow: none !important; margin: 0 !important; font-size: 12px; }',
+  '  .erp-doc-print-sheet.is-a5 { font-size: 12px; }',
   '  .erp-doc-print-sign { break-inside: avoid; }',
   '}',
 ].join('\n')
@@ -283,7 +283,7 @@ function statusTextOf(status) {
  * 打印期间隐藏工作台其他节点：从弹层向上逐层给兄弟节点加 .erp-doc-print-hidden，
  * 打印结束立即移除。这样无需在共享样式里写全局打印规则，也不改页面结构。
  */
-function isolatePrintArea(mask) {
+export function isolatePrintArea(mask) {
   if (!mask || typeof document === 'undefined') return function restoreNoop() { return undefined }
   const hidden = []
   let node = mask

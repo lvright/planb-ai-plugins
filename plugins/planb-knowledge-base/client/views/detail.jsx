@@ -121,7 +121,7 @@ export function DetailView({ datasetId, datasets, workspace, onBack, onNotify, o
   const [groupOpen, setGroupOpen] = useState(false)
   const [groupForm, setGroupForm] = useState({ parent: '', name: '' })
   const [groupSaving, setGroupSaving] = useState(false)
-  const [form, setForm] = useState({ name: '', intro: '', chunkSize: 720, overlap: 120 })
+  const [form, setForm] = useState({ name: '', intro: '', chunkSize: 720, overlap: 120, aiEnabled: true })
   const [saving, setSaving] = useState(false)
   // tab 切换的滚动位置按页签各自记住：切走再切回来不会跳回顶部，也不会横向位移
   const scrollRef = useRef(null)
@@ -148,6 +148,7 @@ export function DetailView({ datasetId, datasets, workspace, onBack, onNotify, o
         intro: data.dataset.intro || '',
         chunkSize: (data.dataset.config && data.dataset.config.chunkSize) || 720,
         overlap: (data.dataset.config && data.dataset.config.overlap) || 120,
+        aiEnabled: !data.dataset.config || data.dataset.config.aiEnabled !== false,
       })
     } catch (loadError) {
       setError(loadError.message)
@@ -201,10 +202,14 @@ export function DetailView({ datasetId, datasets, workspace, onBack, onNotify, o
   async function saveSettings() {
     setSaving(true)
     try {
-      await kb.update({ id: datasetId, name: form.name, intro: form.intro, config: { chunkSize: Number(form.chunkSize), overlap: Number(form.overlap) } })
+      const previousConfig = (detail && detail.dataset && detail.dataset.config) || {}
+      const chunkChanged = Number(form.chunkSize) !== (previousConfig.chunkSize || 720)
+        || Number(form.overlap) !== (previousConfig.overlap === undefined ? 120 : previousConfig.overlap)
+      const aiChanged = Boolean(form.aiEnabled) !== (previousConfig.aiEnabled !== false)
+      await kb.update({ id: datasetId, name: form.name, intro: form.intro, config: { chunkSize: Number(form.chunkSize), overlap: Number(form.overlap), aiEnabled: Boolean(form.aiEnabled) } })
       await load(true)
       onRefreshList()
-      onNotify('配置已保存' + (Number(form.chunkSize) !== ((detail.dataset.config && detail.dataset.config.chunkSize) || 720) ? '，重新训练后生效' : ''))
+      onNotify('配置已保存' + (chunkChanged || aiChanged ? '，重新训练后生效' : ''))
     } catch (saveError) {
       onNotify(saveError.message, 'error')
     } finally {
@@ -688,6 +693,29 @@ export function DetailView({ datasetId, datasets, workspace, onBack, onNotify, o
               <div className="fkb-panel-foot">
                 <Button variant="primary" onClick={saveSettings} disabled={saving}>{saving ? '保存中…' : '保存配置'}</Button>
                 <Button icon="rotate" onClick={() => train(true)} disabled={indexing}>全量重训</Button>
+              </div>
+            </div>
+
+            <div className="fkb-panel">
+              <div className="fkb-panel-head">
+                <div className="fkb-panel-title">AI 内容分析</div>
+                <div className="fkb-panel-desc">训练时让模型按格式判断资料类型、抽取要点并生成语义分段，图片/PDF 首页可结合视觉模型识图</div>
+              </div>
+              <label className="fkb-row" style={{ fontSize: 14, color: 'var(--ink-2)', cursor: 'pointer' }}>
+                <input
+                  className="fkb-check"
+                  type="checkbox"
+                  checked={Boolean(form.aiEnabled)}
+                  onChange={(event) => setForm({ ...form, aiEnabled: event.target.checked })}
+                />
+                训练时用 AI 模型分析识别内容
+              </label>
+              <div className="fkb-field-hint">
+                {!runtime
+                  ? '正在检查模型状态…'
+                  : runtime.available
+                    ? '模型可用：图纸、3D 模型、图片与文档会按各自格式分析后再分切存储；普通截图/图标会被标记为非制造资料。' + (runtime.vision ? '图形分析模型：' + runtime.vision.name + '（图片与 PDF 首页会附带图像）。' : '当前未找到支持图片输入的模型，图片/PDF 只做 OCR 与文字分析。')
+                    : '当前没有可用模型（' + (runtime.present ? '未配置 API Key' : '宿主未提供模型服务') + '），开启后也会自动回退到规则抽取；改动后需要重新训练。'}
               </div>
             </div>
 

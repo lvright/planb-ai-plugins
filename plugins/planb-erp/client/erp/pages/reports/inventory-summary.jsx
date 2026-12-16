@@ -190,7 +190,7 @@ export default function InventorySummaryPage() {
             emptyAction={<Button size="sm" onClick={resetFilters}>清除筛选</Button>}
           />
         </Section>
-        <div style={{ marginTop: 12, fontSize: 11.5, color: 'var(--ink-3)', lineHeight: 1.9 }}>
+        <div style={{ marginTop: 12, fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.9 }}>
           <div>无库存流水的物料与仓库不出现；仅调整过结存但本期无收发时，本期入库与出库数量金额为 0，期末等于期初。</div>
           <div>库存允许负结存时，期初、期末数量金额可能为负，报表按流水原值列示，不做截断。</div>
         </div>

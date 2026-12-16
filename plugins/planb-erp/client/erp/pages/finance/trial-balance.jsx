@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react'
 import { useErp, useQuery } from '../../hooks.js'
 import { Badge, Button, EmptyState, ErrorBlock, LoadingBlock, PageHeader, Select, Toolbar } from '../../ui.jsx'
 import { money, periodLabel } from '../../format.js'
+import { FinanceReportActions } from '../../finance-report.jsx'
 
 const CATEGORY_ORDER = ['资产', '负债', '权益', '成本', '收入', '费用']
 
@@ -100,8 +101,7 @@ export default function TrialBalancePage() {
       subtitle="按科目类别列示期初、本期发生额与期末余额，只含有发生额或余额的明细科目。"
       actions={(
         <>
-          <Button icon="download" onClick={exportCsv} disabled={!rows.length}>导出 CSV</Button>
-          <Button icon="printer" onClick={() => window.print()} disabled={!data}>打印</Button>
+          <FinanceReportActions title="科目余额表" period={period} orientation="landscape" disabled={!data || !rows.length} />
         </>
       )}
     />

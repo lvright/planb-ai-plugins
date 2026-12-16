@@ -297,7 +297,7 @@ export default function DashboardPage() {
               <div style={{ marginTop: 12 }}>
                 <div className="erp-row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <Badge tone="sky">{traceResult.match && traceResult.match.type_label ? traceResult.match.type_label : traceResult.entity && traceResult.entity.type_label || '单据'}</Badge>
-                  <b style={{ fontSize: 12.5 }}>{traceResult.match && (traceResult.match.number || traceResult.match.label) ? (traceResult.match.number || traceResult.match.label) : traceResult.query}</b>
+                  <b style={{ fontSize: 14 }}>{traceResult.match && (traceResult.match.number || traceResult.match.label) ? (traceResult.match.number || traceResult.match.label) : traceResult.query}</b>
                   {traceResult.entity && traceResult.entity.status ? <StatusBadge status={traceResult.entity.status} /> : null}
                 </div>
                 <div className="erp-small erp-muted" style={{ marginTop: 4 }}>
@@ -424,7 +424,7 @@ export default function DashboardPage() {
                   >
                     <span className="erp-dot-badge" style={{ background: item.tone === 'danger' ? 'var(--danger)' : item.tone === 'accent' ? 'var(--accent)' : 'var(--amber)' }} />
                     <span style={{ flex: 1, fontSize: 12, color: 'var(--ink-2)' }}>{item.label}</span>
-                    <b className="erp-num" style={{ fontSize: 12.5 }}>{item.count}</b>
+                    <b className="erp-num" style={{ fontSize: 14 }}>{item.count}</b>
                     <Icon name="chevron-right" size={12} />
                   </button>
                 ))}
@@ -450,7 +450,7 @@ export default function DashboardPage() {
                   style={{
                     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6,
                     height: 62, borderRadius: 8, border: '1px solid var(--line)', background: 'var(--surface-muted)',
-                    color: 'var(--ink-2)', cursor: 'pointer', fontSize: 10.5,
+                    color: 'var(--ink-2)', cursor: 'pointer', fontSize: 12,
                   }}
                   title={item.label}
                 >

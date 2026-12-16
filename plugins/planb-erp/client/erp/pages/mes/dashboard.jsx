@@ -181,7 +181,7 @@ export default function MesDashboardPage() {
                 const capacity = Number(center.capacity || 0)
                 const loadRate = capacity > 0 ? loadHours / capacity * 100 : 0
                 return (
-                  <div key={center.id || center.name} style={{ fontSize: 11.5 }}>
+                  <div key={center.id || center.name} style={{ fontSize: 12 }}>
                     <div className="erp-row is-between" style={{ marginBottom: 4 }}>
                       <span className="erp-strong">{center.name}</span>
                       <span className="erp-small erp-muted">
@@ -220,7 +220,7 @@ export default function MesDashboardPage() {
                 >
                   <span className="erp-dot-badge" style={{ background: Number(item.count) > 0 ? 'var(--amber)' : 'var(--success)' }} />
                   <span style={{ flex: 1, fontSize: 12, color: 'var(--ink-2)' }}>{item.label}</span>
-                  <b className="erp-num" style={{ fontSize: 12.5 }}>{qty(item.count, 0)}</b>
+                  <b className="erp-num" style={{ fontSize: 14 }}>{qty(item.count, 0)}</b>
                   {item.route ? <Icon name="chevron-right" size={12} /> : null}
                 </button>
               ))}

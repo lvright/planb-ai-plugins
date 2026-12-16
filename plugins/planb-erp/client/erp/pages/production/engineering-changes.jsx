@@ -811,7 +811,7 @@ export default function EngineeringChangesPage() {
             </tr>
           </tbody>
         </table>
-        <div className="erp-report-title" style={{ fontSize: 13.5, margin: '4px 0 8px' }}>受影响对象与版本</div>
+        <div className="erp-report-title" style={{ fontSize: 14, margin: '4px 0 8px' }}>受影响对象与版本</div>
         <table className="erp-report-table">
           <thead>
             <tr>
@@ -838,7 +838,7 @@ export default function EngineeringChangesPage() {
         </table>
         {documentItems.length ? (
           <>
-            <div className="erp-report-title" style={{ fontSize: 13.5, margin: '16px 0 8px' }}>图纸变更前后</div>
+            <div className="erp-report-title" style={{ fontSize: 14, margin: '16px 0 8px' }}>图纸变更前后</div>
             <table className="erp-report-table">
               <thead>
                 <tr>

@@ -211,7 +211,7 @@ export default function AuxiliaryBalancesPage() {
             emptyAction={<Button size="sm" onClick={resetFilters}>清除筛选</Button>}
           />
         </Section>
-        <div style={{ marginTop: 12, fontSize: 11.5, color: 'var(--ink-3)', lineHeight: 1.9 }}>
+        <div style={{ marginTop: 12, fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.9 }}>
           <div>辅助核算维度来自凭证分录的辅助字段，只有记账时填写了对应维度才会归集；未填写统一进入「未指定」。</div>
           <div>演示账套只在往来分录填写客户维度，部门、供应商、项目与员工维度需要录入凭证时手工填写。</div>
         </div>

@@ -161,7 +161,7 @@ export default function CostAccountingPage() {
           ) : (
             <div className="erp-empty" style={{ padding: '26px 12px' }}>
               <b>本期成本为 0</b>
-              <p style={{ margin: '4px 0 0', fontSize: 11.5 }}>本期还没有归集到生产成本，先确认生产领料、工资与制造费用凭证已过账，再点击「计算成本」。</p>
+              <p style={{ margin: '4px 0 0', fontSize: 12 }}>本期还没有归集到生产成本，先确认生产领料、工资与制造费用凭证已过账，再点击「计算成本」。</p>
             </div>
           )}
         </Section>

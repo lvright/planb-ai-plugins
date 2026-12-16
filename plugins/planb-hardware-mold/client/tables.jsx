@@ -135,7 +135,7 @@ export function BomTable({ rows }) {
             </button>
           ))}
         </div>
-        <span className="fhmold-muted" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 10.5, whiteSpace: 'nowrap' }}>
+        <span className="fhmold-muted" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, whiteSpace: 'nowrap' }}>
           {profilePunchRows.length > 0 ? <span className="fhmold-tag is-punch" title="矩形/长槽/端子口等异形冲头单独保留在冲头分组">异形冲头 {profilePunchRows.length} 项</span> : null}
           单价与金额为参考估算（CNY）
         </span>
@@ -209,7 +209,7 @@ export function ProcessTable({ route, leadTimeDays, fallbackPlan }) {
   return (
     <div>
       <div className="fhmold-table-toolbar is-card">
-        <span className="fhmold-muted" style={{ fontSize: 10.5 }}>
+        <span className="fhmold-muted" style={{ fontSize: 12 }}>
           共 {rows.length} 道工序 · {groups.length} 个阶段 · 合计 {formatHours(totals.hours)} · {formatCny(totals.amount)}
         </span>
         <span className="fhmold-badge is-accent" style={{ marginLeft: 'auto' }}>交期 {formatDays(leadTimeDays)}</span>
@@ -423,7 +423,7 @@ export function QuotePanel({ cost }) {
         </div>
         <div className="fhmold-stat">
           <span className="fhmold-stat-label">报价单号</span>
-          <span className="fhmold-stat-value fhmold-mono" style={{ fontSize: 12.5 }}>{data.quoteNo || '—'}</span>
+          <span className="fhmold-stat-value fhmold-mono" style={{ fontSize: 14 }}>{data.quoteNo || '—'}</span>
           <span className="fhmold-stat-sub">由输入内容确定性派生</span>
         </div>
         <div className="fhmold-stat">
@@ -617,7 +617,7 @@ export function RiskList({ risks }) {
           <span className="fhmold-badge is-medium">中 {counts.medium}</span>
           <span className="fhmold-badge is-low">低 {counts.low}</span>
         </span>
-        <span className="fhmold-muted" style={{ marginLeft: 'auto', fontSize: 10.5 }}>按严重程度排序</span>
+        <span className="fhmold-muted" style={{ marginLeft: 'auto', fontSize: 12 }}>按严重程度排序</span>
       </div>
       <div className="fhmold-risk-list">
         {sorted.map((risk) => (

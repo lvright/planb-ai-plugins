@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
         style: {
           display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center',
           padding: '48px 24px', color: 'var(--ink-3)', fontFamily: 'var(--font-sans)',
-          fontSize: '13px',
+          fontSize: '14px',
         },
       }, '轨迹视图暂不可用')
     }

@@ -10,6 +10,7 @@ import {
   Badge, Button, DataTable, ErrorBlock, LoadingBlock, PageHeader, Progress, Section,
   Select, Toolbar,
 } from '../../ui.jsx'
+import { FinanceReportActions } from '../../finance-report.jsx'
 import { BarChart, Donut } from '../../charts.jsx'
 import { money, qty } from '../../format.js'
 import {
@@ -81,8 +82,7 @@ export default function CostReportPage() {
       subtitle={(company.short_name || company.name || '公司') + ' · ' + targetPeriod + ' · 成本构成与工单完工分析'}
       actions={(
         <>
-          <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-          <Button icon="printer" onClick={printReport}>打印</Button>
+          <FinanceReportActions title="成本报表" period={period} orientation="landscape" disabled={!summaryQuery.data} filename={'成本报表-' + period} />
           <Button icon="refresh" onClick={() => { summaryQuery.reload(); productionQuery.reload() }}>刷新</Button>
         </>
       )}

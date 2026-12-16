@@ -20,7 +20,7 @@ export function cn() {
 
 export function Button(props) {
   const {
-    variant = 'secondary', size = 'md', icon, iconSize = 14, children,
+    variant = 'secondary', size = 'md', icon, iconSize = 16, children,
     className, onClick, disabled, type = 'button', title, busy, style,
   } = props || {}
   return (
@@ -39,7 +39,7 @@ export function Button(props) {
 }
 
 export function IconButton(props) {
-  const { icon, label, onClick, size = 15, danger, disabled, className, title } = props || {}
+  const { icon, label, onClick, size = 16, danger, disabled, className, title } = props || {}
   return (
     <button
       type="button"
@@ -1256,7 +1256,7 @@ export function ConfirmDialog(props) {
         </>
       )}
     >
-      <div style={{ fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.7 }}>{description}</div>
+      <div style={{ fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.7 }}>{description}</div>
     </Modal>
   )
 }
@@ -1364,7 +1364,7 @@ export function StatList(props) {
             <b>{item.label}</b>
             {item.sub ? <span>{item.sub}</span> : null}
           </div>
-          <div className="erp-num" style={{ fontWeight: 550 }}>{item.value}</div>
+          <div className="erp-num" style={{ fontWeight: 500 }}>{item.value}</div>
         </div>
       ))}
     </div>
@@ -1387,7 +1387,7 @@ export function Segmented(props) {
               height: 24, padding: '0 10px', border: 0, borderRadius: 5, cursor: 'pointer',
               background: active ? 'var(--surface)' : 'transparent',
               color: active ? 'var(--ink)' : 'var(--ink-3)',
-              fontSize: 11.5, fontWeight: active ? 550 : 400,
+              fontSize: 12, fontWeight: active ? 550 : 400,
               boxShadow: active ? 'var(--shadow-sm)' : 'none',
             }}
           >{item.label}</button>

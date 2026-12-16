@@ -511,7 +511,7 @@ function StageCards(props) {
               <span style={{
                 width: 18, height: 18, borderRadius: 999, display: 'inline-flex', alignItems: 'center',
                 justifyContent: 'center', flex: '0 0 auto', background: state.color,
-                color: step.state === 'pending' ? 'var(--ink-3)' : '#fff', fontSize: 10, fontWeight: 600,
+                color: step.state === 'pending' ? 'var(--ink-3)' : '#fff', fontSize: 12, fontWeight: 600,
               }}>
                 {step.state === 'done' ? <Icon name="check" size={10} /> : index + 1}
               </span>

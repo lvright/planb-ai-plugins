@@ -61,7 +61,8 @@ function buildSheet(flat, process, spec) {
   const paperWidth = round(Math.max(160, bounds.width + margin * 2 + 20), 2)
   const paperHeight = round(Math.max(120, bounds.height + margin * 2 + titleHeight), 2)
   const originX = margin + 10
-  const originY = margin
+  // 工艺图层与刀线参考都让开底部标题带，标题/说明文字不再与轮廓重叠
+  const originY = margin + titleHeight
   const fy = (y) => paperHeight - originY - (bounds.maxY - y) - 0
   const fx = (x) => originX + (x - bounds.minX)
   return { referencePaths, bounds, margin, titleHeight, paperWidth, paperHeight, originX, originY, fx, fy }
@@ -71,6 +72,7 @@ function renderSvg(flat, process, spec, sheet) {
   const paths = []
   paths.push('<?xml version="1.0" encoding="UTF-8"?>')
   paths.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + sheet.paperWidth + 'mm" height="' + sheet.paperHeight + 'mm" viewBox="0 0 ' + sheet.paperWidth + ' ' + sheet.paperHeight + '">')
+  paths.push('<rect x="0" y="0" width="' + sheet.paperWidth + '" height="' + sheet.paperHeight + '" fill="#ffffff"/>')
   paths.push('<defs><style><![CDATA[')
   paths.push('.ref{fill:none;stroke:#cbd5e1;stroke-width:.22;stroke-dasharray:2 1.5}')
   paths.push('.cutref{fill:none;stroke:#c0392b;stroke-width:.25;stroke-dasharray:1.5 1.5;opacity:.45}')
@@ -91,11 +93,11 @@ function renderSvg(flat, process, spec, sheet) {
   for (const [x, y] of [[0, 0], [sheet.paperWidth, 0], [0, sheet.paperHeight], [sheet.paperWidth, sheet.paperHeight]]) {
     paths.push('<path d="M' + (x - 7) + ' ' + y + 'h14M' + x + ' ' + (y - 7) + 'v14" stroke="#0b1526" stroke-width=".3" fill="none"/>')
   }
-  const titleY = sheet.paperHeight - sheet.titleHeight + 9
+  const titleY = sheet.paperHeight - sheet.titleHeight + 6
   paths.push('<text class="title big" x="12" y="' + titleY + '">' + escapeXml(KIND_LABELS[process.kind] || process.name || process.kind) + ' · 工艺分色图</text>')
-  paths.push('<text class="sub" x="12" y="' + (titleY + 9) + '">项目：' + escapeXml(spec.name || '包装印刷方案') + ' · 刀版尺寸 ' + round(sheet.bounds.width, 1) + ' × ' + round(sheet.bounds.height, 1) + ' mm · 1:1 / mm</text>')
-  paths.push('<text class="sub" x="12" y="' + (titleY + 16) + '">工艺图层：' + escapeXml(process.name || process.kind) + ' · ' + (process.paths || []).length + ' 条路径 · 颜色 ' + (process.color || '') + '</text>')
-  paths.push('<text class="sub" x="12" y="' + (titleY + 23) + '">浅灰虚线为压痕，浅红虚线为刀线参考；只用于工艺定位，不替代正式刀模图。</text>')
+  paths.push('<text class="sub" x="12" y="' + (titleY + 8) + '">项目：' + escapeXml(spec.name || '包装印刷方案') + ' · 刀版尺寸 ' + round(sheet.bounds.width, 1) + ' × ' + round(sheet.bounds.height, 1) + ' mm · 1:1 / mm</text>')
+  paths.push('<text class="sub" x="12" y="' + (titleY + 14.5) + '">工艺图层：' + escapeXml(process.name || process.kind) + ' · ' + (process.paths || []).length + ' 条路径 · 颜色 ' + (process.color || '') + '</text>')
+  paths.push('<text class="sub" x="12" y="' + (titleY + 21) + '">浅灰虚线为压痕，浅红虚线为刀线参考；只用于工艺定位，不替代正式刀模图。</text>')
   paths.push('</svg>')
   return paths.join('\n')
 }

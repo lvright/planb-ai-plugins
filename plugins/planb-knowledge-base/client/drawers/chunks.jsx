@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Icon, Button, Drawer, Empty, Modal, Tag, formatBytes, formatTime } from '../ui.jsx'
 import { kb } from '../api.js'
 import { Markdown } from '../markdown.jsx'
+import { ocrMetaField, ocrNotice } from '../ocr-state.js'
 
 /** 能在抽屉里内嵌预览图的文件：和图片一样点开即看。 */
 const PREVIEWABLE = new Set(['dxf', 'dwg', 'step', 'stp', 'iges', 'igs', 'stl', 'svg', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
@@ -25,6 +26,8 @@ const PART_LABELS = {
   related: '同名文件',
   interpret: '图纸类型',
   meta: '文件信息',
+  ai: 'AI 解析',
+  features: '加工特征',
 }
 
 const META_LABELS = {
@@ -146,6 +149,27 @@ export function ChunkDrawer({ open, datasetId, filePath, focusIndex, onClose, mo
   const metaEntries = useMemo(() => {
     if (!file || !file.meta) return []
     const rows = []
+    const ai = file.meta.ai
+    if (ai) {
+      const typeLabel = String(ai.documentType || '').trim()
+      if (typeLabel) rows.push(['AI 资料类型', typeLabel + (ai.isManufacturing === false ? '（非制造资料）' : '')])
+      if (ai.graphicType) rows.push(['AI 图形类型', ai.graphicType])
+      if (ai.visualSummary) rows.push(['AI 画面描述', ai.visualSummary])
+      if (ai.summary) rows.push(['AI 内容摘要', ai.summary])
+    }
+    const geometry = file.meta.modelGeometry
+    if (geometry && typeof geometry === 'object') {
+      if (Array.isArray(geometry.bboxMm) && geometry.bboxMm.length === 3) rows.push(['模型外包尺寸', geometry.bboxMm.join(' × ') + ' mm'])
+      if (geometry.volumeMm3 !== undefined) rows.push(['模型体积', geometry.volumeMm3 + ' mm³'])
+      if (geometry.areaMm2 !== undefined) rows.push(['模型表面积', geometry.areaMm2 + ' mm²'])
+      if (geometry.solidCount !== undefined) rows.push(['拓扑数量', '实体 ' + geometry.solidCount + ' / 壳 ' + geometry.shellCount + ' / 面 ' + geometry.faceCount + ' / 边 ' + geometry.edgeCount])
+      if (geometry.surfaceTypes && Object.keys(geometry.surfaceTypes).length) rows.push(['曲面类型', Object.entries(geometry.surfaceTypes).map(([key, value]) => key + ' ' + value).join('、')])
+      if (Array.isArray(geometry.holes) && geometry.holes.length) rows.push(['孔候选', geometry.holes.map((item) => 'Φ' + item.diameterMm + ' × ' + item.count).join('、')])
+      if (geometry.featureCounts && Object.keys(geometry.featureCounts).length) {
+        const featureLabels = { hole: '孔', pocket: '口袋/槽', step: '台阶', passage: '通道', chamfer: '倒角', fillet: '圆角' }
+        rows.push(['加工特征', Object.entries(geometry.featureCounts).map(([key, count]) => (featureLabels[key] || key) + ' ' + count + ' 个').join('、')])
+      }
+    }
     const recognition = file.meta.recognition
     if (recognition) {
       if (recognition.product) rows.push(['产品/图名', recognition.product])
@@ -155,9 +179,8 @@ export function ChunkDrawer({ open, datasetId, filePath, focusIndex, onClose, mo
       if (Array.isArray(recognition.dimensions) && recognition.dimensions.length) rows.push(['关键尺寸', recognition.dimensions.slice(0, 10).join('、') + (recognition.dimensions.length > 10 ? ' …' : '')])
       if (recognition.size) rows.push(['外形尺寸', recognition.size])
     }
-    const ocr = file.meta.ocr
-    if (ocr) rows.push(['OCR', (ocr.chars || 0) + ' 字（' + (ocr.engine || 'macOS Vision') + '）'])
-    else if (file.meta.ocrReason) rows.push(['OCR', file.meta.ocrReason])
+    const ocrField = ocrMetaField(file.meta)
+    if (ocrField.length) rows.push(ocrField)
     for (const [key, value] of Object.entries(file.meta)) {
       if (key === 'entities') {
         const text = formatMeta('entities', value)
@@ -252,7 +275,7 @@ export function ChunkDrawer({ open, datasetId, filePath, focusIndex, onClose, mo
                 />
               )}
               <div className="fkb-pv-figure-note">
-                <span>{file.ext === 'dxf' ? 'DXF 自动生成的平面预览' : file.ext === 'pdf' ? 'PDF 第一页预览' : file.kind === 'image' ? '图片预览' : file.ext === 'stl' ? 'STL 抽样线框预览' : file.ext === 'step' || file.ext === 'stp' ? 'STEP 外包尺寸示意' : '文件预览'}</span>
+                <span>{file.ext === 'dxf' ? 'DXF 自动生成的平面预览' : file.ext === 'pdf' ? 'PDF 第一页预览' : file.kind === 'image' ? '图片预览' : file.ext === 'stl' ? 'STL 网格预览' : file.ext === 'step' || file.ext === 'stp' ? 'STEP 模型预览' : file.ext === 'iges' || file.ext === 'igs' ? 'IGES 模型预览' : '文件预览'}</span>
               </div>
             </div>
           ) : null}
@@ -260,13 +283,7 @@ export function ChunkDrawer({ open, datasetId, filePath, focusIndex, onClose, mo
           {file.kind === 'image' ? (
             <div className="fkb-notice">
               <Icon name="info" size={15} />
-              <span>
-                {file.meta && file.meta.ocr
-                  ? '已用 ' + (file.meta.ocr.engine || 'macOS Vision') + ' OCR 识别 ' + (file.meta.ocr.chars || 0) + ' 字，图里的文字已进入检索；识别有误差，尺寸与材料以原图为准。'
-                  : file.meta && file.meta.ocrReason
-                    ? '这张图片没有识别到文字：' + file.meta.ocrReason + '。可以按文件名检索，或补充同名 DXF/PDF 图纸。'
-                    : '图片已收录尺寸与元数据；图里的文字需要 OCR 可用才会进入检索。'}
-              </span>
+              <span>{ocrNotice(file.meta || {})}</span>
             </div>
           ) : null}
 

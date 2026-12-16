@@ -612,6 +612,9 @@ function analyzeDoc(doc) {
   const nodes = []
   const edges = []
   const analyses = []
+  if (doc && doc.meta && doc.meta.ai && doc.meta.ai.isManufacturing === false) {
+    return { chunks, nodes, edges, analyses }
+  }
   const ext = String(doc.ext || '').toLowerCase()
   const isBom = ext === 'xlsx' || ext === 'csv' || ext === 'tsv' || /bom|物料清单|明细表/i.test(doc.name)
   if (isBom) {
