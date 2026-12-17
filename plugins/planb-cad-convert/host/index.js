@@ -407,7 +407,7 @@ function optionalArgs(args) {
     'template', 'company', 'material', 'processFlow', 'preparedBy', 'verifiedBy', 'approvedBy',
     'subtitle', 'weight', 'designer', 'checker', 'approver', 'process', 'standardizer', 'stage',
     'page', 'dpi', 'pixelSize', 'rasterMode', 'threshold', 'pdfMode', 'pdfScale',
-    'unitScale', 'minAreaMm2',
+    'unitScale', 'minAreaMm2', 'precisionMm',
     'region', 'layers', 'blocks', 'preview', 'allowLarge', 'maxEntities', 'maxContours',
     'gapToleranceMm', 'maxChains',
     'assembly', 'clearanceMm', 'clearanceMode', 'groupBy', 'maxInstances',
@@ -557,6 +557,9 @@ async function convert3dTo2d(args, runCtx, config, runnerPath, logger) {
       '来源：' + String(meta.source_format || '').toUpperCase() + ' · 单位 mm · 比例 ' + scale
         + (meta.drawing_scale ? ' · 图纸比例 ' + meta.drawing_scale : ''),
     ]
+    if (Number.isFinite(Number(meta.precision_mm))) {
+      lines.push('精度：HLR 曲线自适应离散，最大弦高偏差 ' + Number(meta.precision_mm) + ' mm（可用 precisionMm 调整）')
+    }
     if (meta.paper) {
       lines.push('图幅：' + meta.paper + ' ' + String(meta.orientation || 'landscape')
         + ' · 共 ' + Number(meta.pages || 1) + ' 页'
@@ -741,6 +744,9 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
       '',
       '来源：' + String(meta.source_format || '').toUpperCase() + ' · 单位 mm',
     ]
+    if (Number.isFinite(Number(meta.precision_mm))) {
+      lines.push('精度：轮廓曲线展平/栅格简化容差 ' + Number(meta.precision_mm) + ' mm（可用 precisionMm 调整）')
+    }
     const bbox = bboxLine(meta.bbox)
     if (bbox) lines.push(bbox)
     if (Number.isFinite(Number(meta.volume))) lines.push('体积：' + (Math.round(Number(meta.volume) * 100) / 100) + ' mm³')
@@ -789,6 +795,7 @@ const REFERENCE = [
   '   - views：front / top / right / left / back / bottom / iso 任意组合，默认 [front, top, right]。',
   '   - paper：auto / A4 / A3 / A2 / A1 / A0；orientation：landscape / portrait。auto 优先 A4，放不下用 A3。',
   '   - scale：0.05–20 输出缩放倍数；drawingScale：指定图纸比例（如 "1:2" / 2）。放不下时自动降级并提示。',
+  '   - precisionMm：HLR 曲线离散最大弦高偏差 mm（默认 0.01）；圆弧/样条越精细采样点越多，直线始终取精确端点。',
   '   - title / drawingNumber / revision / date / projection（third/first）/ includeHidden / includeParts / maxParts / partViews 可覆盖标题栏。',
   '   - 多实体 STEP 通过 XCAF/实体拆分识别零件；combined 模式为每个零件输出独立分图页。',
   '   - 隐藏线来自 OCCT HLR（HLRBRep_Algo + HLRBRep_HLRToShape），真实可见/隐藏线分离。',
@@ -800,6 +807,7 @@ const REFERENCE = [
   '   - preview=true 额外输出 <name>-selection.png（选中轮廓 + region 框）；maxContours（默认 3000）限制过滤后的闭合轮廓数。',
   '   - assembly=true：按块实例生成装配树（block/layer 分组），每件单独拉伸；clearanceMode=stack 用 Z 偏移回写间隙并输出 *-assembly.json。',
   '   - PDF 读取矢量路径（1 pt = 0.3528 mm），无矢量路径时按指定 DPI 栅格回退；page 可选页码。',
+  '   - precisionMm：曲线展平/栅格化简最大偏差 mm（矢量默认 0.005，栅格默认 0.05）；pdfScale 按图纸比例放大（1:2 图纸传 2）。',
   '   - PNG/JPG 支持线稿（封闭区域）与轮廓/剪影两种模式，rasterMode：auto / lineart / silhouette；dpi 或 pixelSize 指定比例。',
   '   - 开放轮廓会计数并在结果里提示忽略；没有闭合轮廓时返回明确错误。',
   '',
@@ -815,11 +823,11 @@ const REFERENCE = [
   '4) 交付物卡片自动指向 PNG/PDF/SVG（image/pdf）或 STEP/DXF/DWG（drawing）。',
   '',
   '限制与注意：',
-  '- HLR 对网格（STL）和曲面按采样近似；隐藏线数量为 0 时可能是该视角下与可见线重合。',
+  '- HLR 曲线按 precisionMm 弦高容差自适应离散（默认 0.01 mm）；STL 出图前合并共面三角面；隐藏线数量为 0 时可能是该视角下与可见线重合。',
   '- DWG 输入/输出为最佳努力，依赖本机转换器（dwg2dxf/dxf2dwg/ODA）；失败会返回清晰错误，不静默产出空文件。',
   '- PDF/栅格输入为 best effort：PDF 需矢量闭合路径或清晰线稿；栅格图需封闭、对比清晰的轮廓。',
   '- 2D→3D 假定轮廓闭合且不自交；复杂图纸建议先清理为纯轮廓 DXF/PDF。',
-  '- DXF 按 $INSUNITS 换算为 mm；PDF 按 1 pt = 0.3528 mm；SVG 1 用户单位 = 1 mm；栅格按 DPI/pixelSize。',
+  '- DXF 按 $INSUNITS 换算为 mm；PDF 按 1 pt = 0.3528 mm（pdfScale 调整绘图比例）；SVG 按 width/height 与 viewBox、元素/分组 transform 换算；栅格按 DPI/pixelSize 并做圆拟合。',
   '- 需要 /opt/anaconda3/bin/python3（cadquery/OCP/ezdxf/Pillow）；PDF 输入需 PyMuPDF，栅格需 OpenCV，PDF 输出可选 reportlab。',
 ].join('\n')
 
@@ -827,7 +835,7 @@ function toolDefinitions() {
   return {
     threeD: {
       name: TOOL_3D_TO_2D,
-      description: 'Convert a 3D CAD file (STEP/STP/IGES/IGS/STL) into a formal 2D engineering drawing sheet with frame, title block (source, units, scale, date, drawing number, sheet index) and labelled views. Uses OCCT HLR for true visible/hidden line separation. Outputs SVG, DXF, PNG, PDF and best-effort DWG; sheet modes: views, combined (overall 3-view + 6-view + per-part sheets for multi-solid assemblies), six, parts. Input may be workspace-relative or an absolute read-only path; outputs are written to the session workspace cad-convert/.',
+      description: 'Convert a 3D CAD file (STEP/STP/IGES/IGS/STL) into a formal 2D engineering drawing sheet with frame, title block (source, units, scale, date, drawing number, sheet index) and labelled views. Uses OCCT HLR for true visible/hidden line separation; curves are adaptively discretised to a chord tolerance (precisionMm, default 0.01 mm) and STL coplanar triangles are unified before projection. Outputs SVG, DXF, PNG, PDF and best-effort DWG; sheet modes: views, combined (overall 3-view + 6-view + per-part sheets for multi-solid assemblies), six, parts. Input may be workspace-relative or an absolute read-only path; outputs are written to the session workspace cad-convert/.',
       parameters: {
         type: 'object',
         properties: {
@@ -839,6 +847,7 @@ function toolDefinitions() {
           paper: { type: 'string', enum: ['auto', 'A4', 'A3', 'A2', 'A1', 'A0'], description: 'Paper size (default auto: A4 if it fits, otherwise A3).' },
           orientation: { type: 'string', enum: ['landscape', 'portrait'], description: 'Paper orientation (default landscape).' },
           scale: { type: 'number', description: 'Output scale multiplier 0.05-20 (default 1). Title block shows the effective drawing scale.' },
+          precisionMm: { type: 'number', description: 'HLR curve discretisation chord tolerance in mm (default 0.01, range 0.0005-2). Smaller keeps arcs/splines closer to true geometry with more sampled points.' },
           drawingScale: { type: 'string', description: 'Optional fixed drawing scale such as "1:2" or "2:1"; auto-shinks with a warning if it does not fit.' },
           title: { type: 'string', description: 'Drawing title shown in the title block (default: output name).' },
           drawingNumber: { type: 'string', description: 'Drawing number for the title block (default: auto).' },
@@ -874,7 +883,7 @@ function toolDefinitions() {
     },
     twoD: {
       name: TOOL_2D_TO_3D,
-      description: 'Extrude 2D profiles into 3D solids. Inputs: DXF (preferred), DWG (via ODA File Converter with LibreDWG fallback), PDF (vector paths, raster fallback), SVG, and PNG/JPG/BMP/TIFF/WebP raster (line-art or silhouette). Closed contours become outer profiles/holes by containment; contours nested inside a hole (islands) become separate solids; LINE/ARC/SPLINE chains, INSERT blocks and HATCH boundaries are reconstructed. Outputs STEP, STL and an isometric PNG preview; thickness is the extrusion height in mm, unitScale overrides the DXF unit when  is missing/wrong. For assembly drawings use region / layers / blocks to select one view or part; whole drawings above 20000 modelspace entities are rejected unless allowLarge=true. Input may be workspace-relative or an absolute read-only path; outputs are written to the session workspace cad-convert/.',
+      description: 'Extrude 2D profiles into 3D solids. Inputs: DXF (preferred), DWG (via ODA File Converter with LibreDWG fallback), PDF (vector paths with adaptive Bezier flattening, raster fallback), SVG (width/height + viewBox units, element/group transforms and use references honoured), and PNG/JPG/BMP/TIFF/WebP raster (line-art or silhouette with least-squares circle fitting). Closed contours become outer profiles/holes by containment; contours nested inside a hole (islands) become separate solids; LINE/ARC/SPLINE chains, INSERT blocks and HATCH boundaries are reconstructed. Curve flattening/simplification tolerance is controlled by precisionMm (default 0.005 mm vector, 0.05 mm raster); unitScale overrides a missing/wrong DXF unit and pdfScale rescales scaled PDF sheets. Outputs STEP, STL and an isometric PNG preview; thickness is the extrusion height in mm. For assembly drawings use region / layers / blocks to select one view or part; whole drawings above 20000 modelspace entities are rejected unless allowLarge=true. Input may be workspace-relative or an absolute read-only path; outputs are written to the session workspace cad-convert/.',
       parameters: {
         type: 'object',
         properties: {
@@ -885,10 +894,12 @@ function toolDefinitions() {
           page: { type: 'number', description: 'PDF page number to read (default 1).' },
           dpi: { type: 'number', description: 'Raster/PDF-fallback resolution in DPI (default from image metadata or 96; PDF fallback 300).' },
           pixelSize: { type: 'number', description: 'Raster millimetres per pixel override (takes precedence over dpi).' },
+          precisionMm: { type: 'number', description: 'Maximum flattening/simplification deviation in mm for 2D contours (default 0.005 for DXF/PDF/SVG, 0.05 for raster, range 0.0005-2). Smaller is more precise with more points.' },
+          pdfScale: { type: 'number', description: 'PDF drawing scale factor (default 1, 1 pt = 0.3528 mm as printed). For a 1:2 scaled PDF pass 2 so the solid uses real length.' },
           rasterMode: { type: 'string', enum: ['auto', 'lineart', 'silhouette'], description: 'Raster extraction mode (default auto).' },
           threshold: { type: 'number', description: 'Raster foreground threshold 0-255 (default Otsu).' },
           pdfMode: { type: 'string', enum: ['auto', 'vector', 'raster'], description: 'PDF extraction mode (default auto: vector then raster fallback).' },
-          unitScale: { type: 'number', description: 'Optional extra scale multiplier applied to parsed SVG/PDF geometry.' },
+          unitScale: { type: 'number', description: 'Optional extra scale multiplier applied to parsed geometry (e.g. 25.4 for an inch DXF whose $INSUNITS is missing). SVG is now converted by width/height and viewBox, so normally leave this unset.' },
           region: {
             type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4,
             description: 'DXF/DWG selection box [x0, y0, x1, y1] in drawing coordinates. Required for assembly drawings: only contours whose centre is inside the box are extruded.',

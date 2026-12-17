@@ -29,6 +29,7 @@ PDF 为 `pdf`，DXF/STEP/STL/DWG 为 `drawing`。
   "sheet": "combined",
   "paper": "auto",
   "scale": 1,
+  "precisionMm": 0.01,
   "title": "支架装配图",
   "drawingNumber": "FBX-001",
   "revision": "B",
@@ -44,6 +45,7 @@ PDF 为 `pdf`，DXF/STEP/STL/DWG 为 `drawing`。
 | `sheet` | `views`（默认，按 views 出图）/ `combined`（总体三视图 + 总体六视图 + 多实体时每零件分图）/ `six`（六视图）/ `parts`（零件分图）/ `auto` |
 | `paper` / `orientation` | `auto`（默认，优先 A4，放不下用 A3）/ A4 / A3 / A2 / A1 / A0；landscape / portrait |
 | `scale` | 输出缩放倍数 0.05–20，默认 1；标题栏显示实际图纸比例 |
+| `precisionMm` | HLR 曲线自适应离散的最大弦高偏差 mm（默认 0.01，范围 0.0005–2，单边最多 4096 点）；直线始终取精确端点；结果写入 `meta.precision_mm` |
 | `drawingScale` | 指定图纸比例，如 `"1:2"`、`"2:1"` 或数值；放不下时自动降级并提示 |
 | `title` / `drawingNumber` / `revision` / `date` | 标题栏内容；默认标题=输出名、图号自动生成、版本 A、日期=今天 |
 | `projection` | `third`（默认）/ `first`，写入技术要求 |
@@ -71,7 +73,9 @@ PDF 为 `pdf`，DXF/STEP/STL/DWG 为 `drawing`。
 
 隐藏线由 OCCT HLR 计算：`HLRBRep_Algo` + `HLRAlgo_Projector` + `HLRBRep_HLRToShape`，
 分别取 `VCompound/OutLineVCompound/Rg1LineVCompound` 与 `HCompound/OutLineHCompound/Rg1LineHCompound`；
-曲线按采样离散（直线 2 点、曲线 48 点），再输出为 SVG path / DXF LWPOLYLINE / PNG 线段 / PDF 路径。
+曲线按弦高容差用 `GCPnts_QuasiUniformDeflection` 自适应离散（默认 0.01 mm，`precisionMm` 可调），再输出为
+SVG path / DXF LWPOLYLINE / PNG 线段 / PDF 路径；STL 网格在 HLR 前经 `ShapeUpgrade_UnifySameDomain` 合并共面相邻三角面，
+避免把三角剖分内部边画成图线。
 
 ## cad_2d_to_3d
 
@@ -84,6 +88,7 @@ PDF 为 `pdf`，DXF/STEP/STL/DWG 为 `drawing`。
 {
   "path": "drawings/bracket.dwg",
   "thickness": 4,
+  "precisionMm": 0.005,
   "formats": ["step", "stl", "png"],
   "name": "bracket-solid"
 }
@@ -98,6 +103,8 @@ PDF 为 `pdf`，DXF/STEP/STL/DWG 为 `drawing`。
 | `pdfMode` | `auto`（默认，矢量优先、栅格回退）/ `vector` / `raster` |
 | `dpi` / `pixelSize` | 栅格比例；pixelSize（mm/px）优先于 dpi |
 | `rasterMode` | `auto` / `lineart`（线稿封闭区域）/ `silhouette`（轮廓/剪影） |
+| `precisionMm` | 曲线展平/轮廓简化的最大偏差 mm（矢量默认 0.005，栅格默认 0.05，范围 0.0005–2）；越小越精确、顶点越多 |
+| `pdfScale` | PDF 绘图比例系数（默认 1，1 pt = 0.3528 mm 视为实长）；1:2 图纸传 2 换算成实长 |
 | `threshold` | 栅格前景阈值 0–255，默认 Otsu |
 | `region` | DXF/DWG 选区 `[x0, y0, x1, y1]`（图纸坐标）；只保留中心点落在框内的闭合轮廓 |
 | `layers` / `blocks` | 只转换这些图层 / 块参照；`blocks` 选中的顶层块参照按其插入图层放行，`layers` 只过滤块内实体 |
@@ -114,7 +121,8 @@ PDF 为 `pdf`，DXF/STEP/STL/DWG 为 `drawing`。
 - **DXF**：LWPOLYLINE（含 bulge 圆弧）、POLYLINE、CIRCLE、SPLINE 等经 `ezdxf.path` 展平；
   开放 LINE/ARC/SPLINE 按端点容差首尾相连成闭合轮廓，INSERT 用 `virtual_entities()` 展开，HATCH 取边界路径；
   TEXT/DIMENSION/POINT 等跳过；按 `$INSUNITS` 换算为 mm（4=mm、1=英寸→25.4、6=米→1000 等，0/无单位按 mm，
-  可用 `unitScale` 覆盖）。
+  可用 `unitScale` 覆盖）。展平容差先按 mm 指定再除以单位换算系数（米制图纸 1 单位=1000 mm 时不会被放大 1000 倍）；
+  多条开放线可接时选端点距离最近的实体，避免按实体顺序先接错把相邻零件拼成一条轮廓。
 - **DWG**：优先复用 `planb-cadquery` 的 ODA File Converter 转换 + 质量门禁；ODA 不可用时回退
   `ezdxf.addons.odafc` / `dwg2dxf`，libredwg 输出会先清理重复 handle 并做可读性校验，仍不可读则明确报错。
 - **总装图**：整图直接拉伸没有工程意义。实体数超过 20000 且未提供 `region` / `layers` / `blocks` 时直接拒绝，
@@ -122,19 +130,22 @@ PDF 为 `pdf`，DXF/STEP/STL/DWG 为 `drawing`。
 - **开放轮廓**：端点吸附容差按当前选区/块尺寸自适应（上限 1mm，可用 `gapToleranceMm` 覆盖），
   超过 `maxChains` 条开放线直接拒绝而不是长时间拼接；薄件/小轮廓（最小边 ≤ 2×厚度）会全部保留并计数。
 - **PDF**：PyMuPDF `page.get_drawings()` 读取矢量路径（line / cubic / rect / quad），
-  按 1 pt = 0.3528 mm 换算；无矢量闭合路径时按 `dpi`（默认 300）栅格回退；忽略页面边框级闭合路径。
+  三次贝塞尔按 `precisionMm` 自适应递归展平；按 1 pt = 0.3528 mm × `pdfScale` 换算；
+  无矢量闭合路径时按 `dpi`（默认 300）栅格回退；忽略页面边框级闭合路径。
 - **PNG/JPG**：OpenCV 提取封闭轮廓；`lineart` 模式取墨线包围的封闭区域，`silhouette` 模式取前景轮廓；
-  近似圆自动圆整；按 DPI 或 `pixelSize` 换算 mm；自动去除描边双线与重复轮廓。
-- **SVG**（best effort）：path（M/L/H/V/C/S/Q/T/A/Z）、polygon、rect、circle、ellipse；忽略 transform/style，
-  按 1 用户单位 = 1 mm。
+  近似圆用最小二乘拟合圆心/半径（不再用最小外接圆外扩）；多边形简化容差按 `precisionMm` 换算成像素；
+  按 DPI 或 `pixelSize` 换算 mm；长边超过 4096 px 时等比缩小并提示有效像素；自动去除描边双线与重复轮廓。
+- **SVG**：path（M/L/H/V/C/S/Q/T/A/Z）、polygon、polyline、rect（含圆角 rx/ry）、circle、ellipse、line、`use`；
+  按根 `width/height` 与 `viewBox`（含 `preserveAspectRatio`）换算成 mm（物理单位 mm/cm/in/pt/pc，无单位/px 按 96 DPI），
+  递归应用元素与分组的 `translate/scale/rotate/skew/matrix`，曲线按 `precisionMm` 自适应展平；仍不解析 CSS 样式表。
 - 闭合轮廓按包含关系建树：每个外轮廓只切自己的孔（重叠孔逐次切除，槽与孔相交也不会失效），
   孔中岛（深度 2/4…）单独成体；不再全局 union/cut，法兰不会再丢孔。
-- 去重只合并 bbox IoU≥0.98、面积差≤2%、质心距≤0.5% 且互不包含的轮廓（描边双线/重复路径），
-  不会把 100×100 外框和 90×90 孔误判为重复。
+- 去重只合并 bbox IoU≥0.98、面积差≤2%、质心距≤0.5% 且边界最大间距 ≤ max(0.02 mm, 0.15% 跨度) 的轮廓
+  （描边双线/重复路径）；同心圆环外圆与内孔等有间距的嵌套轮廓不会合并。
 - 开放轮廓只计数并提示忽略；没有闭合轮廓时返回明确错误。
 - 自检：BRepCheck 有效性、实体数、体积与「轮廓面积 × 厚度」偏差（>2% 警告）、零体积拒绝导出；
   结果写入 `meta.checks` 与 `stats.checks`；跨度 >5000 mm 或 <0.5 mm 时提示疑似单位错误。
-- 结果统计：闭合轮廓、外轮廓、孔、开放轮廓、跳过实体、包围盒、体积、输入类型、栅格模式/DPI。
+- 结果统计：闭合轮廓、外轮廓、孔、开放轮廓、跳过实体、包围盒、体积、输入类型、精度容差、栅格模式/DPI。
 
 ## 安装
 
@@ -198,16 +209,22 @@ pnpm run plugins:smoke        # 插件协议无头冒烟
 底部公司/编制审核/零件信息标题带、BOM 与技术要求在标题带上方；不传时保持原 GB 标题栏。
 SVG/DXF/PDF/PNG 都由同一份毫米场景生成，不是用 SVG 当母版；跨格式文本位置用 bbox DIFF 校验。
 
+`verify:cad-convert` 另含精度回归：圆柱 STEP 的顶视图圆弧弦高 ≤ `precisionMm` 且采样点加密、
+长方体 STL 三视图只保留 12 条棱边、同心嵌套圆环保留内孔、米制 DXF 展平与体积、
+SVG viewBox/单位/transform 尺寸与孔、栅格圆拟合直径、PDF 矢量圆体积。
+
 
 ## 已知限制
 
-- HLR 对网格（STL）和曲面按采样离散；隐藏线数量为 0 时可能是该视角下隐藏线与可见线重合（如立方体正视图）。
+- HLR 曲线按 `precisionMm` 弦高容差离散（结果仍是折线：SVG path / DXF LWPOLYLINE，不写 ARC/SPLINE 实体）；
+  隐藏线数量为 0 时可能是该视角下隐藏线与可见线重合（如立方体正视图）；STL 只合并共面三角面，曲面仍是网格近似。
 - 装配体按 solid 拆分，XCAF 名称缺失时使用 `PART n`；不解析配合/约束/材料/颜色。
-- SVG 输入为 best effort：忽略 transform/style、单位按 1:1 mm、复杂曲线离散；复杂二维图纸建议先转 DXF。
-- PDF 输入按 1 pt = 0.3528 mm 视为实长，不解析 PDF 的绘图比例/单位标注；PDF 页面边框/TITLE 块可能成为轮廓，建议使用纯轮廓 PDF。
-- 栅格输入依赖图像质量：线稿需闭合、对比清晰；照片/阴影/手绘会得到近似或失败轮廓；DPI 元数据缺失时默认 96（可用 dpi/pixelSize 覆盖）。
+- SVG 支持 viewBox/物理单位/元素与分组 transform/use；不解析 CSS 样式表、clipPath 与 filter，复杂二维图纸仍建议先转 DXF。
+- PDF 输入按 1 pt = 0.3528 mm × `pdfScale` 换算，不自动识别图纸标题栏比例；PDF 页面边框/TITLE 块可能成为轮廓，建议使用纯轮廓 PDF。
+- 栅格输入依赖图像质量：线稿需闭合、对比清晰；照片/阴影/手绘会得到近似或失败轮廓；DPI 元数据缺失时默认 96（可用 dpi/pixelSize 覆盖）；长边超过 4096 px 会缩小，细节精度受有效像素限制。
 - DWG 输入/输出为 best effort，依赖本机 dwg2dxf/dxf2dwg/ODA；libredwg 对复杂 DWG 的兼容性有限，失败会返回明确错误。
 - 2D→3D 假定轮廓闭合且不自交；自交/退化轮廓会被 BRepCheck 拦下并返回明确错误（不会再导出零体积文件）；重叠孔会逐次切除。
+- 2D→3D 的圆弧/圆按 `precisionMm` 展平为密集折线后拉伸，STEP 里不是解析圆柱面；需要更高几何精度时调小 `precisionMm`（如 0.001）。
 - 仅做单层拉伸（`thickness`），不支持多厚度/抽壳/倒角。
 - 多页 PNG/SVG/DXF 以 `-sheetN` 后缀输出；PDF 为单文件多页。不同页面共用同一图纸比例（combined 总图决定）。
 - DWG 由 libredwg 生成，复杂图纸可能在 AutoCAD 中出现兼容性提示；需要严格兼容时优先交付 DXF/PDF。

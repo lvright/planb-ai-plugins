@@ -107,8 +107,14 @@ ORTHO_POSITIONS = {
     'left': (0, 1), 'front': (1, 1), 'right': (2, 1), 'back': (3, 1),
     'top': (1, 0), 'bottom': (1, 2), 'iso': (3, 0),
 }
-CURVE_SAMPLES = 48
-MAX_SEGMENTS = 40000
+# 精度容差（mm）：HLR 曲线离散、2D 曲线展平、栅格轮廓简化的默认最大偏差。
+DEFAULT_PRECISION_MM = 0.01
+DEFAULT_VECTOR_PRECISION_MM = 0.005
+DEFAULT_RASTER_PRECISION_MM = 0.05
+MIN_PRECISION_MM = 0.0005
+MAX_PRECISION_MM = 2.0
+# 单条 HLR 边的采样点上限，避免超大半径圆弧在 0.0005 mm 容差下撑爆图纸。
+MAX_EDGE_POINTS = 4096
 PAPER_SIZES = {
     'A4': (297.0, 210.0),
     'A3': (420.0, 297.0),
@@ -181,6 +187,19 @@ def as_bool(value, fallback=False):
     return fallback
 
 
+def parse_precision_mm(value, default):
+    """
+    解析精度容差（mm）：非法值回退默认，并限制在可计算范围内
+    """
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = default
+    if not math.isfinite(parsed) or parsed <= 0:
+        parsed = default
+    return max(MIN_PRECISION_MM, min(MAX_PRECISION_MM, parsed))
+
+
 def ascii_text(text):
     return ''.join(ch if ord(ch) < 128 else '?' for ch in str(text or ''))
 
@@ -204,7 +223,25 @@ def clip_text(text, max_mm, size_mm, suffix='…'):
 
 
 # 三维加载
-def load_3d_shape(path):
+def unify_stl_shape(shape):
+    """
+    合并 STL 三角网里的共面相邻面，避免 HLR 把三角剖分内部边画成图线
+    """
+    try:
+        from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+        unify = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
+        unify.SetLinearTolerance(1e-4)
+        unify.SetAngularTolerance(1e-3)
+        unify.Build()
+        cleaned = unify.Shape()
+        if cleaned is not None and not cleaned.IsNull():
+            return cleaned, True
+    except Exception:
+        pass
+    return shape, False
+
+
+def load_3d_shape(path, warnings=None):
     """
     把 STEP/IGES/STL 读成 TopoDS_Shape；不支持的输入抛异常
     """
@@ -235,6 +272,10 @@ def load_3d_shape(path):
         ok = StlAPI_Reader().Read(shape, path)
         if not ok or shape.IsNull():
             raise RuntimeError('STL 读取失败')
+        shape, unified = unify_stl_shape(shape)
+        if warnings is not None:
+            warnings.append('STL 网格已在 HLR 前合并共面相邻三角面，减少三角网内部边'
+                            if unified else 'STL 网格拓扑清理未生效，按原始三角面出图')
         source = 'stl'
     else:
         raise RuntimeError('不支持的三维文件类型：' + ext)
@@ -425,26 +466,70 @@ def load_parts(path, shape, source, warnings):
 
 
 # HLR 投影
-def sample_edge(edge):
+def sample_edge(edge, tolerance=DEFAULT_PRECISION_MM):
+    """
+    按弦高容差采样投影边：直线保留端点，曲线按最大偏差自适应加点
+    """
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.GeomAbs import GeomAbs_Line
+    from OCP.GCPnts import GCPnts_QuasiUniformDeflection
     curve = BRepAdaptor_Curve(edge)
     first, last = curve.FirstParameter(), curve.LastParameter()
     if not (math.isfinite(first) and math.isfinite(last)) or last <= first:
         return []
     if curve.GetType() == GeomAbs_Line:
-        count = 2
-    else:
-        count = CURVE_SAMPLES
+        points = []
+        for t in (first, last):
+            value = curve.Value(t)
+            points.append(round_point((value.X(), value.Y())))
+        return dedupe(points)
+    target = max(1e-6, float(tolerance))
+    sampler = None
+    try:
+        sampler = GCPnts_QuasiUniformDeflection(curve, target)
+        if sampler.IsDone() and sampler.NbPoints() > MAX_EDGE_POINTS:
+            # 采样点超出预算时按弦高与段数平方反比放大容差，保证出图可读
+            scale = math.sqrt(float(sampler.NbPoints()) / float(MAX_EDGE_POINTS))
+            sampler = GCPnts_QuasiUniformDeflection(curve, target * scale)
+    except Exception:
+        sampler = None
     points = []
-    for index in range(count):
-        t = first + (last - first) * (index / float(count - 1))
+    if sampler is not None and sampler.IsDone() and sampler.NbPoints() >= 2:
+        count = sampler.NbPoints()
+        step = 1 if count <= MAX_EDGE_POINTS else max(1, int(math.ceil(count / float(MAX_EDGE_POINTS))))
+        indices = list(range(1, count + 1, step))
+        if indices[-1] != count:
+            indices.append(count)
+        for index in indices:
+            try:
+                t = sampler.Parameter(index)
+            except Exception:
+                continue
+            value = curve.Value(t)
+            points.append(round_point((value.X(), value.Y())))
+        points = dedupe(points)
+        if len(points) >= 2:
+            return points
+    # 采样器失败时的兜底：按容差估算弦段数（不超过 MAX_EDGE_POINTS）
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    box = Bnd_Box()
+    try:
+        BRepBndLib.Add_s(edge, box)
+        xmin, ymin, _, xmax, ymax, _ = box.Get()
+        span = max(xmax - xmin, ymax - ymin, target)
+        count = int(max(8, min(MAX_EDGE_POINTS, math.pi / max(1e-6, math.acos(max(-1.0, 1.0 - target / span))))))
+        count = max(8, min(MAX_EDGE_POINTS, count))
+    except Exception:
+        count = 48
+    for index in range(count + 1):
+        t = first + (last - first) * (index / float(count))
         value = curve.Value(t)
         points.append(round_point((value.X(), value.Y())))
     return dedupe(points)
 
 
-def compound_polylines(compound):
+def compound_polylines(compound, tolerance=DEFAULT_PRECISION_MM):
     """
     把 HLRToShape compound 采样成 z=0 平面上的投影折线
     """
@@ -458,7 +543,7 @@ def compound_polylines(compound):
     while explorer.More():
         try:
             edge = TopoDS.Edge_s(explorer.Current())
-            points = sample_edge(edge)
+            points = sample_edge(edge, tolerance)
             if len(points) >= 2:
                 polys.append(points)
         except Exception:
@@ -475,7 +560,7 @@ def polyline_key(points):
     return forward if forward <= backward else backward
 
 
-def project_view(shape, view_name):
+def project_view(shape, view_name, tolerance=DEFAULT_PRECISION_MM):
     """
     对一个正交视图运行 OCCT HLR；返回可见/隐藏折线
     """
@@ -494,11 +579,11 @@ def project_view(shape, view_name):
     hidden_parts = [hlr.HCompound(), hlr.OutLineHCompound(), hlr.Rg1LineHCompound()]
     visible = []
     for part in visible_parts:
-        visible.extend(compound_polylines(part))
+        visible.extend(compound_polylines(part, tolerance))
     hidden = []
     seen = {polyline_key(points) for points in visible}
     for part in hidden_parts:
-        for points in compound_polylines(part):
+        for points in compound_polylines(part, tolerance):
             key = polyline_key(points)
             if key in seen:
                 continue
@@ -529,9 +614,10 @@ class Projector(object):
     按形状/视图缓存 HLR 投影（整机与逐零件）
     """
 
-    def __init__(self, overall_shape, parts):
+    def __init__(self, overall_shape, parts, tolerance=DEFAULT_PRECISION_MM):
         self.overall_shape = overall_shape
         self.parts = parts
+        self.tolerance = tolerance
         self.cache = {}
         self.errors = []
 
@@ -541,7 +627,7 @@ class Projector(object):
             return self.cache[key]
         shape = self.overall_shape if scope == 'overall' else self.parts[index]['shape']
         try:
-            projection = project_view(shape, view_name)
+            projection = project_view(shape, view_name, self.tolerance)
         except Exception as error:
             self.errors.append('HLR 投影失败（' + view_name + '）：' + tail(str(error), 240))
             projection = {'visible': [], 'hidden': []}
@@ -3279,16 +3365,37 @@ def profile_sample_point(polygon):
     cx, cy = polygon_centroid(polygon)
     if point_in_polygon(cx, cy, polygon):
         return cx, cy
+    # 凹轮廓的质心可能落在轮廓外：用水平扫描线找最宽的内部区间，保证测试点严格在内部
+    ys = sorted({float(point[1]) for point in polygon})
     best = None
+    for index in range(len(ys) - 1):
+        low, high = ys[index], ys[index + 1]
+        if high - low <= 1e-9:
+            continue
+        y = (low + high) / 2.0
+        xs = []
+        count = len(polygon)
+        for edge in range(count):
+            x0, y0 = polygon[edge]
+            x1, y1 = polygon[(edge + 1) % count]
+            if (y0 > y) != (y1 > y):
+                xs.append(x0 + (x1 - x0) * (y - y0) / (y1 - y0))
+        xs.sort()
+        for pair in range(0, len(xs) - 1, 2):
+            width = xs[pair + 1] - xs[pair]
+            x = (xs[pair] + xs[pair + 1]) / 2.0
+            if width > 0 and point_in_polygon(x, y, polygon):
+                if best is None or width > best[0]:
+                    best = (width, (x, y))
+    if best is not None:
+        return best[1]
     for index in range(len(polygon)):
         x0, y0 = polygon[index]
         x1, y1 = polygon[(index + 1) % len(polygon)]
         mx, my = (x0 + x1) / 2.0, (y0 + y1) / 2.0
         if point_in_polygon(mx, my, polygon):
             return mx, my
-        if best is None:
-            best = polygon[index]
-    return best
+    return polygon[0]
 
 
 def shoelace(polygon):
@@ -3354,6 +3461,9 @@ def chain_open_chains(chains, warnings, gap_mm=None, max_chains=MAX_CHAINS):
     def joined(first, second):
         return abs(first[0] - second[0]) <= tolerance and abs(first[1] - second[1]) <= tolerance
 
+    def distance(first, second):
+        return math.hypot(first[0] - second[0], first[1] - second[1])
+
     used = [False] * len(chains)
     loops = []
     leftovers = 0
@@ -3365,23 +3475,44 @@ def chain_open_chains(chains, warnings, gap_mm=None, max_chains=MAX_CHAINS):
         extended = True
         while extended:
             extended = False
+            best = None
             for other_index in range(len(chains)):
                 if used[other_index]:
                     continue
                 other = chains[other_index]
-                if joined(points[-1], other[0]):
-                    points = points + other[1:]
-                elif joined(points[-1], other[-1]):
-                    points = points + list(reversed(other))[1:]
-                elif joined(points[0], other[-1]):
-                    points = other[:-1] + points
-                elif joined(points[0], other[0]):
-                    points = list(reversed(other))[:-1] + points
-                else:
+                if len(other) < 2:
                     continue
+                # 候选按端点最近距离选择，而不是按实体顺序先到先得：
+                # 相邻轮廓端点多处可接时，先接错的会把两个零件拼成一条错误轮廓。
+                if joined(points[-1], other[0]):
+                    candidate = (distance(points[-1], other[0]), other_index, 'end_start')
+                    if best is None or candidate < best:
+                        best = candidate
+                if joined(points[-1], other[-1]):
+                    candidate = (distance(points[-1], other[-1]), other_index, 'end_end')
+                    if best is None or candidate < best:
+                        best = candidate
+                if joined(points[0], other[-1]):
+                    candidate = (distance(points[0], other[-1]), other_index, 'start_end')
+                    if best is None or candidate < best:
+                        best = candidate
+                if joined(points[0], other[0]):
+                    candidate = (distance(points[0], other[0]), other_index, 'start_start')
+                    if best is None or candidate < best:
+                        best = candidate
+            if best is not None:
+                _gap, other_index, mode = best
+                other = chains[other_index]
+                if mode == 'end_start':
+                    points = points + other[1:]
+                elif mode == 'end_end':
+                    points = points + list(reversed(other))[1:]
+                elif mode == 'start_end':
+                    points = other[:-1] + points
+                else:
+                    points = list(reversed(other))[:-1] + points
                 used[other_index] = True
                 extended = True
-                break
         if len(points) >= 4 and joined(points[0], points[-1]):
             loop = dedupe([round_point(point, 5) for point in points[:-1]])
             if len(loop) >= 3 and shoelace(loop) > 1e-6:
@@ -3525,7 +3656,8 @@ def normalize_region(region):
 
 
 def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
-                         gap_mm=None, max_chains=MAX_CHAINS):
+                         gap_mm=None, max_chains=MAX_CHAINS,
+                         flatten_mm=DEFAULT_VECTOR_PRECISION_MM):
     """
     从 DXF 提取闭合轮廓。
 
@@ -3537,6 +3669,9 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
     warnings = []
     doc = read_dxf(path, warnings)
     unit_scale, insunits = dxf_unit_scale(doc)
+    # 展平容差是 mm；解析库的 flattening 按图纸单位计算，必须除以单位换算系数
+    # （米制图纸 1 单位=1000 mm 时，固定 0.05 单位会被放大成 50 mm 误差）。
+    flatten = max(1e-7, float(flatten_mm) / max(unit_scale, 1e-12))
     msp = doc.modelspace()
     block_cache = {}
     layer_set = {str(item) for item in (layers or []) if str(item).strip()} or None
@@ -3637,7 +3772,7 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
             for hatch_path in hatch_paths:
                 try:
                     points = [(float(vertex.x) * unit_scale, float(vertex.y) * unit_scale)
-                              for vertex in hatch_path.flattening(0.05)]
+                              for vertex in hatch_path.flattening(flatten)]
                 except Exception:
                     continue
                 if add_closed(points):
@@ -3648,7 +3783,7 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
         try:
             entity_path = ezpath.make_path(entity)
             points = [(float(vertex.x) * unit_scale, float(vertex.y) * unit_scale)
-                      for vertex in entity_path.flattening(0.05)]
+                      for vertex in entity_path.flattening(flatten)]
         except Exception:
             skipped += 1
             return
@@ -3691,11 +3826,13 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
 
 
 def profiles_from_entities(entities, unit_scale, warnings, gap_mm=None,
-                            max_chains=MAX_CHAINS, layer_set=None):
+                            max_chains=MAX_CHAINS, layer_set=None,
+                            flatten_mm=DEFAULT_VECTOR_PRECISION_MM):
     """
     从一个块实例展开后的实体里提取闭合轮廓（供装配树逐件拉伸）
     """
     from ezdxf import path as ezpath
+    flatten = max(1e-7, float(flatten_mm) / max(unit_scale, 1e-12))
     closed = []
     chains = []
     skip_types = ('TEXT', 'MTEXT', 'DIMENSION', 'LEADER', 'POINT', 'ATTDEF', 'ATTRIB', 'VIEWPORT',
@@ -3734,14 +3871,14 @@ def profiles_from_entities(entities, unit_scale, warnings, gap_mm=None,
             for hatch_path in hatch_paths:
                 try:
                     add_closed([(float(vertex.x) * unit_scale, float(vertex.y) * unit_scale)
-                                for vertex in hatch_path.flattening(0.05)])
+                                for vertex in hatch_path.flattening(flatten)])
                 except Exception:
                     continue
             return
         try:
             entity_path = ezpath.make_path(entity)
             points = [(float(vertex.x) * unit_scale, float(vertex.y) * unit_scale)
-                      for vertex in entity_path.flattening(0.05)]
+                      for vertex in entity_path.flattening(flatten)]
         except Exception:
             return
         if len(points) < 2:
@@ -3767,10 +3904,217 @@ def svg_numbers(text):
     return [float(value) for value in re.findall(r'[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?', text or '')]
 
 
-def arc_points(x0, y0, rx, ry, rotation, large_arc, sweep, x1, y1, count=24):
+def ellipse_points(cx, cy, rx, ry, tolerance, minimum=8, maximum=4096):
+    """
+    按弦高容差生成椭圆（圆）折线点，容差以对象半径计
+    """
+    rx, ry = abs(float(rx)), abs(float(ry))
+    if rx <= 0 or ry <= 0:
+        return []
+    radius = max(rx, ry)
+    step = 1.0
+    if tolerance is not None and 0 < float(tolerance) < radius * 2.0:
+        cosine = max(-1.0, min(1.0, 1.0 - float(tolerance) / radius))
+        step = 2.0 * math.acos(cosine)
+    if step <= 1e-9:
+        count = maximum
+    else:
+        count = int(math.ceil(2.0 * math.pi / step))
+    count = max(int(minimum), min(int(maximum), count))
+    return [(cx + rx * math.cos(2.0 * math.pi * index / count),
+             cy + ry * math.sin(2.0 * math.pi * index / count)) for index in range(count)]
+
+
+def fit_circle_points(points):
+    """
+    对轮廓点做最小二乘圆拟合，返回 (cx, cy, r, 径向残差 RMS)
+    """
+    try:
+        import numpy as np
+        arr = np.asarray([[float(point[0]), float(point[1])] for point in points], dtype=float)
+    except Exception:
+        return None
+    if arr.ndim != 2 or len(arr) < 6:
+        return None
+    x = arr[:, 0]
+    y = arr[:, 1]
+    design = np.column_stack([2.0 * x, 2.0 * y, np.ones_like(x)])
+    target = x * x + y * y
+    try:
+        solution, _residuals, _rank, _singular = np.linalg.lstsq(design, target, rcond=None)
+    except Exception:
+        return None
+    cx, cy = float(solution[0]), float(solution[1])
+    value = float(solution[2]) + cx * cx + cy * cy
+    if not all(math.isfinite(item) for item in (cx, cy, value)) or value <= 0:
+        return None
+    radius = math.sqrt(value)
+    radial = np.hypot(x - cx, y - cy) - radius
+    residual = float(np.sqrt(np.mean(radial * radial)))
+    return cx, cy, radius, residual
+
+
+SVG_LENGTH_UNITS_MM = {
+    'mm': 1.0, 'cm': 10.0, 'in': 25.4, 'pt': 25.4 / 72.0, 'pc': 25.4 / 6.0,
+    'px': 25.4 / 96.0, '': 25.4 / 96.0,
+}
+SVG_SKIP_TAGS = {
+    'defs', 'clippath', 'mask', 'pattern', 'marker', 'symbol', 'title', 'desc',
+    'metadata', 'style', 'script', 'lineargradient', 'radialgradient', 'filter',
+    'text', 'tspan', 'textpath', 'image', 'foreignobject', 'animate',
+    'animatetransform', 'animatecolor', 'set', 'stop', 'cursor', 'font', 'font-face', 'view',
+}
+
+
+def svg_parse_number_unit(text):
+    match = re.fullmatch(r'\s*([-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?)\s*([a-zA-Z%]*)\s*', str(text or ''))
+    if not match:
+        return None, ''
+    return float(match.group(1)), match.group(2).lower()
+
+
+def svg_length_mm(value, default=None):
+    """
+    根元素 width/height 换算成 mm：px 与无单位按 96 DPI，物理单位直接换算
+    """
+    number, unit = svg_parse_number_unit(value)
+    if number is None or unit == '%':
+        return default
+    if unit in SVG_LENGTH_UNITS_MM:
+        return number * SVG_LENGTH_UNITS_MM[unit]
+    return None
+
+
+def svg_user_length(value, default, mm_per_user):
+    """
+    元素几何长度换算到当前用户坐标；物理单位按视图比例换算，无单位/px 保持用户单位
+    """
+    number, unit = svg_parse_number_unit(value)
+    if number is None or unit == '%':
+        return default
+    if unit in ('', 'px'):
+        return number
+    if unit in SVG_LENGTH_UNITS_MM and mm_per_user > 0:
+        return number * SVG_LENGTH_UNITS_MM[unit] / mm_per_user
+    return number
+
+
+def svg_matrix_multiply(first, second):
+    """
+    2D 仿射矩阵相乘 first ∘ second（先应用 second，再应用 first）
+    """
+    a1, b1, c1, d1, e1, f1 = first
+    a2, b2, c2, d2, e2, f2 = second
+    return (
+        a1 * a2 + c1 * b2,
+        b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2,
+        b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1,
+        b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def svg_matrix_point(matrix, point):
+    a, b, c, d, e, f = matrix
+    return (a * point[0] + c * point[1] + e, b * point[0] + d * point[1] + f)
+
+
+def svg_matrix_scale(matrix):
+    a, b, c, d = matrix[:4]
+    return max(math.hypot(a, b), math.hypot(c, d), 1e-12)
+
+
+def svg_parse_transform(text, warnings=None):
+    """
+    解析 SVG transform 列表（matrix/translate/scale/rotate/skew）
+    """
+    matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    for name, raw in re.findall(r'([a-zA-Z]+)\s*\(([^)]*)\)', str(text or '')):
+        values = svg_numbers(raw)
+        key = name.lower()
+        item = None
+        if key == 'matrix' and len(values) >= 6:
+            item = tuple(values[:6])
+        elif key == 'translate' and len(values) >= 1:
+            item = (1.0, 0.0, 0.0, 1.0, values[0], values[1] if len(values) > 1 else 0.0)
+        elif key == 'scale' and len(values) >= 1:
+            scalar = values[1] if len(values) > 1 else values[0]
+            item = (values[0], 0.0, 0.0, scalar, 0.0, 0.0)
+        elif key == 'rotate' and len(values) >= 1:
+            angle = math.radians(values[0])
+            cos_a, sin_a = math.cos(angle), math.sin(angle)
+            rotation = (cos_a, sin_a, -sin_a, cos_a, 0.0, 0.0)
+            if len(values) >= 3:
+                cx, cy = values[1], values[2]
+                shift = (1.0, 0.0, 0.0, 1.0, cx, cy)
+                back = (1.0, 0.0, 0.0, 1.0, -cx, -cy)
+                item = svg_matrix_multiply(svg_matrix_multiply(shift, rotation), back)
+            else:
+                item = rotation
+        elif key == 'skewx' and len(values) >= 1:
+            item = (1.0, 0.0, math.tan(math.radians(values[0])), 1.0, 0.0, 0.0)
+        elif key == 'skewy' and len(values) >= 1:
+            item = (1.0, math.tan(math.radians(values[0])), 0.0, 1.0, 0.0, 0.0)
+        if item is None:
+            if warnings is not None:
+                warnings.append('忽略无法解析的 SVG transform：' + name)
+            continue
+        matrix = svg_matrix_multiply(matrix, item)
+    return matrix
+
+
+def svg_root_matrix(root, warnings):
+    """
+    按 width/height 与 viewBox 建立「用户坐标 → mm」的根变换
+    """
+    width_attr = root.get('width')
+    height_attr = root.get('height')
+    viewbox_attr = root.get('viewBox')
+    width_mm = svg_length_mm(width_attr)
+    height_mm = svg_length_mm(height_attr)
+    viewbox = None
+    if viewbox_attr:
+        values = svg_numbers(viewbox_attr)
+        if len(values) >= 4 and values[2] > 0 and values[3] > 0:
+            viewbox = (values[0], values[1], values[2], values[3])
+    if viewbox is not None:
+        vx, vy, vw, vh = viewbox
+        if width_mm is None and height_mm is None:
+            width_mm, height_mm = vw, vh
+            warnings.append('SVG 缺少 width/height，按 viewBox 1 用户单位 = 1 mm 处理')
+        elif width_mm is None:
+            width_mm = height_mm * vw / vh
+        elif height_mm is None:
+            height_mm = width_mm * vh / vw
+        scale_x = width_mm / vw
+        scale_y = height_mm / vh
+        preserve = str(root.get('preserveAspectRatio') or 'xMidYMid meet').strip()
+        if preserve.lower().startswith('none'):
+            return (scale_x, 0.0, 0.0, scale_y, -scale_x * vx, -scale_y * vy)
+        tokens = preserve.split()
+        align = tokens[0] if tokens else 'xMidYMid'
+        mode = tokens[1] if len(tokens) > 1 else 'meet'
+        scale = max(scale_x, scale_y) if mode == 'slice' else min(scale_x, scale_y)
+        align_x = 0.5 if 'xMid' in align else (1.0 if 'xMax' in align else 0.0)
+        align_y = 0.5 if 'YMid' in align else (1.0 if 'YMax' in align else 0.0)
+        offset_x = (width_mm - vw * scale) * align_x
+        offset_y = (height_mm - vh * scale) * align_y
+        return (scale, 0.0, 0.0, scale, offset_x - scale * vx, offset_y - scale * vy)
+    if width_attr is None and height_attr is None:
+        warnings.append('SVG 缺少 width/height 与 viewBox，按 1 用户单位 = 1 mm 处理')
+        return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    # 无 viewBox 时用户坐标单位是 px（CSS 96 DPI 假定）
+    factor = 25.4 / 96.0
+    return (factor, 0.0, 0.0, factor, 0.0, 0.0)
+
+
+def arc_points(x0, y0, rx, ry, rotation, large_arc, sweep, x1, y1, count=None, tolerance=None):
     rx, ry = abs(rx), abs(ry)
     if rx < 1e-9 or ry < 1e-9:
         return [(x1, y1)]
+    if tolerance is None and count is None:
+        count = 24
     phi = math.radians(rotation)
     cos_phi, sin_phi = math.cos(phi), math.sin(phi)
     dx, dy = (x0 - x1) / 2.0, (y0 - y1) / 2.0
@@ -3807,8 +4151,20 @@ def arc_points(x0, y0, rx, ry, rotation, large_arc, sweep, x1, y1, count=24):
         delta -= 2 * math.pi
     elif sweep and delta < 0:
         delta += 2 * math.pi
+    if tolerance is not None:
+        radius = max(rx, ry)
+        step = 1.0
+        if 0 < float(tolerance) < radius * 2.0:
+            step = 2.0 * math.acos(max(-1.0, min(1.0, 1.0 - float(tolerance) / radius)))
+        if step <= 1e-9:
+            count = 4096
+        else:
+            count = int(math.ceil(abs(delta) / step))
+        count = max(2, min(4096, count))
+    elif count is None:
+        count = 24
     points = []
-    for index in range(1, count + 1):
+    for index in range(1, int(count) + 1):
         theta = theta0 + delta * (index / float(count))
         px = cos_phi * rx * math.cos(theta) - sin_phi * ry * math.sin(theta) + cx
         py = sin_phi * rx * math.cos(theta) + cos_phi * ry * math.sin(theta) + cy
@@ -3816,7 +4172,41 @@ def arc_points(x0, y0, rx, ry, rotation, large_arc, sweep, x1, y1, count=24):
     return points
 
 
-def parse_svg_path(d):
+def svg_rounded_rect_points(x, y, width, height, rx, ry, tolerance):
+    rx = min(max(float(rx), 0.0), width / 2.0)
+    ry = min(max(float(ry), 0.0), height / 2.0)
+    if rx <= 1e-9 or ry <= 1e-9:
+        return [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+
+    def corner(cx, cy, start_deg, end_deg):
+        radius = max(rx, ry)
+        step = 1.0
+        if 0 < tolerance < radius * 2.0:
+            step = 2.0 * math.acos(max(-1.0, min(1.0, 1.0 - tolerance / radius)))
+        span = math.radians(abs(end_deg - start_deg))
+        count = max(2, min(1024, int(math.ceil(span / max(step, 1e-9)))))
+        result = []
+        for index in range(1, count + 1):
+            angle = math.radians(start_deg + (end_deg - start_deg) * index / float(count))
+            result.append((cx + rx * math.cos(angle), cy + ry * math.sin(angle)))
+        return result
+    points = [(x + rx, y)]
+    points.extend(corner(x + width - rx, y + ry, -90.0, 0.0))
+    points.extend(corner(x + width - rx, y + height - ry, 0.0, 90.0))
+    points.extend(corner(x + rx, y + height - ry, 90.0, 180.0))
+    points.extend(corner(x + rx, y + ry, 180.0, 270.0))
+    return points
+
+
+def quadratic_bezier_points(begin, control, end, tolerance):
+    control1 = (begin[0] + 2.0 / 3.0 * (control[0] - begin[0]),
+                begin[1] + 2.0 / 3.0 * (control[1] - begin[1]))
+    control2 = (end[0] + 2.0 / 3.0 * (control[0] - end[0]),
+                end[1] + 2.0 / 3.0 * (control[1] - end[1]))
+    return bezier_sample(begin, control1, control2, end, tolerance)
+
+
+def parse_svg_path(d, tolerance=DEFAULT_VECTOR_PRECISION_MM):
     tokens = re.findall(r'([MmLlHhVvCcSsQqTtAaZz])|([-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?)', d or '')
     stream = [(first or second) for first, second in tokens if first or second]
     index = 0
@@ -3840,14 +4230,13 @@ def parse_svg_path(d):
 
     def flush():
         nonlocal points, closed
-        clean = dedupe([round_point(point, 5) for point in points])
-        if len(clean) >= 2:
-            subpaths.append((clean, closed))
+        if len(points) >= 2:
+            clean = dedupe([round_point(point, 5) for point in points])
+            is_closed = closed or (len(clean) >= 2 and abs(clean[0][0] - clean[-1][0]) < 1e-9
+                                    and abs(clean[0][1] - clean[-1][1]) < 1e-9)
+            subpaths.append((clean, is_closed))
         points = []
         closed = False
-
-    def absolute(x, y):
-        return (current[0] + x, current[1] + y) if relative else (x, y)
 
     while index < len(stream):
         token = stream[index]
@@ -3866,7 +4255,7 @@ def parse_svg_path(d):
         relative = command.islower()
         if upper == 'M':
             values = read(2)
-            x, y = absolute(values[0], values[1])
+            x, y = (current[0] + values[0], current[1] + values[1]) if relative else (values[0], values[1])
             flush()
             current = (x, y)
             start = (x, y)
@@ -3875,7 +4264,7 @@ def parse_svg_path(d):
             last_control = None
         elif upper == 'L':
             values = read(2)
-            current = absolute(values[0], values[1])
+            current = (current[0] + values[0], current[1] + values[1]) if relative else (values[0], values[1])
             points.append(current)
             last_control = None
         elif upper == 'H':
@@ -3911,12 +4300,7 @@ def parse_svg_path(d):
                     control2 = (values[0], values[1])
                     end = (values[2], values[3])
             begin = current
-            for step in range(1, 17):
-                t = step / 16.0
-                mt = 1.0 - t
-                bx = mt * mt * mt * begin[0] + 3 * mt * mt * t * control1[0] + 3 * mt * t * t * control2[0] + t * t * t * end[0]
-                by = mt * mt * mt * begin[1] + 3 * mt * mt * t * control1[1] + 3 * mt * t * t * control2[1] + t * t * t * end[1]
-                points.append((bx, by))
+            points.extend(bezier_sample(begin, control1, control2, end, tolerance))
             last_control = control2
             current = end
         elif upper in ('Q', 'T'):
@@ -3933,20 +4317,16 @@ def parse_svg_path(d):
                 control = last_control or current
                 end = (current[0] + values[0], current[1] + values[1]) if relative else (values[0], values[1])
             begin = current
-            for step in range(1, 17):
-                t = step / 16.0
-                mt = 1.0 - t
-                points.append((
-                    mt * mt * begin[0] + 2 * mt * t * control[0] + t * t * end[0],
-                    mt * mt * begin[1] + 2 * mt * t * control[1] + t * t * end[1],
-                ))
+            points.extend(quadratic_bezier_points(begin, control, end, tolerance))
             last_control = control
             current = end
         elif upper == 'A':
             values = read(7)
-            rx, ry, rotation, large_arc, sweep = values[0], values[1], values[2], int(values[3]) != 0, int(values[4]) != 0
-            end = absolute(values[5], values[6])
-            points.extend(arc_points(current[0], current[1], rx, ry, rotation, large_arc, sweep, end[0], end[1]))
+            rx, ry, rotation = values[0], values[1], values[2]
+            large_arc, sweep = int(values[3]) != 0, int(values[4]) != 0
+            end = (current[0] + values[5], current[1] + values[6]) if relative else (values[5], values[6])
+            points.extend(arc_points(current[0], current[1], rx, ry, rotation,
+                                     large_arc, sweep, end[0], end[1], tolerance=tolerance))
             current = end
             last_control = None
         else:
@@ -3955,54 +4335,140 @@ def parse_svg_path(d):
     return subpaths
 
 
-def parse_svg_profiles(path):
+def parse_svg_profiles(path, precision_mm=DEFAULT_VECTOR_PRECISION_MM):
     tree = ET.parse(path)
     root = tree.getroot()
     profiles = []
     open_count = 0
     warnings = []
+    by_id = {}
+    for element in root.iter():
+        identifier = element.get('id')
+        if identifier:
+            by_id[str(identifier)] = element
+    precision_mm = parse_precision_mm(precision_mm, DEFAULT_VECTOR_PRECISION_MM)
+    root_transform = svg_root_matrix(root, warnings)
 
-    def add_subpaths(subpaths):
+    def add_geometry(subpaths, matrix):
         nonlocal open_count
         for points, closed in subpaths:
-            clean = dedupe([round_point(point, 5) for point in points])
-            if closed and len(clean) >= 3 and shoelace(clean) > 1e-6:
-                profiles.append(clean)
-            elif len(clean) >= 2:
+            if len(points) < 2:
                 open_count += 1
-    for element in root.iter():
+                continue
+            mapped = dedupe([round_point(svg_matrix_point(matrix, point), 5) for point in points])
+            if len(mapped) >= 2 and abs(mapped[0][0] - mapped[-1][0]) < 1e-6 \
+                    and abs(mapped[0][1] - mapped[-1][1]) < 1e-6:
+                closed = True
+                mapped = mapped[:-1]
+            if closed:
+                clean = dedupe(mapped)
+                if len(clean) >= 3 and shoelace(clean) > 1e-6:
+                    profiles.append(clean)
+                else:
+                    open_count += 1
+            elif len(mapped) >= 2:
+                open_count += 1
+
+    def walk(element, parent_matrix, depth=0):
         tag = local_name(element.tag)
+        lower = tag.lower()
+        if lower in SVG_SKIP_TAGS:
+            return
+        if str(element.get('display') or '').strip().lower() == 'none':
+            return
+        style = str(element.get('style') or '').lower().replace(' ', '')
+        if 'display:none' in style or 'visibility:hidden' in style:
+            return
+        own = svg_parse_transform(element.get('transform'), warnings)
+        local = svg_matrix_multiply(parent_matrix, own)
+        if lower == 'use':
+            if depth >= 8:
+                return
+            href = element.get('{http://www.w3.org/1999/xlink}href') or element.get('href') or ''
+            href = str(href).strip()
+            target = by_id.get(href.lstrip('#')) if href.startswith('#') else None
+            if target is None:
+                warnings.append('SVG use 引用的元素不存在：' + href)
+                return
+            local_scale = svg_matrix_scale(local)
+            x = svg_user_length(element.get('x'), 0.0, local_scale)
+            y = svg_user_length(element.get('y'), 0.0, local_scale)
+            used = svg_matrix_multiply(local, (1.0, 0.0, 0.0, 1.0, x, y))
+            if local_name(target.tag).lower() == 'symbol':
+                for child in list(target):
+                    walk(child, used, depth + 1)
+            else:
+                walk(target, used, depth + 1)
+            return
+        if lower in ('svg', 'g', 'a', 'switch'):
+            local_scale = svg_matrix_scale(local)
+            x = svg_user_length(element.get('x'), 0.0, local_scale) if lower == 'svg' else 0.0
+            y = svg_user_length(element.get('y'), 0.0, local_scale) if lower == 'svg' else 0.0
+            if x != 0.0 or y != 0.0:
+                local = svg_matrix_multiply(local, (1.0, 0.0, 0.0, 1.0, x, y))
+            for child in list(element):
+                walk(child, local, depth)
+            return
+        local_scale = svg_matrix_scale(local)
+        tolerance = max(1e-7, precision_mm / max(local_scale, 1e-12))
         try:
-            if tag == 'path':
-                if element.get('transform'):
-                    warnings.append('忽略 SVG transform（path）')
-                add_subpaths(parse_svg_path(element.get('d', '')))
-            elif tag == 'polygon':
-                points = svg_numbers(element.get('points', ''))
-                add_subpaths([(list(zip(points[0::2], points[1::2])), True)])
-            elif tag == 'polyline':
-                points = svg_numbers(element.get('points', ''))
-                add_subpaths([(list(zip(points[0::2], points[1::2])), False)])
-            elif tag == 'rect':
-                x, y, w, h = [float(element.get(name, '0')) for name in ('x', 'y', 'width', 'height')]
-                if w > 0 and h > 0:
-                    add_subpaths([([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], True)])
-            elif tag == 'circle':
-                cx, cy, r = [float(element.get(name, '0')) for name in ('cx', 'cy', 'r')]
-                if r > 0:
-                    points = [(cx + r * math.cos(2 * math.pi * i / 48.0), cy + r * math.sin(2 * math.pi * i / 48.0)) for i in range(48)]
-                    add_subpaths([(points, True)])
-            elif tag == 'ellipse':
-                cx, cy, rx, ry = [float(element.get(name, '0')) for name in ('cx', 'cy', 'rx', 'ry')]
-                if rx > 0 and ry > 0:
-                    points = [(cx + rx * math.cos(2 * math.pi * i / 48.0), cy + ry * math.sin(2 * math.pi * i / 48.0)) for i in range(48)]
-                    add_subpaths([(points, True)])
-            elif tag == 'line':
-                x1, y1, x2, y2 = [float(element.get(name, '0')) for name in ('x1', 'y1', 'x2', 'y2')]
-                add_subpaths([([(x1, y1), (x2, y2)], False)])
+            if lower == 'path':
+                subpaths = parse_svg_path(element.get('d', ''), tolerance)
+            elif lower == 'polygon':
+                values = svg_numbers(element.get('points', ''))
+                points = list(zip(values[0::2], values[1::2]))
+                subpaths = [(points, True)] if len(points) >= 2 else []
+            elif lower == 'polyline':
+                values = svg_numbers(element.get('points', ''))
+                points = list(zip(values[0::2], values[1::2]))
+                subpaths = [(points, False)] if len(points) >= 2 else []
+            elif lower == 'rect':
+                x = svg_user_length(element.get('x'), 0.0, local_scale)
+                y = svg_user_length(element.get('y'), 0.0, local_scale)
+                width = svg_user_length(element.get('width'), 0.0, local_scale)
+                height = svg_user_length(element.get('height'), 0.0, local_scale)
+                if width > 0 and height > 0:
+                    rx_attr = element.get('rx')
+                    ry_attr = element.get('ry')
+                    rx = svg_user_length(rx_attr, None, local_scale) if rx_attr not in (None, '') else None
+                    ry = svg_user_length(ry_attr, None, local_scale) if ry_attr not in (None, '') else None
+                    if rx is None and ry is None:
+                        rx, ry = 0.0, 0.0
+                    elif rx is None:
+                        rx = ry
+                    elif ry is None:
+                        ry = rx
+                    points = svg_rounded_rect_points(x, y, width, height, rx, ry, tolerance)
+                    subpaths = [(points, True)]
+                else:
+                    subpaths = []
+            elif lower == 'circle':
+                cx = svg_user_length(element.get('cx'), 0.0, local_scale)
+                cy = svg_user_length(element.get('cy'), 0.0, local_scale)
+                r = svg_user_length(element.get('r'), 0.0, local_scale)
+                subpaths = [(ellipse_points(cx, cy, r, r, tolerance, minimum=16), True)] if r > 0 else []
+            elif lower == 'ellipse':
+                cx = svg_user_length(element.get('cx'), 0.0, local_scale)
+                cy = svg_user_length(element.get('cy'), 0.0, local_scale)
+                rx = svg_user_length(element.get('rx'), 0.0, local_scale)
+                ry = svg_user_length(element.get('ry'), 0.0, local_scale)
+                subpaths = [(ellipse_points(cx, cy, rx, ry, tolerance, minimum=16), True)] if rx > 0 and ry > 0 else []
+            elif lower == 'line':
+                x1 = svg_user_length(element.get('x1'), 0.0, local_scale)
+                y1 = svg_user_length(element.get('y1'), 0.0, local_scale)
+                x2 = svg_user_length(element.get('x2'), 0.0, local_scale)
+                y2 = svg_user_length(element.get('y2'), 0.0, local_scale)
+                subpaths = [([(x1, y1), (x2, y2)], False)]
+            else:
+                return
         except Exception as error:
             warnings.append('跳过 ' + tag + '：' + str(error)[:120])
+            return
+        add_geometry(subpaths, local)
+
+    walk(root, root_transform)
     return profiles, open_count, warnings
+
 
 
 # PDF 2D 解析
@@ -4012,19 +4478,47 @@ def pdf_xy(point):
     return float(point[0]), float(point[1])
 
 
-def bezier_sample(p0, p1, p2, p3, steps=16):
+def bezier_sample(p0, p1, p2, p3, tolerance=0.05):
+    """
+    自适应展平三次贝塞尔：控制点到弦的偏差小于容差才停止细分
+    """
     values = []
-    for step in range(1, steps + 1):
-        t = step / float(steps)
-        mt = 1.0 - t
-        x = mt * mt * mt * p0[0] + 3 * mt * mt * t * p1[0] + 3 * mt * t * t * p2[0] + t * t * t * p3[0]
-        y = mt * mt * mt * p0[1] + 3 * mt * mt * t * p1[1] + 3 * mt * t * t * p2[1] + t * t * t * p3[1]
-        values.append((x, y))
+    limit = max(1e-4, float(tolerance))
+    stack = [(p0, p1, p2, p3, 0)]
+
+    def midpoint(first, second):
+        return ((first[0] + second[0]) / 2.0, (first[1] + second[1]) / 2.0)
+
+    while stack:
+        a, b, c, d, depth = stack.pop()
+        if depth >= 16:
+            values.append(d)
+            continue
+        dx, dy = d[0] - a[0], d[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length <= 1e-12:
+            deviation = max(math.hypot(b[0] - a[0], b[1] - a[1]),
+                            math.hypot(c[0] - a[0], c[1] - a[1]))
+        else:
+            deviation = max(abs((b[0] - a[0]) * dy - (b[1] - a[1]) * dx),
+                            abs((c[0] - a[0]) * dy - (c[1] - a[1]) * dx)) / length
+        if deviation <= limit:
+            values.append(d)
+            continue
+        ab = midpoint(a, b)
+        bc = midpoint(b, c)
+        cd = midpoint(c, d)
+        abc = midpoint(ab, bc)
+        bcd = midpoint(bc, cd)
+        abcd = midpoint(abc, bcd)
+        stack.append((abcd, bcd, cd, d, depth + 1))
+        stack.append((a, ab, abc, abcd, depth + 1))
     return values
 
 
 def extract_pdf_profiles(path, request, warnings):
     import fitz
+    precision_mm = parse_precision_mm(request.get('precisionMm'), DEFAULT_VECTOR_PRECISION_MM)
     page_no = 1
     try:
         page_no = int(request.get('page') or 1)
@@ -4037,7 +4531,14 @@ def extract_pdf_profiles(path, request, warnings):
         page = doc[page_no - 1]
         page_w = float(page.rect.width)
         page_h = float(page.rect.height)
-        scale = 25.4 / 72.0 * float(request.get('pdfScale') or 1.0)
+        try:
+            pdf_scale = float(request.get('pdfScale') or 1.0)
+        except (TypeError, ValueError):
+            pdf_scale = 1.0
+        if not math.isfinite(pdf_scale) or pdf_scale <= 0:
+            pdf_scale = 1.0
+        scale = 25.4 / 72.0 * pdf_scale
+        tolerance_pt = max(1e-5, precision_mm / max(scale, 1e-12))
         page_w_mm = page_w * scale
         page_h_mm = page_h * scale
         profiles = []
@@ -4076,7 +4577,7 @@ def extract_pdf_profiles(path, request, warnings):
                         flush()
                     if not current:
                         current.append(p0)
-                    current.extend(bezier_sample(p0, p1, p2, p3))
+                    current.extend(bezier_sample(p0, p1, p2, p3, tolerance_pt))
                 elif kind == 're':
                     flush()
                     rect = item[1]
@@ -4119,7 +4620,9 @@ def extract_pdf_profiles(path, request, warnings):
                     profiles.append(converted)
                 else:
                     open_count += 1
-        unit_note = ('PDF 第 ' + str(page_no) + ' 页矢量路径按 1 pt = 0.3528 mm 换算（视为 1:1 实长）')
+        unit_note = ('PDF 第 ' + str(page_no) + ' 页矢量路径按 1 pt = 0.3528 mm × pdfScale='
+                     + ('%g' % pdf_scale) + ' 换算（1 视为 1:1 实长），曲线展平容差 '
+                     + ('%g' % precision_mm) + ' mm')
         if not profiles:
             mode = str(request.get('pdfMode') or 'auto').lower()
             if mode != 'vector':
@@ -4184,12 +4687,15 @@ def extract_raster_profiles(source, request, warnings):
     else:
         image = image.convert('RGB')
     original_w, original_h = image.size
-    max_side = 3200
+    precision_mm = parse_precision_mm(request.get('precisionMm'), DEFAULT_RASTER_PRECISION_MM)
+    max_side = 4096
     downscale = min(1.0, float(max_side) / max(1, original_w, original_h))
     if downscale < 1.0:
         image = image.resize((max(1, int(original_w * downscale)), max(1, int(original_h * downscale))),
                              Image.Resampling.LANCZOS)
         mm_per_px = mm_per_px / downscale
+        warnings.append('图像长边 %d px 超过 %d px，已缩小 %.2f 倍；有效像素 %.4f mm/px'
+                        % (max(original_w, original_h), max_side, downscale, mm_per_px))
     gray = np.array(image.convert('L'))
     height, width = gray.shape
     border = np.concatenate([gray[0, :], gray[-1, :], gray[:, 0], gray[:, -1]]).astype(np.float32)
@@ -4238,6 +4744,9 @@ def extract_raster_profiles(source, request, warnings):
         mask = (fg * 255).astype(np.uint8)
         warnings.append('栅格按轮廓/剪影模式提取前景区域（阈值 %.0f）' % threshold)
     contours, _ = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    # 简化容差按 mm 目标换算成像素，不再使用固定 0.8 px（随 DPI 变化的绝对误差）
+    epsilon_px = max(0.5, precision_mm / max(1e-9, mm_per_px))
+    circle_tolerance_px = max(0.25, precision_mm / max(1e-9, mm_per_px))
     profiles = []
     open_count = 0
     skipped = 0
@@ -4250,15 +4759,22 @@ def extract_raster_profiles(source, request, warnings):
         if perimeter <= 0:
             skipped += 1
             continue
-        approx = cv2.approxPolyDP(contour, max(0.8, 0.002 * perimeter), True)
-        points = [tuple(point[0]) for point in approx]
+        points = None
+        fit = fit_circle_points(contour.reshape(-1, 2))
+        if fit is not None:
+            fit_cx, fit_cy, fit_radius, fit_residual = fit
+            circle_area = math.pi * fit_radius * fit_radius
+            area_delta = abs(area - circle_area) / max(1e-9, circle_area)
+            if (fit_radius > 2.0 and area_delta <= 0.12
+                    and fit_residual <= max(0.9, 0.04 * fit_radius)):
+                points = ellipse_points(fit_cx, fit_cy, fit_radius, fit_radius,
+                                        circle_tolerance_px, minimum=24, maximum=2048)
+        if points is None:
+            approx = cv2.approxPolyDP(contour, epsilon_px, True)
+            points = [tuple(point[0]) for point in approx]
         if len(points) < 3:
             skipped += 1
             continue
-        (cx, cy), radius = cv2.minEnclosingCircle(contour)
-        if radius > 1.0 and area / max(1e-9, math.pi * radius * radius) > 0.86 and len(points) >= 6:
-            points = [(cx + radius * math.cos(2 * math.pi * i / 48.0),
-                       cy + radius * math.sin(2 * math.pi * i / 48.0)) for i in range(48)]
         converted = [(float(x) * mm_per_px, float(height - y) * mm_per_px) for x, y in points]
         converted = dedupe([round_point(point, 4) for point in converted])
         if len(converted) >= 2 and abs(converted[0][0] - converted[-1][0]) < 1e-6 and abs(converted[0][1] - converted[-1][1]) < 1e-6:
@@ -4274,8 +4790,9 @@ def extract_raster_profiles(source, request, warnings):
             continue
         profiles.append(converted)
     unit_note = ('栅格图像按 ' + ('%.4f' % mm_per_px) + ' mm/px（' + ('%.0f' % dpi)
-                 + ' DPI）换算；轮廓为像素级近似')
-    metadata = {'mode': mode, 'dpi': dpi, 'pixel_size_mm': round(mm_per_px, 6)}
+                 + ' DPI）换算；轮廓简化/圆拟合容差 ' + ('%g' % precision_mm) + ' mm')
+    metadata = {'mode': mode, 'dpi': dpi, 'pixel_size_mm': round(mm_per_px, 6),
+                'precision_mm': precision_mm}
     return profiles, open_count, skipped, warnings, unit_note, metadata
 
 
@@ -4424,6 +4941,43 @@ def profile_box(polygon):
     }
 
 
+def point_segment_distance(x, y, first, second):
+    x0, y0 = first
+    x1, y1 = second
+    dx, dy = x1 - x0, y1 - y0
+    length2 = dx * dx + dy * dy
+    if length2 <= 1e-18:
+        return math.hypot(x - x0, y - y0)
+    t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / length2))
+    return math.hypot(x - (x0 + t * dx), y - (y0 + t * dy))
+
+
+def polygon_boundary_distance(x, y, polygon):
+    best = float('inf')
+    count = len(polygon)
+    for index in range(count):
+        value = point_segment_distance(x, y, polygon[index], polygon[(index + 1) % count])
+        if value < best:
+            best = value
+    return best
+
+
+def profile_boundary_gap(first, second):
+    """
+    两条轮廓边界的最大双向偏差（抽样），用于区分「重复绘制」与「有间距的嵌套轮廓」
+    """
+    gap = 0.0
+    for source, target in ((first, second), (second, first)):
+        count = len(source)
+        step = max(1, count // 16)
+        for index in range(0, count, step):
+            point = source[index]
+            value = polygon_boundary_distance(point[0], point[1], target)
+            if value > gap:
+                gap = value
+    return gap
+
+
 def dedupe_profiles(profiles, warnings):
     """
     只删除真正的重复轮廓（PDF 描边+填充、栅格边缘重复绘制）。
@@ -4456,6 +5010,10 @@ def dedupe_profiles(profiles, warnings):
             if abs(a['area'] - b['area']) > 0.02 * max(a['area'], b['area'], 1e-12):
                 continue
             if math.hypot(a['cx'] - b['cx'], a['cy'] - b['cy']) > 0.005 * span:
+                continue
+            # bbox/面积/质心都接近还不够：同心圆环外圆与内孔只差 1% 半径时也会通过上述阈值，
+            # 必须再比较边界间距，只有几乎重合的描边双线才允许合并。
+            if profile_boundary_gap(profiles[first], profiles[second]) > max(0.02, span * 0.0015):
                 continue
             # 圆环与它自己的孔 bbox 必然不同（IoU < 0.98），
             # 因此 bbox 完全相同就是重复，即使一方的采样点落在另一方内部
@@ -5175,19 +5733,20 @@ def op_3d_to_2d(request):
     name = request['name']
     formats = normalize_formats_3d(request)
     warnings = []
+    precision_mm = parse_precision_mm(request.get('precisionMm'), DEFAULT_PRECISION_MM)
     requested_scale = parse_ratio(request.get('scale'))
     if requested_scale is None or not math.isfinite(requested_scale) or requested_scale <= 0:
         requested_scale = 1.0
     requested_scale = max(0.05, min(20.0, float(requested_scale)))
     try:
-        shape, source = load_3d_shape(path)
+        shape, source = load_3d_shape(path, warnings)
         bbox = shape_bbox(shape)
         parts = load_parts(path, shape, source, warnings)
     except Exception as error:
         fail('无法读取三维文件：' + tail(str(error), 400))
     if not parts:
         fail('三维文件里没有可用的实体（solid）')
-    projector = Projector(shape, parts)
+    projector = Projector(shape, parts, precision_mm)
     pages, sheet_mode, requested_views = plan_pages(projector, parts, request, warnings)
     warnings.extend(error for error in projector.errors if error not in warnings)
     template = str(request.get('template') or '').strip().lower()
@@ -5242,6 +5801,7 @@ def op_3d_to_2d(request):
         'source_name': source_name,
         'source_name_ascii': ascii_text(source_name),
         'hlr': 'OCP HLRBRep_Algo',
+        'precision_mm': precision_mm,
         'bbox': bbox,
         'scale': requested_scale,
         'drawing_scale': scale_label(ratio),
@@ -5412,6 +5972,7 @@ def op_3d_to_2d(request):
             'hidden_edges': total_hidden,
             'pages': len(drawings),
             'parts': len(parts),
+            'precision_mm': precision_mm,
             'formats': formats,
         },
     }
@@ -5448,6 +6009,7 @@ def op_2d_to_assembly(request):
         max_instances = 100
     max_instances = max(1, min(5000, max_instances))
     formats = normalize_formats_2d(request)
+    precision_mm = parse_precision_mm(request.get('precisionMm'), DEFAULT_VECTOR_PRECISION_MM)
     region = request.get('region')
     layers = request.get('layers')
     blocks = request.get('blocks')
@@ -5500,7 +6062,7 @@ def op_2d_to_assembly(request):
                 warnings.append('块 %s 展开失败：%s' % (block_name, str(error)[:120]))
                 continue
             profiles = profiles_from_entities(children, unit_scale, warnings, gap_mm,
-                                               max_chains, layer_set)
+                                               max_chains, layer_set, precision_mm)
             if not profiles:
                 continue
             insert = entity.dxf.insert
@@ -5618,6 +6180,7 @@ def op_2d_to_assembly(request):
             'input_kind': source,
             'unit': 'mm',
             'thickness': thickness,
+            'precision_mm': precision_mm,
             'assembly': {
                 'instances': len(instances),
                 'groups': len(groups),
@@ -5636,6 +6199,7 @@ def op_2d_to_assembly(request):
             'planar_overlaps': len(overlaps),
             'clearance_mm': clearance,
             'inserts': len(inserts),
+            'precision_mm': precision_mm,
             'closed_contours': sum(item['contours'] for item in instances),
         }
         if insunits is not None:
@@ -5663,6 +6227,8 @@ def op_2d_to_3d(request):
         fail('thickness 必须是正数（mm）')
     thickness = max(0.01, min(10000.0, thickness))
     formats = normalize_formats_2d(request)
+    vector_precision = parse_precision_mm(request.get('precisionMm'), DEFAULT_VECTOR_PRECISION_MM)
+    raster_precision = parse_precision_mm(request.get('precisionMm'), DEFAULT_RASTER_PRECISION_MM)
     region = request.get('region')
     layers = request.get('layers')
     blocks = request.get('blocks')
@@ -5709,7 +6275,7 @@ def op_2d_to_3d(request):
             if ext == '.dxf':
                 profiles, open_count, skipped, warnings, unit_scale, insunits = extract_dxf_profiles(
                     path, layers=layers, region=region, blocks=blocks, meta=dxf_meta,
-                    gap_mm=gap_mm, max_chains=max_chains)
+                    gap_mm=gap_mm, max_chains=max_chains, flatten_mm=vector_precision)
                 source = 'dxf'
                 unit_note = ('DXF $INSUNITS=' + str(insunits) + '，按 '
                              + ('mm' if unit_scale == 1.0 else str(unit_scale) + ' mm/单位') + ' 换算')
@@ -5719,16 +6285,17 @@ def op_2d_to_3d(request):
                 dxf_path, dwg_converter = convert_dwg_to_dxf(path, temp_dir)
                 profiles, open_count, skipped, warnings, unit_scale, insunits = extract_dxf_profiles(
                     dxf_path, layers=layers, region=region, blocks=blocks, meta=dxf_meta,
-                    gap_mm=gap_mm, max_chains=max_chains)
+                    gap_mm=gap_mm, max_chains=max_chains, flatten_mm=vector_precision)
                 source = 'dwg'
                 unit_note = ('DWG 经 ' + dwg_converter + ' 转为 DXF 后解析；$INSUNITS=' + str(insunits)
                              + '，按 ' + ('mm' if unit_scale == 1.0 else str(unit_scale) + ' mm/单位') + ' 换算')
             elif ext == '.svg':
-                profiles, open_count, warnings = parse_svg_profiles(path)
+                profiles, open_count, warnings = parse_svg_profiles(path, vector_precision)
                 skipped = 0
                 unit_scale = 1.0
                 source = 'svg'
-                unit_note = 'SVG 按 1 用户单位 = 1 mm（best effort，忽略 transform）'
+                unit_note = ('SVG 按 width/height 与 viewBox 换算为 mm（物理单位 mm/cm/in/pt/pc，无单位按 96 DPI px），'
+                             '已应用元素/分组 transform 与 use；曲线展平容差 ' + ('%g' % vector_precision) + ' mm')
             elif ext == '.pdf':
                 try:
                     pdf_page = int(request.get('page') or 1)
@@ -5777,6 +6344,7 @@ def op_2d_to_3d(request):
             'thickness': thickness,
             'unit_scale': unit_scale,
             'input_kind': source,
+            'precision_mm': raster_precision if source == 'image' else vector_precision,
         }
         if insunits is not None:
             stats['insunits'] = insunits
@@ -5872,6 +6440,7 @@ def op_2d_to_3d(request):
                 'input_kind': source,
                 'unit': 'mm',
                 'thickness': thickness,
+                'precision_mm': raster_precision if source == 'image' else vector_precision,
                 'bbox': bbox,
                 'volume': volume,
                 'unit_note': unit_note,

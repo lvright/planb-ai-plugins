@@ -275,6 +275,203 @@ if (fs.existsSync(multiFixture)) {
   })
 }
 
+// 精度回归：合成夹具核对 3D→2D 曲线离散 / STL 拓扑清理 / 2D→3D 单位、变换、嵌套、栅格、PDF
+const precisionRoot = path.join(outRoot, 'precision')
+fs.rmSync(precisionRoot, { recursive: true, force: true })
+const fixtureDir = path.join(precisionRoot, 'fixtures')
+fs.mkdirSync(fixtureDir, { recursive: true })
+
+function runRunnerRaw(request, timeout = 240000) {
+  const res = spawnSync(python, [runner], { input: JSON.stringify(request) + '\n', encoding: 'utf8', timeout })
+  const line = String(res.stdout || '').split('\n').find((item) => item.includes('PLANB_CAD_CONVERT_RESULT'))
+  if (!line) return { ok: false, error: 'runner 未输出结果：' + String(res.stderr || '').slice(-600) }
+  try {
+    return JSON.parse(line.slice(line.indexOf('{')))
+  } catch (error) {
+    return { ok: false, error: '结果解析失败：' + String(error) }
+  }
+}
+
+function precisionOut(name) {
+  const dir = path.join(precisionRoot, 'out-' + name)
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+const fixtureScript = path.join(precisionRoot, 'generate-fixtures.py')
+fs.writeFileSync(fixtureScript, [
+  'import os, sys',
+  'import cadquery as cq',
+  'from cadquery import exporters',
+  'import ezdxf',
+  'from PIL import Image, ImageDraw',
+  'from reportlab.lib.units import mm',
+  'from reportlab.pdfgen import canvas',
+  'base = sys.argv[1]',
+  'exporters.export(cq.Workplane("XY").circle(50).extrude(20), os.path.join(base, "cylinder.step"))',
+  'exporters.export(cq.Workplane("XY").box(40, 30, 10), os.path.join(base, "box.stl"))',
+  'doc = ezdxf.new("R2010"); doc.header["$INSUNITS"] = 4; msp = doc.modelspace()',
+  'msp.add_circle((0, 0), 50); msp.add_circle((0, 0), 49.5)',
+  'doc.saveas(os.path.join(base, "nested.dxf"))',
+  'doc = ezdxf.new("R2010"); doc.header["$INSUNITS"] = 6; msp = doc.modelspace()',
+  'msp.add_circle((0, 0), 0.05)',
+  'doc.saveas(os.path.join(base, "meter.dxf"))',
+  'image = Image.new("L", (400, 400), 255); draw = ImageDraw.Draw(image)',
+  'draw.ellipse((100, 100, 300, 300), fill=0)',
+  'image.save(os.path.join(base, "circle.png"))',
+  'pdf = canvas.Canvas(os.path.join(base, "circle.pdf"), pagesize=(100 * mm, 100 * mm))',
+  'pdf.circle(50 * mm, 50 * mm, 25 * mm, stroke=1, fill=0)',
+  'pdf.save()',
+].join('\n') + '\n')
+fs.writeFileSync(path.join(fixtureDir, 'scaled.svg'), [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 200 120">',
+  '  <defs><circle id="hole" cx="35" cy="25" r="5"/></defs>',
+  '  <g transform="translate(5 5) scale(2)">',
+  '    <rect x="10" y="10" width="50" height="30" fill="none" stroke="black"/>',
+  '    <use href="#hole"/>',
+  '  </g>',
+  '</svg>',
+  '',
+].join('\n'))
+const fixtureRun = spawnSync(python, [fixtureScript, fixtureDir], { encoding: 'utf8', timeout: 180000 })
+check('精度回归夹具生成', () => {
+  assert.equal(fixtureRun.status, 0, '夹具生成失败：' + String(fixtureRun.stderr || '').slice(-600))
+  return 'STEP / STL / DXF / PNG / PDF / SVG'
+})
+
+const dxfAnalysisScript = path.join(precisionRoot, 'measure-circle-dxf.py')
+fs.writeFileSync(dxfAnalysisScript, [
+  'import ezdxf, json, math, sys',
+  'doc = ezdxf.readfile(sys.argv[1])',
+  'measured = None',
+  'for entity in doc.modelspace():',
+  '    if entity.dxftype() != "LWPOLYLINE" or entity.dxf.layer != "VISIBLE":',
+  '        continue',
+  '    points = [(float(p[0]), float(p[1])) for p in entity.get_points("xy")]',
+  '    if len(points) < 20:',
+  '        continue',
+  '    cx = sum(p[0] for p in points) / len(points)',
+  '    cy = sum(p[1] for p in points) / len(points)',
+  '    angles = sorted(math.atan2(y - cy, x - cx) for x, y in points)',
+  '    gaps = [angles[i + 1] - angles[i] for i in range(len(angles) - 1)]',
+  '    gaps.append(angles[0] + 2 * math.pi - angles[-1])',
+  '    radius = sum(math.hypot(x - cx, y - cy) for x, y in points) / len(points)',
+  '    measured = {"points": len(points), "radius": radius, "sagitta": radius * (1 - math.cos(max(gaps) / 2))}',
+  'print(json.dumps(measured))',
+].join('\n') + '\n')
+
+const cylinderPayload = runRunnerRaw({
+  op: '3d_to_2d', input: path.join(fixtureDir, 'cylinder.step'), outDir: precisionOut('cylinder'),
+  name: 'precision-cylinder', formats: ['dxf'], views: ['top'], sheet: 'views', precisionMm: 0.01,
+  includeDimensions: false, includeBalloons: false,
+})
+check('3D→2D 圆弧离散：0.01 mm 弦高容差且采样加密', () => {
+  assert.equal(cylinderPayload.ok, true, cylinderPayload.error || '')
+  const dxf = (cylinderPayload.files || []).find((item) => item.format === 'dxf')
+  assert.ok(dxf, '缺少 DXF 产物')
+  const measuredRun = spawnSync(python, [dxfAnalysisScript, dxf.path], { encoding: 'utf8', timeout: 60000 })
+  assert.equal(measuredRun.status, 0, 'DXF 解析失败：' + String(measuredRun.stderr || '').slice(-400))
+  const measured = JSON.parse(String(measuredRun.stdout || '').trim())
+  assert.ok(measured, '未找到圆投影轮廓')
+  const ratio = Number(cylinderPayload.meta.drawing_scale_ratio || 1)
+  assert.ok(measured.points >= 100, '采样点过少：' + measured.points)
+  assert.ok(measured.sagitta <= 0.01 * ratio * 1.05 + 0.001,
+    '弦高 ' + measured.sagitta.toFixed(4) + ' mm 超过 0.01 mm × ' + ratio)
+  assert.equal(Number(cylinderPayload.meta.precision_mm), 0.01)
+  return measured.points + ' 点 · 图纸半径 ' + measured.radius.toFixed(2) + ' mm · 弦高 ' + measured.sagitta.toFixed(4) + ' mm'
+})
+
+const stlPayload = runRunnerRaw({
+  op: '3d_to_2d', input: path.join(fixtureDir, 'box.stl'), outDir: precisionOut('stl'),
+  name: 'precision-box', formats: ['svg'], views: ['front', 'top', 'right'], sheet: 'views', precisionMm: 0.01,
+})
+check('3D→2D STL 共面合并：长方体三视图只保留 12 条棱边', () => {
+  assert.equal(stlPayload.ok, true, stlPayload.error || '')
+  const views = stlPayload.meta.views || []
+  const visible = views.reduce((sum, view) => sum + Number(view.visible_edges || 0), 0)
+  const hidden = views.reduce((sum, view) => sum + Number(view.hidden_edges || 0), 0)
+  assert.equal(visible, 12, '可见边 ' + visible)
+  assert.equal(hidden, 0, '隐藏边 ' + hidden)
+  assert.ok((stlPayload.warnings || []).some((item) => item.includes('合并共面相邻三角面')), '缺少 STL 合并提示')
+  return '3 视图 × 4 棱边'
+})
+
+const nestedPayload = runRunnerRaw({
+  op: '2d_to_3d', input: path.join(fixtureDir, 'nested.dxf'), outDir: precisionOut('nested'),
+  name: 'precision-nested', thickness: 2, formats: ['step'], precisionMm: 0.005,
+})
+check('2D→3D 嵌套轮廓去重：Ø100/Ø99 同心圆环保留内孔', () => {
+  assert.equal(nestedPayload.ok, true, nestedPayload.error || '')
+  assert.equal(Number(nestedPayload.stats.closed_contours), 2, '闭合轮廓 ' + nestedPayload.stats.closed_contours)
+  assert.equal(Number(nestedPayload.stats.hole_contours), 1, '孔 ' + nestedPayload.stats.hole_contours)
+  const expected = Math.PI * (50 * 50 - 49.5 * 49.5) * 2
+  const volume = Number(nestedPayload.stats.checks.volume)
+  assert.ok(Math.abs(volume - expected) / expected < 0.005, '体积 ' + volume + ' vs ' + expected.toFixed(2))
+  return '内孔保留 · 体积 ' + volume.toFixed(2) + ' mm³（理论 ' + expected.toFixed(2) + '）'
+})
+
+const meterPayload = runRunnerRaw({
+  op: '2d_to_3d', input: path.join(fixtureDir, 'meter.dxf'), outDir: precisionOut('meter'),
+  name: 'precision-meter', thickness: 2, formats: ['step'], precisionMm: 0.005,
+})
+check('2D→3D DXF 米制换算与展平：半径 0.05 单位 = Ø100 mm', () => {
+  assert.equal(meterPayload.ok, true, meterPayload.error || '')
+  assert.equal(Number(meterPayload.stats.unit_scale), 1000)
+  const bbox = meterPayload.meta.bbox
+  assert.ok(Math.abs(bbox.x - 100) < 0.2 && Math.abs(bbox.y - 100) < 0.2, 'bbox ' + JSON.stringify(bbox))
+  const expected = Math.PI * 50 * 50 * 2
+  const volume = Number(meterPayload.stats.checks.volume)
+  assert.ok(Math.abs(volume - expected) / expected < 0.005, '体积 ' + volume + ' vs ' + expected.toFixed(2))
+  return 'bbox ' + bbox.x + '×' + bbox.y + ' mm · 体积 ' + volume.toFixed(1) + ' mm³'
+})
+
+const svgPayload = runRunnerRaw({
+  op: '2d_to_3d', input: path.join(fixtureDir, 'scaled.svg'), outDir: precisionOut('svg'),
+  name: 'precision-svg', thickness: 2, formats: ['step'], precisionMm: 0.005,
+})
+check('2D→3D SVG viewBox/单位/transform：50×30 mm 带 Ø10 孔', () => {
+  assert.equal(svgPayload.ok, true, svgPayload.error || '')
+  const bbox = svgPayload.meta.bbox
+  assert.ok(Math.abs(bbox.x - 50) < 0.05 && Math.abs(bbox.y - 30) < 0.05, 'bbox ' + JSON.stringify(bbox))
+  const selection = Array.isArray(svgPayload.meta.selection_bbox) ? svgPayload.meta.selection_bbox : []
+  assert.ok(selection.length === 4 && Math.abs(selection[0] - 12.5) < 0.05 && Math.abs(selection[1] - 12.5) < 0.05,
+    '选区 ' + JSON.stringify(selection))
+  assert.equal(Number(svgPayload.stats.hole_contours), 1, '孔 ' + svgPayload.stats.hole_contours)
+  const expected = (50 * 30 - Math.PI * 25) * 2
+  const volume = Number(svgPayload.stats.checks.volume)
+  assert.ok(Math.abs(volume - expected) / expected < 0.01, '体积 ' + volume + ' vs ' + expected.toFixed(2))
+  return 'bbox ' + bbox.x + '×' + bbox.y + ' mm · 孔 1 · 体积 ' + volume.toFixed(1) + ' mm³'
+})
+
+const rasterPayload = runRunnerRaw({
+  op: '2d_to_3d', input: path.join(fixtureDir, 'circle.png'), outDir: precisionOut('raster'),
+  name: 'precision-raster', thickness: 1, formats: ['step'], pixelSize: 0.1, precisionMm: 0.05,
+})
+check('2D→3D 栅格圆拟合：Ø20 mm 误差 ≤ 0.1 mm', () => {
+  assert.equal(rasterPayload.ok, true, rasterPayload.error || '')
+  const bbox = rasterPayload.meta.bbox
+  assert.ok(Math.abs(bbox.x - 20) < 0.1 && Math.abs(bbox.y - 20) < 0.1, 'bbox ' + JSON.stringify(bbox))
+  const expected = Math.PI * 10 * 10
+  const volume = Number(rasterPayload.stats.checks.volume)
+  assert.ok(Math.abs(volume - expected) / expected < 0.01, '体积 ' + volume + ' vs ' + expected.toFixed(2))
+  return 'bbox ' + bbox.x + '×' + bbox.y + ' mm · 体积 ' + volume.toFixed(1) + ' mm³'
+})
+
+const pdfPayload = runRunnerRaw({
+  op: '2d_to_3d', input: path.join(fixtureDir, 'circle.pdf'), outDir: precisionOut('pdf'),
+  name: 'precision-pdf', thickness: 1, formats: ['step'], precisionMm: 0.01,
+})
+check('2D→3D PDF 矢量圆：Ø50 mm 与体积误差 < 1%', () => {
+  assert.equal(pdfPayload.ok, true, pdfPayload.error || '')
+  const bbox = pdfPayload.meta.bbox
+  assert.ok(Math.abs(bbox.x - 50) < 0.2 && Math.abs(bbox.y - 50) < 0.2, 'bbox ' + JSON.stringify(bbox))
+  const expected = Math.PI * 25 * 25
+  const volume = Number(pdfPayload.stats.checks.volume)
+  assert.ok(Math.abs(volume - expected) / expected < 0.01, '体积 ' + volume + ' vs ' + expected.toFixed(2))
+  return 'bbox ' + bbox.x + '×' + bbox.y + ' mm · 体积 ' + volume.toFixed(1) + ' mm³'
+})
+
 const failed = checks.filter((item) => !item.ok)
 if (failed.length > 0) {
   console.error('cad-convert 出图验收：' + (checks.length - failed.length) + ' 通过 / ' + failed.length + ' 失败')
