@@ -1,6 +1,6 @@
 # 发布说明（planb-sculta）
 
-本文件面向维护者：如何把本插件提交到 planb-plugins 单仓库并发布 Release。
+本文件面向维护者：如何把本插件提交到 planb-ai-plugins 单仓库并发布 Release。
 
 ## 1. 版本策略
 
@@ -19,9 +19,9 @@
 4. 确认 plugin.json 的 market.minHostVersion 与应用最低版本一致；
 5. 若改动了宿主调用方式，同步更新 docs 与应用仓库文档。
 
-## 3. 提交到 planb-plugins
+## 3. 提交到 planb-ai-plugins
 
-    # 在 planb-plugins 仓库根目录
+    # 在 planb-ai-plugins 仓库根目录
     cp -R /path/to/planb-ai/plugins/planb/planb-sculta plugins/planb-sculta
     git add plugins/planb-sculta
     git commit -m "Add planb-sculta 0.1.0"
@@ -41,7 +41,7 @@
     git tag planb-sculta-v0.1.0
     git push origin planb-sculta-v0.1.0
 
-planb-plugins 的 Release 工作流会生成并上传：
+planb-ai-plugins 的 Release 工作流会生成并上传：
 
     plugin-0.1.0.tgz
     plugin-0.1.0.tgz.sha256
@@ -109,7 +109,7 @@ planb-plugins 的 Release 工作流会生成并上传：
     benchmark/**/out/
     *.log
 
-planb-plugins 单仓库根建议包含（若尚未覆盖）：
+planb-ai-plugins 单仓库根建议包含（若尚未覆盖）：
 
     node_modules/
     .DS_Store
