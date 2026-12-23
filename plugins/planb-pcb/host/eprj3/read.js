@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { readContainer, splitDocs, parsePath, num, text, MIL_MM, SCH_UNIT_MM } from './records.js'
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -66,30 +67,48 @@ function readMetaTitle(doc) {
 
 /** 读取 .eprj3 索引文件，返回工程名与 sch/pcb 目录。 */
 export function readIndex(indexFile) {
+  const stat = fs.lstatSync(indexFile)
+  if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('工程索引不是普通文件或超过 32 MB。')
   let parsed
   try {
     parsed = JSON.parse(fs.readFileSync(indexFile, 'utf8').replace(/^\uFEFF/, ''))
   } catch (error) {
-    throw new Error('无法解析 .eprj3 索引文件：' + (error && error.message ? error.message : String(error)))
+    throw new Error('立创工程文件无法解析，请确认工程文件完整。')
   }
-  if (!parsed || typeof parsed !== 'object') throw new Error('.eprj3 索引文件不是 JSON 对象。')
+  if (!parsed || typeof parsed !== 'object') throw new Error('立创工程文件内容无法识别，请确认工程文件完整。')
   const profile = parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : {}
   const schematics = []
   for (const value of Object.values(profile.schematics || {})) {
     if (!value || typeof value !== 'object') continue
     const name = text(value.name) || text(value.uuid)
+    if (name && (/[\\/]/.test(name) || name === '.' || name === '..')) throw new Error('原理图目录名称无效。')
     if (name) schematics.push({ uuid: text(value.uuid), name })
   }
   const boards = []
   for (const value of Object.values(profile.boards || {})) {
     if (value && typeof value === 'object') boards.push({ uuid: text(value.uuid), title: text(value.title) })
   }
+  const pcbs = Object.values(profile.pcbs || {})
+  const groups = new Map(schematics.map((s) => [s.uuid, s.name]))
+  const pages = Object.values(profile.sheets || {}).map((sheet) => {
+    const folder = groups.get(sheet?.schematic_uuid)
+    const title = text(sheet?.title)
+    if (!folder || !title || /[\\/\0]/.test(title)) return null
+    return path.join(path.dirname(indexFile), 'sch', folder, title + '.esch2')
+  })
+  // 仅允许可以完整装配的单板工程，避免拼板、仿真或扩展资源在另存时丢失。
+  const layoutSupported = parsed.format === 'folder' && boards.length === 1 && pcbs.length === 1 &&
+    Boolean(boards[0].uuid && pcbs[0]?.title && pcbs[0].board === boards[0].uuid) &&
+    pages.length > 0 && !pages.includes(null) && new Set(pages).size === pages.length &&
+    Object.entries(profile).every(([key, value]) =>
+      ['boards', 'schematics', 'sheets', 'pcbs', 'owner'].includes(key) || !value || !Object.keys(value).length)
   return {
     name: text(parsed.name) || path.basename(indexFile, '.eprj3'),
     title: text(parsed.content) || text(parsed.name) || path.basename(indexFile, '.eprj3'),
     format: text(parsed.format),
     schematics,
     boards,
+    layout: layoutSupported ? { pcb: pcbs[0].title + '.epcb2', pages } : null,
   }
 }
 
@@ -181,6 +200,7 @@ function parseFootprintDoc(doc) {
       const pad = body.defaultPad && typeof body.defaultPad === 'object' ? body.defaultPad : {}
       const hole = body.hole && typeof body.hole === 'object' ? body.hole : null
       pads.push({
+        id: text(record.head.id),
         number: text(body.num),
         x: num(body.centerX),
         y: num(body.centerY),
@@ -189,7 +209,9 @@ function parseFootprintDoc(doc) {
         padType: text(pad.padType) || 'RECT',
         radius: num(pad.radius),
         layerId: num(body.layerId, 1),
-        drill: hole ? num(hole.diameter ?? hole.size ?? hole.holeDiameter) : 0,
+        drill: hole ? num(hole.diameter ?? hole.size ?? hole.holeDiameter ?? hole.width) : 0,
+        drillSlot: hole && (hole.holeType === 'SLOT' || (hole.height && hole.width && hole.width !== hole.height)),
+        drillOffset: Boolean(hole && (num(body.padOffsetX) || num(body.padOffsetY))),
         plated: body.plated !== false,
         angle: num(body.padAngle),
       })
@@ -203,61 +225,221 @@ function parseFootprintDoc(doc) {
   return { title, pads, polys }
 }
 
+// 预览允许降级。补线只能依赖有明确定义、能无歧义还原的源记录。
+const pcbPoint = (n) => Number.isFinite(n) && Math.abs(n) <= 1e7
+const pcbSize = (n) => pcbPoint(n) && n * MIL_MM >= 0.0001
+const pcbId = (s) => typeof s === 'string' && Boolean(s.trim()) && !s.includes('\0')
+
+function simplePad(body) {
+  const pad = body.defaultPad
+  if (!pcbId(body.num) || ![body.centerX, body.centerY, body.padAngle].every(pcbPoint)) return false
+  if (body.padType !== 'NORMAL' || body.plated !== true || body.netName || body.padOffsetX !== 0 || body.padOffsetY !== 0) return false
+  if (!Array.isArray(body.specialPad) || body.specialPad.length || !pcbSize(pad?.width) || !pcbSize(pad?.height)) return false
+  if ((pad.radius ?? 0) !== 0) return false
+  if (pad.padType !== 'RECT' && (!['ROUND', 'ELLIPSE'].includes(pad.padType) || pad.width !== pad.height)) return false
+  const hole = body.hole
+  if (body.layerId === 1 || body.layerId === 2) return hole === null
+  return body.layerId === 12 && hole?.holeType === 'ROUND' && pcbSize(hole.width) && hole.width === hole.height &&
+    hole.width < Math.min(pad.width, pad.height) && (hole.diameter ?? hole.size ?? hole.holeDiameter ?? hole.width) === hole.width
+}
+
+function simplePcbRecord({ type, body }) {
+  if (type === 'COMPONENT') return body.layerId === 1 && !body.mirror && !body.pinSwap &&
+    body.footprintPrimitives === true && [body.x, body.y, body.angle].every(pcbPoint)
+  if (type === 'LINE') return Number.isInteger(body.layerId) && isCopperId(body.layerId) && pcbSize(body.width) &&
+    [body.startX, body.startY, body.endX, body.endY].every(pcbPoint) && (body.startX !== body.endX || body.startY !== body.endY)
+  if (type === 'VIA') return body.viaType === 'NORMAL' && [body.centerX, body.centerY].every(pcbPoint) &&
+    pcbSize(body.viaDiameter) && pcbSize(body.holeDiameter) && body.viaDiameter > body.holeDiameter &&
+    body.startLayerId === undefined && body.endLayerId === undefined &&
+    (body.unusedInnerLayers === undefined || (Array.isArray(body.unusedInnerLayers) && !body.unusedInnerLayers.length))
+  if (type === 'PANELIZE') return body.on === false
+  if (type === 'ATTR') return !isCopperId(body.layerId) && body.layerId !== 11
+  if (type !== 'POLY') return true
+  if (body.layerId !== 11) return [3, 4].includes(body.layerId)
+  return body.polyType === 'BOARD_OUTLINE'
+}
+
+// 预览解析器会跳过未知命令，补线必须逐个验证原始坐标和命令。
+function straightPath(p) {
+  if (!Array.isArray(p)) return false
+  if (p[0] === 'R') {
+    return p.length >= 5 && p.length <= 8 && pcbPoint(p[1]) && pcbPoint(p[2]) &&
+      pcbSize(p[3]) && pcbSize(p[4]) && p.slice(5).every((n) => n === 0)
+  }
+  if (p.length < 8 || !pcbPoint(p[0]) || !pcbPoint(p[1])) return false
+  for (let i = 2; i < p.length;) {
+    if (p[i] === 'L') i++
+    if (!pcbPoint(p[i++]) || !pcbPoint(p[i++])) return false
+  }
+  return p[0] === p.at(-2) && p[1] === p.at(-1)
+}
+
+// 用与检查图元相同的 0.0001 mm 网格验证单外环和内槽，避免舍入后重合的边被当作通道。
+function outlineArea(contours) {
+  const count = contours.reduce((sum, p) => sum + p.length - 1, 0)
+  if (!contours.length || count > 2048) return 0
+  const side = ([x, y], [u, v], [a, b]) => (u - x) * (b - y) - (v - y) * (a - x)
+  const rings = []
+  const edges = []
+  for (const contour of contours) {
+    const points = contour.map(([x, y]) => [Math.round(x * 10000), Math.round(y * 10000)])
+    const n = points.length - 1
+    if (n < 3 || points[0][0] !== points[n][0] || points[0][1] !== points[n][1]) return 0
+    let area = 0
+    for (let i = 0; i < n; i++) {
+      const a = points[i], b = points[i + 1], c = points[(i + 2) % n]
+      if (a[0] === b[0] && a[1] === b[1]) return 0
+      if (!side(a, b, c) && (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) > 0) return 0
+      area += a[0] * b[1] - b[0] * a[1]
+      for (const edge of edges) {
+        if (edge.points === points && (i === edge.i + 1 || (i === n - 1 && edge.i === 0))) continue
+        const { a: u, b: v } = edge
+        if (Math.min(a[0], b[0]) > Math.max(u[0], v[0]) || Math.max(a[0], b[0]) < Math.min(u[0], v[0]) ||
+            Math.min(a[1], b[1]) > Math.max(u[1], v[1]) || Math.max(a[1], b[1]) < Math.min(u[1], v[1])) continue
+        if (side(a, b, u) * side(a, b, v) <= 0 && side(u, v, a) * side(u, v, b) <= 0) return 0
+      }
+      edges.push({ points, i, a, b })
+    }
+    if (!area) return 0
+    rings.push({ points, area: Math.abs(area) / 2e8 })
+  }
+  // 排除多块互不相交的板及槽内再套岛，轮廓顺序与顺逆时针不影响判定。
+  rings.sort((a, b) => b.area - a.area)
+  let area = rings[0].area
+  for (let i = 1; i < rings.length; i++) {
+    const [x, y] = rings[i].points[0]
+    for (let j = 0; j < i; j++) {
+      const p = rings[j].points
+      let inside = false
+      for (let k = 1; k < p.length; k++) {
+        const [ax, ay] = p[k - 1], [bx, by] = p[k]
+        if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside
+      }
+      if (inside !== (j === 0)) return 0
+    }
+    area -= rings[i].area
+  }
+  return round4(area)
+}
+
+function recordKey(record) {
+  try {
+    const key = JSON.parse(record.head.id)
+    return Array.isArray(key) && key[0] === record.type ? key : []
+  } catch {
+    return []
+  }
+}
+
+function uniqueIds(records) {
+  const seen = new Set()
+  for (const { head } of records) {
+    if (!pcbId(head.id) || seen.has(head.id) || !Number.isSafeInteger(head.ticket)) return false
+    seen.add(head.id)
+  }
+  return true
+}
+
 function parsePcbBoard(indexInfo, epcbFile, warnings) {
-  const stat = fs.statSync(epcbFile)
+  const stat = fs.lstatSync(epcbFile)
+  if (!stat.isFile()) throw new Error('PCB 源文件必须是普通文件。')
   if (stat.size > MAX_FILE_BYTES) throw new Error('PCB 源文件超过 ' + (MAX_FILE_BYTES / 1024 / 1024) + ' MB：' + path.basename(epcbFile))
-  const { records, dropped } = readContainer(epcbFile)
+  const source = fs.readFileSync(epcbFile, 'utf8')
+  const { records, dropped } = readContainer(epcbFile, source)
   if (dropped) warn(warnings, 'PCB 文件有 ' + dropped + ' 行无法解析，已跳过。')
   const docs = splitDocs(records)
   const main = docs.find((doc) => doc.type === 'PCB') || docs[docs.length - 1]
   if (!main) throw new Error('PCB 文件里没有 PCB 文档：' + path.basename(epcbFile))
+  const supported = new Set(['META', 'PRIMITIVE', 'CANVAS', 'LAYER', 'LAYER_PHYS', 'ACTIVE_LAYER', 'RULE_TEMPLATE',
+    'RULE', 'SILK_OPTS', 'D3_ATTRIBUTE', 'PREFERENCE', 'PANELIZE', 'NET', 'RULE_SELECTOR', 'POLY', 'PAD_NET',
+    'COMPONENT', 'ATTR', 'LINE', 'VIA'])
+  let editable = !dropped && main.type === 'PCB' && main === docs.at(-1) && docs.filter((d) => d.type === 'PCB').length === 1 &&
+    docs.every((doc) => ['SYMBOL', 'DEVICE', 'PCB', 'FOOTPRINT'].includes(doc.type) && pcbId(doc.head.uuid)) &&
+    new Set(docs.map((d) => d.uuid)).size === docs.length && uniqueIds(main.records) &&
+    main.records.every((record) => supported.has(record.type) && simplePcbRecord(record)) &&
+    docs.filter((d) => d.type === 'FOOTPRINT').every((d) => uniqueIds(d.records) && d.records.every(({ type, body }) => {
+      if (type === 'POLY' || type === 'ATTR') return [3, 4, 48, 49].includes(body.layerId)
+      if (type === 'PAD') return simplePad(body)
+      return ['META', 'LAYER', 'ACTIVE_LAYER', 'CANVAS', 'NET'].includes(type)
+    }))
 
   const footprintDocs = new Map()
-  const symbolDocs = new Map()
   for (const doc of docs) {
-    if (doc.type === 'FOOTPRINT') footprintDocs.set(doc.uuid, parseFootprintDoc(doc))
-    else if (doc.type === 'SYMBOL') symbolDocs.set(doc.uuid, doc)
+    if (doc.type !== 'FOOTPRINT') continue
+    const footprint = parseFootprintDoc(doc)
+    if (!footprint.pads.length || new Set(footprint.pads.map((pad) => pad.number)).size !== footprint.pads.length) editable = false
+    footprintDocs.set(doc.uuid, footprint)
   }
 
-  const layers = []
-  for (const record of main.records) {
-    if (record.type !== 'LAYER') continue
-    const id = typeof record.head.id === 'string' ? record.head.id : ''
-    const match = /\["LAYER",(\d+)\]/.exec(id)
-    const layerId = match ? Number(match[1]) : 0
-    const kind = text(record.body.layerType)
-    layers.push({ id: layerId, name: layerNameOf(layerId), title: text(record.body.layerName), kind: kind.toLowerCase() })
-  }
-
-  const outline = []
+  const outlines = []
+  let exactOutline = true
   for (const record of main.records) {
     if (record.type !== 'POLY') continue
     if (num(record.body.layerId) !== 11) continue
-    const points = parsePath(record.body.path)
-    for (const point of points) outline.push(point)
+    const raw = record.body.path
+    if (record.body.polyType !== 'BOARD_OUTLINE' || record.body.layerId !== 11) exactOutline = false
+    for (const value of Array.isArray(raw?.[0]) ? raw : [raw]) {
+      if (!straightPath(value)) exactOutline = false
+      const points = parsePath(value)
+      if (points.length >= 2) outlines.push(points)
+    }
   }
   let minX = Infinity
   let maxX = -Infinity
   let minY = Infinity
   let maxY = -Infinity
-  const track = (x, y) => {
+  const extendBounds = (x, y) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return
     minX = Math.min(minX, x)
     maxX = Math.max(maxX, x)
     minY = Math.min(minY, y)
     maxY = Math.max(maxY, y)
   }
-  for (const [x, y] of outline) track(x, y)
+  for (const outline of outlines) for (const [x, y] of outline) extendBounds(x, y)
+  // 有板框时，越界走线不得改变板尺寸和报价。
+  const track = outlines.length ? () => {} : extendBounds
 
-  const padNets = new Map()
+  const padNets = new Map(), padIds = new Map(), names = new Set(), layerIds = new Set()
+  const enabledCopper = new Set()
+  const attrsByComponent = new Map(), refs = new Set(), componentIds = new Set()
   for (const record of main.records) {
-    if (record.type !== 'PAD_NET') continue
-    try {
-      const key = JSON.parse(record.head.id)
-      if (Array.isArray(key) && key.length >= 3) padNets.set(String(key[1]) + '\u0000' + String(key[2]), text(record.body.padNet))
-    } catch {
-      continue
+    const { type, body } = record
+    if (type === 'LAYER') {
+      const key = recordKey(record)
+      const id = body.layerId
+      if (key.length !== 2 || key[1] !== id || !Number.isSafeInteger(id) || layerIds.has(id)) editable = false
+      if ([1, 2, 11].includes(id) && (body.use !== true || body.locked !== false)) editable = false
+      if (isCopperId(id) && body.use !== false) {
+        const expected = id === 1 ? 'TOP' : id === 2 ? 'BOTTOM' : 'SIGNAL'
+        if (body.use !== true || body.locked !== false || body.layerType !== expected) editable = false
+        enabledCopper.add(id)
+      }
+      if (id === 11 && body.layerType !== 'OUTLINE') editable = false
+      layerIds.add(id)
+    } else if (type === 'NET') {
+      const key = recordKey(record)
+      if (key.length !== 2 || (key[1] !== '' && !pcbId(key[1])) || names.has(key[1])) editable = false
+      names.add(key[1])
+    } else if (type === 'ATTR') {
+      const parent = text(body.parentId)
+      if (!attrsByComponent.has(parent)) attrsByComponent.set(parent, new Map())
+      const attrs = attrsByComponent.get(parent)
+      if (attrs.has(body.key)) editable = false
+      attrs.set(text(body.key), body.value)
+    } else if (type === 'PAD_NET') {
+      const key = recordKey(record)
+      const id = text(key[1]) + '\u0000' + text(key[2])
+      if (key.length !== 4 || !key.slice(1).every(pcbId) || padNets.has(id) || typeof body.padNet !== 'string') editable = false
+      padNets.set(id, text(body.padNet))
+      padIds.set(id, key[3])
     }
+  }
+  if (![1, 2, 11].every((id) => layerIds.has(id))) editable = false
+  // 内层编号从 15 起连续递增，层数按启用记录确定，保留尚未布线的内层。
+  if (enabledCopper.size < 2 || enabledCopper.size > 32 || enabledCopper.size % 2 ||
+      [...enabledCopper].some((id) => id > 12 + enabledCopper.size)) {
+    editable = false
+    warn(warnings, '铜层表需要启用顶层、底层和连续编号的内层，支持 2 到 32 个偶数铜层。')
   }
 
   const items = []
@@ -282,21 +464,25 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
       } catch {
         deviceName = ''
       }
-      const attrs = new Map()
-      for (const attr of main.records) {
-        if (attr.type !== 'ATTR' || text(attr.body.parentId) !== compId) continue
-        attrs.set(text(attr.body.key), attr.body.value)
-      }
+      const attrs = attrsByComponent.get(compId) || new Map()
       const ref = text(attrs.get('Designator'))
       const footprintUuid = text(attrs.get('Footprint'))
       const footprint = footprintDocs.get(footprintUuid) || null
+      if (!footprint || !pcbId(ref) || refs.has(ref) || componentIds.has(compId)) editable = false
+      refs.add(ref)
+      componentIds.add(compId)
       const angle = num(body.angle)
       const layerId = num(body.layerId, 1)
       const cx = num(body.x)
       const cy = num(body.y)
       track(cx, cy)
       const footprintName = footprint ? footprint.title : deviceName
-      if (ref) footprints.push({ ref, value: text(attrs.get('Name')) || deviceName, libId: footprintName, x: round4(cx * MIL_MM), y: round4(cy * MIL_MM), angle, layer: layerId === 2 ? 'B.Cu' : 'F.Cu' })
+      const mechanicalOnly = footprint?.pads.length && footprint.pads.every((pad) => pad.plated === false)
+      if (ref) footprints.push({
+        ref, value: text(attrs.get('Name')) || deviceName, libId: footprintName,
+        x: round4(cx * MIL_MM), y: round4(cy * MIL_MM), angle, layer: layerId === 2 ? 'B.Cu' : 'F.Cu',
+        ...(mechanicalOnly ? { mechanicalOnly: true } : {}),
+      })
       if (footprint) {
         for (const pad of footprint.pads) {
           const [offsetX, offsetY] = rotatePoint(pad.x, pad.y, angle)
@@ -304,7 +490,9 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
           const py = cy + offsetY
           track(px, py)
           padCount += 1
-          const net = padNets.get(compId + '\u0000' + pad.number) || ''
+          const key = compId + '\u0000' + pad.number
+          const net = padNets.get(key) || ''
+          if (padIds.get(key) !== pad.id || !names.has(net)) editable = false
           if (net) {
             padNetsSeen.set(net, (padNetsSeen.get(net) || 0) + 1)
             if (ref) pins.push({ ref, pin: pad.number, net, x: round4(px * MIL_MM), y: round4(py * MIL_MM), layer: layerId === 2 ? 'B.Cu' : 'F.Cu', drill: round4(pad.drill * MIL_MM) })
@@ -313,7 +501,7 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
           const shape = pad.padType === 'ELLIPSE' ? (Math.abs(pad.width - pad.height) < 0.01 ? 'circle' : 'oval') : pad.padType === 'ROUND' ? 'circle' : 'rect'
           items.push({
             t: 'pad',
-            layer: through ? 'F.Cu' : layerId === 2 && pad.layerId === 2 ? 'B.Cu' : layerNameOf(pad.layerId === 12 ? 1 : pad.layerId),
+            layer: through ? 'F.Cu' : layerId === 2 && pad.layerId === 1 ? 'B.Cu' : layerNameOf(pad.layerId),
             x: round4(px * MIL_MM),
             y: round4(py * MIL_MM),
             w: round4(pad.width * MIL_MM),
@@ -321,9 +509,13 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
             shape,
             angle: (angle + pad.angle) % 360,
             ...(through ? { through: true } : {}),
+            ...(pad.plated === false ? { plated: false } : {}),
+            ...(pad.drillSlot ? { drillSlot: true } : {}),
+            ...(pad.drillOffset ? { drillOffset: true } : {}),
             ...(pad.drill > 0 ? { drill: round4(pad.drill * MIL_MM) } : {}),
             ...(net ? { net } : {}),
             ...(pad.number ? { pin: pad.number } : {}),
+            ...(ref ? { ref } : {}),
           })
         }
         for (const poly of footprint.polys) {
@@ -337,11 +529,17 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
       }
     }
 
+    if (!padCount || padCount !== padNets.size || [...attrsByComponent.keys()].some((id) => !componentIds.has(id))) editable = false
     for (const record of main.records) {
+      if (['LINE', 'VIA'].includes(record.type) && (!pcbId(record.body.netName) || !names.has(record.body.netName))) editable = false
       if (record.type === 'LINE') {
         const body = record.body
         const layerId = num(body.layerId, 1)
         if (!isCopperId(layerId)) continue
+        if (!enabledCopper.has(layerId)) {
+          editable = false
+          warn(warnings, '走线位于未启用的铜层 ' + layerNameOf(layerId) + '，请在源工程中核对层表。')
+        }
         const x1 = num(body.startX)
         const y1 = num(body.startY)
         const x2 = num(body.endX)
@@ -368,11 +566,16 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
         viaCount += 1
         const net = text(body.netName)
         if (net) trackNetsSeen.set(net, (trackNetsSeen.get(net) || 0) + 1)
-        items.push({ t: 'via', layer: 'via', x: round4(x * MIL_MM), y: round4(y * MIL_MM), size: round4(num(body.viaDiameter, 26) * MIL_MM), drill: round4(num(body.holeDiameter, 12) * MIL_MM), ...(net ? { net } : {}) })
+        items.push({
+          t: 'via', layer: 'via', x: round4(x * MIL_MM), y: round4(y * MIL_MM),
+          size: round4(num(body.viaDiameter, 26) * MIL_MM), drill: round4(num(body.holeDiameter, 12) * MIL_MM),
+          ...(simplePcbRecord(record) ? { layers: ['F.Cu', 'B.Cu'] } : { customStack: true }),
+          ...(net ? { net } : {}),
+        })
       }
     }
   } catch (error) {
-    warn(warnings, 'PCB 记录解析中断：' + (error && error.message ? error.message : String(error)))
+    warn(warnings, 'PCB 记录解析中断，已跳过后续内容，请在源工程中复核。')
   }
 
   if (!Number.isFinite(minX) || !Number.isFinite(maxY)) {
@@ -398,8 +601,10 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
     pin.x = round4(pin.x - minX * MIL_MM)
     pin.y = round4(maxY * MIL_MM - pin.y)
   }
-  if (outline.length > 1) {
+  const contours = []
+  for (const outline of outlines) {
     const points = outline.map(([x, y]) => [round4((x - minX) * MIL_MM), round4((maxY - y) * MIL_MM)])
+    contours.push(points)
     items.push({ t: 'poly', layer: 'Edge.Cuts', points, width: 0.15, fill: false })
   }
 
@@ -408,50 +613,44 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
     .map((name) => ({ name, padCount: padNetsSeen.get(name) || 0, trackCount: trackNetsSeen.get(name) || 0 }))
     .sort((left, right) => right.padCount - left.padCount || left.name.localeCompare(right.name))
     .map((net, index) => ({ id: index + 1, ...net }))
-  const usedCopper = new Set(items.filter((item) => item.layer && /^(F\.Cu|B\.Cu|In\d+\.Cu)$/.test(item.layer)).map((item) => item.layer))
-  // 铜层总数按「顶层 + 底层 + 用到的最深内层」推断：只在顶层走线时仍应报 2 层。
-  let deepestInner = 0
-  for (const name of usedCopper) {
-    const inner = /^In(\d+)\.Cu$/.exec(name)
-    if (inner) deepestInner = Math.max(deepestInner, Number(inner[1]))
-  }
+  const areaMm2 = exactOutline ? outlineArea(contours) : 0
+  if (!(areaMm2 > 0)) warn(warnings, '板框须为单个闭合直线外环和互不相交的内槽，总边数不超过 2048。请在源工程复核轮廓。')
   const boardLayers = []
-  for (const layer of layers) {
-    if (!isCopperId(layer.id)) continue
-    if (!usedCopper.has(layer.name) && layer.name !== 'F.Cu' && layer.name !== 'B.Cu') continue
-    boardLayers.push({ name: layer.name, kind: 'copper', visible: true })
+  for (const id of [1, ...Array.from({ length: 32 }, (_, i) => i + 15), 2]) {
+    if (enabledCopper.has(id)) boardLayers.push({ name: layerNameOf(id), kind: 'copper', visible: true })
   }
   for (const extra of ['F.SilkS', 'B.SilkS', 'Edge.Cuts']) {
-    if (extra === 'Edge.Cuts' && !outline.length) continue
+    if (extra === 'Edge.Cuts' && !outlines.length) continue
     boardLayers.push({ name: extra, kind: extra === 'Edge.Cuts' ? 'edge' : 'silkscreen', visible: true })
   }
   const board = {
     bbox: { x: 0, y: 0, w: round4(widthMm), h: round4(heightMm) },
-    areaMm2: round4(widthMm * heightMm),
+    areaMm2,
     thicknessMm: 1.6,
-    copperLayerCount: Math.max(2, deepestInner + 2),
+    copperLayerCount: enabledCopper.size,
     layers: boardLayers,
     stackup: [],
-    outlineClosed: outline.length > 2,
+    outlineClosed: areaMm2 > 0,
     stats: {
       footprints: footprints.length,
-      pads: padCount,
+      pads: items.filter((item) => item.t === 'pad' && item.plated !== false).length,
       segments: segmentCount,
       vias: viaCount,
       zones: 0,
       nets: netNames.size,
       trackLengthMm: round4(trackLengthMm),
-      drillCount: viaCount + pins.filter((pin) => num(pin.drill) > 0).length,
-      componentCount: footprints.length,
+      drillCount: viaCount + items.filter((item) => item.t === 'pad' && item.drill > 0).length,
+      componentCount: footprints.filter((fp) => !fp.mechanicalOnly).length,
     },
     generator: 'easyeda-pro-eprj3',
     formatVersion: text(indexInfo.format),
   }
 
-  return {
-    board,
-    pcb: { items, footprints, nets: netList, pins },
-  }
+  const routing = editable && outlines.length >= 1 && board.outlineClosed && !warnings.length
+    ? { minX, maxY, revision: createHash('sha256').update(source).digest('hex') }
+    : null
+  if (!routing) warn(warnings, 'PCB 含不支持的图元、板框或封装与网络映射不完整。当前仅供预览，请在源工程中复核。')
+  return { board, routing, pcb: { items, footprints, nets: netList, pins } }
 }
 
 function readSymbolDoc(doc) {
@@ -494,7 +693,8 @@ function readSymbolDoc(doc) {
 }
 
 function parseSchematicSheet(sheetFile, warnings) {
-  const stat = fs.statSync(sheetFile)
+  const stat = fs.lstatSync(sheetFile)
+  if (!stat.isFile()) throw new Error('原理图源文件必须是普通文件。')
   if (stat.size > MAX_FILE_BYTES) throw new Error('原理图源文件超过 ' + (MAX_FILE_BYTES / 1024 / 1024) + ' MB：' + path.basename(sheetFile))
   const { records, dropped } = readContainer(sheetFile)
   if (dropped) warn(warnings, '原理图文件有 ' + dropped + ' 行无法解析，已跳过。')
@@ -652,12 +852,16 @@ export function parseEprj3Project(indexFile) {
   const dir = path.dirname(indexFile)
   const pcbFiles = []
   const pcbDir = path.join(dir, 'pcb')
+  for (const subdir of [pcbDir, path.join(dir, 'sch')]) {
+    if (fs.lstatSync(subdir, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('工程子目录不能为符号链接。')
+  }
   try {
     for (const file of fs.readdirSync(pcbDir)) if (file.toLowerCase().endsWith('.epcb2')) pcbFiles.push(path.join(pcbDir, file))
   } catch {
     warn(warnings, '工程目录里没有 pcb/ 源文件，PCB 预览与网络表跳过。')
   }
   const boardResult = pcbFiles.length ? parsePcbBoard(info, pcbFiles.sort()[0], warnings) : { board: null, pcb: { items: [], footprints: [], nets: [], pins: [] } }
+  if (pcbFiles.length > 1) warn(warnings, '多板工程仅预览第一块板。请在原生工程中编辑。')
 
   let schematic = { bbox: null, items: [], sheets: [], symbols: [] }
   const symbols = []
@@ -665,18 +869,22 @@ export function parseEprj3Project(indexFile) {
   const schematicNets = []
   for (const schematicInfo of info.schematics) {
     const folder = path.join(dir, 'sch', schematicInfo.name)
+    if (fs.lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('原理图子目录不能为符号链接。')
     let files = []
     try {
       files = fs.readdirSync(folder).filter((file) => file.toLowerCase().endsWith('.esch2')).sort()
     } catch {
-      warn(warnings, '原理图目录不存在：sch/' + schematicInfo.name)
+      warn(warnings, '原理图目录不存在：' + schematicInfo.name + '，请在源工程中复核。')
       continue
     }
     for (const file of files) {
       schematics.push(path.join(folder, file))
       try {
         const parsed = parseSchematicSheet(path.join(folder, file), warnings)
-        if (!parsed) continue
+        if (!parsed) {
+          warn(warnings, '未找到原理图页面：' + file)
+          continue
+        }
         if (!schematic.items.length) schematic = parsed.schematic
         else {
           schematic.items.push(...parsed.schematic.items)
@@ -686,11 +894,16 @@ export function parseEprj3Project(indexFile) {
         schematicNets.push(...parsed.nets)
         if (parsed.schematic.bbox && !schematic.bbox) schematic.bbox = parsed.schematic.bbox
       } catch (error) {
-        warn(warnings, '原理图解析失败（' + file + '）：' + (error && error.message ? error.message : String(error)))
+        warn(warnings, '原理图解析失败（' + file + '），已跳过该页，请在源工程中复核。')
       }
     }
   }
 
+  const indexes = fs.readdirSync(dir).filter((file) => /\.eprj3$/i.test(file))
+  const layoutComplete = indexes.length === 1 && pcbFiles.length === 1 &&
+    info.layout?.pcb === path.basename(pcbFiles[0]) && info.layout.pages.length === schematics.length &&
+    info.layout.pages.every((page) => schematics.includes(page))
+  if (!layoutComplete) warn(warnings, '只读工程。请检查索引与板文件、原理图是否一致，并在原生编辑器中处理拼板或额外资源。')
   return {
     name: info.name,
     title: info.title,
@@ -698,6 +911,7 @@ export function parseEprj3Project(indexFile) {
     indexFile,
     files: { pcb: pcbFiles.slice().sort(), schematics },
     board: boardResult.board,
+    routing: layoutComplete && !warnings.length ? boardResult.routing : null,
     pcb: boardResult.pcb,
     schematic,
     symbols,

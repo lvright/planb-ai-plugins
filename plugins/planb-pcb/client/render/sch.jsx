@@ -118,7 +118,7 @@ function renderPin(item, index, scale) {
   )
 }
 
-function renderSchItem(item, index, context) {
+export function renderSchItem(item, index, context) {
   if (!item || typeof item !== 'object') return null
   const scale = context.scale
   const key = 's' + index

@@ -2,7 +2,7 @@
  * 立创元件 → KiCad 封装库：
  *
  * 把本地器件库里缓存的 EasyEDA 封装数据（packageDetail.dataStr）转成标准 .kicad_mod，
- * 输出到 <本地器件库>/kicad/parts-kicad.pretty/。坐标按 EasyEDA 的 10mil 单位换算成毫米，
+ * 输出到 <本地器件库>/kicad/立创元件封装库.pretty/。坐标按 EasyEDA 的 10mil 单位换算成毫米，
  * 只保留焊盘、丝印线、外框（其它装饰层不导出），供 KiCad / 立创EDA 导入使用。
  */
 import fs from 'node:fs'
@@ -17,7 +17,7 @@ const LAYER_SILK_TOP = 3
 const LAYER_SILK_BOTTOM = 4
 
 function outputDir() {
-  return path.join(libraryDir(), 'kicad', 'parts-kicad.pretty')
+  return path.join(libraryDir(), 'kicad', '立创元件封装库.pretty')
 }
 
 function sanitize(value) {
@@ -110,7 +110,7 @@ export function convertEasyedaFootprint(part) {
 export function exportFootprints(ids) {
   const requested = Array.isArray(ids) && ids.length ? ids.map((id) => String(id).trim().toUpperCase()) : null
   const parts = requested ? requested.map((id) => getPart(id)).filter(Boolean) : listParts()
-  if (!parts.length) throw new Error('本地器件库为空，请先用 pcb_part_import 导入料号。')
+  if (!parts.length) throw new Error('本地器件库为空，请先导入立创料号。')
   const dir = outputDir()
   fs.mkdirSync(dir, { recursive: true })
   const exported = []
@@ -118,7 +118,7 @@ export function exportFootprints(ids) {
   for (const part of parts) {
     try {
       const converted = convertEasyedaFootprint(part)
-      if (!converted) { skipped.push({ lcsc: part.lcsc, reason: '没有可用的 EasyEDA 封装数据' }); continue }
+      if (!converted) { skipped.push({ lcsc: part.lcsc, reason: '没有可用的立创封装数据' }); continue }
       const file = path.join(dir, converted.name + '.kicad_mod')
       fs.writeFileSync(file, converted.text)
       exported.push({ lcsc: part.lcsc, file, pads: converted.pads, silkLines: converted.silkLines, name: converted.name })
@@ -215,7 +215,7 @@ export function convertEasyedaSymbol(part) {
 export function exportSymbolLibrary(ids) {
   const requested = Array.isArray(ids) && ids.length ? ids.map((id) => String(id).trim().toUpperCase()) : null
   const parts = requested ? requested.map((id) => getPart(id)).filter(Boolean) : listParts()
-  if (!parts.length) throw new Error('本地器件库为空，请先用 pcb_part_import 导入料号。')
+  if (!parts.length) throw new Error('本地器件库为空，请先导入立创料号。')
   const dir = path.join(libraryDir(), 'kicad')
   fs.mkdirSync(dir, { recursive: true })
   const symbols = []
@@ -223,7 +223,7 @@ export function exportSymbolLibrary(ids) {
   for (const part of parts) {
     try {
       const converted = convertEasyedaSymbol(part)
-      if (!converted) { skipped.push({ lcsc: part.lcsc, reason: '没有可用的 EasyEDA 符号数据' }); continue }
+      if (!converted) { skipped.push({ lcsc: part.lcsc, reason: '没有可用的立创符号数据' }); continue }
       symbols.push({ lcsc: part.lcsc, name: converted.name, pins: converted.pins })
     } catch (error) {
       skipped.push({ lcsc: part.lcsc, reason: error && error.message ? error.message : String(error) })
@@ -236,7 +236,7 @@ export function exportSymbolLibrary(ids) {
     lines.push(convertEasyedaSymbol(part).text.trimEnd())
   }
   lines.push(')')
-  const file = path.join(dir, 'parts-kicad.kicad_sym')
+  const file = path.join(dir, '立创元件符号库.kicad_sym')
   fs.writeFileSync(file, lines.join('\n') + '\n')
   return { file, symbols, skipped }
 }

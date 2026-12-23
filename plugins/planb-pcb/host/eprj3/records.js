@@ -18,7 +18,7 @@ function stripBom(text) {
 /** 解析一行记录；不合法返回 null（调用方计入 warnings）。 */
 export function parseRecordLine(line) {
   const separator = line.indexOf('||')
-  if (separator <= 0) return null
+  if (separator <= 0 || !line.endsWith('|') || line.length < separator + 3) return null
   let head
   try {
     head = JSON.parse(line.slice(0, separator))
@@ -26,8 +26,7 @@ export function parseRecordLine(line) {
     return null
   }
   if (!head || typeof head !== 'object' || typeof head.type !== 'string') return null
-  let bodyText = line.slice(separator + 2)
-  if (bodyText.endsWith('|')) bodyText = bodyText.slice(0, -1)
+  const bodyText = line.slice(separator + 2, -1)
   let body = {}
   if (bodyText.trim()) {
     try {
@@ -36,15 +35,19 @@ export function parseRecordLine(line) {
       return null
     }
   }
-  if (!body || typeof body !== 'object') body = {}
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
   return { type: head.type, head, body }
 }
 
 /** 读取容器文件，返回记录与无法解析的行数。 */
-export function readContainer(file) {
-  let text
+export function readContainer(file, source) {
+  let text = source
   try {
-    text = fs.readFileSync(file, 'utf8')
+    if (text === undefined) {
+      const stat = fs.lstatSync(file)
+      if (!stat.isFile() || stat.size > 32 * 1024 * 1024) return { records: [], dropped: 1 }
+      text = fs.readFileSync(file, 'utf8')
+    }
   } catch {
     return { records: [], dropped: 0 }
   }
@@ -91,6 +94,14 @@ export function splitDocs(records) {
 export function parsePath(value) {
   const points = []
   if (!Array.isArray(value)) return points
+  // 矩形以左上角定位，正高度沿负 y 轴展开。
+  if (value[0] === 'R') {
+    const [, x, y, w, h, degrees = 0] = value
+    if (![x, y, w, h, degrees].every(Number.isFinite) || !w || !h) return []
+    const angle = degrees * Math.PI / 180
+    const cos = Math.cos(angle), sin = Math.sin(angle)
+    return [[0, 0], [w, 0], [w, -h], [0, -h], [0, 0]].map(([u, v]) => [x + u * cos - v * sin, y + u * sin + v * cos])
+  }
   let mode = 'L'
   let buffer = []
   const pushPoints = () => {

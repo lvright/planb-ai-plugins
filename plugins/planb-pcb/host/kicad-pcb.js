@@ -42,6 +42,43 @@ function roundPoints(points) {
 }
 
 // 警告按记录类型与原因聚合，避免同类问题刷满上限
+const WARNING_RECORD_LABELS = {
+  layers: '图层表',
+  net: '网络表',
+  zone: '铜区',
+  segment: '走线',
+  arc: '弧形走线',
+  via: '过孔',
+  gr_line: '板面线条',
+  gr_arc: '板面弧线',
+  gr_circle: '板面圆形',
+  gr_rect: '板面矩形',
+  gr_poly: '板面多边形',
+  gr_text: '板面文字',
+  gr_curve: '板面曲线',
+  dimension: '尺寸标注',
+  image: '图片',
+  target: '定位标记',
+  fp_line: '器件线条',
+  fp_arc: '器件弧线',
+  fp_circle: '器件圆形',
+  fp_rect: '器件矩形',
+  fp_poly: '器件多边形',
+  fp_text: '器件文字',
+  fp_curve: '器件曲线',
+  pad: '焊盘',
+  footprint: '器件',
+  'footprint.zone': '器件内铜区',
+  'setup.stackup': '叠层',
+  general: '板参数',
+  'Edge.Cuts': '板框',
+}
+
+function warningRecordLabel(record) {
+  const key = String(record || '').replace(/^记录\s*/, '').trim()
+  return WARNING_RECORD_LABELS[key] || '工程记录'
+}
+
 function createWarningSink(limit) {
   const entries = new Map()
   return {
@@ -59,7 +96,7 @@ function createWarningSink(limit) {
       const list = []
       for (const entry of entries.values()) {
         const suffix = entry.count > 1 ? '（共 ' + entry.count + ' 处）' : ''
-        const text = 'PCB ' + entry.record + '：' + entry.reason + suffix
+        const text = 'PCB ' + warningRecordLabel(entry.record) + '：' + entry.reason + suffix
         list.push(text.length > 199 ? text.slice(0, 199) : text)
       }
       return list
@@ -76,7 +113,7 @@ function normalizeWarningLimit(value) {
 function classifyLayer(name) {
   const text = String(name)
   if (text === 'Edge.Cuts') return KIND_EDGE
-  if (text === 'F.SilkS' || text === 'B.SilkS') return KIND_SILKSCREEN
+  if (text === 'F.SilkS' || text === 'B.SilkS' || text === 'F.Silkscreen' || text === 'B.Silkscreen') return KIND_SILKSCREEN
   if (text === 'F.Mask' || text === 'B.Mask') return KIND_MASK
   if (text.endsWith('.Cu')) return KIND_COPPER
   return KIND_OTHER
@@ -95,7 +132,7 @@ function copperRank(name) {
 function defaultLayerVisible(name, kind) {
   if (kind === KIND_COPPER) return true
   if (kind === KIND_EDGE) return true
-  if (kind === KIND_SILKSCREEN) return name === 'F.SilkS'
+  if (kind === KIND_SILKSCREEN) return name === 'F.SilkS' || name === 'F.Silkscreen'
   return false
 }
 
@@ -200,12 +237,41 @@ function buildTextItem(options) {
     text: options.text,
     height: roundTo(options.height, 4),
   }
+  if (options.ref) item.ref = options.ref
+  if (options.role) item.role = options.role
   if (options.angle) item.angle = roundTo(options.angle, 4)
   if (options.align) item.align = options.align
   if (options.thickness !== null && options.thickness !== undefined) {
     item.thickness = roundTo(options.thickness, 4)
   }
   return item
+}
+
+function includeBBox(target, item, key = 'silkBBox') {
+  if (!item) return
+  const points = []
+  if (item.t === 'line') points.push([item.x1, item.y1], [item.x2, item.y2])
+  else if (item.t === 'rect') points.push([item.x, item.y], [item.x + item.w, item.y + item.h])
+  else if (item.t === 'circle') points.push([item.cx - item.r, item.cy - item.r], [item.cx + item.r, item.cy + item.r])
+  else if (item.t === 'arc') points.push([item.sx, item.sy], [item.mx, item.my], [item.ex, item.ey])
+  else if (item.t === 'poly') for (const point of item.points || []) points.push(point)
+  for (const [x, y] of points) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+    if (!target[key]) target[key] = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
+    const box = target[key]
+    box.minX = Math.min(box.minX, x)
+    box.minY = Math.min(box.minY, y)
+    box.maxX = Math.max(box.maxX, x)
+    box.maxY = Math.max(box.maxY, y)
+  }
+}
+
+function finalizeBBox(box) {
+  if (!box || !Number.isFinite(box.minX) || !Number.isFinite(box.minY)) return null
+  const w = box.maxX - box.minX
+  const h = box.maxY - box.minY
+  if (!(w > 0) || !(h > 0)) return null
+  return { x: roundTo(box.minX, 4), y: roundTo(box.minY, 4), w: roundTo(w, 4), h: roundTo(h, 4) }
 }
 
 // 圆心与扫掠角：取三点外接圆，按中点确定圆弧走向
@@ -264,14 +330,7 @@ function makeTransform(footprint) {
   const sin = Math.sin(radians)
   const originX = footprint.x
   const originY = footprint.y
-  if (footprint.flipped) {
-    // 背面封装：先按封装角度旋转，再沿竖直轴左右镜像（样例没有背面封装，口径待更多工程验证）
-    return function transform(x, y) {
-      const rotatedX = x * cos + y * sin
-      const rotatedY = -x * sin + y * cos
-      return [originX - rotatedX, originY + rotatedY]
-    }
-  }
+  // 已保存的板文件包含翻面后的局部坐标，读取时只应用封装旋转和平移。
   return function transform(x, y) {
     return [originX + x * cos + y * sin, originY - x * sin + y * cos]
   }
@@ -468,7 +527,7 @@ function finalizeOutline(primitives) {
       if (cluster) cluster.count += 1
       else clusters.push({ x: point[0], y: point[1], count: 1 })
     }
-    outlineClosed = clusters.every((entry) => entry.count >= 2)
+    outlineClosed = clusters.every((entry) => entry.count === 2)
   }
   return { bbox, outlineClosed, hasOutline: true }
 }
@@ -510,21 +569,27 @@ function finalizeLayers(tableRows, seenLayers) {
 function readNetTable(root, sink) {
   const nets = []
   const byName = new Map()
+  const byId = new Map()
   let nextId = 1
   for (const node of children(root, 'net')) {
     const id = num(node, 0)
     const name = atom(node, 1)
+    if (id === 0 && name === '') continue
     if (id === null || typeof name !== 'string' || !name) {
       sink.add('net', '网络记录缺少编号或名称，已跳过')
       continue
     }
-    if (byName.has(name)) continue
+    if (byName.has(name) || byId.has(id)) {
+      sink.add('net', '网络记录重复，无法确认编号与名称的映射')
+      continue
+    }
     const record = { id, name, padCount: 0 }
     nets.push(record)
     byName.set(name, record)
+    byId.set(id, name)
     if (id >= nextId) nextId = id + 1
   }
-  return { nets, byName, nextId, implicitNotice: false }
+  return { nets, byName, byId, nextId, implicitNotice: false }
 }
 
 // 部分原生文件不写网络表，只靠焊盘/过孔的 net 名称引用；此时按引用隐式建网
@@ -551,55 +616,99 @@ function readNetName(netNode, netTable) {
   }
   for (const item of netNode.items) {
     if (typeof item !== 'number') continue
-    for (const record of netTable.nets) {
-      if (record.id === item) return record.name
-    }
+    if (netTable.byId.has(item)) return netTable.byId.get(item)
   }
   return null
+}
+
+function zoneLayersOf(zone, copperLayers) {
+  const entries = [...children(zone, 'layer'), ...children(zone, 'layers')]
+  if (entries.length !== 1) return []
+  const target = new Set()
+  for (const value of entries[0].items) {
+    if (value === '*.Cu') for (const name of copperLayers) target.add(name)
+    else if (value === 'F&B.Cu') {
+      target.add('F.Cu')
+      target.add('B.Cu')
+    } else if (copperLayers.includes(value)) target.add(value)
+    else return []
+  }
+  return [...target].every((name) => copperLayers.includes(name)) ? [...target] : []
+}
+
+function zonePath(node) {
+  const pts = children(node, 'pts')
+  if (pts.length !== 1 || pts[0].items.length < 3) return null
+  const points = []
+  for (const point of pts[0].items) {
+    if (point.name !== 'xy' || point.items.length !== 2 || !point.items.every(Number.isFinite)) return null
+    const xy = roundPoint(point.items)
+    if (points.at(-1)?.[0] !== xy[0] || points.at(-1)?.[1] !== xy[1]) points.push(xy)
+  }
+  if (points.length && points[0][0] === points.at(-1)[0] && points[0][1] === points.at(-1)[1]) points.pop()
+  return points.length >= 3 ? points : null
+}
+
+function keepoutRules(node) {
+  const rules = { tracks: false, vias: false, pads: false, copperpour: false, footprints: false }
+  const seen = new Set()
+  for (const entry of node.items) {
+    if (!isNode(entry) || !Object.hasOwn(rules, entry.name) || seen.has(entry.name) ||
+        entry.items.length !== 1 || !['allowed', 'not_allowed'].includes(entry.items[0])) return null
+    seen.add(entry.name)
+    rules[entry.name] = entry.items[0] === 'not_allowed'
+  }
+  return seen.size ? rules : null
 }
 
 function readZones(root, context) {
+  const incomplete = () => {
+    context.zoneIncomplete = true
+    context.sink.add('zone', '铜区或禁布区的边界、图层或限制条件无法完整还原，请在原生工程复核')
+  }
   for (const zone of children(root, 'zone')) {
-    context.stats.zones += 1
-    const defaultLayer = readLayerName(zone) || readZoneLayers(zone)
-    const netNode = child(zone, 'net')
-    const netName = readNetName(netNode, context.netTable)
+    if (child(zone, 'keepout')) context.stats.keepouts += 1
+    else context.stats.zones += 1
+    const zoneLayers = zoneLayersOf(zone, context.copperLayerNames)
+    const netName = readNetName(child(zone, 'net'), context.netTable) || atom(child(zone, 'net_name'), 0)
     const fills = children(zone, 'filled_polygon')
-    if (fills.length) {
-      for (const fill of fills) {
-        const layer = readLayerName(fill) || defaultLayer
-        const points = readPoints(child(fill, 'pts'))
-        if (!layer || points.length < 3) {
-          context.sink.add('zone.filled_polygon', '填充多边形缺少图层或顶点不足，已跳过')
-          continue
-        }
-        context.markLayer(layer)
-        const item = { t: 'zone', layer, points: roundPoints(points), fill: true }
-        if (netName) item.net = netName
-        context.buckets.zones.push(item)
+    const keepouts = children(zone, 'keepout')
+    const keepout = keepouts.length === 1 ? keepoutRules(keepouts[0]) : null
+    const contours = children(zone, 'polygon').map(zonePath)
+    if (!zoneLayers.length || contours.some((points) => !points) || (!contours.length && !fills.length) ||
+        (keepouts.length && (!keepout || fills.length || child(zone, 'placement')))) {
+      incomplete()
+      continue
+    }
+    const filled = new Set()
+    for (const fill of fills) {
+      const layer = readLayerName(fill) || (zoneLayers.length === 1 ? zoneLayers[0] : null)
+      const points = zonePath(fill)
+      if (!points || !zoneLayers.includes(layer)) {
+        incomplete()
+        continue
       }
-      continue
+      context.markLayer(layer)
+      filled.add(layer)
+      const item = { t: 'zone', layer, points, fill: true }
+      if (netName) item.net = netName
+      context.buckets.zones.push(item)
     }
-    const polygon = child(zone, 'polygon')
-    const points = readPoints(child(polygon, 'pts'))
-    if (!defaultLayer || points.length < 3) {
-      context.sink.add('zone.polygon', '铺铜轮廓缺少图层或顶点不足，已跳过')
-      continue
+    // 禁布区没有填充记录；实际铜区则必须逐层核实，不能用一个已填充内层代替其他层。
+    for (const layer of zoneLayers) {
+      if (filled.has(layer)) continue
+      if (!contours.length) {
+        incomplete()
+        continue
+      }
+      context.markLayer(layer)
+      const item = { t: 'zone', layer, points: contours[0], fill: false }
+      if (contours.length > 1) item.holes = contours.slice(1)
+      if (keepout) item.keepout = keepout
+      else if (netName) item.net = netName
+      context.buckets.zones.push(item)
     }
-    context.markLayer(defaultLayer)
-    const item = { t: 'zone', layer: defaultLayer, points: roundPoints(points), fill: false }
-    if (netName) item.net = netName
-    context.buckets.zones.push(item)
   }
-}
-
-function readZoneLayers(zone) {
-  const layers = child(zone, 'layers')
-  if (!layers) return null
-  for (const item of layers.items) {
-    if (typeof item === 'string' && item && !item.startsWith('*')) return item
-  }
-  return null
 }
 
 function readTracks(root, context) {
@@ -653,6 +762,7 @@ function readTracks(root, context) {
       ex: roundTo(end[0], 4),
       ey: roundTo(end[1], 4),
       width: roundTo(width, 4),
+      net: netName || '',
     })
   }
 }
@@ -672,8 +782,31 @@ function readVias(root, context) {
     if (netName) ensureNet(context.netTable, netName, context.sink)
     const item = { t: 'via', layer: 'via', x: roundTo(at.x, 4), y: roundTo(at.y, 4), size: roundTo(size, 4), drill: roundTo(drill, 4) }
     if (netName) item.net = netName
+    const viaLayers = readViaLayers(viaNode)
+    if (viaLayers) item.layers = viaLayers
+    const token = viaNode.items.find((value) => typeof value === 'string' && value !== 'locked')
+    const outer = viaLayers?.filter((layer) => layer === 'F.Cu' || layer === 'B.Cu').length
+    item.viaType = token === 'micro' ? 'micro' : outer === 0 ? 'buried' : outer === 1 ? 'blind' : 'through'
+    // 旧文件的盲孔和埋孔共用 blind 标记，实体跨度始终取层对。
+    if ((token && !['blind', 'buried', 'through'].includes(token)) ||
+        (token === 'buried' && outer !== 0) || (token === 'blind' && outer === 2) ||
+        ((!token || token === 'through') && outer !== 2) ||
+        !viaLayers || child(viaNode, 'layers')?.items.length !== 2 || child(viaNode, 'padstack') ||
+        atom(child(viaNode, 'remove_unused_layers'), 0) === 'yes') {
+      item.customStack = true
+      context.sink.add('via', '过孔类型或层对无法完整还原，请在原生编辑器中复核。')
+    }
     context.buckets.vias.push(item)
   }
+}
+
+// 盲埋孔只写到起止铜层；缺记录时按通孔处理
+function readViaLayers(node) {
+  const layers = child(node, 'layers')
+  if (!layers) return null
+  const names = layers.items.filter((item) => typeof item === 'string' && item.endsWith('.Cu'))
+  if (!names.length) return null
+  return names.length > 1 ? [names[0], names[names.length - 1]] : [names[0], names[0]]
 }
 
 function processBoardGraphics(root, context) {
@@ -774,7 +907,7 @@ function substituteFootprintText(text, footprint) {
     .split(PLACEHOLDER_FOOTPRINT).join(footprint.libId || '')
 }
 
-function addFootprintTextItem(node, footprint, transform, context, defaultText) {
+function addFootprintTextItem(node, footprint, transform, context, defaultText, role) {
   if (isHidden(node)) return
   const rawText = defaultText === undefined ? atom(node, 1) : defaultText
   if (typeof rawText !== 'string' || !rawText) {
@@ -799,6 +932,8 @@ function addFootprintTextItem(node, footprint, transform, context, defaultText) 
     x,
     y,
     text: substituteFootprintText(rawText, footprint),
+    ref: footprint.ref,
+    role,
     angle: at.angle,
     height: style.height,
     thickness: style.thickness,
@@ -811,14 +946,16 @@ function processFootprintProperty(node, footprint, transform, context) {
   if (name !== 'Reference' && name !== 'Value') return
   const text = atom(node, 1)
   if (typeof text !== 'string' || !text) return
-  addFootprintTextItem(node, footprint, transform, context, text)
+  addFootprintTextItem(node, footprint, transform, context, text, name === 'Reference' ? 'reference' : 'value')
 }
 
 function processFootprintText(node, footprint, transform, context) {
-  addFootprintTextItem(node, footprint, transform, context)
+  const kind = String(atom(node, 0) || '').toLowerCase()
+  const role = kind === 'reference' ? 'reference' : kind === 'value' ? 'value' : 'user'
+  addFootprintTextItem(node, footprint, transform, context, undefined, role)
 }
 
-function processFootprintGraphic(node, context, transform, axisAligned) {
+function processFootprintGraphic(node, footprint, context, transform, axisAligned) {
   const kind = node.name.slice(3)
   if (kind === 'curve') {
     context.sink.add('fp_curve', '封装曲线图元暂不支持，已跳过')
@@ -841,7 +978,12 @@ function processFootprintGraphic(node, context, transform, axisAligned) {
     transform,
     axisAligned,
   })
-  if (item) context.buckets.footprintGraphics.push(item)
+  if (item) {
+    if (footprint.ref) item.ref = footprint.ref
+    context.buckets.footprintGraphics.push(item)
+    if (/\.(?:SilkS|Silkscreen)$/.test(layer)) includeBBox(footprint, item)
+    else if (/\.CrtYd$/.test(layer)) includeBBox(footprint, item, 'courtyardBBox')
+  }
   if (layer === 'Edge.Cuts') addOutlineGeometry(context.outline, geometry, transform)
 }
 
@@ -900,10 +1042,10 @@ function normalizePadShape(shape, context) {
 }
 
 function processPad(node, footprint, transform, context) {
-  context.stats.pads += 1
   const pinRaw = atom(node, 0)
   const pin = pinRaw === null ? '' : String(pinRaw)
   const padType = String(atom(node, 1) === null ? '' : atom(node, 1))
+  if (padType !== 'np_thru_hole') context.stats.pads += 1
   const shape = String(atom(node, 2) === null ? 'rect' : atom(node, 2))
   const at = readAt(node)
   if (!at) {
@@ -961,11 +1103,16 @@ function processPad(node, footprint, transform, context) {
     shape: normalizedShape,
   }
   if (through) item.through = true
-  if (at.angle) item.angle = roundTo(at.angle, 4)
+  if (padType === 'np_thru_hole') item.plated = false
+  if (atom(child(node, 'drill'), 0) === 'oval') item.drillSlot = true
+  if (child(node, 'drill', 'offset')) item.drillOffset = true
+  if (child(node, 'padstack')) item.customStack = true
+  if (at.angle) item.angle = roundTo(-at.angle, 4)
   if (rx !== null) item.rx = rx
   if (drill !== null) item.drill = drill
   if (netName) item.net = netName
   if (pin) item.pin = pin
+  if (footprint.ref) item.ref = footprint.ref
   context.buckets.pads.push(item)
 }
 
@@ -991,19 +1138,24 @@ function processFootprint(node, context) {
     layer,
   }
   context.footprints.push(footprint)
-  if (fields.ref && !attributes.has('board_only') && !fields.ref.startsWith('#')) {
+  const pads = children(node, 'pad')
+  if (pads.length && pads.every((pad) => atom(pad, 1) === 'np_thru_hole')) footprint.mechanicalOnly = true
+  if (fields.ref && !footprint.mechanicalOnly && !attributes.has('board_only') && !fields.ref.startsWith('#')) {
     context.stats.componentCount += 1
   }
-  const flipped = layer === 'B.Cu'
-  const transform = makeTransform({ x: at.x, y: at.y, angle: at.angle, flipped })
-  const axisAligned = !flipped && normalizeAngle(at.angle) === 0
+  const transform = makeTransform(at)
+  const axisAligned = normalizeAngle(at.angle) === 0
   for (const item of node.items) {
     if (!isNode(item)) continue
     const name = item.name
     if (name === 'pad') processPad(item, footprint, transform, context)
+    else if (name === 'zone') {
+      context.zoneIncomplete = true
+      context.sink.add('footprint.zone', '封装内铜区限制请在原生工程复核')
+    }
     else if (name === 'property') processFootprintProperty(item, footprint, transform, context)
     else if (name === 'fp_text') processFootprintText(item, footprint, transform, context)
-    else if (name.startsWith('fp_')) processFootprintGraphic(item, context, transform, axisAligned)
+    else if (name.startsWith('fp_')) processFootprintGraphic(item, footprint, context, transform, axisAligned)
   }
   if (footprint.bbox && Number.isFinite(footprint.bbox.minX)) {
     footprint.bbox = {
@@ -1015,6 +1167,11 @@ function processFootprint(node, context) {
     if (!(footprint.bbox.w > 0) || !(footprint.bbox.h > 0)) delete footprint.bbox
   } else {
     delete footprint.bbox
+  }
+  for (const key of ['silkBBox', 'courtyardBBox']) {
+    const box = finalizeBBox(footprint[key])
+    if (box) footprint[key] = box
+    else delete footprint[key]
   }
 }
 
@@ -1035,6 +1192,9 @@ function readStackup(root, copperNames, thicknessMm, sink) {
       const row = { name: layerName, type: layerType, source: 'file' }
       const thickness = num(child(node, 'thickness'), 0)
       if (thickness !== null) row.thicknessMm = roundTo(thickness, 4)
+      const er = num(child(node, 'epsilon_r'), 0)
+      if (er !== null && layerType === 'dielectric') row.er = er
+      if (children(node, 'thickness').length > 1 || children(node, 'epsilon_r').length > 1 || node.items.includes('addsublayer')) row.composite = true
       rows.push(row)
     }
     const hasCopper = rows.some((row) => row.type === 'copper')
@@ -1092,10 +1252,10 @@ export function parseKicadPcb(text, options = {}) {
   try {
     root = parseSexpr(source)
   } catch (error) {
-    throw new Error('PCB 文件 S 表达式解析失败：' + error.message)
+    throw new Error('PCB 文件无法解析，请确认文件完整且为可识别的 KiCad 工程文件。')
   }
   if (root.name !== 'kicad_pcb') {
-    throw new Error('不是 KiCad PCB 文件（根节点为 ' + root.name + '），无法解析。')
+    throw new Error('不是有效的 KiCad PCB 文件。')
   }
 
   const sink = createWarningSink(normalizeWarningLimit(options.maxWarnings))
@@ -1111,7 +1271,7 @@ export function parseKicadPcb(text, options = {}) {
     markLayer(name) {
       if (name && !seenLayers.has(name)) seenLayers.set(name, seenLayers.size)
     },
-    stats: { footprints: 0, pads: 0, segments: 0, vias: 0, zones: 0, drillCount: 0, trackLengthMm: 0, componentCount: 0 },
+    stats: { footprints: 0, pads: 0, segments: 0, vias: 0, zones: 0, keepouts: 0, drillCount: 0, trackLengthMm: 0, componentCount: 0 },
     outline: createOutlineCollector(),
     footprints: [],
     pins: [],
@@ -1142,6 +1302,7 @@ export function parseKicadPcb(text, options = {}) {
     segments: context.stats.segments,
     vias: context.stats.vias,
     zones: context.stats.zones,
+    keepouts: context.stats.keepouts,
     nets: netTable.nets.length,
     trackLengthMm: roundTo(context.stats.trackLengthMm, 3),
     drillCount: context.stats.drillCount,
@@ -1163,6 +1324,7 @@ export function parseKicadPcb(text, options = {}) {
   }
 
   const pcb = {
+    ...(context.zoneIncomplete ? { zoneIncomplete: true } : {}),
     items: []
       .concat(context.buckets.zones)
       .concat(context.buckets.tracks)

@@ -126,17 +126,17 @@ export function normalizeDesign(input) {
   const source = input && typeof input === 'object' ? input : {}
   const width = num(source.width, 0)
   const height = num(source.height, 0)
-  if (!(width >= 10 && width <= MAX_BOARD_MM)) throw new Error('板宽 width 必须在 10–' + MAX_BOARD_MM + ' mm 之间。')
-  if (!(height >= 10 && height <= MAX_BOARD_MM)) throw new Error('板高 height 必须在 10–' + MAX_BOARD_MM + ' mm 之间。')
+  if (!(width >= 10 && width <= MAX_BOARD_MM)) throw new Error('板宽必须在 10–' + MAX_BOARD_MM + ' mm 之间。')
+  if (!(height >= 10 && height <= MAX_BOARD_MM)) throw new Error('板高必须在 10–' + MAX_BOARD_MM + ' mm 之间。')
   const layers = Math.round(num(source.layers, 2))
-  if (![2, 4, 6].includes(layers)) throw new Error('layers 只支持 2 / 4 / 6。')
+  if (![2, 4, 6].includes(layers)) throw new Error('铜层数只支持 2 / 4 / 6 层。')
   const thickness = num(source.thickness, DEFAULT_THICKNESS)
-  if (!(thickness >= 0.4 && thickness <= 3.2)) throw new Error('板厚 thickness 必须在 0.4–3.2 mm 之间。')
-  const name = safeName(source.name, 'pcb-design')
+  if (!(thickness >= 0.4 && thickness <= 3.2)) throw new Error('板厚必须在 0.4–3.2 mm 之间。')
+  const name = safeName(source.name, '电路板工程')
   const title = str(source.title, name)
 
   const rawComponents = Array.isArray(source.components) ? source.components : []
-  if (!rawComponents.length) throw new Error('components 不能为空：至少给一个器件（ref/value/package）。')
+  if (!rawComponents.length) throw new Error('器件清单不能为空：至少提供一个器件（位号、值、封装）。')
   if (rawComponents.length > MAX_COMPONENTS) throw new Error('器件数超过上限 ' + MAX_COMPONENTS + '。')
 
   const blocks = (Array.isArray(source.blocks) ? source.blocks : [])
@@ -203,7 +203,7 @@ export function normalizeDesign(input) {
       drill: round(clamp(drill, 1.0, 8.0), 2),
       size: round(clamp(drill, 1.0, 8.0) + 2.0, 2),
     }
-    if (!Number.isFinite(hole.x) || !Number.isFinite(hole.y)) throw new Error('安装孔 ' + hole.ref + ' 需要 x/y 坐标。')
+    if (!Number.isFinite(hole.x) || !Number.isFinite(hole.y)) throw new Error('安装孔 ' + hole.ref + ' 需要横纵坐标。')
     if (hole.x < 0 || hole.y < 0 || hole.x > board.width || hole.y > board.height) throw new Error('安装孔 ' + hole.ref + ' 超出板框。')
     return hole
   })

@@ -39,14 +39,17 @@ function designatorOf(ref) {
   return match ? match[1].toUpperCase() : 'U'
 }
 
-function safeName(value, fallback = 'board') {
+function safeName(value, fallback = '电路板工程') {
   const text = String(value || '').normalize('NFKC').replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '')
   return (text || fallback).slice(0, 64)
 }
 
 /** 运行内置官方脚本；ELECTRON_RUN_AS_NODE 让打包后的 Electron 以 Node 方式执行。 */
 function runVendorScript(args, options = {}) {
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', ...(options.env || {}) }
+  const env = { ELECTRON_RUN_AS_NODE: '1' }
+  for (const key of ['PATH', 'HOME', 'TMP', 'TEMP', 'TMPDIR', 'SystemRoot', 'LANG']) {
+    if (process.env[key]) env[key] = process.env[key]
+  }
   const result = spawnSync(process.execPath, args, {
     cwd: VENDOR_SCRIPTS,
     env,
@@ -79,6 +82,10 @@ function sourceValue(component) {
     const raw = component[key]
     if (typeof raw === 'string' && raw.trim()) return raw.trim()
     if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw)
+  }
+  if (component.ftype === 'simple_pin_header' && Number.isSafeInteger(component.pin_count) && component.pin_count > 0) {
+    const type = component.gender === 'female' ? 'Socket' : component.gender === 'male' ? 'Header' : 'Connector'
+    return type + ' ' + component.pin_count + 'P'
   }
   return ''
 }
@@ -131,19 +138,19 @@ function buildNetAlias(parts, pins) {
  * 返回 { design, stats }；不写文件。
  */
 export function buildDesignFromCircuit(circuit, options = {}) {
-  if (!Array.isArray(circuit) || !circuit.length) throw new Error('circuit.json 不是数组或为空。')
+  if (!Array.isArray(circuit) || !circuit.length) throw new Error('工程的电路数据为空或无法识别，请重新生成工程。')
   const boardElement = circuit.find((element) => element.type === 'pcb_board') || {}
   const boardMm = {
     width: num(boardElement.width, 40),
     height: num(boardElement.height, 30),
     layers: Math.max(2, Math.round(num(boardElement.num_layers, 2))),
   }
-  if (boardMm.width <= 0 || boardMm.height <= 0) throw new Error('pcb_board 缺少有效尺寸。')
+  if (boardMm.width <= 0 || boardMm.height <= 0) throw new Error('板框缺少有效尺寸。')
 
   const sources = new Map()
   for (const element of circuit) if (element.type === 'source_component') sources.set(element.source_component_id, element)
   const pcbComponents = circuit.filter((element) => element.type === 'pcb_component' && !element.do_not_place)
-  if (!pcbComponents.length) throw new Error('circuit.json 里没有 pcb_component，无法生成 PCB。')
+  if (!pcbComponents.length) throw new Error('工程里没有可用于生成 PCB 的器件数据，请重新生成工程。')
 
   const sourcePorts = new Map()
   for (const element of circuit) if (element.type === 'source_port') sourcePorts.set(element.source_port_id, element)
@@ -376,7 +383,7 @@ export function buildDesignFromCircuit(circuit, options = {}) {
     minRing: 4,
   }
   const design = {
-    name: safeName(options.name || 'board'),
+    name: safeName(options.name || '电路板工程'),
     board: { width: toMil(boardMm.width), height: toMil(boardMm.height), layers: boardMm.layers },
     parts,
     sch: { place: Object.fromEntries(parts.map((part) => [part.id, placements[part.id].schematic])) },
@@ -507,13 +514,14 @@ function applySchematicValues(outDir, parts) {
 }
 
 /** 官方格式校验；返回 { errors, warnings }。 */
-function validateProject(outDir) {
+export function validateProject(outDir) {
   const result = runVendorScript([path.join(VENDOR_SCRIPTS, 'validate.js'), '--dir', outDir, '--json'], { timeout: 60000 })
   const output = String(result.stdout || '')
   const start = output.indexOf('{')
   if (start < 0) return { errors: ['格式校验没有输出：' + String(result.stderr || '').slice(-400)], warnings: [] }
   try {
     const parsed = JSON.parse(output.slice(start))
+    if (result.status !== 0 || !Array.isArray(parsed.errors)) return { errors: parsed.errors?.length ? parsed.errors : ['格式校验未正常完成'], warnings: [] }
     return { errors: Array.isArray(parsed.errors) ? parsed.errors : [], warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [] }
   } catch {
     return { errors: ['格式校验输出无法解析'], warnings: [] }
@@ -537,7 +545,7 @@ export function buildEprj3Project(options) {
   fs.writeFileSync(designFile, JSON.stringify(design, null, 2) + '\n', 'utf8')
   const geometryRun = runVendorScript([BUILD_SCRIPT, '--design', designFile, '--dir', outDir, '--geometry'], { env })
   if (geometryRun.status !== 0) {
-    throw new Error('eprj3 几何解析失败：' + String(geometryRun.stderr || geometryRun.stdout || '').slice(-800))
+    throw new Error('立创工程生成没有完成，请检查电路数据后重试。')
   }
   const geometry = readGeometry(String(geometryRun.stdout || ''))
   const wireCount = addSchematicStubs(design, geometry)
@@ -563,7 +571,7 @@ export function buildEprj3Project(options) {
     } catch {
       detail = ''
     }
-    throw new Error('eprj3 构建失败：' + (detail || String(buildRun.stderr || buildRun.stdout || '').slice(-1200)))
+    throw new Error(detail ? '立创工程构建未通过设计检查，请修正后发现的问题后重试。' : '立创工程构建没有完成，请检查电路数据后重试。')
   }
   let report = null
   try {
@@ -573,10 +581,10 @@ export function buildEprj3Project(options) {
     report = null
   }
   const indexFile = path.join(outDir, name + '.eprj3')
-  if (!fs.existsSync(indexFile)) throw new Error('构建完成但没有生成索引文件：' + indexFile)
+  if (!fs.existsSync(indexFile)) throw new Error('立创工程生成未完成：没有生成工程文件。')
   const patchedValues = applySchematicValues(outDir, design.parts)
   const validation = validateProject(outDir)
-  if (validation.errors.length) throw new Error('eprj3 格式校验失败：' + validation.errors.slice(0, 5).join('；'))
+  if (validation.errors.length) throw new Error('立创工程格式校验未通过，请重新生成后再试。')
   try {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   } catch {

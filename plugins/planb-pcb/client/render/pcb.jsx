@@ -6,6 +6,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons.jsx'
+import { BoardToolbar, describeItem, measureLabel, MeasureLine, snapAnchor, TargetMarker } from './board-tools.jsx'
+import { RouteOptions, RouteOverlay, spansLayer } from './route.jsx'
+import { LayerStrip, LayerInspector } from './layer-inspector.jsx'
+import { countLayerItems, inspectLayer } from './layer-inspector.js'
 import { bboxOfItems, fmtNumber } from '../util.js'
 import {
   fontSizeFor,
@@ -15,32 +19,20 @@ import {
   usePanZoom,
   zoomPercent
 } from './viewport.js'
+import {
+  CANVAS_BG,
+  EDGE_COLOR,
+  HIGHLIGHT_COLOR,
+  PAD_COLOR,
+  SILK_COLOR,
+  VIA_COLOR,
+  kindOfLayerName,
+  layerColor
+} from './layer-style.js'
 
 const EMPTY = []
 
-export const CANVAS_BG = '#10151c'
-const EDGE_COLOR = '#d6d8d2'
-const SILK_COLOR = '#e8dca0'
-const PAD_COLOR = '#d4af37'
-const VIA_COLOR = '#9aa4b2'
-const HIGHLIGHT_COLOR = '#ffcf6b'
-const COPPER_COLORS = { 'F.Cu': '#c83434', 'B.Cu': '#4d7fc4' }
-const INNER_COPPER = ['#3aa17e', '#b56ec4', '#c79a3a', '#4aa3c8', '#a8a84a', '#c46a9a']
-
-export function kindOfLayerName(name) {
-  const text = String(name || '')
-  if (!text) return 'other'
-  if (text === 'Edge.Cuts') return 'edge'
-  if (text === 'F.Cu' || text === 'B.Cu' || /^In\d+\.Cu$/i.test(text)) return 'copper'
-  if (text.endsWith('.SilkS')) return 'silkscreen'
-  if (text.endsWith('.Mask')) return 'soldermask'
-  if (text.endsWith('.Paste')) return 'paste'
-  if (text.endsWith('.Fab')) return 'fab'
-  if (text.endsWith('.CrtYd')) return 'courtyard'
-  if (text.startsWith('Dwgs.') || text.startsWith('Cmts.')) return 'user'
-  if (text === 'via') return 'via'
-  return 'other'
-}
+export { CANVAS_BG, kindOfLayerName, layerColor }
 
 export function withAlpha(color, alpha) {
   const text = String(color || '')
@@ -49,31 +41,6 @@ export function withAlpha(color, alpha) {
   const g = parseInt(text.slice(3, 5), 16)
   const b = parseInt(text.slice(5, 7), 16)
   return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')'
-}
-
-export function layerColor(name, kind) {
-  const text = String(name || '')
-  if (COPPER_COLORS[text]) return COPPER_COLORS[text]
-  const inner = /^In(\d+)\.Cu$/i.exec(text)
-  if (inner) {
-    const index = (Number(inner[1]) - 1) % INNER_COPPER.length
-    return INNER_COPPER[index < 0 ? 0 : index]
-  }
-  if (text === 'Edge.Cuts') return EDGE_COLOR
-  if (text === 'F.SilkS' || text === 'B.SilkS') return SILK_COLOR
-  if (text === 'F.Mask' || text === 'B.Mask') return '#6f8f5a'
-  if (text === 'F.Paste' || text === 'B.Paste') return '#b8a06a'
-  if (text === 'F.Fab' || text === 'B.Fab') return '#8c98a8'
-  if (text === 'F.CrtYd' || text === 'B.CrtYd') return '#5f6b7c'
-  if (text.startsWith('Dwgs.') || text.startsWith('Cmts.') || text.startsWith('User.')) return '#9aa4b2'
-  if (kind === 'copper') return COPPER_COLORS['F.Cu']
-  if (kind === 'silkscreen') return SILK_COLOR
-  if (kind === 'edge') return EDGE_COLOR
-  if (kind === 'soldermask') return '#6f8f5a'
-  if (kind === 'paste') return '#b8a06a'
-  if (kind === 'fab') return '#8c98a8'
-  if (kind === 'courtyard') return '#5f6b7c'
-  return '#9aa4b2'
 }
 
 function buildLayerList(boardLayers, items) {
@@ -175,7 +142,7 @@ function itemPriority(item) {
 }
 
 function isCopperItem(item) {
-  if (!item) return false
+  if (!item || item.keepout || item.plated === false) return false
   if (item.t === 'pad' || item.t === 'via' || item.t === 'zone') return true
   return kindOfLayerName(item.layer) === 'copper'
 }
@@ -197,6 +164,7 @@ function renderPcbItem(item, index, context) {
     return (
       <line
         key={key}
+        data-item={isCopperItem(item) ? index : undefined}
         x1={Number(item.x1)}
         y1={Number(item.y1)}
         x2={Number(item.x2)}
@@ -249,6 +217,7 @@ function renderPcbItem(item, index, context) {
     return (
       <path
         key={key}
+        data-item={isCopperItem(item) ? index : undefined}
         d={arcPath(item)}
         fill="none"
         stroke={stroke}
@@ -293,16 +262,22 @@ function renderPcbItem(item, index, context) {
     const points = normalizePoints(item.points)
     if (!points) return null
     const zoneColor = match ? HIGHLIGHT_COLOR : color
+    const contours = [points, ...(item.holes || []).map(normalizePoints)].filter(Boolean)
+    const outline = item.keepout || item.fill === false
     return (
-      <polygon
+      <path
         key={key}
-        points={points}
-        fill={withAlpha(zoneColor, match ? 0.4 : 0.22)}
-        stroke={withAlpha(zoneColor, 0.55)}
-        strokeWidth={strokeFor(0.05)}
+        data-item={index}
+        d={contours.map((p) => 'M' + p + 'Z').join(' ')}
+        fillRule="evenodd"
+        fill={item.keepout ? 'color-mix(in srgb,var(--warning) 12%,transparent)' : outline ? 'none' : withAlpha(zoneColor, match ? 0.4 : 0.22)}
+        stroke={item.keepout ? 'var(--warning)' : withAlpha(zoneColor, 0.55)}
+        strokeDasharray={outline ? (item.keepout ? '6 3' : '2 3') : undefined}
+        vectorEffect={outline ? 'non-scaling-stroke' : undefined}
+        strokeWidth={outline ? 1.5 : strokeFor(0.05)}
         strokeLinejoin="round"
         opacity={opacity}
-      />
+      ><title>{describeItem(item)}</title></path>
     )
   }
 
@@ -315,7 +290,7 @@ function renderPcbItem(item, index, context) {
     const cy = Number(item.y)
     const ringColor = match ? HIGHLIGHT_COLOR : VIA_COLOR
     return (
-      <g key={key} transform={'translate(' + cx + ' ' + cy + ')'} opacity={opacity}>
+      <g key={key} data-item={index} transform={'translate(' + cx + ' ' + cy + ')'} opacity={opacity}>
         <circle r={size / 2} fill={ringColor} stroke="#0b1016" strokeWidth={strokeFor(0.06)} />
         {drill > 0 ? <circle r={drill / 2} fill={CANVAS_BG} /> : null}
       </g>
@@ -333,6 +308,11 @@ function renderPcbItem(item, index, context) {
         y={Number(item.y)}
         fill={color}
         fontSize={height}
+        stroke="rgba(8, 12, 18, 0.86)"
+        strokeWidth={Math.max(1.2, height * 0.16)}
+        strokeLinejoin="round"
+        paintOrder="stroke"
+        fontWeight={item.role === 'reference' ? 600 : 400}
         textAnchor={textAnchorFor(item.align)}
         dominantBaseline="central"
         transform={transform}
@@ -352,6 +332,14 @@ function renderPad(item, key, context, match, opacity) {
   const strokeFor = (width) => strokeWidthFor(width, scale)
   const x = Number(item.x)
   const y = Number(item.y)
+  if (item.plated === false) {
+    return (
+      <circle key={key} data-item={key.slice(1)} cx={x} cy={y} r={Math.abs(Number(item.drill) || 0) / 2}
+        fill={CANVAS_BG} stroke={EDGE_COLOR} strokeWidth={strokeFor(0.08)}>
+        <title>{describeItem(item)}</title>
+      </circle>
+    )
+  }
   const w = Math.abs(Number(item.w) || 0)
   const h = Math.abs(Number(item.h) || 0)
   const angle = Number(item.angle) || 0
@@ -380,7 +368,7 @@ function renderPad(item, key, context, match, opacity) {
   }
   const drill = Math.abs(Number(item.drill) || 0)
   return (
-    <g key={key} transform={'translate(' + x + ' ' + y + ')' + (angle ? ' rotate(' + angle + ')' : '')} opacity={opacity}>
+    <g key={key} data-item={key.slice(1)} transform={'translate(' + x + ' ' + y + ')' + (angle ? ' rotate(' + angle + ')' : '')} opacity={opacity}>
       {body}
       {drill > 0 ? <circle r={drill / 2} fill={CANVAS_BG} /> : null}
     </g>
@@ -399,7 +387,10 @@ function categoryLegend() {
 
 export function PcbCanvas(props) {
   const model = props && props.model ? props.model : null
-  const highlightNet = props && props.highlightNet ? props.highlightNet : ''
+  const { route, issue } = props
+  const [mode, setMode] = useState(route.dirty && !issue ? 'route' : 'select')
+  const routing = mode === 'route' && route.available
+  const highlightNet = (routing && route.current?.net) || props.highlightNet || ''
   const highlightRefs = props && Array.isArray(props.highlightRefs) ? props.highlightRefs : EMPTY
 
   const board = model && model.board ? model.board : null
@@ -411,8 +402,20 @@ export function PcbCanvas(props) {
   const layerList = useMemo(() => buildLayerList(boardLayers, items), [boardLayers, items])
   const layerKey = layerList.map((layer) => layer.name).join('|')
   const [hiddenLayers, setHiddenLayers] = useState(() => defaultHiddenLayers(layerList))
-  const [legendOpen, setLegendOpen] = useState(true)
+  const [legendOpen, setLegendOpen] = useState(false)
+  const [showWires, setShowWires] = useState(true)
+  const [selected, setSelected] = useState(null)
+  const [located, setLocated] = useState(null)
+  const [measure, setMeasure] = useState([])
   const [pointer, setPointer] = useState(null)
+  const airwires = (route.result?.checks || model.checks)?.airwires || EMPTY
+  const copper = useMemo(() => layerList.filter((layer) => layer.kind === 'copper' || kindOfLayerName(layer.name) === 'copper').map((layer) => layer.name), [layerList])
+  const focus = copper.includes(props.layerFocus) ? props.layerFocus : ''
+  const active = routing && focus ? route.layer : focus
+  const single = useMemo(() => inspectLayer(model, active, copper), [model, active, copper])
+  const hidden = useMemo(() => single
+    ? new Set(layerList.filter((l) => l.name !== active && l.name !== 'Edge.Cuts').map((l) => l.name))
+    : hiddenLayers, [single, active, layerList, hiddenLayers])
 
   useEffect(() => {
     setHiddenLayers(defaultHiddenLayers(layerList))
@@ -426,11 +429,7 @@ export function PcbCanvas(props) {
 
   const colorOf = useCallback((name) => layerColor(name, kindByName.get(name)), [kindByName])
 
-  const layerCounts = useMemo(() => {
-    const counts = new Map()
-    for (const item of items) counts.set(itemLayerOf(item), (counts.get(itemLayerOf(item)) || 0) + 1)
-    return counts
-  }, [items])
+  const layerCounts = useMemo(() => countLayerItems(items, copper), [items, copper])
 
   const bbox = useMemo(() => {
     if (board && board.bbox && Number(board.bbox.w) > 0 && Number(board.bbox.h) > 0) return board.bbox
@@ -441,17 +440,100 @@ export function PcbCanvas(props) {
   const handleHover = useCallback((px, py) => {
     setPointer(px === null || px === undefined ? null : { px, py })
   }, [])
-  const canvas = usePanZoom({ containerRef, bbox, padding: 28, onHover: handleHover })
+  const canvas = usePanZoom({ containerRef, bbox, padding: 34, onHover: handleHover, onTap: tap, disableDoubleClick: mode !== 'select' })
 
   const renderScale = Math.max(Math.round(canvas.view.scale * 1000) / 1000, 0.001)
 
-  const visibleCopper = useMemo(() => {
-    for (const layer of layerList) {
-      const kind = layer.kind || kindOfLayerName(layer.name)
-      if (kind === 'copper' && !hiddenLayers.has(layer.name)) return true
+  const visible = useCallback((item) => {
+    if (single) return item.layer === 'Edge.Cuts' || spansLayer(item, active, copper)
+    if (item.t === 'via' || item.through) return copper.some((layer) => !hidden.has(layer) && spansLayer(item, layer, copper))
+    return !hidden.has(itemLayerOf(item))
+  }, [copper, hidden, single, active])
+
+  const anchors = useMemo(() => items.filter((item) => (item?.t === 'pad' || item?.t === 'via') && visible(item)), [items, visible])
+  const snap = (point) => snapAnchor(point, anchors, renderScale, routing ? route.layer : null, copper)
+  const changeMode = (next) => {
+    if (route.via && next !== 'route') route.toggleVia(copper)
+    if (next === 'route' && focus && !route.current) route.setLayer(focus)
+    setMode(next)
+    setLocated(null)
+    setSelected(null)
+    setMeasure([])
+    setPointer(null)
+    if (next === 'route') setLegendOpen(false)
+  }
+  const chooseLayer = (name) => {
+    if (routing && name && !route.current) route.setLayer(name)
+    setLegendOpen(false)
+    setSelected(null)
+    setLocated(null)
+    setMeasure([])
+    props.onClear()
+    props.onLayerFocus(name)
+    canvas.fit()
+  }
+  const locate = (row) => {
+    setSelected(row?.item ? row : null)
+    setLocated(row)
+    props.onHighlightNet(row?.net || '')
+    if (row) canvas.centerAt(row.point)
+    else canvas.fit()
+  }
+
+  function tap(point, target, event) {
+    const index = target.closest?.('[data-item]')?.dataset.item
+    const item = index === undefined ? null : items[index]
+    if (routing) {
+      const endpoint = item?.t === 'via' || item?.t === 'pad' ? item : null
+      route.place(point, snap(point) || endpoint, copper)
+    } else if (mode === 'ruler') {
+      const anchor = event.altKey ? null : snap(point)
+      const next = anchor || point
+      setMeasure(measure.length === 1 ? [...measure, next] : [next])
+    } else {
+      const hit = item || snap(point)
+      setLocated(null)
+      setSelected(hit ? { item: hit, point: hit.t === 'via' || hit.t === 'pad' ? hit : point } : null)
+      props.onHighlightNet(hit?.net || '')
     }
-    return false
-  }, [layerList, hiddenLayers])
+  }
+
+  const reveal = (name) => setHiddenLayers((prev) => {
+    if (!prev.has(name)) return prev
+    const next = new Set(prev)
+    next.delete(name)
+    return next
+  })
+  useEffect(() => {
+    if (routing) reveal(route.layer)
+    if (routing && focus && route.layer !== focus) props.onLayerFocus(route.layer)
+  }, [routing, route.layer, focus, props.onLayerFocus])
+  useEffect(() => {
+    if (!issue?.location) return
+    reveal(issue.location.layer)
+    canvas.centerAt(issue.location)
+  }, [issue, canvas.centerAt])
+
+  const keyDown = (event) => {
+    if (event.target.closest('input,select,textarea')) return
+    const key = event.key.toLowerCase()
+    if (routing && route.current && key === 'v' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.repeat && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      event.stopPropagation()
+      route.toggleVia(copper)
+    } else if (routing && (event.metaKey || event.ctrlKey) && (key === 'z' || key === 'y')) {
+      event.preventDefault()
+      event.stopPropagation()
+      route.move(key === 'z' && !event.shiftKey)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (routing && route.via) return route.toggleVia(copper)
+      if (routing && route.current) return route.cancel()
+      changeMode('select')
+      props.onClear()
+    }
+  }
 
   const elements = useMemo(() => {
     const out = []
@@ -459,12 +541,7 @@ export function PcbCanvas(props) {
     for (let index = 0; index < items.length; index++) {
       const item = items[index]
       if (!item || typeof item !== 'object') continue
-      if (item.t === 'via') {
-        if (!visibleCopper) continue
-      } else {
-        const layer = itemLayerOf(item)
-        if (layer && hiddenLayers.has(layer)) continue
-      }
+      if (!visible(item)) continue
       order.push({ item, index })
     }
     order.sort((a, b) => itemPriority(a.item) - itemPriority(b.item) || a.index - b.index)
@@ -473,17 +550,17 @@ export function PcbCanvas(props) {
       if (node) out.push(node)
     }
     return out
-  }, [items, hiddenLayers, visibleCopper, renderScale, highlightNet, colorOf])
+  }, [items, visible, renderScale, highlightNet, colorOf])
 
   const footprintMarkers = useMemo(() => {
-    if (!highlightRefs.length) return EMPTY
-    const wanted = new Set(highlightRefs)
+    if (!highlightRefs.length && !located?.fp) return EMPTY
+    const wanted = new Set(located?.fp ? [located.fp.ref] : highlightRefs)
     const markers = []
     for (const footprint of footprints) {
-      if (!footprint || !wanted.has(footprint.ref)) continue
+      if (!footprint || !wanted.has(footprint.ref) || (single && footprint.layer !== active)) continue
       const radius = Math.max(2, 20 / renderScale)
       markers.push(
-        <g key={'fp-' + footprint.ref}>
+        <g key={'fp-' + footprint.ref} pointerEvents="none">
           <circle
             cx={Number(footprint.x)}
             cy={Number(footprint.y)}
@@ -507,21 +584,31 @@ export function PcbCanvas(props) {
       )
     }
     return markers
-  }, [footprints, highlightRefs, renderScale])
+  }, [footprints, highlightRefs, renderScale, single, active, located])
 
-  const toggleLayer = useCallback((name) => {
-    setHiddenLayers((current) => {
-      const next = new Set(current)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return next
-    })
-  }, [])
+  const toggleLayer = (name) => {
+    const next = new Set(hidden)
+    if (next.has(name)) next.delete(name)
+    else next.add(name)
+    if (single) chooseLayer('')
+    setHiddenLayers(next)
+  }
 
-  const showAllLayers = useCallback(() => setHiddenLayers(new Set()), [])
-  const resetLayers = useCallback(() => setHiddenLayers(defaultHiddenLayers(layerList)), [layerKey])
+  const showAllLayers = () => { chooseLayer(''); setHiddenLayers(new Set()) }
+  const resetLayers = () => {
+    chooseLayer('')
+    const defaults = defaultHiddenLayers(layerList)
+    if (routing) defaults.delete(route.layer)
+    setHiddenLayers(defaults)
+  }
 
   const cursorMm = pointer ? mmAt(canvas.view, pointer.px, pointer.py) : null
+  const anchor = mode !== 'select' ? snap(cursorMm) : null
+  const end = measure[1] || anchor || cursorMm
+  const wires = useMemo(() => !showWires || single ? null : airwires.map((wire, index) => (
+    <line key={index} x1={wire.x1} y1={wire.y1} x2={wire.x2} y2={wire.y2} vectorEffect="non-scaling-stroke"
+      stroke={HIGHLIGHT_COLOR} strokeWidth={1.3} strokeDasharray="5 4" opacity={highlightNet && highlightNet !== wire.net ? 0.14 : 0.9} />
+  )), [airwires, highlightNet, showWires, single])
   const bar = niceScaleBar(canvas.view.scale)
   const boardWidth = Number(board && board.bbox && board.bbox.w) || 0
   const boardHeight = Number(board && board.bbox && board.bbox.h) || 0
@@ -530,9 +617,26 @@ export function PcbCanvas(props) {
   const viewBoxHeight = Math.max(canvas.size.height, 1)
 
   return (
+    <div className="fpcb-board" onKeyDown={keyDown}>
+    <BoardToolbar {...{ mode, changeMode, route, airwires, showWires, legendOpen, canvas }}
+      singleLayer={active}
+      toggleWires={() => setShowWires(!showWires)} toggleLegend={() => setLegendOpen(!legendOpen)} />
+    <LayerStrip copper={copper} active={active} onChange={chooseLayer} locked={routing && route.current ? route.layer : ''} />
+    {single && mode === 'select' && <LayerInspector key={active} data={single} onLocate={locate} selection={located || highlightNet} />}
+    {routing && <RouteOptions route={route} copper={copper} nets={Array.isArray(pcb.nets) ? pcb.nets : EMPTY} onReview={props.onReview} />}
+    {issue && (
+      <div className="fpcb-board-detail">
+        <button type="button" className="fpcb-btn fpcb-btn--tiny" onClick={props.onReturn}><Icon name="undo" size={13} />返回检查</button>
+        <span title={issue.detail}>{[issue.title, issue.location.layer, issue.location.net, fmtNumber(issue.location.x, 3) + ', ' + fmtNumber(issue.location.y, 3) + ' mm'].filter(Boolean).join(' · ')}</span>
+        <button type="button" className="fpcb-board-tool" title="重新定位" aria-label="重新定位" onClick={() => canvas.centerAt(issue.location)}><Icon name="crosshair" size={15} /></button>
+        <button type="button" className="fpcb-board-tool" title="清除标记" aria-label="清除标记" onClick={props.onClear}><Icon name="close" size={14} /></button>
+      </div>
+    )}
     <div
-      className={'fpcb-canvas' + (canvas.dragging ? ' is-dragging' : '')}
+      className={'fpcb-canvas' + (canvas.dragging ? ' is-dragging' : mode !== 'select' ? ' is-drawing' : '')}
       ref={containerRef}
+      tabIndex={0}
+      aria-label="PCB 画布"
       {...canvas.handlers}
     >
       <svg
@@ -547,33 +651,13 @@ export function PcbCanvas(props) {
         <g transform={'translate(' + canvas.view.tx + ' ' + canvas.view.ty + ') scale(' + canvas.view.scale + ')'}>
           {elements}
           {footprintMarkers}
+          <g pointerEvents="none">{wires}</g>
+          <RouteOverlay route={route} scale={renderScale} target={routing ? anchor || cursorMm : null} hidden={hidden} copper={copper} />
+          <TargetMarker point={issue?.location} scale={renderScale} issue />
+          <TargetMarker point={anchor || located?.point || (selected && visible(selected.item) && selected.point)} scale={renderScale} />
+          <MeasureLine start={measure[0]} end={end} scale={renderScale} />
         </g>
       </svg>
-
-      <div className="fpcb-canvas-tools" role="group" aria-label="视图操作">
-        <button type="button" className="fpcb-tool" title="适配（双击画布）" aria-label="适配画布" onClick={canvas.fit}>
-          <Icon name="fit" size={15} />
-        </button>
-        <button type="button" className="fpcb-tool" title="放大" aria-label="放大" onClick={canvas.zoomIn}>
-          <Icon name="zoom-in" size={15} />
-        </button>
-        <button type="button" className="fpcb-tool" title="缩小" aria-label="缩小" onClick={canvas.zoomOut}>
-          <Icon name="zoom-out" size={15} />
-        </button>
-        <button type="button" className="fpcb-tool fpcb-tool--text" title="1:1 实际尺寸（96 dpi）" aria-label="1 比 1 实际尺寸" onClick={canvas.actualSize}>
-          1:1
-        </button>
-        <button
-          type="button"
-          className={'fpcb-tool' + (legendOpen ? ' is-on' : '')}
-          title="图层显隐"
-          aria-label="图层显隐"
-          aria-pressed={legendOpen}
-          onClick={() => setLegendOpen((open) => !open)}
-        >
-          <Icon name="layers" size={15} />
-        </button>
-      </div>
 
       {legendOpen ? (
         <div className="fpcb-legend" role="group" aria-label="图层显隐">
@@ -586,10 +670,10 @@ export function PcbCanvas(props) {
             {layerList.map((layer) => {
               const name = String(layer.name || '')
               const kind = layer.kind || kindOfLayerName(name)
-              const checked = !hiddenLayers.has(name)
+              const checked = !hidden.has(name)
               return (
                 <label key={name} className="fpcb-legend-item">
-                  <input type="checkbox" checked={checked} onChange={() => toggleLayer(name)} />
+                  <input type="checkbox" checked={checked} disabled={routing && route.layer === name} onChange={() => toggleLayer(name)} />
                   <span className="fpcb-legend-swatch" style={{ background: layerColor(name, kind) }} />
                   <span className="fpcb-legend-name" title={name}>{name}</span>
                   <span className="fpcb-legend-count">{fmtNumber(layerCounts.get(name) || 0, 0)}</span>
@@ -610,7 +694,7 @@ export function PcbCanvas(props) {
       ) : null}
 
       <div className="fpcb-canvas-foot">
-        <span className="fpcb-foot-item fpcb-mono" title="光标坐标">
+        <span className="fpcb-foot-item" title="光标坐标">
           {cursorMm ? fmtNumber(cursorMm.x, 2) + ', ' + fmtNumber(cursorMm.y, 2) + ' mm' : '— , — mm'}
         </span>
         <span className="fpcb-foot-item">板框 {fmtNumber(boardWidth, 2)} × {fmtNumber(boardHeight, 2)} mm</span>
@@ -619,7 +703,7 @@ export function PcbCanvas(props) {
           <i style={{ width: Math.max(12, Math.round(bar.px)) + 'px' }} />
           <em>{bar.mm >= 1 ? fmtNumber(bar.mm, 0) : fmtNumber(bar.mm, 2)} mm</em>
         </span>
-        <span className="fpcb-foot-item">图元 {fmtNumber(items.length, 0)}</span>
+        <span className="fpcb-foot-item">图元 {fmtNumber(single ? layerCounts.get(active) || 0 : items.length, 0)}</span>
         <span className="fpcb-foot-legend">
           {categoryLegend().map((entry) => (
             <span key={entry.label} className="fpcb-foot-legend-item">
@@ -629,6 +713,14 @@ export function PcbCanvas(props) {
           ))}
         </span>
       </div>
+    </div>
+    {(selected || mode === 'ruler' || (highlightNet && !issue && !routing)) && (
+      <div className="fpcb-board-detail" role="status">
+        <Icon name={mode === 'ruler' ? 'ruler' : 'crosshair'} size={14} />
+        <span>{mode === 'ruler' ? measureLabel(measure[0], end) || (measure.length ? '选择终点' : '选择测距起点') : selected ? describeItem(selected.item) : '网络 · ' + highlightNet}</span>
+        <button type="button" className="fpcb-board-tool" aria-label="清除选择" title="清除选择" onClick={() => { changeMode('select'); props.onHighlightNet('') }}><Icon name="close" size={14} /></button>
+      </div>
+    )}
     </div>
   )
 }

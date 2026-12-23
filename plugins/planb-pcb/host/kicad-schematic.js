@@ -308,7 +308,7 @@ function emitGraphic(record, transform, items, stats) {
   return undefined;
 }
 
-function emitPin(pin, libEntry, transform, items) {
+function emitPin(pin, libEntry, transform, items, ref) {
   if (pin.hidden) return;
   const anchor = transform.point(pin.x, pin.y);
   const radians = (pin.angle * Math.PI) / 180;
@@ -317,8 +317,10 @@ function emitPin(pin, libEntry, transform, items) {
   // 名称/编号被符号库隐藏时置空：RenderItem 只承载绘制依据，客户端无需再判断隐藏标记
   const item = {
     t: 'pin',
-    x: round(anchor.x),
-    y: round(anchor.y),
+    ref,
+    pin: pin.number,
+    x: round(anchor.x, 6),
+    y: round(anchor.y, 6),
     x2: round(end.x),
     y2: round(end.y),
     name: libEntry.hidePinNames ? '' : pin.name,
@@ -335,7 +337,7 @@ function readLibSymbols(root, pushWarning) {
   const table = new Map();
   const libSymbolsNode = child(root, 'lib_symbols');
   if (!libSymbolsNode) {
-    pushWarning('原理图缺少 lib_symbols 记录，符号图形无法渲染。');
+    pushWarning('原理图缺少符号库记录，器件图形无法完整显示。');
     return table;
   }
   for (const symbolNode of children(libSymbolsNode, 'symbol')) {
@@ -345,6 +347,7 @@ function readLibSymbols(root, pushWarning) {
     const pinNumbersNode = child(symbolNode, 'pin_numbers');
     const inBomNode = child(symbolNode, 'in_bom');
     const onBoardNode = child(symbolNode, 'on_board');
+    const libProperties = readProperties(symbolNode);
     const entry = {
       name,
       power: child(symbolNode, 'power') !== null,
@@ -352,13 +355,14 @@ function readLibSymbols(root, pushWarning) {
       onBoard: onBoardNode ? readFlag(onBoardNode) : true,
       hidePinNames: readHidden(pinNamesNode),
       hidePinNumbers: readHidden(pinNumbersNode),
+      footprint: libProperties.get('Footprint')?.value || '',
       subSymbols: [],
     };
     for (const subNode of children(symbolNode, 'symbol')) {
       const subName = String(atom(subNode, 0) ?? '');
       const parsed = parseUnitStyle(subName, name);
       if (!parsed) {
-        pushWarning('符号 ' + name + ' 的子单元 ' + (subName || '(空)') + ' 无法解析单元/样式编号，已按单元 0 样式 1 处理。');
+        pushWarning('符号 ' + name + ' 的子单元无法识别，已按默认图形处理。');
       }
       const subSymbol = { unit: parsed ? parsed.unit : 0, style: parsed ? parsed.style : 1, graphics: [], pins: [] };
       for (const recordNode of nodes(subNode)) {
@@ -405,8 +409,10 @@ function processSymbol(instanceNode, libSymbols, items, symbols, pushWarning) {
   const footprintProperty = properties.get('Footprint');
   const ref = (refProperty && refProperty.value.trim()) || readInstanceReference(instanceNode);
   const value = valueProperty ? valueProperty.value : '';
-  const footprint = footprintProperty ? footprintProperty.value : '';
   const libEntry = resolveLibSymbol(libSymbols, libId, libName);
+  // 部分转换器把封装只写入 lib_symbols，实例属性为空。库字段是同一符号的
+  // 明确默认封装，可以作为只读回退，避免核对页把整批合法器件误报为缺封装。
+  const footprint = footprintProperty?.value || libEntry?.footprint || '';
   const dnp = readBoolean(instanceNode, 'dnp', false);
   const inBom = readBoolean(instanceNode, 'in_bom', libEntry ? libEntry.inBom : true);
   const transform = createTransform(angle, mirrorX, mirrorY, x, y);
@@ -420,11 +426,11 @@ function processSymbol(instanceNode, libSymbols, items, symbols, pushWarning) {
         emitGraphic(graphic, transform, items, null);
         drawn += 1;
       }
-      for (const pin of subSymbol.pins) emitPin(pin, libEntry, transform, items);
+      for (const pin of subSymbol.pins) emitPin(pin, libEntry, transform, items, ref);
     }
-    if (drawn === 0) pushWarning('符号 ' + (libId || libName) + ' 在单元 ' + unit + ' 样式 ' + bodyStyle + ' 下没有图形记录。');
+    if (drawn === 0) pushWarning('符号 ' + (libId || libName) + ' 没有可显示的图形记录。');
   } else {
-    pushWarning('未找到符号 ' + (libId || libName || '(空)') + ' 的定义（位号 ' + (ref || '?') + '），已跳过图形。');
+    pushWarning('原理图里缺少符号 ' + (libId || libName || '') + ' 的图形定义（位号 ' + (ref || '?') + '），已跳过该图形。');
   }
 
   for (const property of properties.values()) {
@@ -435,6 +441,8 @@ function processSymbol(instanceNode, libSymbols, items, symbols, pushWarning) {
       x: round(property.x),
       y: round(property.y),
       text: property.value,
+      property: property.name,
+      ref,
       height: round(property.height),
       angle: round(property.angle, 3),
     });
@@ -442,6 +450,7 @@ function processSymbol(instanceNode, libSymbols, items, symbols, pushWarning) {
 
   symbols.push({
     ref: ref || '?',
+    valueEditable: Boolean(ref && !ref.startsWith('#') && !ref.includes('?') && !libEntry?.power && valueProperty),
     value,
     libId,
     unit,
@@ -595,10 +604,10 @@ export function parseKicadSchematic(text, options = {}) {
   try {
     root = parseSexpr(text);
   } catch (error) {
-    throw new Error('原理图 S 表达式解析失败：' + (error && error.message ? error.message : '未知错误'));
+    throw new Error('原理图文件无法解析，请确认文件完整。');
   }
   if (!isNode(root) || root.name !== 'kicad_sch') {
-    throw new Error('不是 KiCad 原理图文件：根节点应为 (kicad_sch ...)。');
+    throw new Error('不是有效的 KiCad 原理图文件。');
   }
 
   const libSymbols = readLibSymbols(root, warnings.push);
@@ -618,17 +627,19 @@ export function parseKicadSchematic(text, options = {}) {
     for (let index = 1; index < points.length; index += 1) {
       const from = points[index - 1];
       const to = points[index];
-      items.push({ t: 'line', layer: LAYER.wire, x1: round(from.x), y1: round(from.y), x2: round(to.x), y2: round(to.y), width: round(width), cap: 'round' });
+      items.push({ t: 'line', layer: LAYER.wire, x1: round(from.x, 6), y1: round(from.y, 6), x2: round(to.x, 6), y2: round(to.y, 6), width: round(width), cap: 'round' });
     }
   }
 
   for (const junctionNode of children(root, 'junction')) {
     const at = child(junctionNode, 'at');
-    items.push({ t: 'junction', x: round(finiteOr(num(at, 0), 0)), y: round(finiteOr(num(at, 1), 0)) });
+    items.push({ t: 'junction', x: round(finiteOr(num(at, 0), 0), 6), y: round(finiteOr(num(at, 1), 0), 6) });
   }
 
+  const noConnects = [];
   for (const noConnectNode of children(root, 'no_connect')) {
     const at = child(noConnectNode, 'at');
+    noConnects.push({ x: num(at, 0), y: num(at, 1) });
     emitNoConnect(finiteOr(num(at, 0), 0), finiteOr(num(at, 1), 0), items);
   }
 
@@ -646,8 +657,8 @@ export function parseKicadSchematic(text, options = {}) {
       const at = child(labelNode, 'at');
       items.push({
         t: 'label',
-        x: round(finiteOr(num(at, 0), 0)),
-        y: round(finiteOr(num(at, 1), 0)),
+        x: round(finiteOr(num(at, 0), 0), 6),
+        y: round(finiteOr(num(at, 1), 0), 6),
         text: String(atom(labelNode, 0) ?? ''),
         angle: round(finiteOr(num(at, 2), 0), 3),
         kind,
@@ -675,7 +686,7 @@ export function parseKicadSchematic(text, options = {}) {
   if (stats.arcFill > 0) warnings.push('原理图含 ' + stats.arcFill + ' 个带填充的圆弧，填充部分未渲染。');
 
   const bbox = computeBbox(items);
-  if (items.length === 0) warnings.push('未找到可渲染的图元，bbox 使用 A4 页面尺寸。');
+  if (items.length === 0) warnings.push('未找到可渲染的图元，画幅按 A4 页面估算。');
 
-  return { schematic: { bbox, items, sheets, symbols }, warnings: warnings.list };
+  return { schematic: { bbox, items, sheets, symbols, noConnects, hasBus: busCount > 0 }, warnings: warnings.list };
 }

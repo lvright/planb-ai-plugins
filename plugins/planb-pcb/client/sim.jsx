@@ -413,8 +413,9 @@ export function SimPanel(props) {
       }
       rows.push(row.map(csvCell).join(','))
     }
-    const projectName = String(projectPath || '').split(/[\\/]/).filter(Boolean).pop() || 'pcb'
-    downloadText(projectName + '-sim-' + result.analysis + '.csv', rows.join('\n'))
+    const projectName = String(projectPath || '').split(/[\\/]/).filter(Boolean).pop() || '电路板'
+    const analysisLabel = { op: '工作点', tran: '瞬态', ac: '交流扫描', dc: '直流扫描' }[result.analysis] || '结果'
+    downloadText(projectName + '-仿真-' + analysisLabel + '.csv', rows.join('\n'))
   }
 
   const run = async () => {
@@ -480,7 +481,7 @@ export function SimPanel(props) {
 
       {infoState === 'loading' ? <div className="fpcb-sim-empty">读取工程与仿真支持信息…</div> : null}
       {infoState === 'error' ? <div className="fpcb-sim-error">{infoError}</div> : null}
-      {info && info.hasCircuit === false ? <div className="fpcb-sim-empty">这个工程没有 circuit.json，不能仿真。请用 PlanB 生成工程后再试。</div> : null}
+      {info && info.hasCircuit === false ? <div className="fpcb-sim-empty">这个工程没有可仿真的电路数据，不能仿真。请重新生成工程后再试。</div> : null}
       {info && info.hasCircuit && info.ngspice && !info.ngspice.available ? (
         <div className="fpcb-sim-error">没有找到 ngspice。请安装 ngspice（或设置 PLANB_NGSPICE 指向可执行文件），然后重新打开页面。</div>
       ) : null}
@@ -706,7 +707,7 @@ export function SimSide(props) {
       </section>
       <section className="fpcb-block">
         <h3 className="fpcb-block-title">节点（{info.nodes ? info.nodes.length : 0}）</h3>
-        <p className="fpcb-note">接地节点为 0；其余节点名 N1… 由 circuit.json 的网络自动编号。</p>
+        <p className="fpcb-note">接地节点为 0；其余节点名 N1… 由工程的网络自动编号。</p>
         <div className="fpcb-sim-node-list">
           {(info.nodes || []).slice(0, 12).map((node) => (
             <div className="fpcb-sim-node" key={node.node}>

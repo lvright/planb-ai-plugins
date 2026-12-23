@@ -6,7 +6,10 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { specToTscircuitCode, buildCircuit, ENGINE_NOTES } from './tscircuit.js'
+import { isDeepStrictEqual } from 'node:util'
+import { atom, children, parseSexpr } from './sexpr.js'
+import { alignGeneratedProject } from './generated-parity.js'
+import { specToTscircuitCode, buildCircuit } from './tscircuit.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { exportFabrication, fabDeliverables } from './fab-export.js'
 import { routeProject } from './freerouting.js'
@@ -16,11 +19,11 @@ const OUTPUT_ROOT = 'pcb'
 
 export const CIRCUIT_DEFINITION = {
   name: 'pcb_circuit_generate',
-  description: '用 tscircuit 引擎从电路描述生成真正连通的原生 PCB 工程：给器件与连接关系，自动布线并写出 .kicad_pro / .kicad_pcb / .kicad_sch（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。器件没给坐标时会按网表关系自动布局（相连器件相邻），用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接传 tscircuit TSX 代码（code 参数）做更复杂的设计。',
+  description: '从电路描述生成真正连通的 PCB 工程：给器件与连接关系，自动完成器件布局、原理图与 PCB 连线，并写出 KiCad 工程文件（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。器件没给坐标时会按网表关系自动布局（相连器件相邻），用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接提交电路描述代码做更复杂的设计。',
   parameters: {
     type: 'object',
     properties: {
-      name: { type: 'string', description: '工程名（目录/文件名），默认 circuit-board。' },
+      name: { type: 'string', description: '工程名（目录名与工程文件名，建议用中文命名），默认 电路板。' },
       title: { type: 'string', description: '工程标题。' },
       board: {
         type: 'object',
@@ -37,12 +40,12 @@ export const CIRCUIT_DEFINITION = {
           properties: {
             name: { type: 'string', description: '位号，如 R1 / C1 / D1 / U1。' },
             type: { type: 'string', description: '器件类型：resistor/capacitor/inductor/led/diode/fuse/pinheader/pushbutton。' },
-            value: { type: 'string', description: '值/参数：电阻 10k、电容 1uF、LED red、排针 4 等。' },
+            value: { type: 'string', description: '值或参数，例如电阻 10k、电容 1uF、LED red、排针 4。芯片请填准确型号，优先使用 manufacturerPartNumber。' },
             footprint: { type: 'string', description: '封装，如 0402 / 0603 / 0805 / soic8 / pinrow4。' },
-            pcbX: { type: 'number', description: '可选，PCB 上 X 坐标 mm；不给则由 tscircuit 自动布局。' },
+            pcbX: { type: 'number', description: '可选，PCB 上 X 坐标 mm；不给则自动布局。' },
             pcbY: { type: 'number', description: '可选，PCB 上 Y 坐标 mm。' },
             rotation: { type: 'number', description: '可选，旋转角度。' },
-            lcscId: { type: 'string', description: '可选：立创商城 LCSC 料号（如 C25744），用本地器件库的封装/料号信息生成 BOM。' },
+            lcscId: { type: 'string', description: '可选：立创商城料号（如 C25744），用本地器件库的封装/料号信息生成物料清单。' },
             pins: { type: 'array', description: '可选：芯片/连接器引脚名数组（按引脚号顺序），如 ["VIN","GND","EN","FB","SW","VOUT"]；用于 chip 连线。', items: { type: 'string' } },
             pinLabels: { type: 'object', description: '可选：引脚号→引脚名的映射（chip 高级用法），与 pins 二选一。', additionalProperties: { type: 'string' } },
             standard: { type: 'string', description: '连接器标准：usb_c / m2 / jst_sh / jst_gh / jst_zh / jst_ph / jst_xh / jst_vh；type=usb 时自动 usb_c。' },
@@ -54,7 +57,7 @@ export const CIRCUIT_DEFINITION = {
       },
       connections: {
         type: 'array',
-        description: '电气连接：R1.pin1 ↔ C1.pin1 这种。由 tscircuit 自动布线（自动 added trace）。',
+        description: '电气连接：R1.pin1 ↔ C1.pin1 这种，由工具自动布线。',
         items: {
           type: 'object',
           properties: { from: { type: 'string' }, to: { type: 'string' } },
@@ -62,13 +65,13 @@ export const CIRCUIT_DEFINITION = {
           additionalProperties: false,
         },
       },
-      code: { type: 'string', description: '可选：直接给 tscircuit TSX 代码（高级用法，与 board/components/connections 二选一）。' },
-      notes: { type: 'string', description: '设计说明，会写进 README。' },
+      code: { type: 'string', description: '可选：直接提交电路描述代码（高级用法，与板框、器件、连接参数二选一）。' },
+      notes: { type: 'string', description: '设计说明，会写进工程说明。' },
       allowMissingComponents: { type: 'boolean', description: '默认 false：如果有器件未被创建会直接报错；确认要忽略时才传 true。' },
       allowMissingFootprints: { type: 'boolean', description: '默认 false：如果有器件没有封装/焊盘（无法上板布线）会直接报错；只要原理图时才传 true。' },
       allowConnectionErrors: { type: 'boolean', description: '默认 false：引脚选择器不存在、端口不通或自动布线被跳过时会报错；确认忽略时才传 true。' },
-      compactLayout: { type: 'boolean', description: '紧凑布局：忽略各器件给定的 pcbX/pcbY，按连接关系重新居中紧凑排列（板面更满、走线更短）。' },
-      router: { type: 'string', description: '布线方式：tscircuit（默认，内置自动布线）或 freerouting（优化布线，走线更规整；首次使用需联网下载约 23MB 组件）。' },
+      compactLayout: { type: 'boolean', description: '减小自动布局的器件间距，按封装和连接就近排列。保留所有已指定的坐标。' },
+      router: { type: 'string', description: '布线方式：内置自动布线（默认）或优化布线（走线更规整；首次使用需联网下载约 23MB 组件）。' },
       exportStep: { type: 'boolean', description: '可选：额外导出板级 STEP（CAD/结构用，简化几何，和预览 3D 页签不同）；默认不导出。' },
     },
     required: ['board'],
@@ -79,6 +82,104 @@ export const CIRCUIT_DEFINITION = {
 function safeName(value, fallback) {
   const text = String(value || '').normalize('NFKC').replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '')
   return (text || fallback).slice(0, 64)
+}
+
+// 生成器可能只给符号库写入封装，实例仍为空。相同库符号可以选用不同封装，必须按位号核对板上实体。
+function fillGeneratedFootprints({ pcb, sch }) {
+  const property = (node, key) => children(node, 'property').find((p) => atom(p, 0) === key)
+  const reference = (node, board = false) => {
+    const fromProperty = atom(property(node, 'Reference'), 1)
+    if (fromProperty) return String(fromProperty).trim()
+    if (!board) return ''
+    const text = children(node, 'fp_text').find((item) => String(atom(item, 0) || '').toLowerCase() === 'reference')
+    return String(atom(text, 1) || '').trim()
+  }
+  const ids = new Map()
+  for (const fp of children(parseSexpr(pcb), 'footprint')) {
+    const ref = reference(fp, true)
+    if (!ref) continue
+    const libId = String(atom(fp, 0) || '').trim()
+    ids.set(ref, ids.has(ref) || !children(fp, 'pad').length || !libId ? null : libId)
+  }
+  const spans = new WeakMap()
+  const expected = parseSexpr(sch, undefined, (node, start, end, depth) => {
+    if (node.name === 'property' && depth >= 2) spans.set(node, [start, end])
+  })
+  const symbols = children(expected, 'symbol')
+  const seen = new Set()
+  for (const symbol of symbols) {
+    const ref = reference(symbol)
+    if (seen.has(ref)) ids.delete(ref)
+    seen.add(ref)
+  }
+  const replacements = []
+  for (const symbol of symbols) {
+    const field = property(symbol, 'Footprint')
+    if (!field || atom(field, 1) !== '') continue
+    const id = ids.get(reference(symbol))
+    if (typeof id === 'string' && id.trim()) field.items[1] = id
+    replacements.push({ ref: reference(symbol), value: field.items[1] })
+  }
+  if (!replacements.length) return sch
+
+  // 转换器生成的实例属性缩进并不固定，不能按行首空格替换。用解析器暴露的
+  // 节点区间定位每一个顶层 symbol 的 Footprint 属性，避免误改 lib_symbols。
+  const edits = []
+  for (const symbol of symbols) {
+    const field = property(symbol, 'Footprint')
+    if (!field || atom(field, 1) === '') continue
+    const span = spans.get(field)
+    if (!span) continue
+    const raw = sch.slice(span[0], span[1])
+    const match = /^(\s*\(property\s+"Footprint"\s+)""([\s\S]*?)\s*\)$/.exec(raw)
+    if (!match) continue
+    edits.push({ start: span[0] + match[1].length, end: span[0] + match[1].length + 2, value: JSON.stringify(field.items[1]) })
+  }
+  let cursor = 0
+  const chunks = []
+  for (const edit of edits.sort((left, right) => left.start - right.start)) {
+    chunks.push(sch.slice(cursor, edit.start), edit.value)
+    cursor = edit.end
+  }
+  const updated = edits.length ? chunks.join('') + sch.slice(cursor) : sch
+  return edits.length === replacements.length && isDeepStrictEqual(parseSexpr(updated), expected) ? updated : sch
+}
+
+function assertGeneratedParity(sch, pcb) {
+  const property = (node, key) => children(node, 'property').find((p) => atom(p, 0) === key)
+  const normalizeFootprint = (value) => String(value || '').trim().replace(/\s+/g, '')
+  const refsInSch = new Map()
+  for (const symbol of children(parseSexpr(sch), 'symbol')) {
+    const ref = String(atom(property(symbol, 'Reference'), 1) || '').trim()
+    if (!ref || ref.startsWith('#')) continue
+    refsInSch.set(ref, String(atom(property(symbol, 'Footprint'), 1) || '').trim())
+  }
+  const refsInPcb = new Map()
+  for (const fp of children(parseSexpr(pcb), 'footprint')) {
+    const reference = children(fp, 'fp_text').find((item) => String(atom(item, 0) || '').toLowerCase() === 'reference')
+    const propertyRef = children(fp, 'property').find((item) => String(atom(item, 0) || '').toLowerCase() === 'reference')
+    const ref = String(atom(reference || propertyRef, 1) || '').trim()
+    if (!ref || ref.startsWith('#')) continue
+    refsInPcb.set(ref, { libId: String(atom(fp, 0) || '').trim(), pads: children(fp, 'pad').length })
+  }
+  const missingOnBoard = [...refsInSch.keys()].filter((ref) => !refsInPcb.has(ref))
+  const missingInSch = [...refsInPcb.keys()].filter((ref) => !refsInSch.has(ref))
+  const missingFootprints = [...refsInSch.entries()].filter(([, footprint]) => !footprint)
+  const noPads = [...refsInPcb.entries()].filter(([, item]) => !item.pads)
+  const mismatchedFootprints = [...refsInSch.entries()].filter(([ref, footprint]) => {
+    const board = refsInPcb.get(ref)
+    return board && normalizeFootprint(footprint) !== normalizeFootprint(board.libId)
+  }).map(([ref]) => ref)
+  if (missingOnBoard.length || missingInSch.length || missingFootprints.length || noPads.length || mismatchedFootprints.length) {
+    const parts = []
+    if (missingOnBoard.length) parts.push('PCB 缺少 ' + missingOnBoard.join('、'))
+    if (missingInSch.length) parts.push('原理图缺少 ' + missingInSch.join('、'))
+    if (missingFootprints.length) parts.push('原理图封装为空：' + missingFootprints.map(([ref]) => ref).join('、'))
+    if (noPads.length) parts.push('PCB 无焊盘：' + noPads.map(([ref]) => ref).join('、'))
+    if (mismatchedFootprints.length) parts.push('原理图与 PCB 封装不一致：' + mismatchedFootprints.join('、'))
+    throw new Error('生成工程器件核对未通过，已阻止写盘。' + parts.join('；'))
+  }
+  return { schematic: refsInSch.size, pcb: refsInPcb.size }
 }
 
 function writeFile(dir, file, content) {
@@ -106,20 +207,21 @@ function deliverable(file, description) {
 
 function readmeFor(design, result, input) {
   const lines = [
-    '# ' + (design.title || design.name) + ' · 电路工程（tscircuit 引擎）',
+    '# ' + (design.title || design.name) + ' · 电路工程说明',
     '',
     '- 板框：' + design.board.width + ' × ' + design.board.height + ' mm，' + (design.board.layers || 2) + ' 层铜',
     '- 器件：' + design.components.length + ' 个；连接：' + design.connections.length + ' 条',
-    '- circuit-json 元素：' + result.circuitJson.length + ' 个；自动布线 pcb_trace：' + (result.counts.pcb_trace || 0) + ' 条；原理图导线 schematic_trace：' + (result.counts.schematic_trace || 0) + ' 条',
+    '- 自动布线：PCB 走线 ' + (result.counts.pcb_trace || 0) + ' 条；原理图导线 ' + (result.counts.schematic_trace || 0) + ' 条',
     '',
-    '## 引擎与许可',
+    '## 使用说明',
     '',
-    '- ' + ENGINE_NOTES,
-    '- 原理图与 PCB 均为真实连接/走线（tscircuit 自动布线）；布局与布线是自动结果，投板前请在 EDA 中做 DRC/ERC 与工程评审。',
+    '- 原理图与 PCB 均已按连接关系连线；布局与走线是自动生成的结果，投板前请在 EDA 工具中完成 DRC/ERC 与工程评审。',
+    '- 生成时对射频模组自动加顶层禁布区、过孔默认盖油，并按 VBUS/5V、3.3V 等网络加宽电源走线；连接器与阻容之间预留返修间距。',
+    '- 自动禁布与线宽仍受封装、板框和布线器能力限制；投板前请用「检查」页确认模组天线净空、过孔到焊盘间距、电源载流和连接器插拔空间。',
+    '- 可在右侧预览中查看 PCB 布局、原理图、层叠、物料清单、网络、检查与报价。',
     '',
   ]
   if (input.notes) lines.push('## 说明', '', String(input.notes), '')
-  lines.push('## 生成用的 tscircuit 代码', '', '~~~tsx', result.code, '~~~', '')
   return lines.join('\n')
 }
 
@@ -128,17 +230,19 @@ function readmeFor(design, result, input) {
  * @param {Record<string, unknown>} args 工具参数
  * @param {{ workspacePath?: string }} [runCtx]
  */
-export async function runCircuitGenerate(args, runCtx) {
+export async function runCircuitGenerate(args, runCtx, settings = {}) {
   const started = Date.now()
   const workspace = runCtx && typeof runCtx.workspacePath === 'string' ? path.resolve(runCtx.workspacePath) : ''
   if (!workspace) throw new Error('缺少会话工作区，无法写入生成的工程。')
   const input = args && typeof args === 'object' ? args : {}
   const board = input.board && typeof input.board === 'object' ? input.board : {}
   const components = Array.isArray(input.components) ? input.components : []
+  const connections = Array.isArray(input.connections) ? input.connections : []
   const spec = {
     board: { width: Number(board.width), height: Number(board.height), layers: Number(board.layers) || 2 },
-    components: input.compactLayout === true ? components.map((component) => ({ ...component, pcbX: undefined, pcbY: undefined })) : components,
-    connections: Array.isArray(input.connections) ? input.connections : [],
+    components: components.map((component) => ({ ...component })),
+    compactLayout: input.compactLayout === true,
+    connections,
   }
   // 带 lcscId 的器件：本地库优先，缺失时尝试联网导入；用库里的封装补全 footprint，并准备 BOM 料号表。
   const lcscParts = new Map()
@@ -179,11 +283,11 @@ export async function runCircuitGenerate(args, runCtx) {
       const hasPins = (Array.isArray(component.pins) && component.pins.length > 0)
         || (component.pinLabels && typeof component.pinLabels === 'object' && Object.keys(component.pinLabels).length > 0)
       if (hasPins) continue
-      throw new Error('连接器 ' + ref + ' 没有声明引脚：标准连接器在 tscircuit 里不会自动生成端口。请在 components 里给 pins（例如 ["VBUS","GND","CC1","CC2"]）或 pinLabels（例如 {"1":"VBUS","2":"GND"}），再用 ' + ref + '.VBUS 这类名字连线。')
+      throw new Error('连接器 ' + ref + ' 没有声明引脚。请为连接器补充引脚名称（例如 VBUS、GND、CC1、CC2），再用 ' + ref + '.VBUS 这类名字连线。')
     }
   }
-  const code = typeof input.code === 'string' && input.code.trim() ? input.code : specToTscircuitCode(spec)
-  const name = safeName(input.name, 'circuit-board')
+  const code = typeof input.code === 'string' && input.code.trim() ? input.code : specToTscircuitCode(spec, settings)
+  const name = safeName(input.name, '电路板')
   const title = String(input.title || name)
   const result = await buildCircuit({ code, name })
   const builtWithCode = Boolean(input.code && String(input.code).trim())
@@ -193,43 +297,49 @@ export async function runCircuitGenerate(args, runCtx) {
       const match = String(element.message || '').match(/name="([^"]+)"/)
       return match ? match[1] : ''
     }).filter(Boolean))]
-    throw new Error('以下器件没有可用的封装/焊盘，无法真正上板布线：' + (refs.length ? refs.join('、') : footprintErrors.length + ' 个器件') + '。请给这些器件补 footprint（或 lcscId 让器件库套封装）；如只要原理图，可传 allowMissingFootprints:true。')
+    throw new Error('以下器件没有可用的封装/焊盘，无法真正上板布线：' + (refs.length ? refs.join('、') : footprintErrors.length + ' 个器件') + '。请为这些器件补充封装（或选择立创料号，让器件库自动套用封装）；如只需原理图，可选择忽略缺失封装。')
   }
   const connectionErrors = result.circuitJson.filter((element) => {
     const type = String(element.type || '')
     return type === 'source_trace_not_connected_error' || type === 'pcb_port_not_connected_error' || type === 'pcb_autorouting_error'
   })
   if (connectionErrors.length && input.allowConnectionErrors !== true) {
-    const messages = [...new Set(connectionErrors.map((element) => String(element.message || element.type || '').slice(0, 180)))]
-    throw new Error('连接/布线没有真正成立：' + messages.slice(0, 3).join('；') + (messages.length > 3 ? '…' : '') + '。请检查引脚名（连接器/芯片需用 pinN 或提供 pinLabels）与自动布线错误；如确认忽略，可传 allowConnectionErrors:true。')
+    throw new Error('部分连接或布线没有真正成立。请检查引脚名称（连接器、芯片需使用 pinN 或补充引脚名称）与连接关系；如确认忽略，可选择忽略连接错误后重试。')
   }
   if (!builtWithCode) {
     const createdNames = new Set(result.circuitJson.filter((element) => element.type === 'source_component').map((element) => String(element.name || '')))
     const missing = spec.components.map((component) => String(component.name || '').trim()).filter((componentName) => componentName && !createdNames.has(componentName))
     if (missing.length && input.allowMissingComponents !== true) {
-      const hints = (result.warnings || []).filter((warning) => /failed|error|invalid|not found/i.test(String(warning))).slice(0, 3)
-      throw new Error('以下器件没有被创建：' + missing.join('、') + '。常见原因：类型不支持、参数不合法、封装不存在、引脚名不匹配。' + (hints.length ? ' tscircuit 提示：' + hints.join('；') : '') + '（如确认忽略，可传 allowMissingComponents:true）')
+      throw new Error('以下器件没有被创建：' + missing.join('、') + '。常见原因：器件类型不支持、参数不完整、封装不存在或引脚名不匹配。请修正后重试；如确认忽略，可选择忽略缺失器件。')
     }
   }
   const dir = path.join(workspace, OUTPUT_ROOT, name)
+  if (!builtWithCode) {
+    const aligned = fillGeneratedFootprints(result.kicad)
+    Object.assign(result.kicad, alignGeneratedProject(aligned, result.kicad.pcb))
+  }
+  assertGeneratedParity(result.kicad.sch, result.kicad.pcb)
   fs.mkdirSync(dir, { recursive: true })
   const proPath = writeFile(dir, name + '.kicad_pro', result.kicad.pro)
   const pcbPath = writeFile(dir, name + '.kicad_pcb', result.kicad.pcb)
   const schPath = writeFile(dir, name + '.kicad_sch', result.kicad.sch)
   const circuitPath = writeFile(dir, 'circuit.json', JSON.stringify(result.circuitJson, null, 2))
-  const readmePath = writeFile(dir, 'README.md', readmeFor({ name, title, board: spec.board, components: spec.components, connections: spec.connections }, { ...result, code }, input))
+  const readmePath = writeFile(dir, '工程说明.md', readmeFor({ name, title, board: spec.board, components: spec.components, connections: spec.connections }, { ...result, code }, {
+    ...input,
+    notes: input.notes,
+  }))
   let lcscBomPath = null
   if (lcscParts.size) {
-    const rows = [['Designator', 'LCSC', 'Name', 'Package', 'Manufacturer', 'UnitPriceCNY', 'Stock']]
+    const rows = [['位号', '立创料号', '名称', '封装', '品牌', '单价（元）', '库存']]
     for (const [designator, part] of lcscParts) rows.push([designator, part.lcsc, part.name || '', part.package || '', part.manufacturer || '', part.price === null ? '' : String(part.price), String(part.stock || 0)])
-    lcscBomPath = writeFile(dir, 'bom-lcsc.csv', rows.map((row) => row.map((cell) => '"' + String(cell).replace(/"/g, '""') + '"').join(',')).join('\n'))
+    lcscBomPath = writeFile(dir, '立创物料清单.csv', rows.map((row) => row.map((cell) => '"' + String(cell).replace(/"/g, '""') + '"').join(',')).join('\n'))
     fs.appendFileSync(readmePath, ['', '## 立创元件（本地器件库）', '', '| 位号 | 料号 | 名称 | 封装 | 品牌 | 单价 |', '| --- | --- | --- | --- | --- | --- |', ...[...lcscParts].map(([designator, part]) => '| ' + designator + ' | ' + part.lcsc + ' | ' + (part.name || '-') + ' | ' + (part.package || '-') + ' | ' + (part.manufacturer || '-') + ' | ' + (part.price === null ? '-' : '¥' + part.price) + ' |')].join('\n') + '\n')
   }
 
   let model = null
   let parseError = ''
   try {
-    model = loadProjectModel(resolveProjectTarget(dir, proPath), {})
+    model = loadProjectModel(resolveProjectTarget(dir, proPath), settings)
   } catch (error) {
     parseError = error && error.message ? error.message : String(error)
   }
@@ -239,7 +349,7 @@ export async function runCircuitGenerate(args, runCtx) {
     try {
       routing = await routeProject({ projectDir: dir, model, passes: input.routePasses, logger: runCtx && runCtx.logger })
       // 布线回灌后重新解析，让摘要里的走线/检查数据反映最终结果。
-      try { model = loadProjectModel(resolveProjectTarget(dir, proPath), {}) } catch (error) { /* 保留旧模型 */ }
+      try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
     } catch (error) {
       routingError = error && error.message ? error.message : String(error)
     }
@@ -248,7 +358,7 @@ export async function runCircuitGenerate(args, runCtx) {
   let fabError = ''
   if (input.fabrication !== false) {
     try {
-      fab = await exportFabrication({ projectDir: dir, circuitJson: result.circuitJson, name, includeStep: input.exportStep === true })
+      fab = await exportFabrication({ workspace, boardFile: pcbPath, projectDir: dir, circuitJson: result.circuitJson, name, includeStep: input.exportStep === true })
     } catch (error) {
       fabError = error && error.message ? error.message : String(error)
     }
@@ -258,11 +368,10 @@ export async function runCircuitGenerate(args, runCtx) {
     deliverable(pcbPath, routing ? 'PCB 布局（优化布线，点击右侧预览）' : 'PCB 布局（自动布线，点击右侧预览）'),
     deliverable(schPath, '原理图（已连接，点击右侧预览）'),
     deliverable(proPath, '工程文件'),
-    deliverable(circuitPath, 'circuit-json（tscircuit 原始数据）'),
     ...(routing ? [deliverable(routing.reportPath, '布线优化报告')].filter(Boolean) : []),
     ...(fab ? fabDeliverables(fab) : []),
-    deliverable(readmePath, '生成说明与 tscircuit 代码'),
-    ...(lcscBomPath ? [deliverable(lcscBomPath, 'BOM 料号表（立创商城）')].filter(Boolean) : []),
+    deliverable(readmePath, '工程说明'),
+    ...(lcscBomPath ? [deliverable(lcscBomPath, '立创物料清单')].filter(Boolean) : []),
   ].filter(Boolean)
   const overflowRefs = []
   let actualLayers = Number(spec.board.layers) || 2
@@ -285,33 +394,31 @@ export async function runCircuitGenerate(args, runCtx) {
     '## 电路工程已生成：' + title,
     '',
     '- 板框：' + spec.board.width + ' × ' + spec.board.height + ' mm，' + actualLayers + ' 层铜',
-    '- 自动布线覆盖：pcb_trace ' + routedTraceCount + ' / 连接 ' + sourceTraceCount + (routedTraceCount < sourceTraceCount ? '（有未布线连接，建议用 pcb_route 重新布线后再检查连通性）' : ''),
+    '- 自动布线覆盖：已布通 ' + routedTraceCount + ' 条 / 连接 ' + sourceTraceCount + ' 条' + (routedTraceCount < sourceTraceCount ? '（存在未布通连接，建议先优化布线，再检查连通性）' : ''),
     ...(areaPerComponent > 140 && componentCount >= 8 ? ['- 板面偏空：平均每个器件 ' + areaPerComponent + ' mm²；可缩小板框或传 compactLayout:true 自动紧凑布局。'] : []),
     '- 器件：' + spec.components.length + ' 个；连接：' + spec.connections.length + ' 条',
-    '- 自动布线：pcb_trace ' + (result.counts.pcb_trace || 0) + ' 条；原理图导线 ' + (result.counts.schematic_trace || 0) + ' 条；tscircuit 评估耗时 ' + result.evalMs + ' ms',
+    '- 自动布线：PCB 走线 ' + (result.counts.pcb_trace || 0) + ' 条；原理图导线 ' + (result.counts.schematic_trace || 0) + ' 条；耗时 ' + (Number(result.evalMs) / 1000).toFixed(1) + ' 秒',
   ]
   if (model) {
     const stats = model.board ? model.board.stats : {}
-    lines.push('- 解析结果：走线 ' + (stats.segments || 0) + ' 段 / 网络 ' + (stats.nets || 0) + ' 个 / 器件 ' + (stats.footprints || 0) + ' 个；原理图导线 ' + model.schematic.items.filter((item) => item.layer === 'sch-wire').length + ' 段；检查 ' + ((model.checks && model.checks.summary && model.checks.summary.error) || 0) + ' error')
+    lines.push('- 解析结果：走线 ' + (stats.segments || 0) + ' 段 / 网络 ' + (stats.nets || 0) + ' 个 / 器件 ' + (stats.footprints || 0) + ' 个；原理图导线 ' + model.schematic.items.filter((item) => item.layer === 'sch-wire').length + ' 段；检查错误 ' + ((model.checks && model.checks.summary && model.checks.summary.error) || 0) + ' 项')
   }
   if (overflowRefs.length) lines.push('- 警告：' + overflowRefs.join('、') + ' 的封装超出板框，请调大板框或挪动器件位置。')
-  if (lcscParts.size) lines.push('- 立创元件：' + lcscParts.size + ' 个（已导入本地器件库，BOM 料号表见 ' + relative(lcscBomPath) + '）')
+  if (lcscParts.size) lines.push('- 立创元件：' + lcscParts.size + ' 个（已导入本地器件库，立创物料清单见 ' + relative(lcscBomPath) + '）')
   if (routing) {
     lines.push('- 优化布线：走线 ' + routing.segments + ' 段、过孔 ' + routing.vias + ' 个，耗时 ' + (routing.durationMs / 1000).toFixed(1) + ' 秒；报告 ' + relative(routing.reportPath))
   } else if (routingError) {
-    lines.push('- 优化布线失败（已保留当前走线）：' + routingError)
+    lines.push('- 优化布线未完成（已保留当前走线）。请稍后重试，或在 EDA 工具中手工优化走线。')
   }
   if (fab) {
-    lines.push('- 制造文件：Gerber/Excellon ' + (fab.counts.gerberFiles || 0) + ' 个、BOM ' + (fab.counts.bomRows || 0) + ' 行、坐标文件 ' + (fab.counts.pnpRows || 0) + ' 个' + (fab.files.step ? '、板级 STEP（CAD 用简化几何）' : '（未导出 STEP；需要 CAD 文件可加 exportStep=true）'))
+    lines.push('- 原型制造文件（未通过原生 DRC）含 Gerber 与钻孔文件 ' + (fab.counts.gerberFiles || 0) + ' 个、物料清单 ' + (fab.counts.bomRows || 0) + ' 行、贴装坐标 ' + (fab.counts.pnpRows || 0) + ' 行' + (fab.files.step ? '、板级模型（结构核对用简化几何）' : '（未导出板级模型）'))
   } else if (fabError) {
-    lines.push('- 制造文件导出失败：' + fabError)
+    lines.push('- 制造文件未导出。请确认工程文件完整后重试导出。')
   }
   if (result.warnings && result.warnings.length) {
-    lines.push('', 'tscircuit 警告（前 4 条）：')
-    for (const warning of result.warnings.slice(0, 4)) lines.push('- ' + warning)
-    if (result.warnings.length > 4) lines.push('- ……其余 ' + (result.warnings.length - 4) + ' 条见 circuit.json')
+    lines.push('', '生成提示：共有 ' + result.warnings.length + ' 条器件或布线提示，建议在 EDA 工具中核对器件引脚与网络连接后再投板。')
   }
-  if (parseError) lines.push('- 自检警告：回读失败：' + parseError)
+  if (parseError) lines.push('- 自检警告：生成后的工程回读未通过，请在预览中确认文件是否完整。')
   lines.push('', '目录：' + relative(dir) + '/', '  - ' + relative(pcbPath) + ' — PCB，点击右侧预览', '  - ' + relative(schPath) + ' — 原理图，点击右侧预览', '', '边界：自动布线结果需在 EDA 工具里做 DRC/ERC 与工程评审后才能投板；这不是 OpenPE，也不是厂商级 DFM 认证。')
   return { ok: true, output: lines.join('\n'), durationMs: Date.now() - started, deliverables: files, deliverable: files[0] }
 }

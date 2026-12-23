@@ -1,5 +1,7 @@
 // PCB 侧规则检查：板框、铜层、网络、线宽、钻孔、器件位置与层使用统计
 // 不依赖 KiCad DRC/ERC；所有判定都是可复跑的规则，阈值集中在 options
+import { checkCopper } from './copper-checks.js'
+import { checkDfm } from './dfm-checks.js'
 
 const DEFAULT_MIN_TRACE_WIDTH_MM = 0.15
 const DEFAULT_MIN_DRILL_MM = 0.2
@@ -41,14 +43,13 @@ function uniqueRefs(entries) {
 /**
  * 对 PCB 模型执行规则检查。
  * @param {Record<string, unknown>} model PcbProjectModel（至少含 board 与 pcb）
- * @param {{ minTraceWidthMm?: number, minDrillMm?: number, maxBoardMm?: number }} [options]
- * @returns {{ items: Array<Record<string, unknown>>, summary: { error: number, warn: number, info: number } }}
+ * @param {{ minTraceWidthMm?: number, minDrillMm?: number, maxBoardMm?: number, minClearanceMm?: number, minAnnularRingMm?: number }} [options]
  */
 export function checkPcb(model, options = {}) {
   const items = []
   const board = model && model.board ? model.board : null
   const pcb = model && model.pcb ? model.pcb : null
-  if (!board) return { items: [], summary: { error: 0, warn: 0, info: 0 } }
+  if (!board) return { items: [], summary: { error: 0, warn: 0, info: 0 }, airwires: [], coverage: { complete: false } }
 
   const stats = board.stats || {}
   const bbox = board.bbox || {}
@@ -203,11 +204,11 @@ export function checkPcb(model, options = {}) {
     let farthest = 0
     for (const item of pcbItems) {
       if (!item) continue
-      if (!['line', 'arc', 'pad', 'via', 'zone'].includes(item.t)) continue
+      if (item.keepout || !['line', 'arc', 'pad', 'via', 'zone'].includes(item.t)) continue
       const points = []
       if (typeof item.x === 'number' && typeof item.y === 'number') points.push([item.x, item.y])
       if (typeof item.x1 === 'number' && typeof item.y1 === 'number') points.push([item.x1, item.y1], [item.x2, item.y2])
-      if (Array.isArray(item.points)) points.push(...item.points)
+      if (Array.isArray(item.points)) for (const point of item.points) points.push(point)
       let worst = 0
       for (const [x, y] of points) {
         const dx = x < bx ? bx - x : x > bx + bw ? x - (bx + bw) : 0
@@ -242,7 +243,7 @@ export function checkPcb(model, options = {}) {
       const points = []
       if (typeof item.x === 'number' && typeof item.y === 'number') points.push([item.x, item.y])
       if (typeof item.x1 === 'number' && typeof item.y1 === 'number') points.push([item.x1, item.y1], [item.x2, item.y2])
-      if (Array.isArray(item.points)) points.push(...item.points)
+      if (Array.isArray(item.points)) for (const point of item.points) points.push(point)
       for (const [x, y] of points) {
         minX = Math.min(minX, x)
         minY = Math.min(minY, y)
@@ -299,6 +300,10 @@ export function checkPcb(model, options = {}) {
     })
   }
 
+  const copper = checkCopper(model, options)
+  items.push(...copper.items)
+  const dfm = checkDfm(model, options)
+  items.push(...dfm.items)
   const levelOrder = { error: 0, warn: 1, info: 2 }
   items.sort((first, second) => {
     const left = levelOrder[first.level] === undefined ? 3 : levelOrder[first.level]
@@ -307,5 +312,5 @@ export function checkPcb(model, options = {}) {
   })
   const summary = { error: 0, warn: 0, info: 0 }
   for (const item of items) summary[item.level] += 1
-  return { items, summary }
+  return { items, summary, airwires: copper.airwires, coverage: copper.coverage, dfm: dfm.coverage }
 }

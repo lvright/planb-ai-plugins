@@ -151,6 +151,7 @@ export function OverviewPanel(props) {
         { label: '走线总长', value: fmtNumber(stats.trackLengthMm, 1), unit: 'mm' },
         { label: '过孔', value: fmtNumber(stats.vias, 0) },
         { label: '铺铜区', value: fmtNumber(stats.zones, 0) },
+        ...(stats.keepouts ? [{ label: '禁布区', value: fmtNumber(stats.keepouts, 0) }] : []),
         { label: '钻孔', value: fmtNumber(stats.drillCount, 0) },
         { label: '板框闭合', value: board.outlineClosed === false ? '未闭合' : board.outlineClosed === true ? '已闭合' : '—' }
       ]
@@ -158,21 +159,6 @@ export function OverviewPanel(props) {
 
   return (
     <div className="fpcb-panel">
-      <SectionTitle title="工程元信息" />
-      <MetaList
-        rows={[
-          { key: '工程名', value: project.name || '—' },
-          { key: '标题', value: project.title || '—' },
-          { key: '工程文件', value: fileNameOf(project.proFile) || '—', mono: true },
-          { key: 'PCB 文件', value: fileNameOf(project.boardFile) || '—', mono: true },
-          { key: '原理图', value: schematicFiles.length ? schematicFiles.map((file) => fileNameOf(file)).join('、') : '—', mono: schematicFiles.length > 0 },
-          { key: '生成器', value: project.generator || '—' },
-          { key: '格式版本', value: project.formatVersion || '—' },
-          { key: '数据生成时间', value: fmtDateTime(model.generatedAt) },
-          { key: '数据 schema', value: model.schema || '—', mono: true }
-        ]}
-      />
-
       {board ? (
         <>
           <SectionTitle title="板级统计" extra={board.layers ? fmtNumber((board.layers || []).length, 0) + ' 个图层' : ''} />
@@ -186,7 +172,7 @@ export function OverviewPanel(props) {
         />
       )}
 
-      <SectionTitle title="设计检查概要" />
+      <SectionTitle title="源文件检查" />
       <div className="fpcb-chip-row">
         {LEVELS.map((level) => (
           <span key={level.id} className={'fpcb-badge fpcb-badge--' + level.id}>
@@ -238,15 +224,28 @@ export function OverviewPanel(props) {
           ))}
         </ul>
       ) : (
-        <p className="fpcb-muted">没有解析警告；数据来自对原生工程文件的只读解析。</p>
+        <p className="fpcb-muted">源文件解析无警告。</p>
       )}
 
-      <p className="fpcb-note">只读分析：插件不会修改工程文件，也不做编辑、自动布线或 Gerber 输出。</p>
+      <details>
+        <summary className="fpcb-section-title">工程信息</summary>
+        <MetaList rows={[
+          { key: '工程文件', value: fileNameOf(project.proFile) || '—', mono: true },
+          { key: 'PCB 文件', value: fileNameOf(project.boardFile) || '—', mono: true },
+          { key: '原理图', value: schematicFiles.map((file) => fileNameOf(file)).join('、') || '—', mono: true },
+          { key: '生成器', value: project.generator || '—' },
+          { key: '格式版本', value: project.formatVersion || '—' },
+          { key: '解析时间', value: fmtDateTime(model.generatedAt) }
+        ]} />
+      </details>
     </div>
   )
 }
 
 export function StackupPanel(props) {
+  const layerLink = (name) => props.onLayer && /^(F|B|In\d+)\.Cu$/.test(name)
+    ? <button type="button" className="fpcb-sync-link" onClick={() => props.onLayer(name)} title={'查看 ' + name}>
+      <Icon name="layers" size={14} />{name}</button> : name || '—'
   const model = props.model || {}
   const board = model.board || null
   const pcb = model.pcb || {}
@@ -291,7 +290,7 @@ export function StackupPanel(props) {
             <tbody>
               {layers.map((layer) => (
                 <tr key={String(layer.name || '')}>
-                  <td className="fpcb-mono">{layer.name || '—'}</td>
+                  <td className="fpcb-mono">{layerLink(layer.name)}</td>
                   <td>{kindLabel(layer.kind)}</td>
                   <td>{layer.visible === false ? '否' : '是'}</td>
                   <td className="fpcb-cell-num">{fmtNumber(layerCounts.get(String(layer.name || '')) || 0, 0)}</td>
@@ -318,7 +317,7 @@ export function StackupPanel(props) {
             <tbody>
               {stackup.map((layer, index) => (
                 <tr key={(layer && layer.name ? layer.name : 'layer') + index}>
-                  <td className="fpcb-mono">{layer.name || '—'}</td>
+                  <td className="fpcb-mono">{layerLink(layer.name)}</td>
                   <td>{kindLabel(layer.type || layer.kind)}</td>
                   <td className="fpcb-cell-num">{layer.thicknessMm === undefined ? '—' : fmtMm(layer.thicknessMm, 3)}</td>
                 </tr>
@@ -368,7 +367,7 @@ export function BomPanel(props) {
         row.libId || ''
       ])
     }
-    downloadCsv(safeFileName(project.name || 'pcb', 'pcb') + '-bom.csv', data)
+    downloadCsv(safeFileName(project.name || '电路板', '电路板') + '-物料清单.csv', data)
   }
 
   const isRowSelected = (row) => {
@@ -554,7 +553,7 @@ export function NetsPanel(props) {
 
 export function ChecksPanel(props) {
   const model = props.model || {}
-  const checks = model.checks || { items: [], summary: {} }
+  const checks = props.checks || model.checks || { items: [], summary: {} }
   const items = Array.isArray(checks.items) ? checks.items : []
   const summary = checks.summary || {}
 
@@ -569,19 +568,29 @@ export function ChecksPanel(props) {
 
   return (
     <div className="fpcb-panel">
-      <div className="fpcb-chip-row">
-        {LEVELS.map((level) => (
-          <span key={level.id} className={'fpcb-badge fpcb-badge--' + level.id}>
-            <Icon name={level.icon} size={12} />
-            {level.label} {fmtNumber(summary[level.id] ?? groups[level.id].length, 0)}
-          </span>
+      <SectionTitle title={props.draft ? '布线草稿预检' : '源文件检查'} extra={checks.airwires ? '飞线 ' + checks.airwires.length + ' 条' : ''} />
+      <div className="fpcb-chip-row" role="group" aria-label="检查等级">
+        {[{ id: 'all', icon: 'shield', label: '全部' }, ...LEVELS].map((level) => (
+          <button type="button" key={level.id} aria-pressed={props.level === level.id}
+            className={'fpcb-btn fpcb-btn--tiny' + (props.level === level.id ? ' fpcb-btn--soft' : '')}
+            onClick={() => props.setLevel(level.id)}>
+            <Icon name={level.icon} size={13} />
+            {level.label} {fmtNumber(level.id === 'all' ? items.length : summary[level.id] ?? groups[level.id].length, 0)}
+          </button>
         ))}
       </div>
+      {checks.rules && <div className="fpcb-hint">
+        {Object.entries({ minTraceWidthMm: '线宽', minClearanceMm: '间距', minDrillMm: '孔径', minAnnularRingMm: '孔环', minEdgeClearanceMm: '板边间距' })
+          .filter(([key]) => Number.isFinite(checks.rules[key])).map(([key, title]) => title + ' ≥ ' + fmtMm(checks.rules[key], 3)).join(' · ')}
+      </div>}
 
       {items.length === 0 ? (
         <EmptyPanel icon="shield" title="没有检查项" text="工程数据不足或检查未运行；检查由 PCB 与原理图解析结果生成。" />
+      ) : props.level !== 'all' && !groups[props.level]?.length ? (
+        <EmptyPanel icon="shield" title="该等级没有检查项" text="选择其他等级或查看全部检查项。" />
       ) : (
         LEVELS.map((level) => {
+          if (props.level !== 'all' && props.level !== level.id) return null
           const list = groups[level.id]
           if (!list || list.length === 0) return null
           return (
@@ -596,6 +605,14 @@ export function ChecksPanel(props) {
                     <div className="fpcb-check-body">
                       <div className="fpcb-check-title">{item && item.title ? item.title : '检查项'}</div>
                       {item && item.detail ? <div className="fpcb-check-detail">{String(item.detail)}</div> : null}
+                      {Number.isFinite(item?.location?.x) && Number.isFinite(item.location.y) && (
+                        <div className="fpcb-chip-row">
+                          <button type="button" className="fpcb-btn fpcb-btn--tiny fpcb-btn--soft" onClick={() => props.onLocate(item)}>
+                            <Icon name="crosshair" size={13} />定位 PCB
+                          </button>
+                          <span className="fpcb-hint">{[item.location.layer, item.location.net, fmtNumber(item.location.x, 3) + ', ' + fmtNumber(item.location.y, 3) + ' mm'].filter(Boolean).join(' · ')}</span>
+                        </div>
+                      )}
                       {item && Array.isArray(item.refs) && item.refs.length > 0 ? (
                         <div className="fpcb-chip-row">
                           {item.refs.slice(0, 12).map((ref, refIndex) => (

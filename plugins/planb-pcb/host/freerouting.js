@@ -13,7 +13,10 @@ import crypto from 'node:crypto'
 import https from 'node:https'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { loadProjectModel, resolveProjectTarget } from './model.js'
+import { parseKicadPcb } from './kicad-pcb.js'
+import { atom, children, child, nodes, parseSexpr } from './sexpr.js'
+import { checkCopper } from './copper-checks.js'
+import { aggregateChecks, loadProjectModel, resolveProjectTarget } from './model.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -152,22 +155,39 @@ function sanitize(value) {
   return String(value || '').replace(/[^A-Za-z0-9_.+-]/g, '_').replace(/^_+|_+$/g, '') || 'X'
 }
 
+function dsnPad(pad) {
+  const w = Number(pad.w) || 0.5
+  const h = Number(pad.h) || w
+  if (pad.shape === 'circle' || (pad.shape === 'oval' && w === h)) {
+    return { ...pad, shape: 'circle', w: Math.max(w, h), h: Math.max(w, h) }
+  }
+  // 解析后的焊盘角度已经相对板面，不能再叠加封装角。DSN 元件以零度放置。
+  const angle = Math.abs(pad.angle || 0) % 180
+  if (!angle) return { ...pad, shape: 'rect', w, h }
+  if (angle === 90) return { ...pad, shape: 'rect', w: h, h: w }
+  // 斜放焊盘以轴对齐外包框避让，两侧各向外取整到 DSN 的 0.1 µm 网格。
+  const sin = Math.sin(angle * Math.PI / 180)
+  const cos = Math.abs(Math.cos(angle * Math.PI / 180))
+  const enclose = (value) => Math.ceil(value * SCALE * 5) / (SCALE * 5)
+  return { ...pad, shape: 'rect', w: enclose(w * cos + h * sin), h: enclose(h * cos + w * sin) }
+}
+
 function padKey(pad) {
-  const w = (Number(pad.w) || 0.5).toFixed(3)
-  const h = (Number(pad.h) || Number(pad.w) || 0.5).toFixed(3)
-  const kind = pad.shape === 'circle' || pad.shape === 'oval' ? 'circle' : 'rect'
+  const w = pad.w.toFixed(4)
+  const h = pad.h.toFixed(4)
+  const kind = pad.shape
   const through = Number(pad.drill) > 0 ? 'tht' : 'smd'
-  return kind + '_' + w + '_' + h + '_' + through
+  return kind + '_' + w + '_' + h + '_' + through + (through === 'smd' ? '_' + pad.layer : '')
 }
 
 function padstackLines(id, pad, copperLayers) {
-  const w = (Number(pad.w) || 0.5) * SCALE
-  const h = (Number(pad.h) || Number(pad.w) || 0.5) * SCALE
+  const w = pad.w * SCALE
+  const h = pad.h * SCALE
   const through = Number(pad.drill) > 0
   const layers = through ? (copperLayers || DEFAULT_COPPER_LAYERS) : [String(pad.layer || 'F.Cu').startsWith('B.') ? 'B.Cu' : 'F.Cu']
   const lines = ['    (padstack ' + id]
   for (const layer of layers) {
-    if (pad.shape === 'circle' || pad.shape === 'oval') lines.push('      (shape (circle ' + layer + ' ' + (Math.max(w, h) / 2).toFixed(3) + '))')
+    if (pad.shape === 'circle') lines.push('      (shape (circle ' + layer + ' ' + w.toFixed(3) + '))')
     else lines.push('      (shape (rect ' + layer + ' ' + (-w / 2).toFixed(3) + ' ' + (-h / 2).toFixed(3) + ' ' + (w / 2).toFixed(3) + ' ' + (h / 2).toFixed(3) + '))')
   }
   lines.push('      (attach off)')
@@ -185,6 +205,7 @@ function padForPin(pin, pads) {
   let best = null
   let bestDistance = Infinity
   for (const pad of pads) {
+    if (pad.ref !== pin.ref || String(pad.pin) !== String(pin.pin)) continue
     const distance = Math.hypot(Number(pad.x) - Number(pin.x), Number(pad.y) - Number(pin.y))
     if (distance < bestDistance) { bestDistance = distance; best = pad }
   }
@@ -231,28 +252,31 @@ export function buildDsn(model, options = {}) {
     if (!ref) continue
     const own = pinsByRef.get(ref) || []
     if (!own.length) continue
-    const pinSignature = own.map((pin) => sanitize(pin.pin || '1')).join('-')
-    const imageKey = sanitize(footprint.libId || 'fp') + '_' + own.length + 'p' + (pinSignature ? '_' + pinSignature : '')
+    // 位置与方向已经变换到板坐标，同一库封装的不同实例不能复用首个实例的偏移。
+    if (imageByRef.has(ref)) throw new Error('位号重复，无法确定布线端点。' + ref)
+    const imageKey = sanitize(footprint.libId || 'fp') + '_' + images.size
     if (!images.has(imageKey)) {
       const imageLines = ['    (image ' + imageKey]
-      for (const pin of own) {
-        const pad = padForPin(pin, pads)
+      for (const [index, pin] of own.entries()) {
+        const pad = dsnPad(padForPin(pin, pads))
         const id = sanitize(padKey(pad))
         if (!padstacks.has(id)) padstacks.set(id, padstackLines(id, pad, resolvedLayers))
         const dx = ((Number(pin.x) - Number(footprint.x)) * SCALE).toFixed(3)
         const dy = (-(Number(pin.y) - Number(footprint.y)) * SCALE).toFixed(3)
-        imageLines.push('      (pin ' + id + ' ' + sanitize(pin.pin || '1') + ' ' + dx + ' ' + dy + ')')
+        // 同号焊盘也要保留各自的物理位置，避免把多个焊盘映为一个端点。
+        imageLines.push('      (pin ' + id + ' ' + (index + 1) + ' ' + dx + ' ' + dy + ')')
       }
       imageLines.push('    )')
       images.set(imageKey, imageLines.join('\n'))
     }
-    imageByRef.set(ref, imageKey)
-    for (const pin of own) {
-      const net = String(pin.net || '').trim()
+    const component = 'C' + (imageByRef.size + 1)
+    imageByRef.set(ref, { imageKey, component })
+    for (const [index, pin] of own.entries()) {
+      const net = String(pin.net || '')
       // 单脚哑网络会被布线器裁掉，起不到 keepout 作用；无网络焊盘保持现状，由 eprj3 导出报告标注。
       if (!net) continue
       if (!netPads.has(net)) netPads.set(net, [])
-      netPads.get(net).push(ref + '-' + sanitize(pin.pin || '1'))
+      netPads.get(net).push(component + '-' + (index + 1))
     }
   }
   if (!images.size) throw new Error('工程里没有可布线的封装/焊盘')
@@ -291,10 +315,10 @@ export function buildDsn(model, options = {}) {
   out.push('  (placement')
   for (const footprint of footprints) {
     const ref = String(footprint.ref || '').trim()
-    const imageKey = imageByRef.get(ref)
-    if (!ref || !imageKey) continue
+    if (!imageByRef.has(ref)) continue
+    const { imageKey, component } = imageByRef.get(ref)
     out.push('    (component ' + imageKey)
-    out.push('      (place ' + ref + ' ' + (Number(footprint.x) * SCALE).toFixed(3) + ' ' + (-Number(footprint.y) * SCALE).toFixed(3) + ' front 0)')
+    out.push('      (place ' + component + ' ' + (Number(footprint.x) * SCALE).toFixed(3) + ' ' + (-Number(footprint.y) * SCALE).toFixed(3) + ' front 0)')
     out.push('    )')
   }
   out.push('  )')
@@ -308,9 +332,11 @@ export function buildDsn(model, options = {}) {
   out.push('    )')
   out.push('  )')
   out.push('  (network')
-  for (const [net, pinsOfNet] of netPads) out.push('    (net ' + sanitize(net) + ' (pins ' + pinsOfNet.join(' ') + '))')
+  // 符号替换后的网络名可能相同，编号才能保证中文、斜杠、空格等网络无损往返。
+  const netMap = Object.fromEntries([...netPads.keys()].map((net, i) => ['N' + (i + 1), net]))
+  for (const [id, net] of Object.entries(netMap)) out.push('    (net ' + id + ' (pins ' + netPads.get(net).join(' ') + '))')
   out.push('    (class kicad_default')
-  for (const net of netPads.keys()) out.push('      ' + sanitize(net))
+  for (const id of Object.keys(netMap)) out.push('      ' + id)
   out.push('      (circuit')
   out.push('        (use_via "Via[0-1]_800:400_um")')
   out.push('      )')
@@ -323,324 +349,225 @@ export function buildDsn(model, options = {}) {
   out.push('  (wiring')
   out.push('  )')
   out.push(')')
-  return { text: out.join('\n'), netMap: Object.fromEntries([...netPads.keys()].map((net) => [sanitize(net), net])), layers: resolvedLayers }
+  return { text: out.join('\n'), netMap, layers: resolvedLayers }
 }
 
-function tokenizeSexp(text) {
-  const tokens = []
-  let index = 0
-  while (index < text.length) {
-    const char = text[index]
-    if (/\s/.test(char)) { index += 1; continue }
-    if (char === '"') {
-      let value = ''
-      index += 1
-      while (index < text.length && text[index] !== '"') { value += text[index]; index += 1 }
-      index += 1
-      tokens.push({ type: 'string', value })
-      continue
-    }
-    if (char === '(' || char === ')') { tokens.push({ type: 'paren', value: char }); index += 1; continue }
-    let value = ''
-    while (index < text.length && !/[\s()]/.test(text[index])) { value += text[index]; index += 1 }
-    tokens.push({ type: 'atom', value })
-  }
-  return tokens
-}
-
-function parseSexp(text) {
-  const tokens = tokenizeSexp(text)
-  let index = 0
-  const parseNode = () => {
-    if (tokens[index] && tokens[index].value === '(') {
-      index += 1
-      const list = []
-      while (index < tokens.length && tokens[index].value !== ')') list.push(parseNode())
-      index += 1
-      return list
-    }
-    const token = tokens[index++]
-    if (!token) return null
-    return token.value
-  }
-  return parseNode()
-}
-
-function listHead(node) {
-  return Array.isArray(node) && typeof node[0] === 'string' ? node[0] : ''
-}
-
-function nodeChildren(node, head) {
-  return Array.isArray(node) ? node.filter((child) => listHead(child) === head) : []
-}
-
-/** 解析 FreeRouting 输出的 SES，返回走线与过孔（毫米、y 向下）。 */
+/** 按 SES 自身声明的精度回读，未声明时沿用本插件的 DSN 单位。 */
 export function parseSes(sesText) {
-  const root = parseSexp(sesText)
-  const routes = nodeChildren(root, 'routes')[0]
-  const network = routes ? nodeChildren(routes, 'network_out')[0] : null
-  if (!network) throw new Error('SES 里没有 network_out 路由数据')
+  const root = parseSexpr(sesText)
+  const routes = child(root, 'routes')
+  const network = child(routes, 'network_out')
+  if (root.name !== 'session' || !network) throw new Error('SES 里没有 network_out 路由数据')
+  const resolution = child(routes, 'resolution')
+  const scale = resolution ? ({ um: 1000, mm: 1, mil: 1 / 0.0254, inch: 1 / 25.4 })[atom(resolution, 0)] * atom(resolution, 1) : 10000
+  if (!Number.isFinite(scale) || scale <= 0) throw new Error('SES 路由单位或精度无效。')
+  function coordinate(n) {
+    if (!Number.isFinite(n) || Math.abs(n / scale) > 100000) throw new Error('SES 坐标或尺寸无效。')
+    return n / scale
+  }
   const wires = []
   const vias = []
-  for (const netNode of nodeChildren(network, 'net')) {
-    const netName = String(netNode[1] || '')
-    for (const wire of nodeChildren(netNode, 'wire')) {
-      for (const pathNode of nodeChildren(wire, 'path')) {
-        const layer = String(pathNode[1] || 'F.Cu')
-        const width = Number(pathNode[2]) / 10000
+  for (const net of children(network, 'net')) {
+    const netName = String(atom(net, 0) || '')
+    for (const wire of children(net, 'wire')) {
+      const paths = children(wire, 'path')
+      if (!paths.length) throw new Error('SES 走线缺少可解析的路径。')
+      for (const { items } of paths) {
+        const [layer, value, ...coords] = items
+        const width = coordinate(value)
+        if (!layer || width <= 0 || coords.length < 4 || coords.length % 2) throw new Error('SES 走线层、线宽或折点无效。')
         const points = []
-        for (let i = 3; i + 1 < pathNode.length; i += 2) points.push({ x: Number(pathNode[i]) / 10000, y: -Number(pathNode[i + 1]) / 10000 })
-        if (points.length >= 2) wires.push({ netName, layer, width: width > 0 ? width : 0.25, points })
+        for (let i = 0; i < coords.length; i += 2) points.push({ x: coordinate(coords[i]), y: -coordinate(coords[i + 1]) })
+        wires.push({ netName, layer, width, points })
       }
     }
-    // FreeRouting 的 via 是 (via "Via[0-1]_800:400_um" x y)，不是 (via (at ...))。
-    for (const via of nodeChildren(netNode, 'via')) {
-      const padstack = String(via[1] || '')
-      const x = Number(via[2])
-      const y = Number(via[3])
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue
-      const sizeMatch = padstack.match(/(\d+):(\d+)/)
-      const size = sizeMatch ? Number(sizeMatch[1]) / 1000 : 0.8
-      const drill = sizeMatch ? Number(sizeMatch[2]) / 1000 : 0.4
-      vias.push({ netName, x: x / 10000, y: -y / 10000, size, drill })
+    for (const via of children(net, 'via')) {
+      const [padstack, x, y] = via.items
+      const match = /^Via\[0-1\]_(\d+):(\d+)_um$/.exec(padstack)
+      if (!match) throw new Error('SES 含有未知过孔类型。')
+      vias.push({ netName, x: coordinate(x), y: -coordinate(y), size: Number(match[1]) / 1000, drill: Number(match[2]) / 1000 })
     }
   }
   return { wires, vias }
 }
 
-function stripRoutingBlocks(pcbText) {
-  const lines = pcbText.split('\n')
-  const output = []
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]
-    if (/^\s*\((segment|via)\b/.test(line)) {
-      let depth = (line.match(/\(/g) || []).length - (line.match(/\)/g) || []).length
-      while (depth > 0 && index + 1 < lines.length) {
-        index += 1
-        depth += (lines[index].match(/\(/g) || []).length - (lines[index].match(/\)/g) || []).length
-      }
-      continue
+function routingSource(pcbText) {
+  const bom = pcbText.startsWith('\uFEFF') ? 1 : 0
+  const parts = []
+  let previous = 0
+  const root = parseSexpr(pcbText, null, (node, start, end, depth) => {
+    if (depth !== 1 || !['segment', 'via'].includes(node.name)) return
+    if (node.items.includes('locked') || (child(node, 'locked') && atom(child(node, 'locked'), 0) !== 'no')) {
+      throw new Error('板上存在锁定走线或过孔，请在原生编辑器中处理。')
     }
-    output.push(line)
+    // 自动重布线只生成贯通孔，即使焊盘连通性不变，也不能丢失原有的钻孔层对。
+    if (node.name === 'via') {
+      const spans = children(node, 'layers')
+      const layers = spans[0]?.items
+      if (spans.length !== 1 || layers.length !== 2 || !layers.includes('F.Cu') || !layers.includes('B.Cu') ||
+          node.items.some((item) => typeof item === 'string' && item !== 'through') || child(node, 'padstack') ||
+          atom(child(node, 'remove_unused_layers'), 0) === 'yes') {
+        throw new Error('自动重布线只能替换普通贯通孔。板上存在盲孔、埋孔、微孔或特殊孔叠层，请使用手工补线。')
+      }
+    }
+    parts.push(pcbText.slice(previous, start + bom))
+    previous = end + bom
+  })
+  if (root.name !== 'kicad_pcb') throw new Error('kicad_pcb 结构不完整。')
+  const close = pcbText.lastIndexOf(')')
+  parts.push(pcbText.slice(previous, close))
+  const layers = new Set(nodes(child(root, 'layers')).map((layer) => atom(layer, 0)).filter((name) => name?.endsWith?.('.Cu')))
+  const refs = new Map(), numbers = new Set()
+  for (const net of children(root, 'net')) {
+    const [id, name] = net.items
+    if (id === 0 && name === '') continue
+    if (!Number.isSafeInteger(id) || id <= 0 || !name || refs.has(name) || numbers.has(id)) throw new Error('网络编号或名称重复、无效。')
+    refs.set(name, id)
+    numbers.add(id)
   }
-  return output
+  if (!refs.size) {
+    for (const footprint of children(root, 'footprint')) for (const pad of children(footprint, 'pad')) {
+      const name = atom(child(pad, 'net'), 0)
+      if (typeof name === 'string' && name) refs.set(name, JSON.stringify(name))
+    }
+  }
+  const key = atom(child(root, 'version'), 0) < 20240101 ? 'tstamp' : 'uuid'
+  return { prefix: parts.join(''), suffix: pcbText.slice(close), key, layers, refs }
 }
 
-/** 把 SES 走线写入 kicad_pcb 文本（替换已有走线）。 */
-export function applyRouting(pcbText, routing, netNameToId) {
-  const lines = stripRoutingBlocks(pcbText)
-  const netId = (name) => {
-    const original = netNameToId.map && netNameToId.map[name] ? netNameToId.map[name] : name
-    const id = netNameToId.ids.get(original)
-    return Number.isFinite(id) ? id : null
+/** 只替换板根节点下的走线和过孔，保留同一行的其他图元、字符串和未知属性。 */
+export function applyRouting(pcbText, routing, { map } = {}, source = routingSource(pcbText)) {
+  const { prefix, suffix, key, layers, refs } = source
+  function netRef(name) {
+    const original = map ? (Object.hasOwn(map, name) ? map[name] : null) : name
+    if (!refs.has(original)) throw new Error('布线结果含有未知网络。' + name)
+    return refs.get(original)
   }
   const insert = []
   for (const wire of routing.wires) {
-    const id = netId(wire.netName)
-    if (id === null) continue
-    for (let i = 0; i + 1 < wire.points.length; i++) {
-      const start = wire.points[i]
-      const end = wire.points[i + 1]
-      if (Math.hypot(end.x - start.x, end.y - start.y) < 0.001) continue
-      insert.push('  (segment (start ' + start.x.toFixed(4) + ' ' + start.y.toFixed(4) + ') (end ' + end.x.toFixed(4) + ' ' + end.y.toFixed(4) + ') (width ' + wire.width.toFixed(4) + ') (layer "' + wire.layer + '") (net ' + id + ') (uuid "' + crypto.randomUUID() + '"))')
+    const id = netRef(wire.netName)
+    if (!layers.has(wire.layer)) throw new Error('布线结果含有未知铜层。' + wire.layer)
+    for (let i = 1; i < wire.points.length; i++) {
+      const start = wire.points[i - 1], end = wire.points[i]
+      const a = start.x.toFixed(4) + ' ' + start.y.toFixed(4), b = end.x.toFixed(4) + ' ' + end.y.toFixed(4)
+      if (a === b) continue
+      insert.push('  (segment (start ' + a + ') (end ' + b + ') (width ' + wire.width.toFixed(4) + ') (layer ' + JSON.stringify(wire.layer) + ') (net ' + id + ') (' + key + ' ' + crypto.randomUUID() + '))')
     }
   }
+  const segments = insert.length
+  if (!segments) throw new Error('布线器未返回有效走线，保留原板。')
   for (const via of routing.vias) {
-    const id = netId(via.netName)
-    if (id === null) continue
-    const viaSize = Number(via.size) > 0 ? Number(via.size) : 0.8
-    const viaDrill = Number(via.drill) > 0 ? Number(via.drill) : 0.4
-    insert.push('  (via (at ' + via.x.toFixed(4) + ' ' + via.y.toFixed(4) + ') (size ' + viaSize.toFixed(3) + ') (drill ' + viaDrill.toFixed(3) + ') (layers "F.Cu" "B.Cu") (net ' + id + ') (uuid "' + crypto.randomUUID() + '"))')
+    const id = netRef(via.netName)
+    if (!(via.size > via.drill && via.drill > 0)) throw new Error('布线结果含有无效过孔。')
+    insert.push('  (via (at ' + via.x.toFixed(4) + ' ' + via.y.toFixed(4) + ') (size ' + via.size.toFixed(4) + ') (drill ' + via.drill.toFixed(4) + ') (layers "F.Cu" "B.Cu") (net ' + id + ') (' + key + ' ' + crypto.randomUUID() + '))')
   }
-  const closing = lines.map((line) => line.trim()).lastIndexOf(')')
-  if (closing < 0) throw new Error('kicad_pcb 结构不完整')
-  lines.splice(closing, 0, ...insert)
-  return { text: lines.join('\n'), segments: insert.filter((line) => line.includes('(segment ')).length, vias: insert.filter((line) => line.includes('(via (')).length }
+  const text = prefix + '\n' + insert.join('\n') + '\n' + suffix
+  if (Buffer.byteLength(text) > 32 * 1024 * 1024) throw new Error('布线回灌后板文件超过 32 MB。')
+  return { text, segments, vias: insert.length - segments }
 }
 
-function parseNetTable(pcbText) {
-  const ids = new Map()
-  const pattern = /\(net\s+(\d+)\s+"((?:[^"\\]|\\.)*)"\)/g
-  let match = pattern.exec(pcbText)
-  while (match) {
-    ids.set(match[2].replace(/\\"/g, '"'), Number(match[1]))
-    match = pattern.exec(pcbText)
-  }
-  return ids
+function assertBoard(file, revision) {
+  const stat = fs.lstatSync(file)
+  if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error('自动布线需要普通板文件。')
+  const source = fs.readFileSync(file, 'utf8')
+  if (crypto.createHash('sha256').update(source).digest('hex') !== revision) throw new Error('源板已变化，请重新加载后再布线。')
+  return source
 }
 
-function readProjectBoard(projectDir) {
-  const entries = fs.readdirSync(projectDir)
-  const pcb = entries.find((name) => name.endsWith('.kicad_pcb'))
-  if (!pcb) throw new Error('工程目录里没有 .kicad_pcb')
-  return path.join(projectDir, pcb)
+function connectivity(model) {
+  const roots = new Map()
+  const groups = new Map()
+  const { coverage } = checkCopper(model, model.checks?.rules, (pad, id) => {
+    roots.set(pad, id)
+    if (!groups.has(pad.net)) groups.set(pad.net, new Map())
+    const net = groups.get(pad.net)
+    if (!net.has(id)) net.set(id, [])
+    net.get(id).push(pad)
+  })
+  if (!coverage.complete) throw new Error('铜层检查不完整，无法确认原有连接。')
+  const pads = model.pcb.items.filter((pad) => pad.t === 'pad' && pad.net && pad.plated !== false)
+  if (roots.size !== pads.length) throw new Error('焊盘网络检查不完整。')
+  return { pads, roots, groups }
 }
 
-/**
- * 对工程执行 FreeRouting 布线并回灌。
- * @param {{ projectDir: string, model: Record<string, unknown>, logger?: { info: Function, warn: Function }, passes?: number }} input
- */
-function scoreRouting(checked, routing, applied) {
-  return (checked.openPins || 0) * 1000 + (checked.openNets ? checked.openNets.length : 0) * 100 + (applied.vias || 0) * 5 + (checked.totalLength || 0) * 0.5 + (routing.wires.length || 0) * 0.2
-}
-
-/** 检查每个网络的引脚是否在几何上连到同一块铜（区分层，过孔负责跨层）。 */
-function verifyRouting(routing, netMap, pins, copperLayers, pads = []) {
-  const layers = Array.isArray(copperLayers) && copperLayers.length ? copperLayers : ['F.Cu', 'B.Cu']
-  const parent = new Map()
-  const find = (key) => {
-    if (!parent.has(key)) parent.set(key, key)
-    let root = key
-    while (parent.get(root) !== root) root = parent.get(root)
-    let current = key
-    while (parent.get(current) !== root) { const next = parent.get(current); parent.set(current, root); current = next }
-    return root
-  }
-  const union = (a, b) => { const ra = find(a); const rb = find(b); if (ra !== rb) parent.set(ra, rb) }
-  const pointKey = (layer, x, y) => layer + '@' + x.toFixed(3) + ',' + y.toFixed(3)
-  const netSegments = new Map()
-  const netPoints = new Map()
-  let totalLength = 0
-  let minWidth = Infinity
-  for (const wire of routing.wires) {
-    const original = netMap[wire.netName] || wire.netName
-    if (!netSegments.has(original)) netSegments.set(original, [])
-    if (!netPoints.has(original)) netPoints.set(original, new Set())
-    for (let i = 0; i < wire.points.length; i += 1) {
-      const point = wire.points[i]
-      const key = pointKey(wire.layer, point.x, point.y)
-      netPoints.get(original).add(key)
-      find(key)
-      if (i > 0) {
-        const previous = wire.points[i - 1]
-        union(key, pointKey(wire.layer, previous.x, previous.y))
-        totalLength += Math.hypot(point.x - previous.x, point.y - previous.y)
-        minWidth = Math.min(minWidth, wire.width)
-        netSegments.get(original).push({ x1: previous.x, y1: previous.y, x2: point.x, y2: point.y, width: wire.width, layer: wire.layer })
-      }
-    }
-  }
-  // 过孔、通孔焊盘会把同一位置的所有铜层连起来；否则分层判定会误报。
-  for (const pad of pads) {
-    if (!pad || !pad.through || !pad.net) continue
-    const original = netMap[sanitize(pad.net)] || pad.net
-    const keys = layers.map((layer) => pointKey(layer, Number(pad.x), Number(pad.y)))
-    keys.forEach((key) => find(key))
-    for (let i = 1; i < keys.length; i += 1) union(keys[0], keys[i])
-    if (!netPoints.has(original)) netPoints.set(original, new Set())
-    keys.forEach((key) => netPoints.get(original).add(key))
-  }
-  for (const via of routing.vias || []) {
-    const original = netMap[via.netName] || via.netName
-    const keys = layers.map((layer) => pointKey(layer, via.x, via.y))
-    keys.forEach((key) => find(key))
-    for (let i = 1; i < keys.length; i += 1) union(keys[0], keys[i])
-    if (!netPoints.has(original)) netPoints.set(original, new Set())
-    keys.forEach((key) => netPoints.get(original).add(key))
-  }
-  const distanceToSegment = (px, py, segment) => {
-    const dx = segment.x2 - segment.x1
-    const dy = segment.y2 - segment.y1
-    const lengthSquared = dx * dx + dy * dy
-    if (lengthSquared <= 1e-9) return Math.hypot(px - segment.x1, py - segment.y1)
-    let t = ((px - segment.x1) * dx + (py - segment.y1) * dy) / lengthSquared
-    t = Math.max(0, Math.min(1, t))
-    return Math.hypot(px - (segment.x1 + t * dx), py - (segment.y1 + t * dy))
-  }
-  const pinsByNet = new Map()
-  for (const pin of pins) {
-    if (!pin || !pin.net) continue
-    if (!pinsByNet.has(pin.net)) pinsByNet.set(pin.net, [])
-    pinsByNet.get(pin.net).push(pin)
-  }
+export function verifyBoardModel(model, state = connectivity(model)) {
+  const openNets = [], openPinsDetail = []
   let openPins = 0
-  const openNets = []
-  const openPinsDetail = []
-  for (const [net, pinList] of pinsByNet) {
-    const points = netPoints.get(net) || new Set()
-    const segments = netSegments.get(net) || []
-    const roots = new Map()
-    let unmatched = 0
-    for (const pin of pinList) {
-      const through = Number(pin.drill) > 0
-      const allowedLayers = through ? layers : [String(pin.layer || 'F.Cu').startsWith('B.') ? 'B.Cu' : 'F.Cu']
-      let matchedKey = null
-      for (const layer of allowedLayers) {
-        for (const key of points) {
-          if (!key.startsWith(layer + '@')) continue
-          const [x, y] = key.slice(layer.length + 1).split(',').map(Number)
-          if (Math.hypot(x - pin.x, y - pin.y) <= 0.06) { matchedKey = key; break }
-        }
-        if (matchedKey) break
-        for (const segment of segments) {
-          if (segment.layer !== layer) continue
-          if (distanceToSegment(Number(pin.x), Number(pin.y), segment) <= segment.width / 2 + 0.08) {
-            matchedKey = pointKey(layer, segment.x1, segment.y1)
-            break
-          }
-        }
-        if (matchedKey) break
-      }
-      if (!matchedKey) {
-        unmatched += 1
-        openPinsDetail.push({ net, ref: pin.ref, pin: pin.pin, layer: pin.layer, x: pin.x, y: pin.y, reason: 'no-geometry' })
-        continue
-      }
-      const root = find(matchedKey)
-      roots.set(root, (roots.get(root) || 0) + 1)
-      pin._root = root
-    }
-    if (unmatched > 0 || roots.size > 1) {
-      openNets.push(net)
-      if (roots.size <= 1) openPins += unmatched
-      else {
-        const sorted = [...roots.values()].sort((a, b) => b - a)
-        openPins += sorted.slice(1).reduce((sum, count) => sum + count, 0) + unmatched
-        for (const pin of pinList) {
-          if (pin._root && pin._root !== [...roots.entries()].sort((a, b) => b[1] - a[1])[0][0]) openPinsDetail.push({ net, ref: pin.ref, pin: pin.pin, layer: pin.layer, x: pin.x, y: pin.y, reason: 'disconnected' })
-        }
+  for (const [net, groups] of state.groups) {
+    if (groups.size < 2) continue
+    openNets.push(net)
+    const ordered = [...groups.values()].sort((a, b) => b.length - a.length)
+    for (const group of ordered.slice(1)) {
+      openPins += group.length
+      for (const { ref, pin, layer, x, y } of group) {
+        if (openPinsDetail.length >= 40) break
+        openPinsDetail.push({ net, ref, pin, layer, x, y, reason: 'disconnected' })
       }
     }
+  }
+  let minWidth = Infinity
+  for (const item of model.pcb.items) {
+    if (item.net && (item.t === 'line' || item.t === 'arc')) minWidth = Math.min(minWidth, item.width)
   }
   return {
-    openPins,
-    openNets,
-    openPinsDetail: openPinsDetail.slice(0, 40),
-    totalLength: Math.round(totalLength * 100) / 100,
-    minWidth: Number.isFinite(minWidth) ? Math.round(minWidth * 1000) / 1000 : 0,
-    layerCount: layers.length,
+    openPins, openNets, openPinsDetail,
+    totalLength: model.board.stats.trackLengthMm,
+    minWidth: Number.isFinite(minWidth) ? minWidth : 0,
+    layerCount: model.board.copperLayerCount,
   }
 }
 
-/** 核验工程里已有布线（不依赖布线器输出），用于对比新布线是否真的更好。 */
-export function verifyBoardModel(model) {
-  const items = (model.pcb && model.pcb.items) || []
-  const lines = items.filter((item) => item.t === 'line' && item.net)
-  const vias = items.filter((item) => item.t === 'via' && item.net)
-  const nets = new Set([...lines.map((line) => line.net), ...vias.map((via) => via.net)])
-  const netMap = Object.fromEntries([...nets].map((net) => [sanitize(net), net]))
-  const routing = {
-    wires: lines.map((line) => ({ netName: sanitize(line.net), layer: line.layer, width: line.width, points: [{ x: line.x1, y: line.y1 }, { x: line.x2, y: line.y2 }] })),
-    vias: vias.map((via) => ({ netName: sanitize(via.net), x: via.x, y: via.y })),
+// 原来连通的一组焊盘只能整体保留或并入大组。仅核对飞线条数会遗漏同网断点的转移。
+export function reviewReplacement(model, applied, before = connectivity(model)) {
+  const parsed = parseKicadPcb(applied.text)
+  if (parsed.board.stats.segments !== applied.segments || parsed.board.stats.vias !== applied.vias ||
+      model.board.stats.pads !== parsed.board.stats.pads || parsed.warnings?.some((w) => /跳过|网络记录重复/.test(w))) {
+    throw new Error('自动布线回读的焊盘、走线或过孔数量不一致，原板未修改。')
   }
-  const copperLayers = ((model.board && model.board.layers) || []).filter((layer) => layer && layer.kind === 'copper').map((layer) => layer.name)
-  return verifyRouting(routing, netMap, (model.pcb && model.pcb.pins) || [], copperLayers, items.filter((item) => item.t === 'pad'))
+  for (const item of parsed.pcb.items) if (item.t === 'via') item.draftVia = true
+  const candidate = { ...model, ...parsed }
+  const checks = aggregateChecks(candidate, model.checks.rules)
+  if (!checks.coverage.complete) throw new Error('板框或铜层检查不完整，不能回灌自动布线。')
+  const error = checks.items.find((i) => i.level === 'error' && i.rule !== 'net-open')
+  if (error) throw new Error('候选布线未通过检查。' + error.detail)
+  const after = connectivity(candidate)
+  const merged = new Map()
+  if (before.pads.length !== after.pads.length) throw new Error('回灌前后焊盘数量不一致。')
+  for (const [i, pad] of before.pads.entries()) {
+    const next = after.pads[i]
+    if (['ref', 'pin', 'net', 'layer', 'x', 'y'].some((key) => next[key] !== pad[key])) throw new Error('回灌前后焊盘信息不一致。')
+    const from = before.roots.get(pad), to = after.roots.get(next)
+    if (merged.has(from) && merged.get(from) !== to) throw new Error('候选布线新增断点，保留原板。网络 ' + pad.net)
+    merged.set(from, to)
+  }
+  return verifyBoardModel(candidate, after)
+}
+
+function scoreRouting(checked, routing, applied) {
+  return checked.openPins * 1000 + checked.openNets.length * 100 + applied.vias * 5 + checked.totalLength * 0.5 + routing.wires.length * 0.2
 }
 
 export async function routeProject(input) {
   const projectDir = path.resolve(input.projectDir)
-  const boardPath = readProjectBoard(projectDir)
+  const boardPath = input.model?.project?.boardFile
+  if (!boardPath || path.dirname(boardPath) !== projectDir || !/\.kicad_pcb$/i.test(boardPath)) throw new Error('需要指定可解析的 KiCad 板。')
+  const revision = input.model.project.boardRevision
+  const pcbText = assertBoard(boardPath, revision)
+  const source = routingSource(pcbText)
+  if (!input.model.checks.coverage.complete || input.model.project.warnings.some((w) => /^PCB .*跳过|^PCB net：网络记录重复/.test(w))) {
+    throw new Error('源板检查不完整，无法安全替换走线。')
+  }
+  const before = connectivity(input.model)
+  const baseline = verifyBoardModel(input.model, before)
   const name = path.basename(boardPath, '.kicad_pcb')
-  const routingDir = path.join(projectDir, 'routing')
-  fs.mkdirSync(routingDir, { recursive: true })
+  const parent = path.join(projectDir, 'routing')
+  fs.mkdirSync(parent, { recursive: true })
+  if (!fs.lstatSync(parent).isDirectory()) throw new Error('布线目录不能为链接。')
+  const routingDir = fs.mkdtempSync(path.join(parent, 'run-'))
   const dsn = buildDsn(input.model)
   const dsnPath = path.join(routingDir, name + '.dsn')
   fs.writeFileSync(dsnPath, dsn.text, 'utf8')
   const binary = await ensureFreerouting(input.logger)
-  const pcbText = fs.readFileSync(boardPath, 'utf8')
-  const baseline = verifyBoardModel(input.model)
-  const netIds = parseNetTable(pcbText)
-  const pinList = (input.model && input.model.pcb && input.model.pcb.pins) || []
   const passes = Math.max(1, Math.min(100, Number(input.passes) || 10))
   const strategies = input.compare
     ? [{ passes: Math.max(5, Math.min(20, passes)) }, { passes: Math.max(20, Math.min(60, passes * 3)) }]
@@ -652,30 +579,39 @@ export async function routeProject(input) {
     const started = Date.now()
     const run = spawnSync(binary, ['-de', dsnPath, '-do', sesPath, '-l', 'en', '--router.autorouter.max_passes=' + strategy.passes], { encoding: 'utf8', timeout: 300000, maxBuffer: 32 * 1024 * 1024 })
     const durationMs = Date.now() - started
-    if (!fs.existsSync(sesPath)) {
+    if (run.status !== 0 || !fs.lstatSync(sesPath, { throwIfNoEntry: false })?.isFile()) {
       runs.push({ passes: strategy.passes, ok: false, durationMs, error: '布线器没有产出结果', score: Infinity })
       continue
     }
-    const parsed = parseSes(fs.readFileSync(sesPath, 'utf8'))
-    const clip = clipRoutingToBoard(parsed, input.model && input.model.board && input.model.board.bbox)
-    const routing = clip.routing
-    const applied = applyRouting(pcbText, routing, { map: dsn.netMap, ids: netIds })
-    const checked = verifyRouting(routing, dsn.netMap, pinList, dsn.layers || (input.model && input.model.board && input.model.board.layers || []).filter((layer) => layer && layer.kind === 'copper').map((layer) => layer.name), (input.model && input.model.pcb && input.model.pcb.items || []).filter((item) => item.t === 'pad'))
-    runs.push({ passes: strategy.passes, ok: applied.segments > 0, durationMs, routing, applied, checked, sesPath, clip, score: scoreRouting(checked, routing, applied) })
+    try {
+      const parsed = parseSes(fs.readFileSync(sesPath, 'utf8'))
+      const clip = clipRoutingToBoard(parsed, input.model.board.bbox)
+      const routing = clip.routing
+      const applied = applyRouting(pcbText, routing, { map: dsn.netMap }, source)
+      const checked = reviewReplacement(input.model, applied, before)
+      runs.push({ passes: strategy.passes, ok: true, durationMs, routing, applied, checked, sesPath, clip, score: scoreRouting(checked, routing, applied) })
+    } catch (error) {
+      runs.push({ passes: strategy.passes, ok: false, durationMs, error: error.message, score: Infinity })
+    }
   }
   const successful = runs.filter((item) => item.ok).sort((a, b) => a.score - b.score)
-  if (!successful.length) throw new Error('布线器没有产出可回灌的走线')
+  if (!successful.length) throw new Error(runs.find((item) => item.error)?.error || '布线器没有产出可回灌的走线')
   const best = successful[0]
   // 原布线如果更完整，就不要为了“更好看”牺牲连通性。
-  const keepExisting = baseline.openPins > 0 && baseline.openPins < best.checked.openPins
-  const backup = boardPath + '.autoroute.bak'
-  if (!fs.existsSync(backup)) fs.writeFileSync(backup, pcbText, 'utf8')
-  if (!keepExisting) fs.writeFileSync(boardPath, best.applied.text, 'utf8')
+  const keepExisting = baseline.openPins < best.checked.openPins
+  const backup = path.join(routingDir, path.basename(boardPath) + '.autoroute.bak')
+  assertBoard(boardPath, revision)
+  fs.writeFileSync(backup, pcbText, { flag: 'wx' })
+  if (!keepExisting) {
+    const temp = path.join(routingDir, 'candidate.tmp')
+    fs.writeFileSync(temp, best.applied.text, { flag: 'wx', mode: fs.statSync(boardPath).mode })
+    assertBoard(boardPath, revision)
+    fs.renameSync(temp, boardPath)
+  }
   const reportLines = [
     '# ' + name + ' · 布线优化报告',
     '',
-    '- 布线方式：开源自动布线器（GPL-3.0）',
-    '- DSN 与 SES 文件在 routing/ 目录',
+    '- 布线方式：自动布线优化',
     '- 采用参数：' + best.passes + ' 轮优化；走线段 ' + best.applied.segments + '；过孔 ' + best.applied.vias + '；耗时 ' + (best.durationMs / 1000).toFixed(1) + ' 秒',
     '- 走线总长：' + best.checked.totalLength + ' mm；最小线宽：' + best.checked.minWidth + ' mm',
     '- 板框修剪：' + ((best.clip && best.clip.clippedWires) || 0) + ' 段越界走线已裁到板内，丢弃板外过孔 ' + ((best.clip && best.clip.droppedVias) || 0) + ' 个',
@@ -699,7 +635,7 @@ export async function routeProject(input) {
     reportLines.push('')
   }
   reportLines.push('边界：自动布线只处理几何连接，不做 ERC/DFM/阻抗/工艺校验；投板前需在 EDA 工具里复核。')
-  const reportPath = path.join(routingDir, 'report.md')
+  const reportPath = path.join(routingDir, '布线优化报告.md')
   fs.writeFileSync(reportPath, reportLines.join('\n'), 'utf8')
   return {
     boardPath,
@@ -721,7 +657,7 @@ export async function routeProject(input) {
 
 export const ROUTE_DEFINITION = {
   name: 'pcb_route',
-  description: '重新布线：用优化布线器重新规划 PCB 走线，让走线更规整、少绕路（比内置自动布线的结果更好看、更合理）。用户说“重新布线/优化走线/走线太乱”时使用；布完会做引脚连通性检查与线长/线宽统计。首次使用会自动下载约 23MB 的布线组件（不随插件分发，GPL-3.0）；失败时保留原有走线。',
+  description: '重新布线：用优化布线器重新规划 PCB 走线，让走线更规整、少绕路（比内置自动布线的结果更好看、更合理）。用户说“重新布线/优化走线/走线太乱”时使用；布完会做引脚连通性检查与线长/线宽统计，并输出布线优化报告。首次使用会自动准备布线组件；失败时保留原有走线。',
   parameters: {
     type: 'object',
     properties: {
@@ -754,28 +690,28 @@ export async function runRoute(args, runCtx) {
         try { return fs.statSync(dir).isDirectory() && fs.readdirSync(dir).some((file) => file.endsWith('.kicad_pcb')) } catch { return false }
       })
       : []
-    if (candidates.length !== 1) throw new Error(candidates.length === 0 ? '工作区里没有可布线的 KiCad 工程。' : '工作区有多个工程，请在 project 参数里指定其一：' + candidates.map((dir) => path.basename(dir)).join('、'))
+    if (candidates.length !== 1) throw new Error(candidates.length === 0 ? '工作区里没有可布线的 KiCad 工程。' : '工作区有多个工程，请指定要布线的工程：' + candidates.map((dir) => path.basename(dir)).join('、'))
     projectDir = candidates[0]
   }
-  const entries = fs.readdirSync(projectDir)
-  const proFile = entries.find((file) => file.endsWith('.kicad_pro'))
-  const pcbFile = entries.find((file) => file.endsWith('.kicad_pcb'))
-  if (!pcbFile) throw new Error('工程目录里没有 .kicad_pcb')
-  const target = resolveProjectTarget(projectDir, path.join(projectDir, proFile || pcbFile))
+  const relativeDir = path.relative(fs.realpathSync(workspace), fs.realpathSync(projectDir))
+  if (path.isAbsolute(relativeDir) || relativeDir === '..' || relativeDir.startsWith('..' + path.sep)) throw new Error('自动布线工程越出工作区。')
+  const exact = raw && !fs.statSync(path.resolve(workspace, raw)).isDirectory()
+  const boards = fs.readdirSync(projectDir).filter((name) => /\.kicad_pcb$/i.test(name))
+  if (!exact && boards.length !== 1) throw new Error('请指定唯一的 KiCad 板文件。')
+  const target = resolveProjectTarget(projectDir, exact ? path.resolve(workspace, raw) : boards[0])
   const model = loadProjectModel(target, {})
+  const pcbFile = path.basename(model.project.boardFile || '')
   const started = Date.now()
   const result = await routeProject({ projectDir, model, passes: args && args.passes, compare: Boolean(args && args.compare), logger: runCtx && runCtx.logger })
   let after = null
   try { after = loadProjectModel(target, {}) } catch (error) { after = null }
   const relative = (file) => path.relative(workspace, file).split(path.sep).join('/')
   const deliverables = [
-    deliverableFile(path.join(projectDir, pcbFile), 'PCB（FreeRouting 布线，点击右侧预览）'),
+    deliverableFile(path.join(projectDir, pcbFile), 'PCB 布局（优化布线完成，点击右侧预览）'),
     deliverableFile(result.reportPath, '布线优化报告'),
-    deliverableFile(result.dsnPath, 'Specctra DSN'),
-    deliverableFile(result.sesPath, 'Specctra SES'),
   ].filter(Boolean)
   const lines = [
-    '## 重新布线完成：' + path.basename(projectDir),
+    (result.keptExisting ? '## 保留原布线，以下为候选结果 · ' : '## 重新布线完成 · ') + path.basename(projectDir),
     '',
     '- 走线段：' + result.segments + '；过孔：' + result.vias + '；耗时 ' + (result.durationMs / 1000).toFixed(1) + ' 秒',
   ]
@@ -786,10 +722,10 @@ export async function runRoute(args, runCtx) {
     }
   }
   if (after) {
-    lines.push('- 回读：走线 ' + after.board.stats.segments + ' 段 / 网络 ' + after.board.stats.nets + ' 个 / 走线总长 ' + after.board.stats.trackLengthMm + ' mm / 检查 ' + (after.checks && after.checks.summary ? after.checks.summary.error : 0) + ' error')
+    lines.push('- 回读：走线 ' + after.board.stats.segments + ' 段 / 网络 ' + after.board.stats.nets + ' 个 / 走线总长 ' + after.board.stats.trackLengthMm + ' mm / 检查错误 ' + (after.checks && after.checks.summary ? after.checks.summary.error : 0) + ' 项')
   }
   lines.push('- 报告：' + relative(result.reportPath))
-  lines.push('', '边界：自动布线只处理几何连接，不做 ERC/DFM/阻抗/工艺校验；投板前仍需在 EDA 工具里复核。首次执行会自动下载约 23MB 的布线组件（GPL-3.0）。')
+  lines.push('', '边界：自动布线只处理几何连接，不做 ERC/DFM/阻抗/工艺校验；投板前仍需在 EDA 工具里复核。首次执行会自动准备布线组件。')
   return { ok: true, output: lines.join('\n'), durationMs: Date.now() - started, deliverables, deliverable: deliverables[0] }
 }
 

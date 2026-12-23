@@ -109,7 +109,7 @@ export function niceScaleBar(scale, targetPx = 84) {
 function isInteractiveTarget(target) {
   try {
     if (!target || typeof target.closest !== 'function') return false
-    return Boolean(target.closest('button,input,label,select,a,textarea'))
+    return Boolean(target.closest('button,input,label,select,a,textarea,.fpcb-legend,.fpcb-canvas-foot'))
   } catch (error) {
     return false
   }
@@ -158,6 +158,8 @@ export function usePanZoom(options = {}) {
   viewRef.current = view
   const hoverRef = useRef(onHover)
   hoverRef.current = onHover
+  const tapRef = useRef(options.onTap)
+  tapRef.current = options.onTap
   const interacted = useRef(false)
   const dragRef = useRef(null)
   const bboxKey = bbox
@@ -185,6 +187,7 @@ export function usePanZoom(options = {}) {
     const element = containerRef && containerRef.current
     if (!element || typeof element.addEventListener !== 'function') return undefined
     const onWheel = (event) => {
+      if (isInteractiveTarget(event.target)) return
       if (typeof event.preventDefault === 'function') event.preventDefault()
       const rect = element.getBoundingClientRect()
       const px = event.clientX - rect.left
@@ -214,20 +217,29 @@ export function usePanZoom(options = {}) {
     setView((current) => scaleAt(current, targetScale, width / 2, height / 2, minScale, maxScale))
   }, [containerRef, size.width, size.height, minScale, maxScale])
 
+  const centerAt = useCallback((point) => {
+    if (!point || !size.width || !size.height) return
+    const scale = clamp(Math.min(size.width, size.height) / 14, minScale, maxScale)
+    interacted.current = true
+    setView({ scale, tx: size.width / 2 - point.x * scale, ty: size.height / 2 - point.y * scale })
+  }, [size.width, size.height, minScale, maxScale])
+
   const onPointerDown = useCallback((event) => {
-    if (!event || event.button !== 0) return
+    if (!event || event.button !== 0 || dragRef.current) return
     if (isInteractiveTarget(event.target)) return
     const element = containerRef && containerRef.current
     if (!element) return
     const current = viewRef.current
+    if (tapRef.current) element.focus({ preventScroll: true })
     dragRef.current = {
+      target: event.target,
+      moved: false,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       tx: current.tx,
       ty: current.ty
     }
-    setDragging(true)
     try {
       element.setPointerCapture(event.pointerId)
     } catch (error) {
@@ -243,6 +255,9 @@ export function usePanZoom(options = {}) {
     if (hoverRef.current) hoverRef.current(event.clientX - rect.left, event.clientY - rect.top)
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return
+    drag.moved = true
+    setDragging(true)
     interacted.current = true
     setView({
       scale: viewRef.current.scale,
@@ -253,7 +268,7 @@ export function usePanZoom(options = {}) {
 
   const endDrag = useCallback((event) => {
     const drag = dragRef.current
-    if (!drag) return
+    if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
     setDragging(false)
     const element = containerRef && containerRef.current
@@ -264,9 +279,14 @@ export function usePanZoom(options = {}) {
         // 指针已释放时忽略。
       }
     }
-    if (element && hoverRef.current && event) {
+    if (element && event.type === 'pointerup') {
       const rect = element.getBoundingClientRect()
-      hoverRef.current(event.clientX - rect.left, event.clientY - rect.top)
+      const x = event.clientX - rect.left
+      const y = event.clientY - rect.top
+      hoverRef.current?.(x, y)
+      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) {
+        tapRef.current?.(mmAt(viewRef.current, x, y), drag.target, event)
+      }
     }
   }, [containerRef])
 
@@ -275,14 +295,15 @@ export function usePanZoom(options = {}) {
   }, [])
 
   const onDoubleClick = useCallback((event) => {
-    if (isInteractiveTarget(event && event.target)) return
+    if (options.disableDoubleClick || isInteractiveTarget(event && event.target)) return
     fit()
-  }, [fit])
+  }, [fit, options.disableDoubleClick])
 
   return {
     view,
     size,
     dragging,
+    centerAt,
     fit,
     zoomBy,
     zoomIn: () => zoomBy(1.3),
@@ -293,6 +314,7 @@ export function usePanZoom(options = {}) {
       onPointerMove,
       onPointerUp: endDrag,
       onPointerCancel: endDrag,
+      onLostPointerCapture: endDrag,
       onPointerLeave,
       onDoubleClick
     }

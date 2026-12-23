@@ -106,7 +106,7 @@ export function isPathInside(childPath, parentPath) {
   return child === parent || child.indexOf(parent + '/') === 0
 }
 
-export function safeFileName(name, fallback = 'project') {
+export function safeFileName(name, fallback = '电路板') {
   const text = String(name || '')
     .normalize('NFKC')
     .replace(/[^\p{L}\p{N}._-]+/gu, '-')
@@ -227,7 +227,7 @@ export function downloadText(filename, text, mime = 'text/plain;charset=utf-8') 
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = String(filename || 'download.txt')
+    link.download = String(filename || '下载文件.txt')
     link.rel = 'noopener'
     link.style.display = 'none'
     link.click()

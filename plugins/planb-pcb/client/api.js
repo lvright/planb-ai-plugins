@@ -72,7 +72,7 @@ export function resetHost() {
 async function request(path, options = {}) {
   await waitHost()
   const method = options.method || 'GET'
-  const init = { method, headers: { accept: 'application/json' }, cache: 'no-store' }
+  const init = { method, headers: { accept: 'application/json', ...options.headers }, cache: 'no-store' }
   if (options.body !== undefined) {
     init.headers['content-type'] = 'application/json'
     init.body = JSON.stringify(options.body)
@@ -106,6 +106,7 @@ function requireText(value, message) {
 
 function workspaceParam(projectPath, workspace) {
   const root = String(workspace || '').trim()
+  if (/\.(epcb2|esch2)$/i.test(projectPath) && root === dirOfPath(projectPath)) return ''
   return root || dirOfPath(projectPath)
 }
 
@@ -114,6 +115,14 @@ export async function projects(workspace) {
   const root = requireText(workspace, '缺少工作区路径，无法扫描工程。')
   const data = await request('/projects?workspace=' + encodeURIComponent(root))
   return { workspace: data.workspace || root, projects: Array.isArray(data.projects) ? data.projects : [] }
+}
+
+/** 返回当前平台可用的 KiCad 便携运行时来源，供检查页显示运行时状态。 */
+export async function kicadRuntimeInfo(workspace) {
+  const root = String(workspace || '').trim()
+  const query = root ? '?workspace=' + encodeURIComponent(root) : ''
+  const data = await request('/kicad-runtime' + query)
+  return data.runtime || null
 }
 
 /** 解析单个工程；返回 PcbProjectModel。没有工作区时退回工程所在目录，便于手动输入绝对路径。 */
@@ -125,6 +134,44 @@ export async function project(projectPath, workspace) {
   const data = await request('/project?' + params.join('&'))
   if (!data || !data.model) throw new Error('宿主没有返回工程数据，请检查工程文件是否可读。')
   return data.model
+}
+
+export async function projectSync(project, selection) {
+  const body = { ...selection, preview: !selection, path: project.boardFile,
+    boardRevision: project.boardRevision, schematicRevision: project.schematicRevision }
+  const data = await request('/project-sync', { method: 'POST', headers: { 'x-pcb-edit': '1' }, body })
+  if (selection ? !data.model?.project?.schematicRevision : !data.report?.rows) throw new Error('核对结果缺失，请重新解析工程。')
+  return data
+}
+
+export async function nativeCheck(project, kind, preview = true) {
+  const body = { path: kind === 'erc' ? project.schematicRoot : project.boardFile, preview,
+    nativeRevision: project.nativeRevision, boardRevision: project.boardRevision }
+  const result = await request('/' + kind, { method: 'POST', headers: { 'x-pcb-edit': '1' }, body })
+  if (preview ? !result.report : !result.model?.project?.boardFile) throw new Error('未收到原生处理结果，请重新解析。')
+  return result
+}
+
+export async function schematicCopy(project, edits) {
+  const body = { ...edits, path: project.schematicRoot || project.schematicFiles[0], revision: project.schematicRevision, nativeRevision: project.nativeRevision }
+  const data = await request('/schematic-copy', { method: 'POST', headers: { 'x-pcb-edit': '1' }, body })
+  if (!data.model?.project?.schematicRevision && !data.model?.schematicPages?.length) throw new Error('未收到原理图副本，请核对工程目录。')
+  return data.model
+}
+
+export async function routeCopy(project, routes, preview = false) {
+  const body = { path: project.boardFile, revision: project.boardRevision, routes, preview }
+  const data = await request('/route-copy', { method: 'POST', headers: { 'x-pcb-edit': '1' }, body })
+  if (preview && !data.checks) throw new Error('未收到预检结果，请重试。')
+  if (!preview && !data.model?.project?.boardFile) throw new Error('未收到副本路径，请核对工程目录。')
+  return data
+}
+
+export async function pairRoute(project, plan, routes) {
+  const body = { path: project.boardFile, revision: project.boardRevision, plan, routes, preview: true }
+  const data = await request('/pair-route', { method: 'POST', headers: { 'x-pcb-edit': '1' }, body })
+  if (data.ok !== true) throw new Error(data.error || '差分布线失败。')
+  return data
 }
 
 /** 按输入参数重新估算报价；返回 quote 对象。 */
@@ -183,5 +230,5 @@ export async function deleteSimModel(projectPath, workspace, filename) {
   return { models: Array.isArray(data.models) ? data.models : [], bindings: data.bindings || {} }
 }
 
-export const api = { projects, project, quote, simInfo, simulate, importSimModel, deleteSimModel, waitHost, resetHost, describeError }
+export const api = { projects, project, kicadRuntimeInfo, routeCopy, pairRoute, quote, simInfo, simulate, importSimModel, deleteSimModel, waitHost, resetHost, describeError }
 export default api

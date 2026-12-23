@@ -86,9 +86,9 @@ export async function searchParts(keyword, limit = 10) {
   const payload = JSON.stringify({ keyword: text, currentPage: 1, pageSize: size })
   const raw = await request(JLC_SEARCH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload })
   let parsed
-  try { parsed = JSON.parse(raw) } catch (error) { throw new Error('元件接口返回无法解析') }
+  try { parsed = JSON.parse(raw) } catch (error) { throw new Error('元件数据暂时无法读取，请稍后重试。') }
   const info = parsed && parsed.data && parsed.data.componentPageInfo
-  if (!info || !Array.isArray(info.list)) throw new Error('元件接口没有返回结果')
+  if (!info || !Array.isArray(info.list)) throw new Error('没有查到相关元件，请更换型号或料号后重试。')
   return {
     total: Number(info.total) || info.list.length,
     items: info.list.map(normalizeJlc).filter((item) => item.lcsc),
@@ -127,7 +127,7 @@ export async function fetchEasyeda(lcsc) {
 export async function importParts(ids) {
   const list = (Array.isArray(ids) ? ids : String(ids || '').split(/[\s,，;；]+/)).map((item) => String(item).trim().toUpperCase()).filter(Boolean)
   const unique = [...new Set(list)].filter((item) => /^C\d+$/.test(item))
-  if (!unique.length) throw new Error('请提供 LCSC 料号（例如 C25744）')
+  if (!unique.length) throw new Error('请提供立创料号（例如 C25744）。')
   if (unique.length > 30) throw new Error('一次最多导入 30 个料号')
   const dir = libraryDir()
   fs.mkdirSync(dir, { recursive: true })
@@ -180,9 +180,9 @@ function collectDocs(value, output) {
  */
 export function parseEasyedaJson(raw, fallbackLcsc = '') {
   let parsed
-  try { parsed = JSON.parse(raw) } catch (error) { throw new Error('不是合法 JSON 文件') }
+  try { parsed = JSON.parse(raw) } catch (error) { throw new Error('文件内容无法识别，请确认是立创EDA 导出的元件文件。') }
   const docs = collectDocs(parsed, [])
-  if (!docs.length) throw new Error('没有识别到 EasyEDA 元件数据（需要包含 dataStr.head/shape 的 JSON）')
+  if (!docs.length) throw new Error('文件里没有识别到立创元件数据，请重新导出元件文件后再试。')
   const symbolDoc = docs.find((doc) => {
     const head = doc.dataStr && doc.dataStr.head
     return head && (String(head.docType) === '2' || (head.c_para && head.c_para['Supplier Part']))
@@ -197,7 +197,7 @@ export function parseEasyedaJson(raw, fallbackLcsc = '') {
   const supplier = String(para['Supplier Part'] || '').trim()
   const fromTitle = String((symbolDoc && symbolDoc.title) || '').match(/(C\d{3,})/)
   const lcsc = (supplier || (fromTitle ? fromTitle[1] : '') || fallbackLcsc).toUpperCase()
-  if (!/^C\d+$/.test(lcsc)) throw new Error('无法从文件里确定 LCSC 料号（请在文件名里带上 Cxxxxx，或改用在线导入）')
+  if (!/^C\d+$/.test(lcsc)) throw new Error('无法从文件里确定立创料号，请在文件名里带上 Cxxxxx 料号，或改用在线导入。')
   const packageName = String(para.package || '').trim()
   const value = String(para.Value || para.name || para['Manufacturer Part'] || '').trim()
   const manufacturer = String(para.Manufacturer || '').trim()
@@ -224,7 +224,7 @@ export function parseEasyedaJson(raw, fallbackLcsc = '') {
 /** 从本地 JSON 文件导入器件库（网络不可用或手上有 EasyEDA 导出文件时使用）。 */
 export function importPartFiles(files) {
   const list = (Array.isArray(files) ? files : [files]).map((file) => String(file || '').trim()).filter(Boolean)
-  if (!list.length) throw new Error('请提供 EasyEDA 元件 JSON 文件路径')
+  if (!list.length) throw new Error('请提供立创元件文件路径。')
   const dir = libraryDir()
   fs.mkdirSync(dir, { recursive: true })
   const imported = []
@@ -257,7 +257,7 @@ export function importPartFiles(files) {
         package: parsed.package,
         manufacturer: parsed.manufacturer,
         type: '',
-        description: '本地 EasyEDA JSON 导入',
+        description: '本地文件导入',
         stock: 0,
         price: null,
         url: '',
@@ -360,4 +360,4 @@ export function footprintFromPackage(pkg, type) {
   return null
 }
 
-export const PART_SOURCES = '嘉立创 SMT 选型接口 + EasyEDA 元件接口（公开接口，非官方 SDK）'
+export const PART_SOURCES = '嘉立创与立创EDA 公开元件数据'

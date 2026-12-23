@@ -65,7 +65,8 @@ export function buildBom(symbols, options = {}) {
     const value = textOf(symbol.value) || '?';
     const footprint = textOf(symbol.footprint);
     const libId = textOf(symbol.libId);
-    const key = value + '\u0000' + footprint;
+    // 缺值器件不能仅凭空字段认定为同一料号。
+    const key = JSON.stringify([value, footprint, value === '?' ? ref : '']);
     let group = groups.get(key);
     if (!group) {
       group = { value, footprint, refs: [], libId: libId || '', dnpRefs: [] };
@@ -163,7 +164,7 @@ export function bomToMarkdown(rows, projectName) {
     }
   }
   const lines = [];
-  lines.push(name ? '# BOM · ' + name : '# BOM');
+  lines.push(name ? '# 物料清单 · ' + name : '# 物料清单');
   lines.push('');
   lines.push('| 位号 | 数量 | 值 | 封装 | 备注 |');
   lines.push('| --- | --- | --- | --- | --- |');
@@ -174,10 +175,10 @@ export function bomToMarkdown(rows, projectName) {
     lines.push('| ' + [refs, qty, row.value ?? '', footprint, dnpRemark(row)].map(escapeMarkdownCell).join(' | ') + ' |');
   }
   lines.push('');
-  lines.push('共 ' + list.length + ' 行，' + components + ' 件' + (dnp > 0 ? '，其中 DNP ' + dnp + ' 件' : '') + '。');
+  lines.push('共 ' + list.length + ' 行，' + components + ' 件' + (dnp > 0 ? '，其中不贴装 ' + dnp + ' 件' : '') + '。');
   if (list.some((row) => row.missingFootprint)) {
     lines.push('');
-    lines.push('> 有行缺少封装字段，装配前需补齐封装。');
+    lines.push('> 有行缺少封装，装配前需补齐封装。');
   }
   return lines.join('\n') + '\n';
 }

@@ -16,6 +16,25 @@ import { buildQuote, quoteInputsFromModel } from '../../host/quote.js'
 import { apply } from '../../host/index.js'
 import { buildSpiceNetlist, ngspiceInfo, runSimulation, parseSubckts, importModelFile } from '../../host/simulation.js'
 import { buildDsn, parseSes } from '../../host/freerouting.js'
+import { parseKicadPcb } from '../../host/kicad-pcb.js'
+import { inspectLayer } from '../../client/render/layer-inspector.js'
+import { buildPcb3DScene } from '../../client/render/pcb3d-scene.js'
+import { verifyCopper } from './copper-cases.mjs'
+import { verifyFab } from './fab-cases.mjs'
+import { verifyNativeZones } from './zone-native.mjs'
+import { verifyPair, verifyRoute, verifyEprjRouting } from './route-cases.mjs'
+import { verifyEprjLayers } from './eprj-layers.mjs'
+import { verifySchematic } from './schematic-cases.mjs'
+import { verifySync } from './sync-cases.mjs'
+import { verifyErc, verifyNativeErc } from './erc-cases.mjs'
+import { verifySheets } from './sheet-cases.mjs'
+import { verifyLayout } from './layout-cases.mjs'
+import { verifyDfm } from './dfm-cases.mjs'
+import { buildBom } from '../../host/bom.js'
+import { verifyNetworks, verifyNativeNetworks } from './network-cases.mjs'
+import { projectSync } from '../../host/project-sync.js'
+import { schematicCopy } from '../../host/schematic-copy.js'
+import { parsePath } from '../../host/eprj3/records.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -72,9 +91,67 @@ async function main() {
   for (const layer of ['F.Cu', 'B.Cu', 'Edge.Cuts']) assert.ok(layers.has(layer), '图元应包含层 ' + layer)
   const pads = model.pcb.items.filter((item) => item.t === 'pad')
   assert.equal(pads.length, 12, '焊盘应为 12 个，实际 ' + pads.length)
+  assert.ok(pads.every((pad) => typeof pad.ref === 'string' && pad.ref), '焊盘应带封装位号，供 3D 器件与焊盘关联')
   const vias = model.pcb.items.filter((item) => item.t === 'via')
   assert.equal(vias.length, 2, '过孔应为 2 个')
+  assert.ok(vias.every((via) => Array.isArray(via.layers) && via.layers.length === 2), '过孔应带起止铜层')
+  const frontSilk = board.layers.find((layer) => layer.name === 'F.Silkscreen')
+  assert.ok(frontSilk && frontSilk.kind === 'silkscreen' && frontSilk.visible === true, 'F.Silkscreen 图层应识别为丝印并默认可见')
   pass('PCB 解析：板框 ' + board.bbox.w.toFixed(1) + '×' + board.bbox.h.toFixed(1) + 'mm，4 器件 / 5 网络 / 12 焊盘 / ' + model.pcb.items.length + ' 图元')
+
+  // 2.1 多层板与 3D 数据：内层走线/弧形走线带网络、盲埋孔起止层、新图层命名
+  {
+    const multiLayerText = [
+      '(kicad_pcb (version 20260206) (generator "planb-verify")',
+      '  (general (thickness 1.6))',
+      '  (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal) (36 "F.Silkscreen" user) (25 "Edge.Cuts" user))',
+      '  (net 1 "GND")',
+      '  (segment (start 10 10) (end 20 10) (width 0.25) (layer "In1.Cu") (net 1))',
+      '  (arc (start 20 10) (mid 25 15) (end 30 10) (width 0.25) (layer "In2.Cu") (net 1))',
+      '  (via (at 20 10) (size 0.8) (drill 0.4) (layers "F.Cu" "In1.Cu") (net 1))',
+      '  (via (at 25 15) (size 0.8) (drill 0.4) (layers "In2.Cu" "In1.Cu") (net 1))',
+      '  (footprint "MountingHole" (layer "F.Cu") (at 5 10) (property "Reference" "H1")',
+      '    (pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 2) (layers "*.Cu" "*.Mask")))',
+      '  (gr_line (start 0 0) (end 40 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))',
+      '  (gr_line (start 40 0) (end 40 30) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))',
+      '  (gr_line (start 40 30) (end 0 30) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))',
+      '  (gr_line (start 0 30) (end 0 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))',
+      '  (gr_text "TOP" (at 5 5 0) (layer "F.Silkscreen") (effects (font (size 1 1) (thickness 0.15))))',
+      ')',
+    ].join('\n')
+    const parsed = parseKicadPcb(multiLayerText)
+    assert.equal(parsed.board.copperLayerCount, 4, '四层板应解析出 4 个铜层')
+    assert.ok(parsed.pcb.items.some((item) => item.t === 'line' && item.layer === 'In1.Cu' && item.net === 'GND'), '内层走线应带网络')
+    assert.ok(parsed.pcb.items.some((item) => item.t === 'arc' && item.layer === 'In2.Cu' && item.net === 'GND'), '内层弧形走线应带网络')
+    const blindVia = parsed.pcb.items.find((item) => item.t === 'via')
+    assert.deepEqual(blindVia.layers, ['F.Cu', 'In1.Cu'], '盲埋孔应保留起止铜层')
+    assert.ok(parsed.pcb.items.some((item) => item.t === 'text' && item.layer === 'F.Silkscreen' && item.text === 'TOP'), 'F.Silkscreen 文字应归类为丝印')
+    const parsedSilk = parsed.board.layers.find((layer) => layer.name === 'F.Silkscreen')
+    assert.equal(parsedSilk && parsedSilk.kind, 'silkscreen', 'F.Silkscreen 应识别为丝印层')
+    const copper = parsed.board.layers.filter((l) => l.kind === 'copper').map((l) => l.name)
+    assert.equal(parsed.board.stats.componentCount, 0)
+    assert.equal(parsed.board.stats.pads, 0)
+    assert.equal(parsed.board.stats.drillCount, 3)
+    assert.equal(inspectLayer(parsed, 'F.Cu', copper).parts.length, 0, '非金属化安装孔不计为安装器件')
+    assert.equal(inspectLayer(parsed, 'In1.Cu', copper).vias.length, 2)
+    assert.ok(Math.abs(inspectLayer(parsed, 'In2.Cu', copper).length - 5 * Math.PI) < 1e-6)
+    const scene = buildPcb3DScene(parsed, { mode: 'exploded' })
+    try {
+      assert.ok(!scene.copperRecords.some((item) => item.kind === 'pad' && !item.net), '非金属化孔不渲染为铜焊盘')
+      const visible = () => scene.barrelRecords.filter((r) => r.mesh.visible && r.mesh.parent.visible).map((r) => r.layers)
+      scene.applyVisibility({ hidden: ['F.Cu'] })
+      assert.deepEqual(visible(), [['In1.Cu', 'In2.Cu']], '隐藏顶层应保留同网络的埋孔')
+      scene.applyVisibility({ hidden: ['In2.Cu'] })
+      assert.deepEqual(visible(), [['F.Cu', 'In1.Cu']], '隐藏无关内层应保留盲孔')
+      scene.applyVisibility({ hidden: ['F.Cu', 'In2.Cu', 'B.Cu'] })
+      assert.deepEqual(visible(), [], '单层查看应保留过孔环，隐藏跨层孔壁')
+      assert.equal(scene.applyHighlight('GND'), true)
+    } finally {
+      scene.dispose()
+    }
+    pass('四层板单层查看、弧长、同网络盲孔与埋孔显隐、非金属化安装孔')
+    pass('多层 3D 数据：内层走线/弧线带网络、过孔起止层与 F.Silkscreen 层名兼容')
+  }
 
   // 3. 原理图与 BOM
   assert.ok(model.schematic.items.length >= 8, '原理图图元应 >= 8，实际 ' + model.schematic.items.length)
@@ -88,7 +165,14 @@ async function main() {
 
   // 4. 检查与报价
   assert.ok(model.checks && Array.isArray(model.checks.items), '应有 checks')
-  assert.equal(model.checks.summary.error, 0, '夹具不应有 error 检查项：' + JSON.stringify(model.checks.items.filter((item) => item.level === 'error')))
+  verifyCopper()
+  assert.equal(pads.find((p) => p.ref === 'J1' && p.pin === '1').x, 43.25)
+  assert.ok(model.checks.items.some((i) => i.rule === 'copper-short' && i.refs.includes('J1') && i.location.x === 46.75 && i.location.layer === 'F.Cu'))
+  assert.equal(model.checks.items.filter((i) => i.rule === 'copper-short').length, 9)
+  assert.equal(model.checks.items.filter((i) => i.rule === 'net-open').length, 7)
+  assert.equal(model.checks.airwires.length, 7)
+  assert.equal(model.checks.coverage.complete, true)
+  assert.equal(model.checks.summary.error, 16)
   assert.ok(model.nets.length === 5, '网络表应为 5 个网络')
   assert.ok(model.nets.every((net) => Array.isArray(net.pins)), '每个网络都要带 pins')
   assert.ok(model.quote && model.quote.total > 0, '报价合计应大于 0')
@@ -97,7 +181,7 @@ async function main() {
   const quote = buildQuote({ ...quoteInputsFromModel(model), qty: 100, leadTimeDays: 3 }, { currency: 'CNY' })
   assert.ok(quote.total > model.quote.total, '100 片总价应高于 10 片')
   assert.ok(!model.checks.items.some((item) => item.id === 'copper-outside-board'), '夹具不应有铜越出板框')
-  pass('检查与报价：error 0 / warn ' + model.checks.summary.warn + '，报价 ' + model.quote.currency + ' ' + model.quote.total)
+  pass('故障样板检出 9 处异网接触和 7 条飞线，报价 ' + model.quote.currency + ' ' + model.quote.total)
 
   // 4.1 布线 DSN/SES 单位：DSN 规则用 0.1 µm 单位，过孔铜环必须是真实 0.8 mm
   {
@@ -122,8 +206,30 @@ async function main() {
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
   assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate'])
-  assert.equal(routes.length, 9, '应注册 9 条页面接口（含 ping.js 回环前缀脚本、仿真与模型库）')
-  pass('宿主注册：17 个工具 + 9 条 /pcb/api 路由')
+  assert.equal(routes.length, 16, '应注册 16 条页面接口')
+  pass('宿主注册：17 个工具 + 16 条 /pcb/api 路由')
+  await verifyErc()
+  await verifySheets(routes)
+  assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
+  pass('不合并缺值器件，固定位置与封装避让通过，测试板中心曼哈顿距离合计 ' + verifyLayout() + ' mm')
+  pass('装配与可制造性检查：模组下方铜、过孔焊盘、走线焊盘、电源线宽、连接器返修与位号位置，共 ' + verifyDfm() + ' 项')
+  pass('主图和层次子图联合编辑、独立副本、复用子图保护及工程版本核对')
+  await verifyNetworks()
+  if (process.env.PLANB_KICAD_CLI) {
+    await verifyNativeErc()
+    await verifyNativeNetworks()
+    pass('原生多页 ERC、跨页网络同步和板级一致性检查')
+  }
+  await verifyRoute(routes)
+  await verifyPair(routes)
+  if (process.env.PLANB_KICAD_CLI) {
+    const { version, zones, drc } = await verifyNativeZones()
+    pass('KiCad ' + version + ' 重填四层热焊盘和禁布区，' + zones.filled + ' 个填充多边形，' + drc.warnings + ' 条警告')
+  }
+  pass('四层板 In1.Cu 差分蛇形补长至 35 mm，长度差不超过 0.01 mm，净距至少 0.3 mm，副本回读通过')
+  pass('KiCad 两次换层回读，飞线归零。跨网、端点层错误、孔环不足、过孔重叠、开槽、边距和过期版本均被拦截')
+  await verifyFab()
+  pass('原生制造接口夹具验证通过，含未连接、禁用规则、缺失钻孔和中途变更拒绝')
   // 仿真接口处理器必须可执行：防止 import 遗漏导致访问时 ReferenceError。
   {
     const simulateRoute = routes.find((route) => route.path === '/pcb/api/simulate')
@@ -148,11 +254,18 @@ async function main() {
   assert.ok(!bundle.includes('sidebar.panellist'), '预览模式不应再注册左侧菜单')
   assert.ok(/kind:s*["']pulse["']/.test(bundle), '仿真默认激励源应为脉冲')
   assert.ok(bundle.includes('瞬态分析里直流源是恒定值'), '仿真页应提示直流源 + 瞬态的平直波形')
-  pass('客户端 bundle：pcb 预览 provider 注册正确，仿真默认脉冲源与提示已打包')
+  assert.ok(bundle.includes('仅此层') && bundle.includes('全部显示'), '3D 图层面板应打包逐层显隐与仅看一层')
+  assert.ok(bundle.includes('fpcb-3d-finish-swatch') && bundle.includes('阻焊'), '3D 成品视图应提供阻焊颜色切换')
+  assert.ok(bundle.includes('fpcb-3d-net') && bundle.includes('高亮网络'), '3D 视图应主打网络高亮与跨层灯柱')
+  pass('客户端 bundle：pcb 预览 provider、3D 图层/分层/高亮与仿真默认脉冲源已打包')
   {
     const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'plugin.json'), 'utf8'))
     assert.equal(manifest.permissions.shell, true, '权限清单应声明 shell（会调用 ngspice/布线器/内置构建器）')
     assert.equal(manifest.permissions.network, true, '权限清单应声明 network（立创元件接口）')
+    const pkg = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8'))
+    for (const file of ['client/render/layer-style.js', 'client/render/pcb3d-geometry.js', 'client/render/pcb3d-components.js', 'client/render/pcb3d-scene.js']) {
+      assert.ok(Array.isArray(pkg.files) && pkg.files.includes(file), 'package.json files 应包含 ' + file)
+    }
     pass('权限清单：shell / network 与实际能力一致')
   }
 
@@ -180,7 +293,8 @@ async function main() {
   assert.ok(scan.ok !== false && String(scan.output).includes('demo-buck'), '扫描工具应列出工程')
   const inspect = await runTool('pcb_project_inspect')
   assert.ok(inspect.output.includes('板框'), '解析工具输出应含板框摘要')
-  assert.ok(Array.isArray(inspect.deliverables) && inspect.deliverables.length === 2, '解析工具应交付 2 个文件')
+  assert.ok(Array.isArray(inspect.deliverables) && inspect.deliverables.length === 1, '解析工具应只交付工程报告')
+  assert.equal(inspect.deliverables[0].name, '工程报告.md', '解析工具交付文件名应为中文')
   const projectJson = path.join(workspace, 'pcb', 'demo-buck', 'project.json')
   assert.ok(fs.existsSync(projectJson), '应写 project.json')
   const saved = JSON.parse(fs.readFileSync(projectJson, 'utf8'))
@@ -188,17 +302,24 @@ async function main() {
   assert.ok(saved.pcb.items.length >= 30)
   const bom = await runTool('pcb_bom')
   assert.ok(bom.output.includes('BOM'))
-  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', 'bom.csv')), '应写 bom.csv')
+  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', '物料清单.csv')), '应写 物料清单.csv')
+  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', '物料清单.md')), '应写 物料清单.md')
   const checks = await runTool('pcb_check')
   assert.ok(checks.output.includes('设计检查'))
   assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', 'checks.json')), '应写 checks.json')
+  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', '检查报告.md')), '应写 检查报告.md')
+  assert.ok(!checks.deliverables.some((item) => item.name === 'checks.json'), '内部检查数据不应作为交付物')
   const netlist = await runTool('pcb_netlist')
   assert.ok(netlist.output.includes('网络表'))
+  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', '网络表.md')), '应写 网络表.md')
   const quoteResult = await runTool('pcb_quote', { quantity: 50, layers: 2, leadTimeDays: 7 })
   assert.ok(quoteResult.output.includes('报价'))
-  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', 'quote.csv')), '应写 quote.csv')
+  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', '报价单.md')), '应写 报价单.md')
+  assert.ok(fs.existsSync(path.join(workspace, 'pcb', 'demo-buck', '报价明细.csv')), '应写 报价明细.csv')
   const deliverableCount = [inspect, bom, checks, netlist, quoteResult].reduce((sum, item) => sum + (item.deliverables || []).length, 0)
-  assert.ok(deliverableCount >= 9, '工具应一共交付 >= 9 个文件，实际 ' + deliverableCount)
+  assert.equal(deliverableCount, 7, '工具应一共交付 7 个文件，实际 ' + deliverableCount)
+  const deliverableNames = [inspect, bom, checks, netlist, quoteResult].flatMap((item) => (item.deliverables || []).map((entry) => entry.name)).sort()
+  assert.deepEqual(deliverableNames, ['报价单.md', '报价明细.csv', '物料清单.csv', '物料清单.md', '检查报告.md', '网络表.md', '工程报告.md'].sort(), '工具交付文件名应全部为中文')
   if (typeof dispose === 'function') dispose()
   pass('工具链：扫描/解析/BOM/检查/网络表/报价全部通过，产物写入 pcb/demo-buck/')
 
@@ -216,17 +337,17 @@ async function main() {
     mountingHoles: [{ ref: 'H1', x: 4, y: 4, drill: 3.2 }, { ref: 'H2', x: 86, y: 56, drill: 3.2 }],
   })
   const generatedDir = path.join(workspace, 'pcb', 'generated-demo')
-  for (const file of ['generated-demo.kicad_pro', 'generated-demo.kicad_pcb', 'generated-demo.kicad_sch', 'README.md']) {
+  for (const file of ['generated-demo.kicad_pro', 'generated-demo.kicad_pcb', 'generated-demo.kicad_sch', '工程说明.md']) {
     assert.ok(fs.existsSync(path.join(generatedDir, file)), '生成工具应写出 ' + file)
   }
-  assert.ok(String(generated.output).includes('kicad_pcb'), '生成输出应提示 PCB 文件')
+  assert.ok(String(generated.output).includes('PCB 布局'), '生成输出应提示 PCB 布局')
   const generatedModel = loadProjectModel(resolveProjectTarget(generatedDir, path.join(generatedDir, 'generated-demo.kicad_pro')), {})
   assert.ok(Math.abs(generatedModel.board.bbox.w - 90) < 0.5 && Math.abs(generatedModel.board.bbox.h - 60) < 0.5, '生成板框应为 90×60')
   assert.equal(generatedModel.board.copperLayerCount, 4, '生成工程应为 4 层铜')
   assert.ok(generatedModel.pcb.footprints.length >= 8, '生成工程应含占位器件与安装孔，实际 ' + generatedModel.pcb.footprints.length)
   assert.ok(generatedModel.bom.rows.length >= 2, '生成工程 BOM 应有行')
   assert.ok(generatedModel.checks.items.length > 0, '生成工程应产出检查项')
-  pass('生成工具：三件套 + README 写入并回读通过（' + generatedModel.pcb.footprints.length + ' footprint / ' + generatedModel.bom.rows.length + ' BOM 行）')
+  pass('生成工具：三件套 + 工程说明写入并回读通过（' + generatedModel.pcb.footprints.length + ' footprint / ' + generatedModel.bom.rows.length + ' BOM 行）')
 
   // 7. tscircuit AI 电路生成：真实连接 + 自动布线
   const circuit = await runTool('pcb_circuit_generate', {
@@ -247,9 +368,10 @@ async function main() {
   })
   assert.ok(String(circuit.output).includes('自动布线'), '输出应说明自动布线结果')
   const circuitDir = path.join(workspace, 'pcb', 'tscircuit-demo')
-  for (const file of ['tscircuit-demo.kicad_pro', 'tscircuit-demo.kicad_pcb', 'tscircuit-demo.kicad_sch', 'circuit.json', 'README.md']) {
+  for (const file of ['tscircuit-demo.kicad_pro', 'tscircuit-demo.kicad_pcb', 'tscircuit-demo.kicad_sch', 'circuit.json', '工程说明.md']) {
     assert.ok(fs.existsSync(path.join(circuitDir, file)), 'tscircuit 生成应写出 ' + file)
   }
+  assert.ok(!fs.readFileSync(path.join(circuitDir, '工程说明.md'), 'utf8').includes('~~~'), '工程说明不应包含生成代码')
   assert.ok(Number(circuit.durationMs) < 180000, 'tscircuit 生成应在 180 秒内完成，实际 ' + circuit.durationMs + ' ms')
   pass('生成耗时：' + Math.round(Number(circuit.durationMs) / 1000) + ' 秒（3 器件板，阈值 180 秒）')
   const circuitJson = JSON.parse(fs.readFileSync(path.join(circuitDir, 'circuit.json'), 'utf8'))
@@ -257,52 +379,121 @@ async function main() {
   assert.ok(pcbTraces > 0, 'circuit-json 应包含自动布线 pcb_trace')
   const circuitModel = loadProjectModel(resolveProjectTarget(circuitDir, path.join(circuitDir, 'tscircuit-demo.kicad_pro')), {})
   assert.ok(circuitModel.board.stats.segments > 0, '生成的 PCB 应有真实走线')
+  assert.equal(circuitModel.checks.summary.error, 0)
+  assert.equal(circuitModel.checks.summary.warn, 0)
+  assert.equal(circuitModel.bom.totals.components, 3)
+  const { report: parity } = projectSync({ ...circuitModel.project, path: circuitModel.project.boardFile, preview: true }, circuitModel)
+  assert.deepEqual(parity.rows.filter((r) => r.issue || r.editable), [])
+  assert.deepEqual(parity.pins, [])
+  assert.equal(parity.checked, 6)
+  assert.equal(circuitModel.schematic.items.filter((i) => i.t === 'label').length, 3)
+  assert.ok(circuitModel.pcb.nets.filter((n) => n.padCount).every((net) => net.name.startsWith('/N_')))
+  for (const row of circuitModel.bom.rows) {
+    assert.ok(row.footprint)
+    for (const ref of row.refs) {
+      assert.equal(row.footprint, circuitModel.pcb.footprints.find((fp) => fp.ref === ref)?.libId, ref + ' 封装应与板上实例一致')
+    }
+  }
+  for (const via of circuitJson.filter((i) => i.type === 'pcb_via')) {
+    assert.ok(via.outer_diameter >= 16 * 0.0254)
+    assert.ok((via.outer_diameter - via.hole_diameter) / 2 >= 4 * 0.0254 - 1e-6)
+  }
   assert.ok(circuitModel.board.stats.nets >= 2, '生成的 PCB 应有网络')
   const schWires = circuitModel.schematic.items.filter((item) => item.layer === 'sch-wire').length
   assert.ok(schWires > 0, '生成的原理图应有连接导线')
   const fabDir = path.join(circuitDir, 'fab')
   assert.ok(fs.existsSync(path.join(fabDir, 'gerber')), '制造包应有 gerber 目录')
   assert.ok(fs.readdirSync(path.join(fabDir, 'gerber')).length >= 4, 'Gerber/Excellon 文件数不足')
-  assert.ok(fs.existsSync(path.join(fabDir, 'tscircuit-demo-bom.csv')), '制造包应有 BOM CSV')
-  assert.ok(fs.existsSync(path.join(fabDir, 'tscircuit-demo-pnp.csv')), '制造包应有坐标 CSV')
-  const stepPath = path.join(fabDir, 'tscircuit-demo-board.step')
+  assert.ok(fs.existsSync(path.join(fabDir, 'tscircuit-demo-物料清单.csv')), '制造包应有物料清单')
+  assert.ok(fs.existsSync(path.join(fabDir, 'tscircuit-demo-坐标文件.csv')), '制造包应有贴装坐标表')
+  assert.ok(fs.existsSync(path.join(fabDir, '制造说明.md')), '制造包应有制造说明')
+  const stepPath = path.join(fabDir, 'tscircuit-demo-板级模型.step')
   assert.ok(fs.existsSync(stepPath), '制造包应有板级 STEP')
   assert.ok(fs.readFileSync(stepPath, 'utf8').startsWith('ISO-10303-21;'), 'STEP 文件头应合法')
-  const fabTool = await runTool('pcb_fab_export', { project: 'pcb/tscircuit-demo', step: true })
+  const fabTool = await runTool('pcb_fab_export', { project: 'pcb/tscircuit-demo', step: true, engine: 'prototype' })
+  const changed = fs.mkdtempSync(path.join(workspace, 'changed-'))
+  for (const file of ['tscircuit-demo.kicad_pcb', 'circuit.json']) fs.copyFileSync(path.join(circuitDir, file), path.join(changed, file))
+  const changedPcb = path.join(changed, 'tscircuit-demo.kicad_pcb')
+  fs.writeFileSync(changedPcb, fs.readFileSync(changedPcb, 'utf8').replace(/\(segment\s+\(start [\d.-]+/, '(segment (start 1'))
+  await assert.rejects(runTool('pcb_fab_export', { project: changed, engine: 'prototype' }), /回算结果不一致/)
+  assert.ok(!fs.existsSync(path.join(changed, 'fab')))
   assert.ok(String(fabTool.output).includes('Gerber'), '制造导出工具应返回 Gerber 摘要')
-  const bomCsvHead = fs.readFileSync(path.join(fabDir, 'tscircuit-demo-bom.csv'), 'utf8').split('\n')[0]
+  const bomCsvHead = fs.readFileSync(path.join(fabDir, 'tscircuit-demo-物料清单.csv'), 'utf8').split('\n')[0]
   assert.ok(/Designator/i.test(bomCsvHead), 'BOM CSV 表头应为 Designator')
   pass('制造导出：Gerber ' + fs.readdirSync(path.join(fabDir, 'gerber')).length + ' 个 / BOM 行 / PnP / 板级 STEP 均生成')
+  if (process.env.PLANB_KICAD_CLI) {
+    await runTool('pcb_fab_export', { project: circuitDir, engine: 'kicad' })
+    const manifest = JSON.parse(fs.readFileSync(path.join(fabDir, '制造清单.json'), 'utf8'))
+    assert.equal(manifest.drc.schematicParity, 'checked')
+    assert.equal(manifest.drc.errors + manifest.drc.unconnected, 0)
+    const erc = JSON.parse(fs.readFileSync(path.join(fabDir, '电气规则检查.json'), 'utf8'))
+    assert.equal(manifest.erc.status, 'checked')
+    assert.equal(erc.version, manifest.version)
+    assert.equal(erc.sheets, 1)
+    assert.equal(erc.summary.error + manifest.erc.errors, 0)
+    assert.equal(erc.summary.warn, manifest.erc.warnings)
+    assert.ok(erc.sources.some((source) => source.path.endsWith('.kicad_pcb') && source.sha256 === manifest.checkedBoardSha256))
+    const report = JSON.parse(fs.readFileSync(path.join(fabDir, '设计规则检查.json'), 'utf8'))
+    assert.deepEqual(report.schematic_parity, [])
+    assert.equal(report.violations.some((v) => v.type === 'text_height'), false)
+    pass('三器件板原生制造导出，0 项图板差异，0 错误，0 未连接，DRC 警告 ' + manifest.drc.warnings + ' 条，ERC 警告 ' + manifest.erc.warnings + ' 条')
+    const edited = schematicCopy({
+      path: circuitModel.project.schematicFiles[0], revision: circuitModel.project.schematicRevision,
+      wires: [], labels: [], values: [{ ref: 'R1', value: '12kΩ' }],
+    }, circuitModel, {})
+    const exportBoard = (model) => runTool('pcb_fab_export', { project: model.project.boardFile, engine: 'kicad' })
+    await assert.rejects(exportBoard(edited), /原理图与 PCB 不一致/)
+    assert.equal(fs.existsSync(path.join(edited.project.dir, 'fab')), false)
+    const synced = projectSync({ ...edited.project, path: edited.project.boardFile, preview: false,
+      direction: 'toBoard', refs: ['R1'] }, edited, {})
+    await exportBoard(synced.model)
+    const rechecked = JSON.parse(fs.readFileSync(path.join(synced.model.project.dir, 'fab', '制造清单.json'), 'utf8'))
+    assert.equal(rechecked.drc.schematicParity, 'checked')
+    assert.equal(rechecked.drc.errors + rechecked.drc.unconnected, 0)
+    pass('R1 改值后阻止制造导出，图板同步到副本后再次通过原生检查')
+  }
   pass('tscircuit 生成：pcb_trace ' + pcbTraces + ' 条 / 走线 ' + circuitModel.board.stats.segments + ' 段 / 原理图导线 ' + schWires + ' 段')
 
   // 8. eprj3：circuit.json → 立创EDA 专业版工程，回读与格式校验
   const eprj3Export = await runTool('pcb_eprj3_export', { project: 'pcb/tscircuit-demo' })
-  assert.ok(String(eprj3Export.output).includes('eprj3 工程已生成'), 'eprj3 导出应给出摘要')
+  assert.ok(String(eprj3Export.output).includes('立创EDA 专业版工程已生成'), '立创工程导出应给出摘要')
   const eprj3Dir = path.join(workspace, 'pcb', 'eprj3', 'tscircuit-demo')
   const eprj3Index = path.join(eprj3Dir, 'tscircuit-demo.eprj3')
   assert.ok(fs.existsSync(eprj3Index), '应写 .eprj3 索引文件')
   assert.ok(fs.existsSync(path.join(eprj3Dir, 'pcb', 'PCB1.epcb2')), '应写 PCB 源文件')
   assert.ok(fs.existsSync(path.join(eprj3Dir, 'sch', 'Schematic1', 'P1.esch2')), '应写原理图源文件')
-  const eprj3Report = fs.readFileSync(path.join(eprj3Dir, 'tscircuit-demo-eprj3.md'), 'utf8')
-  assert.match(eprj3Report, /"errors": \[\]/, '官方格式校验应为 0 error')
+  const eprj3Report = fs.readFileSync(path.join(eprj3Dir, 'tscircuit-demo-立创工程说明.md'), 'utf8')
+  assert.match(eprj3Report, /格式校验：通过/, '立创工程说明应写明格式校验通过')
+  assert.ok(!/"errors"|"schema"|circuit-json|构建日志/.test(eprj3Report), '立创工程说明不应包含内部数据或实现细节')
   const eprj3Target = resolveProjectTarget(workspace, eprj3Index)
   assert.equal(eprj3Target.kind, 'eprj3', '.eprj3 应解析为 eprj3 工程')
   const eprj3Model = loadProjectModel(eprj3Target, { currency: 'CNY' })
+  assert.deepEqual(parsePath(['R', -5, 20, 30, 40, 0, 0]), [[-5, 20], [25, 20], [25, -20], [-5, -20], [-5, 20]])
+  assert.equal(eprj3Model.board.outlineClosed, true)
+  assert.equal(eprj3Model.pcb.items.find((i) => i.layer === 'Edge.Cuts').points.length, 5)
   assert.ok(Math.abs(eprj3Model.board.bbox.w - 40) < 0.5 && Math.abs(eprj3Model.board.bbox.h - 30) < 0.5, 'eprj3 板框应为 40×30mm，实际 ' + eprj3Model.board.bbox.w + '×' + eprj3Model.board.bbox.h)
   assert.equal(eprj3Model.board.copperLayerCount, 2, 'eprj3 应为 2 层铜')
   assert.equal(eprj3Model.pcb.footprints.length, 3, 'eprj3 应有 3 个器件，实际 ' + eprj3Model.pcb.footprints.length)
-  assert.ok(eprj3Model.board.stats.segments > 0, 'eprj3 应带 tscircuit 走线')
+  assert.ok(eprj3Model.board.stats.segments > 0, '立创工程应带自动布线走线')
   assert.ok(eprj3Model.pcb.nets.length >= 2, 'eprj3 应有网络')
   assert.equal(eprj3Model.bom.totals.components, 3, 'eprj3 BOM 件数应为 3')
+  assert.equal(eprj3Model.checks.summary.warn, 0)
   const eprj3Symbols = eprj3Model.schematic.symbols.filter((symbol) => symbol.ref)
   assert.equal(eprj3Symbols.length, 3, 'eprj3 原理图应识别 3 个位号')
   const eprj3Values = new Map(eprj3Symbols.map((symbol) => [symbol.ref, symbol.value]))
+  assert.equal(eprj3Values.get('J1'), 'Header 2P')
   assert.equal(eprj3Values.get('R1'), '10kΩ', 'R1 值应写回原理图，实际 ' + eprj3Values.get('R1'))
   assert.equal(eprj3Values.get('C1'), '1uF', 'C1 值应写回原理图，实际 ' + eprj3Values.get('C1'))
   assert.ok(eprj3Values.has('J1'), '原理图应识别连接器 J1')
   assert.equal(eprj3Model.checks.summary.error, 0, 'eprj3 检查不应有 error：' + JSON.stringify(eprj3Model.checks.items.filter((item) => item.level === 'error')))
+  await verifyEprjRouting(routes, eprj3Model)
+  await verifyEprjLayers(routes, eprj3Model)
+  await verifySchematic(routes, model)
+  await verifySync(routes, model)
+  pass('图板核对、引脚冲突、双向器件值同步与源文件保护')
+  pass('立创补线与换层副本回读，飞线归零，源板不变。缺件、重复映射、拼板和未覆盖铜图元只读')
   const scanWithEprj3 = await runTool('pcb_project_scan')
-  assert.ok(String(scanWithEprj3.output).includes('eprj3'), '扫描应列出 eprj3 工程')
+  assert.ok(String(scanWithEprj3.output).includes('立创EDA 专业版工程'), '扫描应列出立创EDA 专业版工程')
   {
     // 预览走 /pcb/api/project：路径是 .eprj3 索引文件，宿主必须把它解析成 eprj3 工程。
     const projectRoute = routes.find((route) => route.path === '/pcb/api/project')
@@ -317,7 +508,8 @@ async function main() {
     assert.equal(payload.ok, true, '预览接口应返回 ok：' + (payload.error || ''))
     assert.equal(payload.model.project.sourceFormat, 'eprj3', '预览接口应识别 eprj3 来源')
   }
-  pass('eprj3：导出 → 官方格式校验 0 error → 回读 40×30mm / 3 器件 / ' + eprj3Model.board.stats.segments + ' 段走线 / ' + eprj3Model.pcb.nets.length + ' 网络')
+  pass('eprj3：官方格式校验 0 error → 回读单板 / 4 层内层走线 / 3 器件 / ' + eprj3Model.board.stats.segments + ' 段走线 / ' + eprj3Model.pcb.nets.length + ' 网络')
+  pass('原理图另存副本回读，源图与 PCB 保持不变')
 
   // 9. 工程目录整体交给解析器（目录形态）
   const dirTarget = resolveProjectTarget(workspace, path.join(workspace, 'boards', 'demo-buck'))

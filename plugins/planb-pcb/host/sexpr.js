@@ -44,7 +44,7 @@ function stripBom(source) {
 }
 
 // 解析全部顶层表达式；正常工程文件只有一个根节点，调试多根内容时用本函数
-export function parseSexprAll(input) {
+export function parseSexprAll(input, onAtom, onNode) {
   const text = stripBom(String(input ?? ''))
   const length = text.length
   let index = 0
@@ -101,7 +101,7 @@ export function parseSexprAll(input) {
     return ''
   }
 
-  const parseNode = () => {
+  const parseNode = (depth) => {
     const openIndex = index
     index += 1
     skipSpace()
@@ -121,16 +121,17 @@ export function parseSexprAll(input) {
         break
       }
       if (code === 40) {
-        items.push(parseNode())
+        items.push(parseNode(depth + 1))
         continue
       }
-      if (code === 34) {
-        items.push(readQuoted())
-        continue
-      }
-      items.push(readAtom())
+      const start = index
+      items.push(code === 34 ? readQuoted() : readAtom())
+      if (onAtom) onAtom(name, items, start, index)
     }
-    return { name, items }
+    const node = { name, items }
+    // 与原子回调相同，区间基于去掉 BOM 的文本。仅按需暴露偏移，避免给每个节点附加字段。
+    if (onNode) onNode(node, openIndex, index, depth)
+    return node
   }
 
   const roots = []
@@ -138,15 +139,15 @@ export function parseSexprAll(input) {
     skipSpace()
     if (index >= length) break
     if (text.charCodeAt(index) !== 40) fail('顶层内容必须以 "(" 开始')
-    roots.push(parseNode())
+    roots.push(parseNode(0))
   }
   return roots
 }
 
 // 解析单个根节点；顶层出现多个表达式时报错，避免调用方误用半个文件
-export function parseSexpr(input) {
+export function parseSexpr(input, onAtom, onNode) {
   const text = stripBom(String(input ?? ''))
-  const roots = parseSexprAll(text)
+  const roots = parseSexprAll(text, onAtom, onNode)
   if (roots.length === 0) failAt(text, 'S 表达式', '内容为空，没有可解析的 S 表达式', 0)
   if (roots.length > 1) {
     failAt(text, 'S 表达式', `存在 ${roots.length} 个顶层表达式，无法确定唯一根节点`, 0)

@@ -9,7 +9,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './api.js'
 import { Icon } from './icons.jsx'
 import { PcbCanvas } from './render/pcb.jsx'
+import { useRouting } from './render/route.jsx'
 import { SchCanvas } from './render/sch.jsx'
+import { ProjectSync } from './render/project-sync.jsx'
+import { NativeChecks } from './render/native-checks.jsx'
+import { SchematicEditor, useSchematicDraft } from './render/schematic-editor.jsx'
 import { Pcb3DCanvas } from './render/pcb3d.jsx'
 import { SimPanel, SimSide } from './sim.jsx'
 import {
@@ -35,6 +39,8 @@ const EMPTY_PROJECTS = []
 const VIEWS = [
   { id: 'pcb', label: 'PCB', icon: 'circuit-board' },
   { id: 'sch', label: '原理图', icon: 'schematic' },
+  { id: 'sync', label: '图板核对', icon: 'compare' },
+  { id: 'erc', label: 'ERC', icon: 'shield' },
   { id: '3d', label: '3D', icon: 'cube' },
   { id: 'stackup', label: '层叠', icon: 'layers' },
   { id: 'bom', label: 'BOM', icon: 'chip' },
@@ -126,7 +132,12 @@ export function PcbPage(props) {
   const [modelError, setModelError] = useState('')
   const [view, setView] = useState('pcb')
   const [highlightNet, setHighlightNet] = useState('')
+  const [layerFocus, setLayerFocus] = useState('')
+  useEffect(() => setLayerFocus(''), [model])
   const [highlightRefs, setHighlightRefs] = useState([])
+  const [issue, setIssue] = useState(null)
+  const [level, setLevel] = useState('all')
+  const [savedPath, setSavedPath] = useState('')
   const [manualPath, setManualPath] = useState('')
   const [manualError, setManualError] = useState('')
   const [mockActive, setMockActive] = useState(false)
@@ -144,6 +155,66 @@ export function PcbPage(props) {
     workspaceRef.current = value
     setWorkspace(value)
   }, [])
+
+  const clear = () => {
+    setHighlightNet('')
+    setHighlightRefs([])
+    setIssue(null)
+  }
+  const route = useRouting(model, (copy) => {
+    const file = copy.project.sourceFormat === 'eprj3' ? copy.project.proFile : copy.project.boardFile
+    setModel(copy)
+    setActivePath(file)
+    setWorkspaceValue(dirOfPath(file))
+    setSavedPath(baseName(dirOfPath(file)) + '/' + baseName(file))
+    setLevel('all')
+    clear()
+    setView('pcb')
+  })
+  const checks = route.result?.checks || model?.checks
+  const review = () => {
+    clear()
+    setView('checks')
+  }
+  const locate = (item) => {
+    setLayerFocus('')
+    setIssue(item)
+    setHighlightNet(item.location.net || '')
+    setHighlightRefs([])
+    setView('pcb')
+  }
+  const saveSchematicCopy = useCallback((copy) => {
+    const file = copy?.project?.schematicFiles?.[0] || ''
+    setModel(copy)
+    setActivePath(file)
+    activePathRef.current = file
+    setWorkspaceValue(dirOfPath(file))
+    setSavedPath(baseName(dirOfPath(file)) + '/' + baseName(file) + ' · PCB 未同步')
+    setView('sch')
+  }, [setWorkspaceValue])
+  const schDraft = useSchematicDraft(model, saveSchematicCopy)
+  const [ercMarker, setErcMarker] = useState(null)
+  useEffect(() => setErcMarker(null), [model])
+  const dirty = route.dirty || schDraft.dirty
+  const [syncSaving, setSyncSaving] = useState(false)
+  const locked = dirty || route.saving || schDraft.saving || syncSaving
+  const saveSync = async (selection) => {
+    if (locked) return
+    setSyncSaving(true)
+    try {
+      const { model: copy } = selection ? await api.projectSync(model.project, selection) : await api.nativeCheck(model.project, 'network-sync', false)
+      const file = selection?.direction === 'toSchematic' ? copy.project.schematicFiles[0] : copy.project.boardFile
+      setModel(copy)
+      setActivePath(file)
+      activePathRef.current = file
+      setWorkspaceValue(dirOfPath(file))
+      setSavedPath(baseName(dirOfPath(file)) + '/' + baseName(file) + (selection ? ' · 已同步 ' + selection.refs.length + ' 个器件值，未改动网络' : ' · 已同步网络，请复核 DRC'))
+      setLevel('all')
+      clear()
+    } finally {
+      setSyncSaving(false)
+    }
+  }
 
   const derivedCwd = sessionCwdOf(hostProps)
   const mockRequested = useMemo(() => {
@@ -188,6 +259,9 @@ export function PcbPage(props) {
     else if (isAbsolutePath(target) && !isPathInside(target, root)) nextWorkspace = dirOfPath(target)
     setActivePath(target)
     activePathRef.current = target
+    setSavedPath('')
+    setLevel('all')
+    setIssue(null)
     setHighlightNet('')
     setHighlightRefs([])
     setModelState('loading')
@@ -253,20 +327,20 @@ export function PcbPage(props) {
   }, [loadProject, mockRequested, activateMock])
 
   useEffect(() => {
-    if (!derivedCwd || derivedCwd === lastCwd.current) return
+    if (locked || !derivedCwd || derivedCwd === lastCwd.current) return
     lastCwd.current = derivedCwd
     setWorkspaceValue(derivedCwd)
     void runScan(derivedCwd)
-  }, [derivedCwd, runScan, setWorkspaceValue])
+  }, [derivedCwd, runScan, setWorkspaceValue, locked])
 
   // 预览模式自动加载当前打开的原生文件；换文件（documentPath 变化）时重新解析。
   useEffect(() => {
-    if (!previewMode || !documentPath || autoPreview.current === documentPath) return
+    if (locked || !previewMode || !documentPath || autoPreview.current === documentPath) return
     autoPreview.current = documentPath
     const dir = dirOfPath(documentPath)
     setWorkspaceValue(dir)
     void loadProject(documentPath, dir)
-  }, [previewMode, documentPath, loadProject, setWorkspaceValue])
+  }, [previewMode, documentPath, loadProject, setWorkspaceValue, locked])
 
   useEffect(() => {
     if (!mockRequested || autoMock.current) return
@@ -342,15 +416,24 @@ export function PcbPage(props) {
       const same = current.length === refs.length && refs.every((ref) => current.indexOf(ref) >= 0)
       return same ? [] : refs.slice(0, 200)
     })
+    setIssue(null)
+    setHighlightNet('')
+    setView('pcb')
   }, [])
 
   const toggleNet = useCallback((name) => {
     const next = String(name || '')
     setHighlightNet((current) => (current === next ? '' : next))
+    if (next) {
+      setIssue(null)
+      setHighlightRefs([])
+      setView('pcb')
+    }
   }, [])
 
   const handleKeyDown = useCallback((event) => {
     if (event.key !== 'Escape') return
+    setIssue(null)
     setHighlightNet('')
     setHighlightRefs([])
   }, [])
@@ -380,7 +463,7 @@ export function PcbPage(props) {
       if (!model.quote) return '暂无报价'
       return '合计 ' + fmtNumber(model.quote.total, 2) + ' ' + String(model.quote.currency || 'CNY')
     }
-    return '只读解析'
+    return '原生工程'
   }, [model, view])
 
   const summaryLine = useMemo(() => {
@@ -492,10 +575,15 @@ export function PcbPage(props) {
         </div>
       )
     }
-    if (view === 'sch') return <SchCanvas model={model} />
-    if (view === '3d') return <Pcb3DCanvas model={model} />
+    if (view === 'sch') return (model.project?.schematicRevision || schDraft.page) && !route.dirty
+      ? <SchematicEditor key={activePath + ':' + schDraft.pageIndex} model={model} draft={schDraft}
+          marker={ercMarker?.page === schDraft.pageIndex ? ercMarker : null} />
+      : <SchCanvas model={model} />
+    if (view === '3d') return <Pcb3DCanvas model={model} layerFocus={layerFocus} onLayerFocus={setLayerFocus} highlightNet={highlightNet} onHighlightNet={setHighlightNet} />
     if (view === 'sim') return <SimPanel projectPath={activePath} workspace={workspace} />
-    return <PcbCanvas model={model} highlightNet={highlightNet} highlightRefs={highlightRefs} />
+    return <PcbCanvas key={activePath} model={model} route={schDraft.dirty ? { ...route, available: false } : route} issue={issue}
+      layerFocus={layerFocus} onLayerFocus={setLayerFocus} onClear={clear} onReturn={review} onReview={review} onHighlightNet={setHighlightNet}
+      highlightNet={highlightNet} highlightRefs={highlightRefs} />
   }
 
   const renderPanel = () => {
@@ -519,10 +607,32 @@ export function PcbPage(props) {
         </div>
       )
     }
-    if (view === 'stackup') return <StackupPanel model={model} />
-    if (view === 'bom') return <BomPanel model={model} highlightRefs={highlightRefs} onToggleRefs={toggleRefs} />
-    if (view === 'nets') return <NetsPanel model={model} highlightNet={highlightNet} onToggleNet={toggleNet} />
-    if (view === 'checks') return <ChecksPanel model={model} />
+    if (view === 'stackup') return <StackupPanel model={model} onLayer={(name) => {
+      clear()
+      setLayerFocus(name)
+      setView('pcb')
+    }} />
+    if (view === 'erc') return <NativeChecks key={activePath} erc project={model.project} blocked={locked} onLocate={(item) => {
+      const page = Math.max(0, model.schematicPages?.findIndex((entry) => entry.relative === item.file) ?? 0)
+      schDraft.choosePage(page)
+      setErcMarker({ ...item, page })
+      setView('sch')
+    }} />
+    if (view === 'sync') return <>
+      {model.project?.boardRevision && model.project?.nativeRevision && <NativeChecks key={'nets-' + activePath}
+        project={model.project} blocked={dirty || route.saving || schDraft.saving} saving={syncSaving} onApply={() => saveSync()} />}
+      {!model.schematicPages && <ProjectSync key={activePath} project={model.project} blocked={dirty || route.saving || schDraft.saving}
+      saving={syncSaving} onSave={saveSync} onReload={handleReload} onLocate={(row) => {
+        setLayerFocus('')
+        setHighlightRefs([row.ref])
+        setHighlightNet(row.board)
+        setView('pcb')
+      }} />}
+    </>
+    if (view === 'bom') return <BomPanel model={model} highlightRefs={highlightRefs} onToggleRefs={(refs) => { setLayerFocus(''); toggleRefs(refs) }} />
+    if (view === 'nets') return <NetsPanel model={model} highlightNet={highlightNet} onToggleNet={(net) => { setLayerFocus(''); toggleNet(net) }} />
+    if (view === 'checks') return <ChecksPanel model={model} checks={checks} draft={Boolean(route.result?.checks)}
+      level={level} setLevel={setLevel} onLocate={locate} />
     if (view === 'quote') return <QuotePanel model={model} projectPath={activePath} workspace={workspace} />
     if (view === 'sim') return <SimSide projectPath={activePath} workspace={workspace} />
     return <OverviewPanel model={model} view={view} />
@@ -531,7 +641,7 @@ export function PcbPage(props) {
   const modelBoard = model && model.board ? model.board : null
   const modelStats = (modelBoard && modelBoard.stats) || {}
   const modelBbox = modelBoard && modelBoard.bbox ? modelBoard.bbox : null
-  const checksSummary = (model && model.checks && model.checks.summary) || {}
+  const checksSummary = checks?.summary || {}
   const fileTitle = (model && model.project && (model.project.title || model.project.name)) || (model ? '' : baseName(documentPath)) || 'PCB 工程'
   const fileChip = model && model.project ? baseName(model.project.boardFile || model.project.proFile || '') : baseName(documentPath)
   const metaItems = []
@@ -556,7 +666,7 @@ export function PcbPage(props) {
       ? '检查 ' + fmtNumber(checksSummary.error, 0) + ' 错误'
       : (checksSummary.warn || 0) > 0
         ? '检查 ' + fmtNumber(checksSummary.warn, 0) + ' 警告'
-        : '检查通过'
+        : '未发现异常'
 
   return (
     <div className="fpcb-root" onKeyDown={handleKeyDown}>
@@ -567,7 +677,7 @@ export function PcbPage(props) {
             <h1 className="fpcb-name">{fileTitle}</h1>
             {fileChip ? <span className="fpcb-file-chip">{fileChip}</span> : null}
             {mockActive ? <span className="fpcb-tag is-mock">开发预览 mock</span> : null}
-            <span className="fpcb-tag">只读解析</span>
+            {model && <span className="fpcb-tag">{dirty ? '草稿未保存' : view === 'sch' ? (model.project?.schematicRevision || schDraft.page?.editable) ? '可编辑' : '只读解析' : route.available ? '可布线' : '只读解析'}</span>}
           </div>
           <div className="fpcb-head-meta">
             {metaItems.map((item, index) => (
@@ -581,17 +691,17 @@ export function PcbPage(props) {
           </div>
         </div>
         <div className="fpcb-head-side">
-          <span className={'fpcb-status is-' + checksTone}>
+          <button type="button" className={'fpcb-status is-' + checksTone} disabled={!model || syncSaving} onClick={review}>
             <span className="fpcb-status-dot" />
             {checksText}
-          </span>
+          </button>
           <button
             type="button"
             className="fpcb-icon-btn"
             onClick={handleReload}
-            disabled={modelState === 'loading' || (!activePath && emptyWorkspace)}
+            disabled={locked || modelState === 'loading' || (!activePath && emptyWorkspace)}
             aria-label="重新解析"
-            title="重新解析"
+            title={dirty ? '请先另存或撤销草稿' : '重新解析'}
           >
             <Icon name="reload" size={14} />
           </button>
@@ -605,9 +715,13 @@ export function PcbPage(props) {
               key={item.id}
               type="button"
               role="tab"
+              disabled={syncSaving}
               aria-selected={view === item.id}
-              className={'fpcb-tab' + (view === item.id ? ' is-on' : '')}
-              onClick={() => setView(item.id)}
+              className={'fpcb-tab' + (item.id === 'checks' ? ' fpcb-tab-checks' : '') + (view === item.id ? ' is-on' : '')}
+              onClick={() => {
+                if (item.id !== 'pcb') setIssue(null)
+                setView(item.id)
+              }}
             >
               <Icon name={item.icon} size={14} />
               <span>{item.label}</span>
@@ -615,8 +729,13 @@ export function PcbPage(props) {
             </button>
           ))}
         </div>
-        <span className="fpcb-tabs-hint">{view === 'sim' ? '仿真产物写入工程 sim/ 目录' : '只读 · 原生工程文件解析'}</span>
+        <span className="fpcb-tabs-hint">{view === 'sync' ? '图板核对' : view === 'erc' ? '原生电气检查' : view === 'sim' ? '仿真产物写入工程 sim/ 目录' : view === 'sch' ? schDraft.page ? model.schematicPages.length + ' 页' : model?.project?.schematicRevision ? '原理图另存副本' : '只读解析' : route.available ? '布线另存副本' : '只读解析'}</span>
       </nav>
+      {savedPath && <div role="status" className="fpcb-board-detail">
+        <Icon name="check-circle" size={15} />
+        <span>已打开副本 · {savedPath}</span>
+        <button className="fpcb-board-tool" type="button" aria-label="关闭保存提示" onClick={() => setSavedPath('')}><Icon name="close" size={14} /></button>
+      </div>}
 
       {reportMode ? (
         <div className="fpcb-report scroll-thin">

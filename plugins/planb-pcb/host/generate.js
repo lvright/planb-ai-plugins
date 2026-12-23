@@ -15,11 +15,11 @@ const OUTPUT_ROOT = 'pcb'
 
 export const GENERATE_DEFINITION = {
   name: 'pcb_project_generate',
-  description: '生成可预览的原生 PCB 工程骨架：按参数写 .kicad_pro / .kicad_pcb / .kicad_sch 三件套（板框、铜层数、板厚、占位器件、安装孔、分区框图、网络），产物写到工作区 pcb/<名字>/。文件点击后可在右侧预览 PCB 布局、原理图、层叠、BOM、网络、检查与报价。生成的是骨架（占位封装、未布线、原理图未连网络），正式设计需在 EDA 工具里补全。用户要求生成 PCB / 画原理图 / 建工程 / 出板框时优先用本工具，不要只给图片或 DXF 示意图。',
+  description: '生成可预览的 PCB 工程骨架：按参数写出 KiCad 工程（板框、铜层数、板厚、占位器件、安装孔、分区框图、网络），产物写到工作区 pcb/<名字>/。文件点击后可在右侧预览 PCB 布局、原理图、层叠、BOM、网络、检查与报价。生成的是骨架（占位封装、未布线、原理图未连网络），正式设计需在 EDA 工具里补全。用户要求生成 PCB / 画原理图 / 建工程 / 出板框时优先用本工具，不要只给图片或 DXF 示意图。',
   parameters: {
     type: 'object',
     properties: {
-      name: { type: 'string', description: '工程名（文件名与目录名，字母数字下划线连字符），默认 pcb-design。' },
+      name: { type: 'string', description: '工程名（用作目录名与工程文件名，建议用中文命名），默认 电路板工程。' },
       title: { type: 'string', description: '工程标题。' },
       width: { type: 'number', description: '板宽 mm（10–1200）。' },
       height: { type: 'number', description: '板高 mm（10–1200）。' },
@@ -72,7 +72,7 @@ export const GENERATE_DEFINITION = {
           additionalProperties: false,
         },
       },
-      notes: { type: 'string', description: '设计说明，会写进生成目录的 README。' },
+      notes: { type: 'string', description: '设计说明，会写进生成目录的工程说明。' },
     },
     required: ['width', 'height'],
     additionalProperties: false,
@@ -161,7 +161,7 @@ export function runGenerate(args, runCtx, settings = {}) {
     if (!input.title) input.title = 'PCB 骨架（' + blocks.map((block) => String(block.name || '')).filter(Boolean).join(' / ') + '）'
   }
   const design = normalizeDesign(input)
-  const name = safeName(design.name, 'pcb-design')
+  const name = safeName(design.name, '电路板工程')
   const dir = path.join(workspace, OUTPUT_ROOT, name)
   fs.mkdirSync(dir, { recursive: true })
   const proPath = path.join(dir, name + '.kicad_pro')
@@ -170,7 +170,7 @@ export function runGenerate(args, runCtx, settings = {}) {
   fs.writeFileSync(proPath, serializePro(design), 'utf8')
   fs.writeFileSync(pcbPath, serializePcb(design), 'utf8')
   fs.writeFileSync(schPath, serializeSch(design), 'utf8')
-  const readmePath = path.join(dir, 'README.md')
+  const readmePath = path.join(dir, '工程说明.md')
   fs.writeFileSync(readmePath, generatedReadme(design, input), 'utf8')
 
   let roundTrip = null
@@ -193,7 +193,7 @@ export function runGenerate(args, runCtx, settings = {}) {
     deliverable(pcbPath, 'PCB 布局（点击右侧预览）'),
     deliverable(schPath, '原理图（点击右侧预览）'),
     deliverable(proPath, '工程文件'),
-    deliverable(readmePath, '生成说明与假设'),
+    deliverable(readmePath, '工程说明与假设'),
   ].filter(Boolean)
   const lines = [
     '## PCB 工程已生成：' + design.title,
@@ -209,9 +209,9 @@ export function runGenerate(args, runCtx, settings = {}) {
   ]
   if (roundTrip) {
     const bbox = (roundTrip.board && roundTrip.board.bbox) || { w: 0, h: 0 }
-    lines.push('自检：重新解析成功（板框 ' + bbox.w + ' × ' + bbox.h + ' mm，器件 ' + (roundTrip.board ? roundTrip.board.stats.footprints : 0) + '，BOM ' + ((roundTrip.bom && roundTrip.bom.totals.lines) || 0) + ' 行）。')
+    lines.push('自检：重新解析成功（板框 ' + bbox.w + ' × ' + bbox.h + ' mm，器件 ' + (roundTrip.board ? roundTrip.board.stats.footprints : 0) + '，物料清单 ' + ((roundTrip.bom && roundTrip.bom.totals.lines) || 0) + ' 行）。')
   } else if (roundTripError) {
-    lines.push('自检警告：重新解析失败：' + roundTripError)
+    lines.push('自检警告：生成后的工程回读未通过，请在预览中确认文件是否完整。')
   }
   return {
     ok: true,

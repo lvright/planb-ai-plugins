@@ -405,7 +405,7 @@ export function buildSpiceNetlist(circuit, options = {}) {
     } else if (ftype === 'simple_fuse') {
       lines.push(elementName('R') + ' ' + first.node + ' ' + second.node + ' 0.01')
     } else {
-      unsupported.push({ ref: name, type: ftype, reason: '没有 SPICE 模型（需要芯片厂商子电路模型）' })
+      unsupported.push({ ref: name, type: ftype, reason: '没有可用的仿真模型（需要芯片厂商提供的模型）' })
     }
   }
   if (usedModels.has('DGEN')) lines.push('.model DGEN D(Is=1e-14 N=1)')
@@ -413,7 +413,7 @@ export function buildSpiceNetlist(circuit, options = {}) {
   const analysisSpec = normalizeAnalysis(options)
   const dynamicSource = sources.some((source) => ['sine', 'pulse'].includes(String((source && source.kind) || 'dc').toLowerCase()))
   if (analysisSpec.analysis === 'tran' && sources.length > 0 && !dynamicSource) {
-    warnings.push('瞬态分析里只有直流源，波形会是恒定值；需要变化请改用正弦/脉冲源，或改用 AC/DC 扫描。')
+    warnings.push('瞬态分析里只有直流源，波形会是恒定值；需要变化请改用正弦/脉冲源，或改用交流/直流扫描。')
   }
   lines.push('', '.control', 'set filetype=ascii', analysisCommand(analysisSpec, sourceNames), 'write sim-result.raw all', 'quit', '.endc', '.end')
   return { netlist: lines.join('\n') + '\n', unsupported, warnings, nodes, analysisSpec, sourceNames }
@@ -481,12 +481,12 @@ export function parseRawfile(rawText) {
       if (/^\d+$/.test(meta[0] || '')) variables.push({ index: Number(meta[0]), name: meta[1] || '', type: meta[2] || '', raw: line.trim() })
     }
   }
-  if (valuesStart < 0) throw new Error('ngspice 输出缺少 Values 段')
+  if (valuesStart < 0) throw new Error('仿真结果缺少数值段，请重新运行仿真。')
   const flags = String(header.Flags || 'real').trim()
   const complex = flags.includes('complex')
   const tokens = lines.slice(valuesStart).join(' ').trim().split(/\s+/).filter(Boolean)
   const varCount = variables.length
-  if (!varCount) throw new Error('ngspice 输出没有变量')
+  if (!varCount) throw new Error('仿真结果里没有可读取的变量，请重新运行仿真。')
   const points = []
   let cursor = 0
   while (cursor + 1 + varCount <= tokens.length) {
@@ -560,9 +560,9 @@ function tail(text, count = 20) {
 export function runSimulation(projectDir, options = {}) {
   const started = Date.now()
   const circuitPath = path.join(projectDir, 'circuit.json')
-  if (!fs.existsSync(circuitPath)) throw new Error('工程里没有 circuit.json，无法仿真。请用 PlanB 的 PCB 生成工具生成工程后再试。')
+  if (!fs.existsSync(circuitPath)) throw new Error('工程里没有可仿真的电路数据，无法仿真。请先用电路生成工具生成工程后再试。')
   let circuit
-  try { circuit = JSON.parse(fs.readFileSync(circuitPath, 'utf8')) } catch (error) { throw new Error('circuit.json 无法解析。') }
+  try { circuit = JSON.parse(fs.readFileSync(circuitPath, 'utf8')) } catch (error) { throw new Error('工程里的电路数据无法读取，请重新生成工程后再试。') }
   const store = loadModelStore(projectDir)
   const bindings = { ...store.bindings, ...(options.bindings && typeof options.bindings === 'object' ? options.bindings : {}) }
   if (options.bindings && typeof options.bindings === 'object') {
@@ -575,7 +575,7 @@ export function runSimulation(projectDir, options = {}) {
   }
   const built = buildSpiceNetlist(circuit, { ...options, models: store.models, bindings })
   const info = ngspiceInfo()
-  if (!info.available) throw new Error('没有找到 ngspice 可执行文件。请安装 ngspice，或设置 PLANB_NGSPICE 指向可执行文件。')
+  if (!info.available) throw new Error('当前环境没有可用的电路仿真组件，无法运行仿真。请安装仿真组件后重试，或联系管理员检查插件环境。')
   const simDir = path.join(projectDir, 'sim')
   fs.mkdirSync(simDir, { recursive: true })
   const netlistPath = path.join(simDir, 'netlist.cir')
@@ -585,30 +585,30 @@ export function runSimulation(projectDir, options = {}) {
   fs.writeFileSync(netlistPath, built.netlist, 'utf8')
   const result = spawnSync(info.binary, ['-b', netlistPath, '-o', logPath], { encoding: 'utf8', timeout: RUN_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024, cwd: simDir })
   const logText = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : String(result.stdout || '') + String(result.stderr || '')
-  if (result.status !== 0 || !fs.existsSync(rawPath)) throw new Error('ngspice 仿真失败：' + tail(logText, 8))
+  if (result.status !== 0 || !fs.existsSync(rawPath)) throw new Error('电路仿真没有完成。请检查激励源、连接关系和器件参数后重试。')
   let raw
-  try { raw = parseRawfile(fs.readFileSync(rawPath, 'utf8')) } catch (error) { throw new Error('仿真结果解析失败：' + (error.message || error)) }
-  if (!raw.points.length) throw new Error('仿真没有产生数据点：' + tail(logText, 8))
+  try { raw = parseRawfile(fs.readFileSync(rawPath, 'utf8')) } catch (error) { throw new Error('仿真结果无法读取，请重新运行仿真。') }
+  if (!raw.points.length) throw new Error('仿真没有产生结果数据，请检查激励源与器件参数后重试。')
   const plot = plotFromRaw(raw, options.maxPoints)
+  const analysisLabels = { op: '工作点', tran: '瞬态', ac: '交流扫描', dc: '直流扫描' }
   const lines = []
-  lines.push('# 仿真结果 · ' + path.basename(projectDir), '')
+  lines.push('# 仿真报告 · ' + path.basename(projectDir), '')
   lines.push('- 时间：' + new Date().toISOString())
-  lines.push('- 分析：' + built.analysisSpec.analysis)
-  lines.push('- ngspice：' + (info.version || 'unknown') + '（' + info.binary + '）')
+  lines.push('- 分析：' + (analysisLabels[built.analysisSpec.analysis] || '电路仿真'))
   lines.push('- 数据点：' + plot.points + ' / ' + plot.totalPoints)
   lines.push('- 节点：' + built.nodes.length + '；变量：' + raw.variables.length + '；跳过器件：' + built.unsupported.length)
   lines.push('', '## 波形变量', '', '| 变量 | 类型 |', '| --- | --- |')
   for (const variable of raw.variables) lines.push('| ' + variable.name + ' | ' + (variable.type || '-') + ' |')
   if (built.unsupported.length) {
-    lines.push('', '## 跳过的器件（没有 SPICE 模型）', '', '| 器件 | 类型 | 原因 |', '| --- | --- | --- |')
+    lines.push('', '## 跳过的器件（没有可用仿真模型）', '', '| 器件 | 类型 | 原因 |', '| --- | --- | --- |')
     for (const item of built.unsupported) lines.push('| ' + item.ref + ' | ' + (item.type || '-') + ' | ' + item.reason + ' |')
   }
   if (built.warnings.length) {
     lines.push('', '## 提示', '')
     for (const warning of built.warnings) lines.push('- ' + warning)
   }
-  lines.push('', '网表文件：netlist.cir；原始数据：sim-result.raw；ngspice 日志：ngspice.log')
-  const reportPath = path.join(simDir, 'report.md')
+  lines.push('', '完整波形数据可在仿真结果中查看。')
+  const reportPath = path.join(simDir, '仿真报告.md')
   fs.writeFileSync(reportPath, lines.join('\n') + '\n', 'utf8')
   const rel = (file) => path.relative(projectDir, file).split(path.sep).join('/')
   return {
@@ -631,9 +631,9 @@ export function runSimulation(projectDir, options = {}) {
 /** 页面加载仿真页时用的静态信息：节点、端子、器件支持情况、网表预览。 */
 export function simulationInfo(projectDir) {
   const circuitPath = path.join(projectDir, 'circuit.json')
-  if (!fs.existsSync(circuitPath)) return { ok: false, hasCircuit: false, message: '工程里没有 circuit.json，不能仿真。' }
+  if (!fs.existsSync(circuitPath)) return { ok: false, hasCircuit: false, message: '工程里没有可仿真的电路数据，不能仿真。' }
   let circuit
-  try { circuit = JSON.parse(fs.readFileSync(circuitPath, 'utf8')) } catch (error) { return { ok: false, hasCircuit: true, message: 'circuit.json 无法解析。' } }
+  try { circuit = JSON.parse(fs.readFileSync(circuitPath, 'utf8')) } catch (error) { return { ok: false, hasCircuit: true, message: '工程里的电路数据无法读取。' } }
   const analysis = analyzeCircuit(circuit)
   attachComponentNames(analysis)
   const groundKey = chooseGround(analysis, [])
@@ -662,13 +662,13 @@ export function simulationInfo(projectDir) {
 
 export const MODEL_IMPORT_DEFINITION = {
   name: 'pcb_sim_model_import',
-  description: '把厂商 SPICE 模型文件（.lib/.mod/.subckt）导入工程 sim/models/，解析其中的 .subckt 定义并记录到 sim/models.json；之后可用 pcb_simulate 的 bindings 把芯片/连接器绑定到子电路。',
+  description: '把厂商仿真模型文件导入工程的模型库，解析其中的子电路定义；之后可在电路仿真时为芯片或连接器指定模型。',
   parameters: {
     type: 'object',
     properties: {
-      project: { type: 'string', description: '工程目录或目录下 .kicad_pro/.kicad_pcb 路径；省略时自动找唯一含 circuit.json 的工程。' },
-      file: { type: 'string', description: '工作区内的模型文件路径（.lib/.mod/.subckt 等）。' },
-      name: { type: 'string', description: '可选：保存到工程里的文件名（默认沿用原文件名）。' },
+      project: { type: 'string', description: '工程目录或工程内的工程文件路径；省略时自动选择工作区里唯一可仿真的工程。' },
+      file: { type: 'string', description: '工作区内的仿真模型文件路径（.lib、.mod、.subckt 等）。' },
+      name: { type: 'string', description: '可选：保存到工程里的文件名（默认沿用原文件名），建议用中文命名。' },
     },
     required: ['file'],
     additionalProperties: false,
@@ -677,11 +677,11 @@ export const MODEL_IMPORT_DEFINITION = {
 
 export const SIMULATE_DEFINITION = {
   name: 'pcb_simulate',
-  description: '用 ngspice 对 PlanB 生成的工程做电路仿真：工作点（op）、瞬态（tran）、AC 扫描、DC 扫描，返回节点电压/支路电流波形并写入工程的 sim/ 目录。只支持电阻/电容/电感/二极管/LED/保险丝；芯片、连接器、按键等没有 SPICE 模型的器件会被列出并跳过。激励源需显式指定（正负端写 "U1.VIN" 或节点名），不会臆造电源。',
+  description: '对工程做电路仿真：工作点、瞬态、交流扫描、直流扫描，返回节点电压/支路电流波形并写入工程的 sim/ 目录（仿真报告为 仿真报告.md）。只支持电阻、电容、电感、二极管、LED、保险丝；芯片、连接器、按键等没有仿真模型的器件会被列出并跳过。激励源需显式指定（正负端写 "U1.VIN" 或节点名），不会臆造电源。',
   parameters: {
     type: 'object',
     properties: {
-      project: { type: 'string', description: '工程目录或 .kicad_pro/.kicad_pcb 路径；省略时找唯一含 circuit.json 的工程。' },
+      project: { type: 'string', description: '工程目录或工程内的工程文件路径；省略时找工作区里唯一可仿真的工程。' },
       analysis: { type: 'string', enum: ['op', 'tran', 'ac', 'dc'], description: '分析类型：op 工作点、tran 瞬态、ac 交流扫描、dc 直流扫描。' },
       sources: {
         type: 'array',
@@ -702,7 +702,7 @@ export const SIMULATE_DEFINITION = {
       ac: { type: 'object', properties: { points: { type: 'number' }, fstart: { type: 'number' }, fstop: { type: 'number' } } },
       dc: { type: 'object', properties: { source: { type: 'string' }, start: { type: 'number' }, stop: { type: 'number' }, step: { type: 'number' } } },
       maxPoints: { type: 'number', description: '返回页面的最大采样点数，默认 800。' },
-      bindings: { type: 'object', description: '器件 → 导入的子电路绑定，如 {"U1":{"subckt":"TPS5430"}}；芯片/USB 等有厂商子电路后才能仿真。', additionalProperties: true },
+      bindings: { type: 'object', description: '器件与导入仿真模型的对应关系（U1 对应 TPS5430 子电路等）；芯片、USB 等在导入厂商模型后才能仿真。', additionalProperties: true },
     },
     additionalProperties: false,
   },
@@ -718,13 +718,13 @@ function resolveProjectDir(workspace, raw) {
     } catch (error) { throw new Error('找不到工程路径：' + target) }
   }
   const pcbDir = path.join(workspace, 'pcb')
-  if (!fs.existsSync(pcbDir)) throw new Error('工作区里没有 pcb 工程。')
+  if (!fs.existsSync(pcbDir)) throw new Error('工作区里没有可仿真的工程。')
   const candidates = []
   for (const name of fs.readdirSync(pcbDir)) {
     const dir = path.join(pcbDir, name)
     try { if (fs.statSync(dir).isDirectory() && fs.existsSync(path.join(dir, 'circuit.json'))) candidates.push(dir) } catch (error) { /* 忽略 */ }
   }
-  if (candidates.length !== 1) throw new Error(candidates.length ? '有多个可仿真工程，请在 project 参数里指定：' + candidates.map((dir) => path.basename(dir)).join('、') : '工作区里没有带 circuit.json 的工程。')
+  if (candidates.length !== 1) throw new Error(candidates.length ? '有多个可仿真工程，请指定要仿真的工程：' + candidates.map((dir) => path.basename(dir)).join('、') : '工作区里没有可仿真的工程。')
   return candidates[0]
 }
 
@@ -753,19 +753,18 @@ export async function runSimulate(args, runCtx) {
     bindings: args && args.bindings && typeof args.bindings === 'object' ? args.bindings : undefined,
   }
   const result = runSimulation(projectDir, options)
+  const analysisLabels = { op: '工作点', tran: '瞬态', ac: '交流扫描', dc: '直流扫描' }
   const lines = ['## 电路仿真 · ' + path.basename(projectDir), '']
-  lines.push('- 分析：' + result.analysis + '；ngspice ' + (result.version || '') + '；耗时 ' + (result.durationMs / 1000).toFixed(1) + ' s')
+  lines.push('- 分析：' + (analysisLabels[result.analysis] || '电路仿真') + '；耗时 ' + (result.durationMs / 1000).toFixed(1) + ' 秒')
   lines.push('- 数据点：' + result.plot.points + ' / ' + result.plot.totalPoints + '；变量：' + result.plot.traces.length + '；跳过器件：' + result.unsupported.length)
   lines.push('', '| 变量 | 类型 |', '| --- | --- |')
   for (const trace of result.plot.traces.slice(0, 12)) lines.push('| ' + trace.name + ' | ' + (trace.type || '-') + ' |')
   if (result.plot.traces.length > 12) lines.push('| …… | 其余 ' + (result.plot.traces.length - 12) + ' 个 |')
   if (result.unsupported.length) lines.push('', '跳过器件：' + result.unsupported.map((item) => item.ref + '（' + item.type + '）').join('、'))
-  lines.push('', '产物：sim/ 下的 ' + result.files.netlist + '、' + result.files.report + '、' + result.files.raw)
+  lines.push('', '产物：仿真报告已写入工程的 sim 目录。')
   const reportPath = path.join(projectDir, result.files.report)
-  const netlistPath = path.join(projectDir, result.files.netlist)
   const files = [
-    { id: 'pcb-sim-report', name: 'report.md', path: reportPath, kind: 'other', size: fs.statSync(reportPath).size, createdAt: Date.now(), description: '仿真报告（变量/跳过器件）' },
-    { id: 'pcb-sim-netlist', name: 'netlist.cir', path: netlistPath, kind: 'other', size: fs.statSync(netlistPath).size, createdAt: Date.now(), description: 'SPICE 网表' },
+    { id: 'pcb-sim-report', name: '仿真报告.md', path: reportPath, kind: 'other', size: fs.statSync(reportPath).size, createdAt: Date.now(), description: '仿真报告（波形变量与跳过的器件）' },
   ].filter((file) => fs.existsSync(file.path))
   return { ok: true, output: lines.join('\n'), durationMs: Date.now() - started, deliverables: files, deliverable: files[0], simulation: result }
 }
@@ -774,7 +773,7 @@ export async function runSimModelImport(args, runCtx) {
   if (!workspace) throw new Error('缺少会话工作区。')
   const projectDir = resolveProjectDir(workspace, args && args.project)
   const fileArg = String((args && args.file) || '').trim()
-  if (!fileArg) throw new Error('缺少 file 参数（工作区内的模型文件路径）。')
+  if (!fileArg) throw new Error('缺少仿真模型文件路径。')
   const target = path.resolve(workspace, fileArg)
   if (!fs.existsSync(target)) throw new Error('找不到模型文件：' + fileArg)
   const stat = fs.statSync(target)
@@ -783,10 +782,10 @@ export async function runSimModelImport(args, runCtx) {
   const contentText = fs.readFileSync(target, 'utf8')
   const name = String((args && args.name) || path.basename(target))
   const { store, imported } = importModelFile(projectDir, name, contentText)
-  const lines = ['## SPICE 模型已导入', '']
+  const lines = ['## 仿真模型已导入', '']
   lines.push('- 工程：' + path.basename(projectDir))
-  lines.push('- 文件：sim/models/' + imported.file + '（' + (contentText.length / 1024).toFixed(1) + ' KB）')
-  lines.push('- 子电路：' + (imported.subckts.length ? imported.subckts.map((subckt) => subckt.name + '（' + subckt.pins.length + ' 引脚）').join('、') : '没有解析到 .subckt（可能只有 .model 卡）'))
-  lines.push('', '模型库共 ' + store.models.length + ' 个文件。绑定方式：pcb_simulate 的 bindings 传 {"U1":{"subckt":"子电路名"}}。')
+  lines.push('- 文件：' + imported.file + '（' + (contentText.length / 1024).toFixed(1) + ' KB）')
+  lines.push('- 可用模型：' + (imported.subckts.length ? imported.subckts.map((subckt) => subckt.name + '（' + subckt.pins.length + ' 引脚）').join('、') : '没有识别到可绑定的子电路，模型可能只包含器件参数'))
+  lines.push('', '模型库共 ' + store.models.length + ' 个模型文件。下一步：在电路仿真时为器件指定对应的模型。')
   return { ok: true, output: lines.join('\n'), durationMs: 0, models: store.models, imported }
 }

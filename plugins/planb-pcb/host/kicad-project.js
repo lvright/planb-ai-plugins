@@ -127,11 +127,11 @@ export function parseKicadPro(text) {
   try {
     json = JSON.parse(String(text ?? ''));
   } catch (error) {
-    warnings.push('工程文件不是有效 JSON：' + (error && error.message ? error.message : '未知解析错误'));
+    warnings.push('工程文件无法读取，已按其余数据继续。');
     return { meta, stackup: [], warnings };
   }
   if (!json || typeof json !== 'object' || Array.isArray(json)) {
-    warnings.push('工程文件根节点不是 JSON 对象，已忽略。');
+    warnings.push('工程文件内容无法识别，已忽略。');
     return { meta, stackup: [], warnings };
   }
 

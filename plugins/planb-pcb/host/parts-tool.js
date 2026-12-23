@@ -15,11 +15,11 @@ function deliverable(file, description) {
 
 export const SEARCH_DEFINITION = {
   name: 'pcb_part_search',
-  description: '搜索立创商城/嘉立创元件（按型号或料号，例如 C25744、10k 0402），返回 LCSC 料号、名称、封装、品牌、库存与单价，用于选型和确认封装。搜索本身不写文件，确认后可用 pcb_part_import 导入。',
+  description: '搜索立创商城/嘉立创元件（按型号或料号，例如 C25744、10k 0402），返回立创料号、名称、封装、品牌、库存与单价，用于选型和确认封装。搜索本身不写文件，确认后可用 pcb_part_import 导入。',
   parameters: {
     type: 'object',
     properties: {
-      keyword: { type: 'string', description: '搜索关键词：LCSC 料号或型号/参数，例如 C25744、10k 0402。' },
+      keyword: { type: 'string', description: '搜索关键词：立创料号或型号/参数，例如 C25744、10k 0402。' },
       limit: { type: 'number', description: '返回条数（默认 10，最多 50）。' },
     },
     required: ['keyword'],
@@ -29,18 +29,18 @@ export const SEARCH_DEFINITION = {
 
 export const IMPORT_DEFINITION = {
   name: 'pcb_part_import',
-  description: '把立创元件导入本地器件库：可直接给 LCSC 料号在线拉取名称/品牌/封装/价格/库存与 EasyEDA 符号/封装数据；网络不可用时可传本地 EasyEDA JSON 文件（立创EDA 导出的元件/库 JSON 或 EasyEDA 接口响应），文档/文件夹都支持。导入后生成 PCB 时可在 components 里用 lcscId 引用，自动套用封装并输出 BOM 料号表。',
+  description: '把立创元件导入本地器件库：可直接给立创料号在线拉取名称、品牌、封装、价格、库存与符号/封装数据；网络不可用时可上传立创EDA 导出的本地元件文件，单个文件或文件夹都支持。导入后在生成电路时选择已入库的立创元件，即可自动套用封装并输出立创物料清单。',
   parameters: {
     type: 'object',
     properties: {
       ids: {
         type: 'array',
-        description: '要在线导入的 LCSC 料号列表，例如 ["C25744","C2040"]（一次最多 30 个）。与 files 二选一或同时给。',
+        description: '要在线导入的立创料号列表，例如 ["C25744","C2040"]（一次最多 30 个）。与本地文件二选一或同时上传。',
         items: { type: 'string' },
       },
       files: {
         type: 'array',
-        description: '本地 EasyEDA 元件 JSON 文件或包含 JSON 的文件夹路径（相对工作区或绝对路径）。文件名建议带 Cxxxxx 料号，便于识别。',
+        description: '本地立创元件文件或文件夹路径（相对工作区或绝对路径）。文件名建议带 Cxxxxx 料号，便于识别。',
         items: { type: 'string' },
       },
     },
@@ -64,7 +64,7 @@ export async function runPartSearch(args, runCtx) {
 export async function runPartImport(args, runCtx) {
   const ids = (args && args.ids) || []
   const files = (args && args.files) || []
-  if (!ids.length && !files.length) throw new Error('请提供 LCSC 料号（ids）或本地 EasyEDA JSON 文件（files）')
+  if (!ids.length && !files.length) throw new Error('请提供立创料号或本地元件文件。')
   const imported = []
   const failed = []
   let dir = ''
@@ -93,20 +93,19 @@ export async function runPartImport(args, runCtx) {
     lines.push('', '失败项：')
     for (const item of result.failed) lines.push('- ' + (item.lcsc || item.file || '未知') + '：' + item.error)
   }
-  lines.push('', '用法：生成 PCB 时在 components 里写 lcscId（如 "lcscId": "C25744"），会自动套用封装并输出 BOM 料号表。')
+  lines.push('', '用法：生成或导入电路时选择已入库的立创元件，即可自动套用封装并输出立创物料清单。')
   const library = listParts()
   const libraryPath = result.dir + '/library.json'
   try { fs.writeFileSync(libraryPath, JSON.stringify(library, null, 2)) } catch (error) { /* 忽略写库快照失败 */ }
-  const deliverables = [deliverable(libraryPath, '本地器件库快照（' + library.length + ' 个料号）')].filter(Boolean)
-  return { ok: true, output: lines.join('\n'), deliverables, deliverable: deliverables[0], durationMs: 0 }
+  return { ok: true, output: lines.join('\n'), deliverables: [], durationMs: 0 }
 }
 export const EXPORT_DEFINITION = {
   name: 'pcb_part_export',
-  description: '把本地器件库里的立创元件导出为 KiCad 库：封装（.kicad_mod，含焊盘/丝印/外框）与符号（.kicad_sym，含矩形/圆与引脚），输出到本地库的 parts-kicad.pretty 与 parts-kicad.kicad_sym，可直接在 KiCad 里添加库使用；不传 ids 时导出整个本地器件库。',
+  description: '把本地器件库里的立创元件导出为 KiCad 库：封装（.kicad_mod，含焊盘、丝印、外框）与符号（.kicad_sym，含矩形、圆与引脚），输出到本地库的 立创元件封装库.pretty 与 立创元件符号库.kicad_sym，可直接在 KiCad 里添加库使用；不传 ids 时导出整个本地器件库。',
   parameters: {
     type: 'object',
     properties: {
-      ids: { type: 'array', description: '要导出的 LCSC 料号；省略则导出本地库全部器件。', items: { type: 'string' } },
+      ids: { type: 'array', description: '要导出的立创料号；省略则导出本地库全部器件。', items: { type: 'string' } },
     },
     additionalProperties: false,
   },
@@ -132,12 +131,12 @@ export async function runPartExport(args, runCtx) {
     for (const item of symbols.symbols) lines.push('| ' + item.lcsc + ' | ' + item.name + ' | ' + item.pins + ' |')
   }
   if (symbols.skipped.length) lines.push('', '未导出符号：' + symbols.skipped.map((item) => item.lcsc + '（' + item.reason + '）').join('；'))
-  lines.push('', '用法：KiCad → 符号库管理器 / 封装库管理器 → 添加现有库，分别选择 parts-kicad.kicad_sym 与 parts-kicad.pretty；立创EDA 专业版可通过“导入库文件”使用 .kicad_mod。')
-  const readme = result.dir + '/README.md'
+  lines.push('', '用法：KiCad → 符号库管理器 / 封装库管理器 → 添加现有库，分别选择 立创元件符号库.kicad_sym 与 立创元件封装库.pretty；立创EDA 专业版可通过“导入库文件”使用 .kicad_mod。')
+  const readme = result.dir + '/元件库说明.md'
   try {
-    const rows = ['# parts-kicad · 立创元件库', '', '由 iuniva 器件库导出（EasyEDA 封装 → .kicad_mod / 符号 → .kicad_sym），导出时间：' + new Date().toISOString(), '', symbols.file ? '符号库：' + symbols.file : '', '', '| 料号 | 封装文件 | 焊盘 |', '| --- | --- | --- |', ...result.exported.map((item) => '| ' + item.lcsc + ' | ' + item.name + '.kicad_mod | ' + item.pads + ' |')]
+    const rows = ['# 立创元件库', '', '由 iuniva 器件库导出为 KiCad 元件库，导出时间：' + new Date().toISOString(), '', symbols.file ? '符号库：' + symbols.file : '', '', '| 料号 | 封装文件 | 焊盘 |', '| --- | --- | --- |', ...result.exported.map((item) => '| ' + item.lcsc + ' | ' + item.name + '.kicad_mod | ' + item.pads + ' |')]
     fs.writeFileSync(readme, rows.join('\n') + '\n')
   } catch (error) { /* 忽略索引写入失败 */ }
-  const deliverables = [deliverable(readme, '元件库索引与说明'), ...(symbols.file ? [deliverable(symbols.file, 'KiCad 符号库（' + symbols.symbols.length + ' 个符号）')].filter(Boolean) : []), ...result.exported.slice(0, 4).map((item) => deliverable(item.file, 'KiCad 封装 ' + item.lcsc))].filter(Boolean)
+  const deliverables = [deliverable(readme, '元件库说明'), ...(symbols.file ? [deliverable(symbols.file, 'KiCad 符号库（' + symbols.symbols.length + ' 个符号）')].filter(Boolean) : []), ...result.exported.slice(0, 4).map((item) => deliverable(item.file, 'KiCad 封装 ' + item.lcsc))].filter(Boolean)
   return { ok: true, output: lines.join('\n'), deliverables, deliverable: deliverables[0], durationMs: 0 }
 }

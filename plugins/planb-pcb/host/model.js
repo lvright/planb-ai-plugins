@@ -7,13 +7,18 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { parseKicadPcb } from './kicad-pcb.js'
 import { parseKicadSchematic } from './kicad-schematic.js'
 import { parseKicadPro, findKiCadProjects } from './kicad-project.js'
 import { findEprj3Projects, parseEprj3Project, resolveEprj3Target } from './eprj3/read.js'
 import { buildBom } from './bom.js'
 import { checkPcb } from './pcb-checks.js'
+import { checkBoardEdges } from './edge-checks.js'
+import { devicePinIssues } from './device-pins.js'
 import { buildQuote, quoteInputsFromModel } from './quote.js'
+import { schematicSources } from './fab-kicad.js'
+import { nativeRevision } from './native-erc.js'
 
 export const SCHEMA = 'planb-pcb/project@1'
 const MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -27,6 +32,7 @@ function readText(file, label) {
 }
 
 function pushWarnings(target, list) {
+  if (typeof list === 'string') list = [list]
   if (!Array.isArray(list)) return
   for (const item of list) {
     if (!item || target.length >= MAX_WARNINGS) continue
@@ -64,7 +70,7 @@ export function scanWorkspace(workspace) {
  */
 export function resolveProjectTarget(workspace, input) {
   const raw = String(input || '').trim()
-  if (!raw) throw new Error('缺少工程路径（.kicad_pro / .kicad_pcb / .kicad_sch 或工程目录）。')
+  if (!raw) throw new Error('缺少工程路径，请指定工程文件或工程目录。')
   const absolute = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(workspace, raw)
   let stat
   try {
@@ -80,7 +86,7 @@ export function resolveProjectTarget(workspace, input) {
     const sch = pick('.kicad_sch')
     if (!pro && !pcb && !sch) {
       const target = resolveEprj3Target(absolute)
-      if (!target) throw new Error('目录里没有 .kicad_pro / .kicad_pcb / .kicad_sch / .eprj3：' + raw)
+      if (!target) throw new Error('目录里没有可识别的 PCB 工程（KiCad 工程或立创EDA 专业版工程）：' + raw)
       return { targetPath: target.indexFile, indexFile: target.indexFile, kind: 'eprj3', dir: target.dir, name: target.name }
     }
     const name = (pro || pcb || sch).name.replace(/\.kicad_(pro|pcb|sch)$/i, '')
@@ -89,11 +95,11 @@ export function resolveProjectTarget(workspace, input) {
   const ext = path.extname(absolute).toLowerCase()
   if (['.eprj3', '.esch2', '.epcb2'].includes(ext)) {
     const target = resolveEprj3Target(absolute)
-    if (!target) throw new Error('找不到 .eprj3 工程索引（索引文件应与 sch/、pcb/ 同级）：' + raw)
+    if (!target) throw new Error('找不到立创EDA 专业版工程文件（应与原理图、PCB 目录同级）：' + raw)
     return { targetPath: target.indexFile, indexFile: target.indexFile, kind: 'eprj3', dir: target.dir, name: target.name }
   }
   if (!['.kicad_pro', '.kicad_pcb', '.kicad_sch'].includes(ext)) {
-    throw new Error('只支持 .kicad_pro / .kicad_pcb / .kicad_sch / .eprj3 或工程目录：' + raw)
+    throw new Error('只支持 KiCad 工程文件、立创EDA 专业版工程文件或工程目录：' + raw)
   }
   return { targetPath: absolute, kind: ext.slice(6), dir: path.dirname(absolute), name: path.basename(absolute, ext) }
 }
@@ -116,30 +122,59 @@ function refsFromSymbols(symbols) {
   return { refs: [...seen.keys()], duplicates: [...duplicates] }
 }
 
-function aggregateChecks(model, options) {
+export function aggregateChecks(model, options = {}) {
+  const positive = (n, fallback) => Number.isFinite(n) && n > 0 ? n : fallback
+  const rules = {
+    minTraceWidthMm: positive(options.minTraceWidthMm, 0.15),
+    minDrillMm: positive(options.minDrillMm, 0.2),
+    minClearanceMm: positive(options.minClearanceMm, 0.15),
+    minViaPadClearanceMm: positive(options.minViaPadClearanceMm, 0.25),
+    minTracePadClearanceMm: positive(options.minTracePadClearanceMm, 0.2),
+    connectorReworkClearanceMm: positive(options.connectorReworkClearanceMm, 2),
+    minAnnularRingMm: positive(options.minAnnularRingMm, 0.1),
+    minEdgeClearanceMm: positive(options.minEdgeClearanceMm, 0.3),
+    maxBoardMm: positive(options.maxBoardMm, 600),
+  }
   const items = []
-  const pcbResult = (model.board && model.pcb) ? checkPcb(model, options) : { items: [], summary: {} }
+  const pcbResult = (model.board && model.pcb) ? checkPcb(model, rules) : { items: [], summary: {} }
   for (const item of pcbResult.items || []) items.push(item)
+  const edge = checkBoardEdges(model, rules.minEdgeClearanceMm)
+  items.push(...edge.items)
+  const coverage = { ...pcbResult.coverage, edgeComplete: edge.complete }
+  if (!edge.complete || !model.board || model.pcb?.truncated) coverage.complete = false
+  if (model.project?.sourceFormat === 'eprj3' && model.board && !model.project.boardRevision) {
+    coverage.complete = false
+    items.push({ id: 'eprj3-partial', level: 'warn', title: '立创工程只读，检查范围有限',
+      detail: model.project.warnings[0] || '请在原生编辑器中核对完整工程。', refs: [] })
+  }
+  if (model.pcb?.truncated) items.push({ id: 'board-truncated', level: 'error', title: '板数据不完整', detail: '图元超过预览上限，请在原生工程中运行完整检查。', refs: [] })
 
-  const symbols = (model.schematic && model.schematic.symbols) || []
+  const symbols = model.schematicPages?.flatMap((page) => page.schematic.symbols) || model.schematic?.symbols || []
+  for (const page of model.schematicPages || [{ schematic: model.schematic }]) {
+    items.push(...devicePinIssues(page.schematic, model.pcb, page.relative))
+  }
   const { duplicates } = refsFromSymbols(symbols)
   for (const ref of duplicates) {
     items.push({ id: 'dup-ref-' + ref, level: 'error', title: '位号重复', detail: '位号 ' + ref + ' 在原理图中出现多次，BOM 与装配会指向同一位置。', refs: [ref] })
   }
   const bom = model.bom || { rows: [] }
   for (const row of bom.rows || []) {
+    if (row.value === '?' && !row.dnp) {
+      items.push({ id: 'unknown-part-' + row.refs.join('_'), level: 'warn', title: '器件值或型号未指定',
+        detail: row.refs.join('、') + ' 缺少器件值，请按实际料号核对引脚定义和封装。', refs: row.refs })
+    }
     if (!row.footprint) {
-      items.push({ id: 'missing-footprint-' + (row.refs || []).join('_'), level: 'warn', title: 'BOM 行缺封装', detail: '值 ' + (row.value || '-') + '（' + (row.refs || []).join('、') + '）没有封装字段，无法核对 PCB 焊盘。', refs: row.refs || [] })
+      items.push({ id: 'missing-footprint-' + (row.refs || []).join('_'), level: 'warn', title: 'BOM 行缺封装', detail: '值 ' + (row.value || '-') + '（' + (row.refs || []).join('、') + '）没有封装，无法核对 PCB 焊盘。', refs: row.refs || [] })
     }
   }
-  if (!symbols.length) items.push({ id: 'no-schematic', level: 'info', title: '没有原理图数据', detail: '工程里没有可解析的 .kicad_sch，BOM 与位号检查跳过。', refs: [] })
-  if (!model.board || !model.board.bbox) items.push({ id: 'no-board', level: 'error', title: '没有 PCB 数据', detail: '工程里没有可解析的 .kicad_pcb，板框与网络检查跳过。', refs: [] })
+  if (!symbols.length) items.push({ id: 'no-schematic', level: 'info', title: '没有原理图数据', detail: '工程里没有可解析的原理图，BOM 与位号检查跳过。', refs: [] })
+  if (!model.board || !model.board.bbox) items.push({ id: 'no-board', level: 'error', title: '没有 PCB 数据', detail: '工程里没有可解析的 PCB 文件，板框与网络检查跳过。', refs: [] })
 
   const summary = { error: 0, warn: 0, info: 0 }
   const order = { error: 0, warn: 1, info: 2 }
   items.sort((a, b) => (order[a.level] ?? 3) - (order[b.level] ?? 3))
   for (const item of items) summary[item.level] = (summary[item.level] || 0) + 1
-  return { items, summary }
+  return { items, summary, rules, coverage, airwires: pcbResult.airwires || [], dfm: pcbResult.dfm || null }
 }
 
 function buildNets(pcb) {
@@ -168,13 +203,14 @@ function loadEprj3Model(target, options = {}) {
   try {
     parsed = parseEprj3Project(indexFile)
   } catch (error) {
-    throw new Error('eprj3 工程解析失败：' + (error && error.message ? error.message : String(error)))
+    throw new Error('立创EDA 专业版工程解析失败，请检查工程文件是否完整。')
   }
   pushWarnings(warnings, parsed.warnings)
   const symbols = Array.isArray(parsed.symbols) ? parsed.symbols : []
   const files = parsed.files || { pcb: [], schematics: [] }
   const pcb = parsed.pcb && Array.isArray(parsed.pcb.items) ? parsed.pcb : { items: [], footprints: [], nets: [], pins: [] }
   if (pcb.items.length > MAX_ITEMS) {
+    pcb.truncated = true
     pcb.items = pcb.items.slice(0, MAX_ITEMS)
     pushWarnings(warnings, ['图元数量超过上限 ' + MAX_ITEMS + '，预览只渲染前 ' + MAX_ITEMS + ' 个。'])
   }
@@ -184,7 +220,7 @@ function loadEprj3Model(target, options = {}) {
     pushWarnings(warnings, ['原理图图元数量超过上限 ' + MAX_ITEMS + '，预览只渲染前 ' + MAX_ITEMS + ' 个。'])
   }
   if (!symbols.length) pushWarnings(warnings, '原理图里没有可识别的器件位号，BOM 与位号检查跳过。')
-  if (!parsed.board) pushWarnings(warnings, '工程里没有可解析的 .epcb2，板框与网络检查跳过。')
+  if (!parsed.board) pushWarnings(warnings, '工程里没有可解析的 PCB 文件，板框与网络检查跳过。')
   const model = {
     schema: SCHEMA,
     generatedAt: Date.now(),
@@ -194,6 +230,8 @@ function loadEprj3Model(target, options = {}) {
       dir: target.dir,
       proFile: parsed.indexFile,
       boardFile: files.pcb[0] || '',
+      boardRevision: pcb.truncated ? undefined : parsed.routing?.revision,
+      routingOrigin: parsed.routing ? { minX: parsed.routing.minX, maxY: parsed.routing.maxY } : undefined,
       schematicFiles: files.schematics,
       generator: parsed.board ? parsed.board.generator : '',
       formatVersion: parsed.board ? parsed.board.formatVersion : '',
@@ -208,20 +246,16 @@ function loadEprj3Model(target, options = {}) {
   }
   model.project.warnings = warnings.slice(0, MAX_WARNINGS)
 
-  model.checks = aggregateChecks(model, {
-    minTraceWidthMm: options.minTraceWidthMm,
-    minDrillMm: options.minDrillMm,
-    maxBoardMm: options.maxBoardMm,
-  })
+  model.checks = aggregateChecks(model, options)
 
   try {
     if (model.board && model.board.bbox && model.board.bbox.w > 0 && model.board.bbox.h > 0) {
-      const inputs = { ...quoteInputsFromModel(model), qty: options.qty, layers: options.layers }
+      const inputs = { ...quoteInputsFromModel(model), qty: options.qty, layers: model.board.copperLayerCount || options.layers }
       for (const key of Object.keys(inputs)) if (inputs[key] === undefined || inputs[key] === null) delete inputs[key]
       model.quote = buildQuote(inputs, { currency: options.currency })
     }
   } catch (error) {
-    pushWarnings(model.project.warnings, ['报价估算失败：' + error.message])
+      pushWarnings(model.project.warnings, ['报价估算未完成，请核对板框与工艺参数。'])
   }
   return model
 }
@@ -237,40 +271,91 @@ export function loadProjectModel(target, options = {}) {
   const siblings = findSiblings(target.dir, target.name)
   const proFile = siblings.proFile ? path.join(target.dir, siblings.proFile) : target.kind === 'pro' ? target.targetPath : undefined
   const boardFile = siblings.boardFile ? path.join(target.dir, siblings.boardFile) : target.kind === 'pcb' ? target.targetPath : undefined
-  const schematicFiles = siblings.schematicFiles.length ? siblings.schematicFiles.map((file) => path.join(target.dir, file)) : target.kind === 'sch' ? [target.targetPath] : []
+  let schematicFiles = siblings.schematicFiles.map((file) => path.join(target.dir, file))
+  const schematicRoot = schematicFiles.find((file) => path.basename(file).toLowerCase() === target.name.toLowerCase() + '.kicad_sch')
+  const pages = []
+  const instances = new Map()
+  let hierarchy = false
+  let revision
+  if (schematicRoot) {
+    try {
+      const links = new Map()
+      const files = schematicSources(schematicRoot, (sheet) => links.set(sheet.file, sheet.links))
+      const visit = (file) => {
+        const count = instances.get(file) || 0
+        if (count >= 2) return
+        instances.set(file, count + 1)
+        for (const link of links.get(file) || []) visit(link.file)
+      }
+      visit(schematicRoot)
+      if (files.length) {
+        hierarchy = files.length > 1
+        schematicFiles = files
+        revision = nativeRevision({ dir: target.dir, schematicRoot, boardFile, proFile })
+      }
+    } catch (error) {
+      schematicFiles = [schematicRoot]
+      pushWarnings(warnings, '层次原理图当前只读，请在原生编辑器中核对工程结构。')
+    }
+  }
 
   let pro = { meta: {}, stackup: [], warnings: [] }
   if (proFile) {
-    try { pro = parseKicadPro(readText(proFile, '工程文件')) } catch (error) { pushWarnings(warnings, ['工程文件解析失败：' + error.message]) }
+    try { pro = parseKicadPro(readText(proFile, '工程文件')) } catch (error) { pushWarnings(warnings, ['工程文件无法读取，已按其余数据继续。']) }
   }
   pushWarnings(warnings, pro.warnings)
 
   let board = null
+  let boardRevision
   let pcb = { items: [], footprints: [], nets: [], pins: [] }
   if (boardFile) {
     try {
-      const parsed = parseKicadPcb(readText(boardFile, 'PCB 文件'))
+      const text = readText(boardFile, 'PCB 文件')
+      const parsed = parseKicadPcb(text)
+      boardRevision = createHash('sha256').update(text).digest('hex')
       board = parsed.board
       pcb = parsed.pcb
       pushWarnings(warnings, parsed.warnings)
     } catch (error) {
-      pushWarnings(warnings, ['PCB 解析失败：' + error.message])
+      pushWarnings(warnings, ['PCB 文件无法解析，已跳过板级检查。'])
     }
   }
 
   const symbols = []
   let schematic = { bbox: null, items: [], sheets: [], symbols: [] }
+  let schematicRevision
   for (let index = 0; index < schematicFiles.length; index++) {
     try {
-      const parsed = parseKicadSchematic(readText(schematicFiles[index], '原理图文件'))
+      const text = readText(schematicFiles[index], '原理图文件')
+      const parsed = parseKicadSchematic(text)
       pushWarnings(warnings, parsed.warnings)
       if (index === 0) schematic = parsed.schematic
+      if (hierarchy) {
+        const file = schematicFiles[index]
+        const relative = path.relative(target.dir, file).split(path.sep).join('/')
+        const shared = instances.get(file) > 1
+        const content = parsed.schematic
+        const editable = revision && !content.hasBus && !shared && content.items.length <= MAX_ITEMS
+        const hash = createHash('sha256').update(text).digest('hex')
+        pages.push({ file, relative, hash, shared, editable: Boolean(editable), schematic: content })
+      }
+      if (revision && siblings.schematicFiles.length === 1 && schematicFiles.length === 1 && !schematic.hasBus && !schematic.sheets.some((sheet) => 'file' in sheet) &&
+          schematic.items.length <= MAX_ITEMS && fs.lstatSync(schematicFiles[index]).isFile() &&
+          path.basename(schematicFiles[index]).toLowerCase() === target.name.toLowerCase() + '.kicad_sch') {
+        schematicRevision = createHash('sha256').update(text).digest('hex')
+      }
       for (const symbol of (parsed.schematic && parsed.schematic.symbols) || []) symbols.push(symbol)
     } catch (error) {
-      pushWarnings(warnings, ['原理图解析失败（' + path.basename(schematicFiles[index]) + '）：' + error.message])
+      pushWarnings(warnings, ['原理图解析失败（' + path.basename(schematicFiles[index]) + '），已跳过原理图相关检查。'])
     }
   }
-  if (schematicFiles.length > 1) pushWarnings(warnings, ['工程含 ' + schematicFiles.length + ' 个原理图文件：预览只渲染第一个，BOM 与位号已合并全部图纸。'])
+  if (hierarchy && (pages.length !== schematicFiles.length || pages.reduce((sum, page) => sum + page.schematic.items.length, 0) > MAX_ITEMS)) {
+    pages.length = 0
+    revision = undefined
+    pushWarnings(warnings, '子图解析失败或整套图元超过预览上限，已停用多页编辑。')
+  }
+  if (pages.some((page) => page.shared)) pushWarnings(warnings, '复用子图按文件展示，位号和 BOM 请用原生实例网表复核。')
+  if (siblings.schematicFiles.length > 1 && !hierarchy) pushWarnings(warnings, '同目录含多份独立原理图，未关联页面不参与编辑。')
 
   if (board && Array.isArray(pro.stackup) && pro.stackup.length) {
     const thicknessByName = new Map()
@@ -281,6 +366,7 @@ export function loadProjectModel(target, options = {}) {
 
   const items = (pcb && Array.isArray(pcb.items)) ? pcb.items : []
   if (items.length > MAX_ITEMS) {
+    pcb.truncated = true
     pcb.items = items.slice(0, MAX_ITEMS)
     pushWarnings(warnings, ['图元数量 ' + items.length + ' 超过上限 ' + MAX_ITEMS + '，预览只渲染前 ' + MAX_ITEMS + ' 个。'])
   }
@@ -311,6 +397,10 @@ export function loadProjectModel(target, options = {}) {
       dir: target.dir,
       proFile: proFile || '',
       boardFile: boardFile || '',
+      boardRevision: pcb.truncated ? undefined : boardRevision,
+      schematicRevision,
+      schematicRoot,
+      nativeRevision: revision,
       schematicFiles,
       generator: board && board.generator ? board.generator : '',
       formatVersion: board && board.formatVersion ? board.formatVersion : '',
@@ -319,26 +409,23 @@ export function loadProjectModel(target, options = {}) {
     board,
     pcb: { ...pcb, nets: (pcb && pcb.nets) || [], pins: (pcb && pcb.pins) || [], footprints: (pcb && pcb.footprints) || [] },
     schematic,
+    schematicPages: pages.length ? pages : undefined,
     bom,
     nets: buildNets(pcb),
   }
   pushWarnings(warnings, pro.warnings)
   model.project.warnings = warnings.slice(0, MAX_WARNINGS)
 
-  model.checks = aggregateChecks(model, {
-    minTraceWidthMm: options.minTraceWidthMm,
-    minDrillMm: options.minDrillMm,
-    maxBoardMm: options.maxBoardMm,
-  })
+  model.checks = aggregateChecks(model, options)
 
   try {
     if (model.board && model.board.bbox && model.board.bbox.w > 0 && model.board.bbox.h > 0) {
-      const inputs = { ...quoteInputsFromModel(model), qty: options.qty, layers: options.layers }
+      const inputs = { ...quoteInputsFromModel(model), qty: options.qty, layers: model.board.copperLayerCount || options.layers }
       for (const key of Object.keys(inputs)) if (inputs[key] === undefined || inputs[key] === null) delete inputs[key]
       model.quote = buildQuote(inputs, { currency: options.currency })
     }
   } catch (error) {
-    pushWarnings(model.project.warnings, ['报价估算失败：' + error.message])
+    pushWarnings(model.project.warnings, ['报价估算未完成，请核对板框与工艺参数。'])
   }
   return model
 }

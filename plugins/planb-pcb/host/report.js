@@ -33,10 +33,6 @@ export function toCsv(headers, rows) {
   return '\uFEFF' + lines.join('\r\n') + '\r\n'
 }
 
-function fileLine(label, file) {
-  return file ? '- ' + label + '：\`' + file + '\`' : ''
-}
-
 /** 工程摘要（对话里直接给人看的一段 Markdown）。 */
 export function summaryText(model) {
   if (!model || !model.project) return '没有可用的工程数据。'
@@ -49,25 +45,21 @@ export function summaryText(model) {
   const lines = [
     '## ' + (project.title || project.name),
     '',
-    '- 工程：\`' + project.dir + '\`',
-    fileLine('工程文件', project.proFile),
-    fileLine('PCB', project.boardFile),
-    fileLine('原理图', (project.schematicFiles || [])[0]),
     '- 板框：' + fmt(bbox.w) + ' × ' + fmt(bbox.h) + ' mm，面积约 ' + fmt(board.areaMm2, 0) + ' mm²，闭合' + (board.outlineClosed ? '通过' : '未通过'),
     '- 层数：' + (board.copperLayerCount || 0) + ' 层铜，板厚 ' + fmt(board.thicknessMm) + ' mm',
     '- 器件：' + (stats.componentCount || 0) + ' 个 / 焊盘 ' + (stats.pads || 0) + ' 个 / 网络 ' + (stats.nets || 0) + ' 个',
     '- 走线：' + (stats.segments || 0) + ' 段，总长约 ' + fmt(stats.trackLengthMm, 1) + ' mm；过孔 ' + (stats.vias || 0) + ' 个',
-    '- BOM：' + ((bom.totals && bom.totals.lines) || 0) + ' 行 / ' + ((bom.totals && bom.totals.components) || 0) + ' 件（DNP ' + ((bom.totals && bom.totals.dnp) || 0) + ' 件）',
-    '- 检查：error ' + (checks.error || 0) + ' / warn ' + (checks.warn || 0) + ' / info ' + (checks.info || 0),
+    '- 物料清单：' + ((bom.totals && bom.totals.lines) || 0) + ' 行 / ' + ((bom.totals && bom.totals.components) || 0) + ' 件（不贴装 ' + ((bom.totals && bom.totals.dnp) || 0) + ' 件）',
+    '- 检查：错误 ' + (checks.error || 0) + ' 项 / 警告 ' + (checks.warn || 0) + ' 项 / 提示 ' + (checks.info || 0) + ' 项',
   ]
   if (model.quote && typeof model.quote.total === 'number') {
     lines.push('- 报价估算：' + model.quote.currency + ' ' + fmt(model.quote.total) + '（单片 ' + fmt(model.quote.unitPrice) + '，' + (model.quote.inputs ? model.quote.inputs.qty : '?') + ' 片）')
   }
   const warnings = project.warnings || []
   if (warnings.length) {
-    lines.push('', '解析警告：')
+    lines.push('', '解析提示：')
     for (const warning of warnings.slice(0, 8)) lines.push('- ' + warning)
-    if (warnings.length > 8) lines.push('- 其余 ' + (warnings.length - 8) + ' 条见 checks.json')
+    if (warnings.length > 8) lines.push('- 其余 ' + (warnings.length - 8) + ' 条请在检查结果中查看')
   }
   return lines.filter(Boolean).join('\n')
 }
@@ -92,11 +84,6 @@ export function projectReport(model) {
     '| --- | --- |',
     '| 工程名 | ' + (project.name || '-') + ' |',
     '| 标题 | ' + (project.title || '-') + ' |',
-    '| 目录 | \`' + (project.dir || '-') + '\` |',
-    '| 工程文件 | ' + (project.proFile ? '\`' + project.proFile + '\`' : '-') + ' |',
-    '| PCB 文件 | ' + (project.boardFile ? '\`' + project.boardFile + '\`' : '-') + ' |',
-    '| 原理图文件 | ' + ((project.schematicFiles || []).map((file) => '\`' + file + '\`').join('<br>') || '-') + ' |',
-    '| 生成器 / 格式版本 | ' + [project.generator, project.formatVersion].filter(Boolean).join(' / ') + ' |',
     '',
     '## 2. 板级参数',
     '',
@@ -134,7 +121,7 @@ export function projectReport(model) {
   }
   const warnings = (project.warnings || []).concat(board.warnings || [])
   if (warnings.length) {
-    lines.push('## 解析警告', '')
+    lines.push('## 解析提示', '')
     for (const warning of warnings) lines.push('- ' + warning)
     lines.push('')
   }
@@ -164,11 +151,21 @@ export function checksMarkdown(model) {
   const project = (model && model.project) || {}
   const checks = (model && model.checks) || { items: [], summary: {} }
   const items = checks.items || []
-  const lines = ['# ' + (project.title || project.name || 'PCB 工程') + ' · 设计检查', '', 'error ' + ((checks.summary && checks.summary.error) || 0) + ' / warn ' + ((checks.summary && checks.summary.warn) || 0) + ' / info ' + ((checks.summary && checks.summary.info) || 0), '']
-  if (!items.length) lines.push('未发现问题。')
+  const lines = ['# ' + (project.title || project.name || 'PCB 工程') + ' · 设计检查报告', '', '错误 ' + ((checks.summary && checks.summary.error) || 0) + ' 项 · 警告 ' + ((checks.summary && checks.summary.warn) || 0) + ' 项 · 提示 ' + ((checks.summary && checks.summary.info) || 0) + ' 项', '']
+  if (checks.rules) {
+    const r = checks.rules
+    lines.push('最小值（mm） · 线宽 ' + r.minTraceWidthMm + ' · 孔径 ' + r.minDrillMm + ' · 异网间距 ' + r.minClearanceMm + ' · 孔环 ' + r.minAnnularRingMm + ' · 板边间距 ' + r.minEdgeClearanceMm, '')
+    lines.push('装配建议（mm） · 过孔到焊盘 ' + r.minViaPadClearanceMm + ' · 走线到焊盘 ' + r.minTracePadClearanceMm + ' · 连接器返修 ' + r.connectorReworkClearanceMm, '')
+  }
+  if (checks.coverage) {
+    const c = checks.coverage
+    lines.push('铜图元已检查 ' + (c.checked || 0) + ' 个，跳过 ' + (c.skipped || 0) + ' 个，飞线 ' + (checks.airwires?.length || 0) + ' 条。' + (c.complete ? '' : '部分检查未完成，需在原生工程中复核。'), '')
+  }
   for (const item of items) {
     const badge = item.level === 'error' ? '错误' : item.level === 'warn' ? '警告' : '提示'
-    lines.push('- [' + badge + '] **' + item.title + '**：' + item.detail + (item.refs && item.refs.length ? '（' + item.refs.slice(0, 12).join('、') + (item.refs.length > 12 ? ' 等' : '') + '）' : ''))
+    const p = item.location
+    const location = p ? ' · ' + p.layer + ' (' + p.x.toFixed(3) + ', ' + p.y.toFixed(3) + ') mm' : ''
+    lines.push('- [' + badge + '] **' + item.title + '** ' + item.detail + (item.refs && item.refs.length ? '（' + item.refs.slice(0, 12).join('、') + (item.refs.length > 12 ? ' 等' : '') + '）' : '') + location)
   }
   lines.push('', '说明：检查项为规则化核查，不等价于完整 DRC/ERC；未覆盖项见插件文档的能力边界。', '')
   return lines.join('\n')
@@ -178,7 +175,7 @@ export function checksMarkdown(model) {
 export function bomMarkdown(model) {
   const project = (model && model.project) || {}
   const bom = (model && model.bom) || { rows: [], totals: {} }
-  const lines = ['# ' + (project.title || project.name || 'PCB 工程') + ' · BOM', '', '共 ' + ((bom.totals && bom.totals.lines) || 0) + ' 行 / ' + ((bom.totals && bom.totals.components) || 0) + ' 件（DNP ' + ((bom.totals && bom.totals.dnp) || 0) + ' 件）。', '', '| 值 | 封装 | 数量 | 位号 | 备注 |', '| --- | --- | --- | --- | --- |']
+  const lines = ['# ' + (project.title || project.name || 'PCB 工程') + ' · 物料清单', '', '共 ' + ((bom.totals && bom.totals.lines) || 0) + ' 行 / ' + ((bom.totals && bom.totals.components) || 0) + ' 件（不贴装 ' + ((bom.totals && bom.totals.dnp) || 0) + ' 件）。', '', '| 值 | 封装 | 数量 | 位号 | 备注 |', '| --- | --- | --- | --- | --- |']
   for (const row of bom.rows || []) {
     lines.push('| ' + (row.value || '-') + ' | ' + (row.footprint || '-') + ' | ' + (row.qty || 0) + ' | ' + (row.refs || []).join('、') + ' | ' + (row.dnp ? 'DNP' : '') + ' |')
   }
@@ -189,13 +186,13 @@ export function bomMarkdown(model) {
 /** BOM CSV 文本。 */
 export function bomCsv(model) {
   const rows = ((model && model.bom && model.bom.rows) || []).map((row) => [row.value, row.footprint, row.qty, (row.refs || []).join(' '), row.dnp ? 'DNP' : '', row.libId || ''])
-  return toCsv(['值', '封装', '数量', '位号', '备注', '库标识'], rows)
+  return toCsv(['值', '封装', '数量', '位号', '备注', '封装库'], rows)
 }
 
 /** 报价 Markdown。 */
 export function quoteMarkdown(quote) {
   if (!quote) return '# 报价\n\n没有可用的报价数据。\n'
-  const lines = ['# PCB 规则化报价', '', '| 项 | 值 |', '| --- | --- |', '| 尺寸 | ' + fmt(quote.inputs.widthMm) + ' × ' + fmt(quote.inputs.heightMm) + ' mm |', '| 层数 / 板厚 | ' + quote.inputs.layers + ' 层 / ' + fmt(quote.inputs.thicknessMm) + ' mm |', '| 数量 | ' + quote.inputs.qty + ' 片 |', '| 铜厚 / 表面处理 | ' + quote.inputs.copperOz + ' oz / ' + (quote.inputs.surfaceLabel || quote.inputs.surface) + ' |', '| 交期 | ' + quote.inputs.leadTimeDays + ' 天 |', '', '| 分项 | 金额（' + quote.currency + '） | 说明 |', '| --- | --- | --- |']
+  const lines = ['# PCB 报价估算', '', '| 项 | 值 |', '| --- | --- |', '| 尺寸 | ' + fmt(quote.inputs.widthMm) + ' × ' + fmt(quote.inputs.heightMm) + ' mm |', '| 层数 / 板厚 | ' + quote.inputs.layers + ' 层 / ' + fmt(quote.inputs.thicknessMm) + ' mm |', '| 数量 | ' + quote.inputs.qty + ' 片 |', '| 铜厚 / 表面处理 | ' + quote.inputs.copperOz + ' oz / ' + (quote.inputs.surfaceLabel || quote.inputs.surface) + ' |', '| 交期 | ' + quote.inputs.leadTimeDays + ' 天 |', '', '| 分项 | 金额（' + quote.currency + '） | 说明 |', '| --- | --- | --- |']
   for (const line of quote.lines || []) lines.push('| ' + line.label + ' | ' + fmt(line.amount) + ' | ' + (line.detail || '') + ' |')
   lines.push('', '**合计：' + quote.currency + ' ' + fmt(quote.total) + '；单片：' + quote.currency + ' ' + fmt(quote.unitPrice) + '**', '', '假设：')
   for (const item of quote.assumptions || []) lines.push('- ' + item)
