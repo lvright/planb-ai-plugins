@@ -239,48 +239,32 @@ def place_view_label(base_x, base_y, lines, occupancy, metrics=None, view_boxes=
 
 def place_balloon(anchor, radius, label_size, occupancy, metrics=None, view_boxes=None):
     """
-    BOM 气泡：围绕锚点 8 方向、多半径寻找圆与引线都不压字/压视图的位置
+    优先短引线和常用方向，密集区域再试斜向与较远的空位
     """
-    metrics = metrics or default_metrics()
-    view_boxes = view_boxes or []
-    best = None
-    for direction in DIRECTIONS:
-        ux, uy = direction[1], direction[2]
-        norm = math.hypot(ux, uy) or 1.0
-        ux, uy = ux / norm, uy / norm
-        for distance in (10.0, 12.0, 15.0, 18.0, 22.0, 26.0, 32.0, 38.0, 46.0, 56.0, 68.0):
-            center = (anchor[0] + ux * distance, anchor[1] + uy * distance)
-            circle_box = (center[0] - radius, center[1] - radius, center[0] + radius, center[1] + radius)
-            problems = 0
-            if not occupancy.inside_frame(circle_box, 0.8):
-                problems += 2
-            if occupancy.text_conflicts(circle_box):
-                problems += 3
-            if occupancy.rect_conflicts(circle_box):
-                problems += 3
-            if occupancy.segment_conflicts(circle_box, layers=AVOID_LAYERS, tolerance=0.0):
-                problems += 3
-            for view in view_boxes:
-                if intersects(circle_box, view_rect(view)):
-                    problems += 2
-            attach = (center[0] - ux * radius, center[1] - uy * radius)
+    views = [view_rect(view) for view in view_boxes or []]
+    directions = [(dx / math.hypot(dx, dy), dy / math.hypot(dx, dy)) for name, dx, dy in DIRECTIONS]
+    directions += [(math.cos(step * math.pi / 16), math.sin(step * math.pi / 16))
+                   for step in range(32) if step % 4]
+    for distance in (10.0, 12.0, 15.0, 18.0, 22.0, 26.0, 32.0, 38.0, 46.0, 56.0, 68.0, 80.0, 96.0, 116.0):
+        for ux, uy in directions:
+            cx, cy = anchor[0] + ux * distance, anchor[1] + uy * distance
+            box = (cx - radius, cy - radius, cx + radius, cy + radius)
+            if not occupancy.inside_frame(box, 0.8) or any(intersects(box, view) for view in views):
+                continue
+            if occupancy.text_conflicts(box) or occupancy.rect_conflicts(box) or occupancy.segment_conflicts(box):
+                continue
+            attach = (cx - ux * radius, cy - uy * radius)
+            segment = (*anchor, *attach)
+            if any(not rect_contains(view, anchor) and segment_hits_box(segment, view, inset=0.5)
+                   for view in views):
+                continue
+            # 斜线的包围框可能覆盖邻近文字，须按引线本身与字框的交点判断。
+            if any(segment_hits_box(segment, item["box"], inset=-0.15)
+                   for item in occupancy.text_conflicts(segment_box(segment), tolerance=0.15)):
+                continue
             elbow = (anchor[0] + ux * distance * 0.55, anchor[1] + uy * distance * 0.55)
-            points = [(anchor[0], anchor[1]), elbow, attach]
-            for index in range(len(points) - 1):
-                first = points[index]
-                second = points[index + 1]
-                segment = (first[0], first[1], second[0], second[1])
-                if occupancy.text_conflicts(segment_box(segment)):
-                    problems += 2
-                for view in view_boxes:
-                    rect = view_rect(view)
-                    if segment_hits_box(segment, rect, inset=0.5) and not rect_contains(rect, anchor):
-                        problems += 2
-            candidate = {"cx": center[0], "cy": center[1], "points": points,
-                         "score": distance + problems * 100.0}
-            if problems == 0 and (best is None or candidate["score"] < best["score"]):
-                best = candidate
-    return best
+            return {"cx": cx, "cy": cy, "points": [anchor, elbow, attach], "score": distance}
+    return None
 
 
 def place_balloon_group(anchors, radius, label_size, occupancy, metrics=None, view_boxes=None,
@@ -352,7 +336,7 @@ def place_balloon_group(anchors, radius, label_size, occupancy, metrics=None, vi
                 if occupancy.text_conflicts(circle_box) or occupancy.rect_conflicts(circle_box):
                     valid = False
                     break
-                if occupancy.segment_conflicts(circle_box, layers=AVOID_LAYERS, tolerance=0.0):
+                if occupancy.segment_conflicts(circle_box, tolerance=0.15):
                     valid = False
                     break
                 for view in view_boxes:

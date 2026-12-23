@@ -26,6 +26,24 @@ const TOOL_GENERATE = 'plc_generate'
 const TOOL_VALIDATE = 'plc_validate'
 const TOOL_SIMULATE = 'plc_simulate'
 const TOOL_EXPORT = 'plc_export'
+const ARTIFACT_LABELS = {
+  plc: 'PLC 项目',
+  st: '结构化文本（ST）',
+  il: '指令表（IL）',
+  csv: 'IO 与软元件清单',
+  md: '项目说明',
+}
+const VENDOR_LABELS = { mitsubishi: '三菱', siemens: '西门子', generic: '通用' }
+const COMPARE_LABELS = {
+  '==': '等于',
+  '=': '等于',
+  '!=': '不等于',
+  '<>': '不等于',
+  '>': '大于',
+  '>=': '大于等于',
+  '<': '小于',
+  '<=': '小于等于',
+}
 
 const KIND_BY_EXT = {
   '.plc': 'other',
@@ -55,6 +73,27 @@ function workspaceOf(runCtx) {
   const workspace = runCtx && typeof runCtx.workspacePath === 'string' ? runCtx.workspacePath : ''
   if (!workspace) throw new Error('缺少会话工作区，无法定位 PLC 项目')
   return path.resolve(workspace)
+}
+
+function hasChinese(value) {
+  return /[\u3400-\u9fff]/.test(String(value || ''))
+}
+
+function artifactLabel(format) {
+  return ARTIFACT_LABELS[String(format || '').toLowerCase()] || '程序文件'
+}
+
+function vendorLabel(vendor) {
+  const key = String(vendor || '').trim()
+  return VENDOR_LABELS[key.toLowerCase()] || key || '通用'
+}
+
+function chineseOutputBase(target, project) {
+  const base = path.basename(target, path.extname(target))
+  if (hasChinese(base)) return base
+  const projectName = String(project && project.name || '').trim()
+  const slug = projectName ? slugifyName(projectName) : ''
+  return slug && hasChinese(slug) ? slug : '控制程序'
 }
 
 function realPathInside(workspace, target) {
@@ -104,7 +143,7 @@ function slugifyName(name) {
     .replace(/[\\/:*?"<>|\s]+/g, '-')
     .replace(/^[-.]+|[-.]+$/g, '')
     .slice(0, 64)
-  return slug || 'plc-project'
+  return slug || '控制程序'
 }
 
 function defaultProjectPath(name) {
@@ -118,6 +157,11 @@ function resolveProjectPath(input, workspace, name) {
   const target = resolveInWorkspace(withExtension, workspace)
   if (path.extname(target).toLowerCase() !== '.plc') {
     throw new Error('PLC 项目文件扩展名必须是 .plc，当前为 ' + path.extname(target))
+  }
+  const mainName = path.basename(target, path.extname(target))
+  if (!hasChinese(mainName)) {
+    throw new Error('PLC 项目文件名必须使用中文：主文件名「' + mainName + '」不含中文，请改用中文文件名，'
+      + '例如 plc/输送线控制/输送线控制.plc。')
   }
   return target
 }
@@ -152,10 +196,10 @@ function readProjectFile(input, workspace) {
   let raw
   try {
     raw = JSON.parse(text)
-  } catch (error) {
-    throw new Error('PLC 项目不是有效 JSON：' + errorMessage(error))
+  } catch {
+    throw new Error('PLC 项目文件无法读取：内容格式不正确，请确认是有效的 PLC 项目文件')
   }
-  if (!raw || typeof raw !== 'object') throw new Error('PLC 项目 JSON 根节点必须是对象')
+  if (!raw || typeof raw !== 'object') throw new Error('PLC 项目文件内容格式不正确')
   return { target, raw, text, size: stat.size }
 }
 
@@ -192,7 +236,7 @@ function formatStats(stats) {
   return [
     'IO ' + stats.io,
     '软元件 ' + stats.devices,
-    'rung ' + stats.rungs,
+    '梯形图支路 ' + stats.rungs,
     '输出 ' + stats.outputs,
     '定时器 ' + stats.timers,
     '计数器 ' + stats.counters,
@@ -207,30 +251,57 @@ function formatValue(value) {
   return String(value)
 }
 
-function formatSimulation(result) {
+function buildDeviceNames(project) {
+  const names = new Map()
+  const source = project && typeof project === 'object' ? project : {}
+  for (const item of [...(source.io || []), ...(source.tags || [])]) {
+    if (item && item.address && item.name) names.set(String(item.address), String(item.name))
+  }
+  return names
+}
+
+function withDeviceName(names, address) {
+  const name = names.get(address)
+  return name && name !== address ? address + '（' + name + '）' : address
+}
+
+function expectationText(assertion, names) {
+  const target = withDeviceName(names, assertion.device)
+  if (typeof assertion.value === 'boolean') {
+    const negative = assertion.op === '<>' || assertion.op === '!='
+    return target + '应为 ' + (negative ? (assertion.value ? 'OFF' : 'ON') : (assertion.value ? 'ON' : 'OFF'))
+  }
+  return target + (COMPARE_LABELS[assertion.op] || '等于') + ' ' + assertion.value
+}
+
+function actualText(assertion, names) {
+  if (assertion.device.startsWith('T')) return assertion.actual + ' 毫秒'
+  if (assertion.device.startsWith('C')) return String(assertion.actual)
+  return formatValue(assertion.actual)
+}
+
+function formatSimulation(result, project) {
+  const names = buildDeviceNames(project)
   const lines = []
   lines.push('仿真' + (result.ok ? '通过' : '未通过') + '：' + result.name)
-  if (result.scenario) lines.push('场景：' + result.scenario.name + '（' + result.scenario.id + '）')
-  lines.push('扫描：' + result.scanMs + ' ms · ' + result.cycles + ' 个周期 · ' + result.durationMs + ' ms · 事件 ' + result.events + ' 个')
+  if (result.scenario) lines.push('场景：' + result.scenario.name)
+  lines.push('扫描：' + result.scanMs + ' 毫秒 · ' + result.cycles + ' 个周期 · 仿真时长 ' + result.durationMs + ' 毫秒 · 事件 ' + result.events + ' 个')
   lines.push('断言：' + (result.assertions.length - result.failed) + '/' + result.assertions.length + ' 通过')
   if (result.assertions.length) {
     for (const assertion of result.assertions) {
-      const expected = assertion.device + ' ' + assertion.op + ' ' + (typeof assertion.value === 'boolean' ? (assertion.value ? 'TRUE' : 'FALSE') : assertion.value)
       const status = assertion.status === 'pass' ? '通过' : assertion.status === 'missed' ? '未到时刻' : '失败'
-      const actual = assertion.device.startsWith('T')
-        ? assertion.actual + ' ms'
-        : assertion.device.startsWith('C')
-          ? String(assertion.actual)
-          : formatValue(assertion.actual)
-      lines.push('- [' + status + '] @' + assertion.atMs + ' ms · ' + expected + ' → 实际 ' + actual + (assertion.comment ? '（' + assertion.comment + '）' : ''))
+      lines.push('- [' + status + '] ' + assertion.atMs + ' 毫秒 · ' + expectationText(assertion, names)
+        + ' → 实际 ' + actualText(assertion, names) + (assertion.comment ? '（' + assertion.comment + '）' : ''))
     }
   }
   const summary = result.summary
-  const outputs = Object.entries(summary.outputs || {}).map(([address, value]) => address + '=' + formatValue(value))
+  const outputs = Object.entries(summary.outputs || {}).map(([address, value]) => withDeviceName(names, address) + '为 ' + formatValue(value))
   if (outputs.length) lines.push('最终输出：' + outputs.join(' '))
-  const timers = Object.entries(summary.timers || {}).map(([address, timer]) => address + '=' + timer.elapsedMs + '/' + timer.presetMs + ' ms' + (timer.q ? ' ON' : ''))
+  const timers = Object.entries(summary.timers || {}).map(([address, timer]) => withDeviceName(names, address)
+    + ' 已计时 ' + timer.elapsedMs + '/' + timer.presetMs + ' 毫秒' + (timer.q ? '（已到达）' : ''))
   if (timers.length) lines.push('定时器：' + timers.join(' '))
-  const counters = Object.entries(summary.counters || {}).map(([address, counter]) => address + '=' + counter.value + '/' + counter.preset + (counter.q ? ' ON' : ''))
+  const counters = Object.entries(summary.counters || {}).map(([address, counter]) => withDeviceName(names, address)
+    + ' 已计数 ' + counter.value + '/' + counter.preset + (counter.q ? '（已到达）' : ''))
   if (counters.length) lines.push('计数器：' + counters.join(' '))
   if (result.warnings && result.warnings.length) {
     lines.push('提示：')
@@ -240,38 +311,39 @@ function formatSimulation(result) {
 }
 
 function simulationMarkdown(result, project, projectRelative) {
+  const names = buildDeviceNames(project)
   const lines = []
   lines.push('# 仿真报告 · ' + project.name)
   lines.push('')
   lines.push('| 项目 | 内容 |')
   lines.push('| --- | --- |')
-  lines.push('| 项目文件 | `' + projectRelative + '` |')
-  lines.push('| 场景 | ' + (result.scenario ? result.scenario.name + '（`' + result.scenario.id + '`）' : '自由仿真') + ' |')
-  lines.push('| 扫描周期 | ' + result.scanMs + ' ms |')
-  lines.push('| 仿真时长 | ' + result.durationMs + ' ms · ' + result.cycles + ' 个周期 |')
+  lines.push('| 项目文件 | ' + projectRelative + ' |')
+  lines.push('| 场景 | ' + (result.scenario ? result.scenario.name : '自由仿真') + ' |')
+  lines.push('| 扫描周期 | ' + result.scanMs + ' 毫秒 |')
+  lines.push('| 仿真时长 | ' + result.durationMs + ' 毫秒 · ' + result.cycles + ' 个周期 |')
   lines.push('| 断言 | ' + (result.assertions.length - result.failed) + '/' + result.assertions.length + ' 通过 |')
   lines.push('| 结论 | ' + (result.ok ? '通过' : '未通过') + ' |')
   lines.push('')
   if (result.assertions.length) {
     lines.push('## 断言结果')
     lines.push('')
-    lines.push('| 时刻 | 断言 | 结果 | 实际值 | 备注 |')
+    lines.push('| 时刻 | 期望结果 | 结果 | 实际值 | 备注 |')
     lines.push('| --- | --- | --- | --- | --- |')
     for (const assertion of result.assertions) {
-      const expected = assertion.device + ' ' + assertion.op + ' ' + (typeof assertion.value === 'boolean' ? (assertion.value ? 'TRUE' : 'FALSE') : assertion.value)
       const status = assertion.status === 'pass' ? '通过' : assertion.status === 'missed' ? '未到时刻' : '失败'
-      lines.push('| ' + assertion.atMs + ' ms | `' + expected + '` | ' + status + ' | ' + formatValue(assertion.actual) + ' | ' + (assertion.comment || '') + ' |')
+      lines.push('| ' + assertion.atMs + ' 毫秒 | ' + expectationText(assertion, names) + ' | ' + status
+        + ' | ' + actualText(assertion, names) + ' | ' + (assertion.comment || '') + ' |')
     }
     lines.push('')
   }
   lines.push('## 结束时状态')
   lines.push('')
-  lines.push('| 地址 | 值 |')
+  lines.push('| 点位 | 当前值 |')
   lines.push('| --- | --- |')
-  for (const [address, value] of Object.entries(result.summary.bools || {})) lines.push('| `' + address + '` | ' + formatValue(value) + ' |')
-  for (const [address, value] of Object.entries(result.summary.words || {})) lines.push('| `' + address + '` | ' + value + ' |')
-  for (const [address, timer] of Object.entries(result.summary.timers || {})) lines.push('| `' + address + '` | ' + timer.elapsedMs + ' / ' + timer.presetMs + ' ms' + (timer.q ? ' · ON' : '') + ' |')
-  for (const [address, counter] of Object.entries(result.summary.counters || {})) lines.push('| `' + address + '` | ' + counter.value + ' / ' + counter.preset + (counter.q ? ' · ON' : '') + ' |')
+  for (const [address, value] of Object.entries(result.summary.bools || {})) lines.push('| ' + withDeviceName(names, address) + ' | ' + formatValue(value) + ' |')
+  for (const [address, value] of Object.entries(result.summary.words || {})) lines.push('| ' + withDeviceName(names, address) + ' | ' + value + ' |')
+  for (const [address, timer] of Object.entries(result.summary.timers || {})) lines.push('| ' + withDeviceName(names, address) + ' | ' + timer.elapsedMs + ' / ' + timer.presetMs + ' 毫秒' + (timer.q ? ' · 已到达' : '') + ' |')
+  for (const [address, counter] of Object.entries(result.summary.counters || {})) lines.push('| ' + withDeviceName(names, address) + ' | ' + counter.value + ' / ' + counter.preset + (counter.q ? ' · 已到达' : '') + ' |')
   lines.push('')
   if (result.warnings && result.warnings.length) {
     lines.push('## 提示')
@@ -341,10 +413,10 @@ async function runGenerate(args, runCtx, config) {
     requireWritable(runCtx)
     const workspace = workspaceOf(runCtx)
     const name = String(args.name || '').trim()
-    if (!name) throw new Error('plc_generate 需要项目名称 name')
+    if (!name) throw new Error('请填写项目名称，例如“输送线分拣控制”')
     const target = resolveProjectPath(args.path, workspace, name)
     if (fs.existsSync(target) && args.overwrite !== true) {
-      throw new Error('PLC 项目已存在：' + relativeLabel(target, workspace) + '。需要覆盖时传 overwrite: true（建议先读取旧文件并保留修订说明）')
+      throw new Error('PLC 项目已存在：' + relativeLabel(target, workspace) + '。如需覆盖，请确认覆盖后重试（建议先读取旧文件并保留修订说明）')
     }
     walkPhase(runCtx, '校验 PLC 项目')
     const source = buildProjectFromArgs(args, config)
@@ -371,18 +443,20 @@ async function runGenerate(args, runCtx, config) {
     }
     const files = [target].concat(written.map((artifact) => artifact.path))
     const relativeFiles = files.map((file) => relativeLabel(file, workspace))
-    const deliverables = files.map((file) => deliverableFor(file, file === target ? 'PLC 项目（可在右侧打开仿真工作台）' : 'PLC 程序文件'))
+    const artifactByPath = new Map(written.map((artifact) => [artifact.path, artifact]))
+    const deliverables = files.map((file) => deliverableFor(file,
+      file === target ? 'PLC 项目（可在右侧打开仿真工作台）' : artifactLabel(artifactByPath.get(file)?.format)))
     const lines = [
       '已生成 PLC 项目：' + relativeLabel(target, workspace),
-      '· 控制器：' + analysis.project.controller.vendor + ' · ' + analysis.project.controller.model,
+      '· 控制器：' + vendorLabel(analysis.project.controller.vendor) + ' · ' + analysis.project.controller.model,
       '· 规模：' + formatStats(analysis.stats),
       '· 文件：' + relativeFiles.join('、'),
       '· 校验：通过' + (analysis.warnings.length ? '（' + analysis.warnings.length + ' 条提示）' : ''),
     ]
     if (analysis.warnings.length) lines.push('', formatIssues([], analysis.warnings))
     lines.push('')
-    lines.push('下一步：调用 plc_simulate 运行项目里的场景并核对断言；通过后用 present 展示这些文件。用户点击 .plc 文件即可在右侧 PLC 工作台查看梯形图并交互仿真。')
-    lines.push('注意：.plc 是 iuniva 项目格式，.st/.il 是程序文本参考，不是 GX Works / TIA Portal 原生工程，也没有做导入验证。')
+    lines.push('下一步：运行离线仿真核对场景断言；确认通过后再向用户展示这些文件。用户点击 PLC 项目文件即可在右侧工作台查看梯形图并交互仿真。')
+    lines.push('注意：PLC 项目文件供本工具预览与仿真；导出的 ST/IL 程序文本仅供阅读、评审与迁移参考，不是目标 PLC 编程软件的原生工程，也未做导入或编译验证。')
     return {
       ok: true,
       output: lines.join('\n'),
@@ -432,7 +506,7 @@ async function runSimulate(args, runCtx) {
     if (args.scenarioId !== undefined) {
       scenario = analysis.project.scenarios.find((item) => item.id === args.scenarioId || item.name === args.scenarioId)
       if (!scenario) {
-        const available = analysis.project.scenarios.map((item) => item.id + '（' + item.name + '）').join('、') || '无'
+        const available = analysis.project.scenarios.map((item) => item.name || item.id).join('、') || '无'
         throw new Error('找不到场景：' + args.scenarioId + '。可用场景：' + available)
       }
     }
@@ -447,14 +521,15 @@ async function runSimulate(args, runCtx) {
     })
     let reportFile = null
     if (args.writeReport !== false) {
-      const base = path.basename(resolveInWorkspace(args.path, workspace), path.extname(args.path || ''))
-      const dir = path.dirname(resolveInWorkspace(args.path, workspace))
-      reportFile = path.join(dir, base + '.simulation.md')
-      const report = simulationMarkdown(result, analysis.project, relativeLabel(resolveInWorkspace(args.path, workspace), workspace))
+      const projectFile = resolveInWorkspace(args.path, workspace)
+      const base = chineseOutputBase(projectFile, analysis.project)
+      const dir = path.dirname(projectFile)
+      reportFile = path.join(dir, base + '-仿真报告.md')
+      const report = simulationMarkdown(result, analysis.project, relativeLabel(projectFile, workspace))
       if (Buffer.byteLength(report, 'utf8') > MAX_SIM_REPORT_BYTES) throw new Error('仿真报告超过 1 MB，已拒绝写入')
       writeAtomic(reportFile, report)
     }
-    const lines = [formatSimulation(result)]
+    const lines = [formatSimulation(result, analysis.project)]
     if (reportFile) lines.push('', '仿真报告：' + relativeLabel(reportFile, workspace))
     if (!result.ok) lines.push('', '结论：断言未通过。先修正梯形图逻辑或场景期望，再重新仿真；不要声称程序已验证。')
     return {
@@ -486,23 +561,26 @@ async function runExport(args, runCtx) {
     }
     const requestedFormats = Array.isArray(args.formats) ? args.formats.map((item) => String(item).toLowerCase()) : []
     const wanted = requestedFormats.length ? new Set(requestedFormats) : new Set(['st', 'il', 'csv', 'md'])
+    const exportBase = chineseOutputBase(target, analysis.project)
+    const exportProjectPath = path.join(path.dirname(target), exportBase + '.plc')
     const artifacts = exporter.exportArtifacts(analysis.compiled, {
-      projectPath: target,
+      projectPath: exportProjectPath,
       generatedAt: new Date().toISOString(),
     }).filter((artifact) => artifact.format !== 'plc' && wanted.has(artifact.format))
-    if (artifacts.length === 0) throw new Error('没有匹配的导出格式；可用 st / il / csv / md')
+    if (artifacts.length === 0) throw new Error('没有匹配的导出格式；可用结构化文本、指令表、IO 清单或项目说明')
     walkPhase(runCtx, '导出 PLC 程序文本')
     const lines = ['已导出 PLC 程序文件：']
     for (const artifact of artifacts) {
       writeAtomic(artifact.path, artifact.content)
-      lines.push('· ' + relativeLabel(artifact.path, workspace) + ' · ' + formatBytes(Buffer.byteLength(artifact.content, 'utf8')))
+      lines.push('· ' + relativeLabel(artifact.path, workspace) + ' · ' + artifactLabel(artifact.format)
+        + ' · ' + formatBytes(Buffer.byteLength(artifact.content, 'utf8')))
     }
     lines.push('', '校验状态：通过' + (analysis.warnings.length ? '（' + analysis.warnings.length + ' 条提示）' : ''))
     return {
       ok: true,
       output: lines.join('\n') + '\n\n' + (analysis.warnings.length ? formatIssues([], analysis.warnings) : ''),
       durationMs: Date.now() - started,
-      deliverables: artifacts.map((artifact) => deliverableFor(artifact.path, 'PLC 程序文件')),
+      deliverables: artifacts.map((artifact) => deliverableFor(artifact.path, artifactLabel(artifact.format))),
     }
   } catch (error) {
     return { ok: false, output: '', error: errorMessage(error), durationMs: Date.now() - started }
@@ -521,7 +599,7 @@ function toolDefinitions(config) {
   const conditionHelp = 'conditions 是条件树：{type:"contact",device:"X0",mode:"NO"|"NC"}、{type:"compare",left:"D0",op:">=",right:10}、{type:"and"|"or",items:[...]}、{type:"always"}；也可以用字符串 "X0" 简写常开触点。输出 outputs：[{type:"coil"|"set"|"reset",device:"Y0"}]、[{type:"ton"|"tof",device:"T0",presetMs:3000}]、[{type:"ctu",device:"C0",preset:5,reset:{...}}]、[{type:"move"|"add"|"sub",device:"D0",value:1}]。'
   return {
     [TOOL_CLARIFY]: {
-      description: 'PLC 编程第一步：把自然语言需求整理成澄清清单，并返回 2–4 个可直接传给 ask_user_question 的问题。用户没有说明控制器、IO、动作顺序或安全/联锁时，不要跳过澄清直接编程序；调用本工具后按返回的 questions 提问。',
+      description: 'PLC 编程第一步：把自然语言需求整理成澄清清单，并返回 2–4 个可直接向用户提出的问题。用户没有说明控制器、IO、动作顺序或安全/联锁时，不要跳过澄清直接编程序；调用本工具后按返回的问题向用户确认。',
       parameters: {
         type: 'object',
         properties: {
@@ -536,12 +614,12 @@ function toolDefinitions(config) {
       },
     },
     [TOOL_GENERATE]: {
-      description: '创建或覆盖 PLC 项目并生成程序文件。调用前先用 plc_clarify，并在信息不足时用 ask_user_question 获得确认；然后把完整 io/tags/rungs/scenarios 传入。写入 .plc（iuniva 项目，右侧工作台的数据源）、.st、.il、.io.csv 与说明 .md。生成前会做校验，有错误不落盘。' + conditionHelp,
+      description: '创建或覆盖 PLC 项目并生成程序文件。调用前先完成需求澄清，信息不足时先向用户确认；然后把完整的 IO 清单、软元件、梯形图支路与仿真场景传入。写入 .plc 项目、结构化文本（.st）、指令表（.il）、IO 清单（.io.csv）与说明（.md）；主文件名必须使用中文，例如 plc/输送线控制/输送线控制.plc。生成前会做校验，有错误不落盘。' + conditionHelp,
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: '工作区相对路径，例如 plc/conveyor/conveyor.plc；省略时按名称生成 plc/<name>/<name>.plc。' },
-          name: { type: 'string', description: '项目名称，例如“输送线分拣控制”。' },
+          path: { type: 'string', description: '工作区相对路径，主文件名必须包含中文，例如 plc/输送线控制/输送线控制.plc；省略时按项目名称生成 plc/<名称>/<名称>.plc。' },
+          name: { type: 'string', description: '项目名称，例如“输送线分拣控制”；省略路径时项目文件名也使用该名称，建议使用中文。' },
           description: { type: 'string', description: '项目用途与工艺说明。' },
           controller: {
             type: 'object',
@@ -555,7 +633,7 @@ function toolDefinitions(config) {
           scanMs: { type: 'number', description: '扫描周期，默认 ' + config.defaultScanMs + ' ms，范围 1–1000。' },
           io: {
             type: 'array',
-            description: '输入/输出清单。地址前缀 X=input、Y=output、D 可为字输入。',
+            description: '输入/输出清单。X 为输入、Y 为输出，D 可作为数据寄存器。',
             items: {
               type: 'object',
               properties: {
@@ -590,7 +668,7 @@ function toolDefinitions(config) {
           },
           rungs: {
             type: 'array',
-            description: '梯形图 rung；每条 rung 至少一个输出。',
+            description: '梯形图支路；每条支路至少一个输出。',
             items: {
               type: 'object',
               properties: {
@@ -661,17 +739,17 @@ function toolDefinitions(config) {
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: '工作区相对路径，例如 plc/conveyor/conveyor.plc。' },
+          path: { type: 'string', description: '工作区相对路径，例如 plc/输送线控制/输送线控制.plc。' },
         },
         required: ['path'],
       },
     },
     [TOOL_SIMULATE]: {
-      description: '对 .plc 项目运行离线扫描仿真。固定 scanMs 推进 TON/TOF/CTU 与输出；events 在对应 atMs 写入，expect 在扫描结束后结算。返回断言结果、最终状态并写入 .simulation.md。仿真通过不等于现场安全验收。',
+      description: '对 .plc 项目运行离线扫描仿真。按固定扫描周期推进定时器、计数器与输出；在指定时刻写入场景事件，在对应时刻核对断言。返回断言结果、最终状态，并写入中文命名的仿真报告（<项目主名>-仿真报告.md）。仿真通过不等于现场安全验收。',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string' },
+          path: { type: 'string', description: '工作区相对路径，例如 plc/输送线控制/输送线控制.plc。' },
           scenarioId: { type: 'string', description: '项目里的场景 id 或名称；省略时使用第一个场景。' },
           durationMs: { type: 'number', description: '覆盖仿真时长，默认取场景 durationMs，最大 ' + engine.MAX_SIM_MS + ' ms。' },
           sampleMs: { type: 'number', description: '采样间隔，默认 50 ms。' },
@@ -685,18 +763,18 @@ function toolDefinitions(config) {
             description: '可选：覆盖场景断言，格式同 scenarios.expect。',
             items: { type: 'object', additionalProperties: true },
           },
-          writeReport: { type: 'boolean', description: '是否写 .simulation.md，默认 true。' },
+          writeReport: { type: 'boolean', description: '是否写入仿真报告（<项目主名>-仿真报告.md），默认 true。' },
         },
         required: ['path'],
       },
     },
     [TOOL_EXPORT]: {
-      description: '把已存在的 .plc 项目重新导出为程序文本：st（IEC 61131-3 风格）、il（三菱 FX 风格参考）、csv（IO/软元件表）、md（项目说明）。导出前重新校验；只写对应文件。',
+      description: '把已存在的 .plc 项目重新导出为程序文本：ST 结构化文本（IEC 61131-3 风格）、IL 指令表（三菱 FX 风格参考）、IO 清单表和项目说明。导出前重新校验，只写对应文件；文件名沿用项目中文主名。',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string' },
-          formats: { type: 'array', items: { type: 'string', enum: ['st', 'il', 'csv', 'md'] }, description: '默认全部。' },
+          path: { type: 'string', description: '工作区相对路径，例如 plc/输送线控制/输送线控制.plc。' },
+          formats: { type: 'array', items: { type: 'string', enum: ['st', 'il', 'csv', 'md'] }, description: '默认全部（结构化文本、指令表、IO 清单、项目说明）。' },
         },
         required: ['path'],
       },

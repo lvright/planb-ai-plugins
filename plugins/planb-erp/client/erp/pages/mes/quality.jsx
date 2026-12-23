@@ -10,10 +10,12 @@ import { api } from '../../api.js'
 import { BarChart, LineChart } from '../../charts.jsx'
 import { Icon } from '../../icons.jsx'
 import {
-  Badge, Button, DataTable, EmptyState, ErrorBlock, Field, FormGrid, Input, Kpi, Modal, PageHeader,
-  Pagination, RowActions, Section, Select, Tabs, Textarea,
+  Badge, Button, DataTable, DescriptionList, Drawer, EmptyState, ErrorBlock, Field, FormGrid, Input, Kpi, Modal, PageHeader,
+  Pagination, RowActions, Section, Select, StatusBadge, Tabs, Textarea,
 } from '../../ui.jsx'
+import { useFocusDetail } from '../../focus.js'
 import { date, dateTime, periodLabel, qty } from '../../format.js'
+import { useActionGate } from '../../action-visibility.js'
 import { usePeriodGuard } from '../supply/kit.jsx'
 
 const DISPOSITION_LABELS = { pending: '待处置', rework: '返工', scrap: '报废', concession: '让步接收' }
@@ -53,6 +55,7 @@ export default function MesQualityPage() {
   const [handleRemark, setHandleRemark] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
+  const [focusEvent, setFocusEvent] = React.useState(null)
 
   const query = useQuery('/mes/quality', { period, disposition: dispositionTab, page, pageSize })
   const data = query.data || {}
@@ -65,8 +68,28 @@ export default function MesQualityPage() {
   const defaultHandler = users.length ? (users[0].display_name || users[0].username || '') : ''
   const loading = query.loading && !query.data
   const periodClosed = guard.isClosed(period)
+  // 处置动作按事件状态、事件期间与写权限统一判断：已处置、已结账或无权限时只保留只读查看。
+  const eventClosed = (row) => {
+    if (periodClosed) return true
+    const rowPeriod = row && (row.report_period || row.period) ? String(row.report_period || row.period) : period
+    return guard.isClosed(rowPeriod)
+  }
+  const { allow, canWrite } = useActionGate({ closedOf: eventClosed })
+
+  // 追溯 / 上下查深链：按主键定位质量事件并打开只读详情，不改变当前筛选与分页
+  useFocusDetail('mes-quality', async (id) => {
+    try {
+      const result = await api.get('/mes/quality', { page: 1, pageSize: 500 })
+      const row = (Array.isArray(result.rows) ? result.rows : []).find((item) => Number(item.id) === Number(id))
+      if (row) setFocusEvent(row)
+      else toast('未找到质量事件', 'warning')
+    } catch (focusError) {
+      toast('读取质量事件失败：' + (focusError && focusError.message ? focusError.message : '请稍后重试'), 'danger')
+    }
+  })
 
   const openHandle = (row) => {
+    if (!row || row.status !== 'open' || eventClosed(row) || !canWrite) return
     setHandleTarget(row)
     setHandleDisposition('rework')
     setHandleHandler(defaultHandler)
@@ -128,25 +151,17 @@ export default function MesQualityPage() {
     return true
   }
 
-  // 已处置事件与已结账期间不进入批量队列。
+  // 已处置、已结账或无写权限的事件不进入批量队列。
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    const pending = list.filter((row) => row.status !== 'closed' && !periodClosed)
+    const pending = list.filter((row) => allow({ statuses: ['open'] }, row))
     if (!pending.length) return []
     return [{ key: 'disposition', label: '批量处置为返工 (' + pending.length + ')', onClick: async () => { if (await batchDisposition(pending)) helpers.clear() } }]
   }
 
   const rowActionItems = (row) => {
-    const closedEvent = row.status === 'closed'
-    return [
-      {
-        key: 'dispose',
-        icon: 'corner-up-right',
-        label: closedEvent ? '已处置' : '处置质量事件',
-        disabled: closedEvent || periodClosed,
-        onClick: () => openHandle(row),
-      },
-    ]
+    if (!allow({ statuses: ['open'] }, row)) return []
+    return [{ key: 'dispose', icon: 'corner-up-right', label: '处置质量事件', onClick: () => openHandle(row) }]
   }
 
   const columns = [
@@ -187,6 +202,7 @@ export default function MesQualityPage() {
         )}
       />
       {periodClosed ? <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}><Icon name="lock" size={14} />{period} 期间已结账，质量事件只读，不能处置。</div> : null}
+      {!canWrite ? <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}><Icon name="lock" size={14} />当前操作员没有业务单据写权限，质量事件只读。</div> : null}
 
       <div className="erp-kpi-grid is-4" style={{ marginBottom: 12 }}>
         <Kpi label="待处置事件" value={loading ? '—' : qty(summary.pending, 0)} icon="alert-circle" tone={Number(summary.pending) > 0 ? 'warn' : undefined} foot={<span>需要判定返工 / 报废 / 让步接收</span>} />
@@ -281,6 +297,34 @@ export default function MesQualityPage() {
           </>
         ) : null}
       </Modal>
+
+      <Drawer
+        open={Boolean(focusEvent)}
+        title={focusEvent ? '质量事件 ' + (focusEvent.report_number || '#' + focusEvent.id) : '质量事件详情'}
+        subtitle="报工不良质量事件（只读，来自上下查 / 追溯）"
+        onClose={() => setFocusEvent(null)}
+        footer={<Button variant="ghost" onClick={() => setFocusEvent(null)}>关闭</Button>}
+      >
+        {focusEvent ? (
+          <>
+            <DescriptionList items={[
+              { label: '不良类型', value: focusEvent.defect_type || '未分类' },
+              { label: '不良数量', value: qty(focusEvent.qty) },
+              { label: '工单号', value: focusEvent.work_order_number || '—' },
+              { label: '工序', value: focusEvent.operation_name || '—' },
+              { label: '物料', value: [focusEvent.material_code, focusEvent.material_name].filter(Boolean).join(' ') || '—' },
+              { label: '报工单', value: focusEvent.report_number || '—' },
+              { label: '报工日期', value: focusEvent.report_date ? date(focusEvent.report_date) : (focusEvent.created_at ? dateTime(focusEvent.created_at) : '—') },
+              { label: '处置方式', value: <Badge tone={dispositionTone(focusEvent.disposition)}>{focusEvent.disposition_label || dispositionLabel(focusEvent.disposition)}</Badge> },
+              { label: '状态', value: <StatusBadge status={focusEvent.status} /> },
+              { label: '处理人', value: focusEvent.handler || '—' },
+              { label: '处理时间', value: focusEvent.handled_at ? dateTime(focusEvent.handled_at) : '—' },
+              { label: '不良原因', value: focusEvent.reason || '—', span: 2 },
+              { label: '处置说明', value: focusEvent.remark || '—', span: 2 },
+            ]} />
+          </>
+        ) : null}
+      </Drawer>
     </div>
   )
 }

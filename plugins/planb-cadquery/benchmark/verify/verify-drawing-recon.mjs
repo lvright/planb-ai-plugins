@@ -10,7 +10,7 @@
  *   2) 通过沙盒插件副本（integration/plugin-copy/planb-cadquery）的 host apply()
  *      注册工具 → 以 mock ctx 调用 `drawing_reconstruct`（真实 Python 子进程，不 mock 算法）；
  *   3) 正例断言：工具 ok、STEP 存在、bbox=100×60×10（±0.1）、孔数=5、
- *      recon-report 有重投影 IoU、needsReview=false；
+ *      重建报告有轮廓重合度、needsReview=false；
  *   4) 负例断言：单视图且无尺寸标注 → 明确错误或 needsReview，且不伪造毫米；
  *   5) 联动检查：cad-convert 沙盒副本的 `cad_2d_to_3d` 遇到三视图图纸不再全图拉伸
  *      （默认选最大主视图，并提示 drawing_reconstruct）。
@@ -143,9 +143,9 @@ async function casePositive(python, fixtures) {
   check('工具返回 ok=true', result && result.ok === true, result && result.error ? String(result.error).slice(0, 400) : '')
   const outDir = path.join(workspace, 'drawing-set/recon')
   const reconPath = path.join(outDir, 'recon.json')
-  const reportPath = path.join(outDir, 'recon-report.md')
+  const reportPath = path.join(outDir, '重建报告.md')
   check('recon.json 已写出', fs.existsSync(reconPath), reconPath)
-  check('recon-report.md 已写出', fs.existsSync(reportPath), reportPath)
+  check('重建报告.md 已写出', fs.existsSync(reportPath), reportPath)
   if (!fs.existsSync(reconPath)) return
   const recon = readJson(reconPath)
   check('recon.json schema=cad-recon-set/v1', recon.schema === 'cad-recon-set/v1', String(recon.schema))
@@ -161,21 +161,21 @@ async function casePositive(python, fixtures) {
   check('体积与真值一致（±1 mm³）', close(geometry.volumeMm3, expected.volumeMm3, 1), '实际 ' + geometry.volumeMm3 + ' / 期望 ' + round(expected.volumeMm3))
   const files = Array.isArray(part.files) ? part.files.map((item) => path.join(outDir, item)) : []
   const stepFile = files.find((file) => file.toLowerCase().endsWith('.step'))
-  const overlayFile = files.find((file) => /overlay.*\.png$/i.test(file))
+  const overlayFile = files.find((file) => /重投影对比.*\.png$/.test(path.basename(file)))
   check('STEP 交付物存在且非空', Boolean(stepFile) && fs.existsSync(stepFile) && fs.statSync(stepFile).size > 0, stepFile || '未找到 STEP')
-  check('2D 重投影 overlay 存在', Boolean(overlayFile) && fs.existsSync(overlayFile), overlayFile || '未找到 overlay')
+  check('重投影对比图存在', Boolean(overlayFile) && fs.existsSync(overlayFile), overlayFile || '未找到重投影对比图')
   // needsReview 允许两种合法情况：完全通过（false），或仅因 IR 轮廓降级但几何指标全部正确（保守标记，不伪造）。
   const reasonText = JSON.stringify(part.reviewReasons || [])
   const geometryOk = bboxSorted.every((value, index) => close(value, expectedSorted[index], 0.1)) && close(geometry.volumeMm3, expected.volumeMm3, 1) && geometry.holeCount === expected.holeCount
   check('needsReview=false 或仅因 IR 轮廓降级且几何正确', part.needsReview === false || (geometryOk && /轮廓闭合降级/.test(reasonText)), 'reviewReasons=' + reasonText)
   const report = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, 'utf8') : ''
-  check('recon-report 含重投影 IoU', /IoU\s+0?\.\d+/.test(report) || /重投影.*IoU/.test(report), '')
+  check('重建报告含轮廓重合度', /轮廓重合度\s+0?\.\d+/.test(report), '')
   const front = part.verification && part.verification.views ? part.verification.views.front : null
   check('recon.json verification.views.front.iou 数值有效', front && Number.isFinite(Number(front.iou)) && Number(front.iou) > 0.5, front ? 'IoU=' + front.iou : '缺少 front 视图指标')
   // 交付物卡片与中文摘要
-  check('工具摘要含 bbox / IoU / needsReview', /bbox/.test(result.output || '') && /IoU/.test(result.output || '') && /needsReview/.test(result.output || ''), '')
+  check('工具摘要含外形尺寸 / 轮廓重合度 / 需人工确认', /外形尺寸/.test(result.output || '') && /轮廓重合度/.test(result.output || '') && /需人工确认/.test(result.output || ''), '')
   check('工具返回交付物卡片', Array.isArray(result.deliverables) && result.deliverables.length > 0, 'deliverables=' + (result.deliverables || []).length)
-  check('工具描述写明不靠 LLM 猜几何', /不靠 LLM 猜几何|不靠LLM/.test(result.output || ''), '')
+  check('工具描述写明不靠猜测', /不靠猜测/.test(result.output || ''), '')
   // 夹具真值自检：确认夹具生成器与期望一致
   check('夹具真值体积与解析式一致', close(expected.volumeMm3, 100 * 60 * 10 - 4 * Math.PI * 9 * 10 - Math.PI * 100 * 10, 0.01), String(round(expected.volumeMm3)))
 }
@@ -188,7 +188,7 @@ async function caseNegative(python, fixtures) {
   const { result } = await runReconTool(workspace, { path: fixtures.single.path, outputSubdir: 'drawing-set/recon' })
   const outDir = path.join(workspace, 'drawing-set/recon')
   const reconPath = path.join(outDir, 'recon.json')
-  const reportPath = path.join(outDir, 'recon-report.md')
+  const reportPath = path.join(outDir, '重建报告.md')
   const recon = fs.existsSync(reconPath) ? readJson(reconPath) : null
   const part = recon && Array.isArray(recon.parts) ? recon.parts[0] : null
   check('工具没有伪造成 ack（ok=false 或 needsReview=true）', Boolean(result) && (result.ok === false || Boolean(part && part.needsReview === true)), 'ok=' + (result && result.ok) + ' needsReview=' + (part && part.needsReview))
@@ -273,13 +273,13 @@ async function caseCadConvertGuard(python, fixtures) {
     const result = await tool.run({ path: fixtures.plate.path, thickness: 10 }, ctx)
     check('多视图输入默认成功（自动裁到最大主视图）', result && result.ok === true, result && result.error ? String(result.error).slice(0, 300) : '')
     check('输出明确提示视图裁切/drawing_reconstruct', /主视图|drawing_reconstruct|多视图/.test(String(result.output || '')), '')
-    const metaLine = String(result.output || '').match(/包围盒：([0-9.]+) × ([0-9.]+) × ([0-9.]+) mm/)
+    const metaLine = String(result.output || '').match(/外形尺寸：([0-9.]+) × ([0-9.]+) × ([0-9.]+) 毫米/)
     if (metaLine) {
       const sizes = metaLine.slice(1, 4).map(Number)
       check('未再拉伸整张图纸（bbox 不出现图框尺寸 ~240）', sizes.every((value) => value < 200), metaLine[0])
       check('拉伸尺寸与主视图一致（100×60×10 ±0.5）', close(sizes[0], 100, 0.5) && close(sizes[1], 60, 0.5) && close(sizes[2], 10, 0.5), metaLine[0])
     } else {
-      check('输出包含包围盒信息', false, String(result.output || '').slice(0, 300))
+      check('输出包含外形尺寸信息', false, String(result.output || '').slice(0, 300))
     }
   } finally {
     try { dispose() } catch { /* 空操作 */ }

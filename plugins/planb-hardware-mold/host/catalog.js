@@ -58,7 +58,7 @@ const FALLBACK_MATERIALS = {
 const FALLBACK_DIE_BASES = {
   schema: 'planb-hardware-mold/die-bases/v1',
   disclaimer: '数据文件缺失，使用内置最小兜底模架数据。',
-  series: [{ id: 'GB-T2851-1', name: '后侧导柱模架', brand: 'GB/T 2851.1', type: '后侧导柱', guidePostCount: 2, note: '' }],
+  series: [{ id: 'GB-T2851-1', name: '后侧导柱模架', brand: 'GB/T 2851-2008', type: '后侧导柱', guidePostCount: 2, note: '' }],
   entries: [
     {
       id: 'GB-T2851-1-160x125', seriesId: 'GB-T2851-1', code: '160×125', wMm: 160, lMm: 125, hMm: 180,

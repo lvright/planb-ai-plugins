@@ -156,7 +156,7 @@ function buildChecklist(evidence, material, typeRule, blockers, cautions) {
     { item: '孔特征', status: statusOf('small-holes', 'deep-narrow-holes'), detail: evidence.holes + ' 个孔' },
     { item: '订单量', status: statusOf('low-volume', 'low-volume-proto'), detail: evidence.quantity > 0 ? evidence.quantity + ' 件' : '未提供（按 50000 假设）' },
     { item: '精度等级', status: warned('high-precision') ? 'warn' : 'ok', detail: evidence.precision },
-    { item: '拔模', status: 'warn', detail: '插件不做拔模补偿，需人工确认；最小拔模 ' + evidence.draftMinDeg + '°' },
+    { item: '拔模', status: 'warn', detail: '本工具不做拔模补偿，需人工确认；最小拔模 ' + evidence.draftMinDeg + '°' },
   ]
 }
 
@@ -380,7 +380,7 @@ export function formatRefusal(fit) {
     lines.push('建议工艺：')
     for (const item of alternatives) lines.push('- ' + text(item))
   }
-  lines.push('如何重试：确认是热塑性塑料件并提供材料（ABS/PP/PC/PA66/POM/…）、订单量、产品类型后重新调用；如只是做可行性探讨，请不要生成模具方案。')
+  lines.push('如何重试：确认是热塑性塑料件并提供材料（ABS/PP/PC/PA66/POM/…）、订单量、产品类型后重新分析；如只是做可行性探讨，请不要生成模具方案。')
   lines.push('未生成任何模具方案文件。')
   return lines.join('\n')
 }

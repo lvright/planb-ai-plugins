@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-plc",
   "name": "PLC 编程",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "对话式 PLC 编程与离线仿真：需求澄清、梯形图项目、扫描级仿真、右侧工作台；生成 .plc 项目与 ST/IL/IO 文件。",
   "author": "iuniva",
   "icon": "cpu",

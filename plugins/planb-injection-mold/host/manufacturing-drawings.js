@@ -16,11 +16,11 @@ const MAX_TIMEOUT_MS = 600000
 
 /** 五张加工图的固定顺序与图幅，与 Python 侧 SHEET 定义一致。 */
 export const MANUFACTURING_SHEETS = [
-  { id: '01-mold-assembly', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 },
-  { id: '02-cavity-insert', title: '型腔镶件加工图', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
-  { id: '03-core-insert', title: '型芯镶件加工图', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
-  { id: '04-ejector-layout', title: '顶针布置图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
-  { id: '05-cooling', title: '冷却水路图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
+  { id: '01-模具总装图', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 },
+  { id: '02-型腔镶件图', title: '型腔镶件加工图', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
+  { id: '03-型芯镶件图', title: '型芯镶件加工图', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
+  { id: '04-顶针布置图', title: '顶针布置图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
+  { id: '05-冷却水路图', title: '冷却水路图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
 ]
 
 const SHEET_SIZES = { A1: 594, A2: 420, A3: 297 }
@@ -101,9 +101,7 @@ function pythonModulesOf(env) {
 function errorText(run, payload) {
   if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return payload.error.trim()
   if (run && typeof run.error === 'string' && run.error.trim() !== '') return run.error.trim()
-  const stderr = String((run && run.stderr) || '').trim().split('\n').slice(-5).join(' ')
-  if (stderr) return stderr.slice(-600)
-  return 'Python 辅助进程没有返回加工图结果'
+  return '加工图计算组件没有返回结果，请稍后重试。'
 }
 
 function collectWarnings(payload, warnings) {
@@ -149,7 +147,7 @@ function normalizeSheet(raw, env, warnings) {
   const resolveArtifact = (key) => {
     const resolved = resolvePathValue(env, raw[key])
     if (!resolved || !fileExists(resolved, MIN_BYTES[key])) {
-      if (raw[key]) warnings.push('图纸 ' + id + ' 的 ' + key.toUpperCase() + ' 产物缺失或体积异常')
+      if (raw[key]) warnings.push('图纸 ' + id + ' 的' + ({ dxf: '二维图纸', svg: '矢量预览图', pdf: '打印版图纸', png: '图纸图片' }[key] || '图纸文件') + '缺失或大小异常')
       return null
     }
     return resolved
@@ -159,12 +157,12 @@ function normalizeSheet(raw, env, warnings) {
   const svg = resolveArtifact('svg')
   if (svg) {
     const svgInfo = inspectSvg(svg)
-    if (!svgInfo.ok) warnings.push('图纸 ' + id + ' 的 SVG 结构异常')
-    if (svgInfo.hasScript) warnings.push('图纸 ' + id + ' 的 SVG 含脚本，已标记为不合规')
-    if (svgInfo.hasExternalRef) warnings.push('图纸 ' + id + ' 的 SVG 含外链引用')
+    if (!svgInfo.ok) warnings.push('图纸 ' + id + ' 的矢量预览文件结构异常')
+    if (svgInfo.hasScript) warnings.push('图纸 ' + id + ' 的矢量预览文件含有可执行内容，已标记为不合规')
+    if (svgInfo.hasExternalRef) warnings.push('图纸 ' + id + ' 的矢量预览文件含外部引用')
   }
   const pdf = resolveArtifact('pdf')
-  if (pdf && !inspectPdf(pdf).ok) warnings.push('图纸 ' + id + ' 的 PDF 文件头异常')
+  if (pdf && !inspectPdf(pdf).ok) warnings.push('图纸 ' + id + ' 的打印版文件校验未通过')
   const png = resolveArtifact('png')
   const widthMm = finiteNumber(raw.widthMm, size[0])
   const heightMm = finiteNumber(raw.heightMm, size[1])
@@ -214,15 +212,15 @@ function buildFallbackReport(sheets, warnings) {
  * 生成 5 张 HLR 加工图：总装（A1）、型腔/型芯镶件（A2）、顶针布置与冷却水路（A3）。
  * 失败一律返回 { ok:false, error, warnings }，不抛异常。
  */
-export async function buildManufacturingDrawings(env) {
+async function renderSheets(env) {
   const options = env && typeof env === 'object' ? env : {}
   const warnings = []
   if (!options.design || typeof options.design !== 'object') {
-    return { ok: false, sheets: [], report: null, warnings, error: '缺少模具设计方案（design），无法生成加工图' }
+    return { ok: false, sheets: [], report: null, warnings, error: '缺少模具设计方案，无法生成加工图。' }
   }
   const outDir = resolvePathValue(options, options.outDir)
   if (!outDir) {
-    return { ok: false, sheets: [], report: null, warnings, error: '缺少加工图输出目录（outDir）' }
+    return { ok: false, sheets: [], report: null, warnings, error: '缺少加工图输出目录。' }
   }
   if (!ensureDirectory(outDir)) {
     return { ok: false, sheets: [], report: null, warnings, error: '无法创建加工图输出目录：' + outDir }
@@ -230,7 +228,7 @@ export async function buildManufacturingDrawings(env) {
   const pluginDir = pluginRootOf(options)
   const helperPath = path.join(pluginDir, 'host', 'python', 'mold_drawings_l3.py')
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, sheets: [], report: null, warnings, error: '找不到加工图 Python 脚本：' + helperPath }
+    return { ok: false, sheets: [], report: null, warnings, error: '找不到加工图计算组件，请检查插件安装是否完整。' }
   }
   const python = pythonCommandOf(options)
   if (!python) {
@@ -239,7 +237,7 @@ export async function buildManufacturingDrawings(env) {
       sheets: [],
       report: null,
       warnings,
-      error: '缺少 Python 几何环境：需要 cadquery / OCP / ezdxf / matplotlib。请在插件设置里填写 Python 解释器路径，或安装依赖后重试',
+      error: '缺少加工图计算环境，请在插件设置中检查计算环境配置，或安装所需组件后重试。',
     }
   }
   const modules = pythonModulesOf(options)
@@ -252,23 +250,23 @@ export async function buildManufacturingDrawings(env) {
       sheets: [],
       report: null,
       warnings,
-      error: '缺少 Python 依赖（' + missing.join(' / ') + '），无法做 HLR 投影与 DXF 生成；请安装后重试',
+      error: '缺少加工图所需的图形与制图组件，无法生成投影图纸；请安装后重试。',
     }
   }
   // 缺 matplotlib 时仍然产出 DXF/SVG，PDF/PNG 降级不生成并写警告
   const formats = modules.matplotlib ? ['dxf', 'svg', 'pdf', 'png'] : ['dxf', 'svg']
   if (!modules.matplotlib) {
-    warnings.push('缺少 matplotlib，只生成 DXF/SVG，PDF/PNG 降级不生成')
+    warnings.push('缺少打印版生成组件，只生成二维图纸与矢量预览图，打印版不生成')
   }
   const timeoutMs = clampNumber(options.timeoutMs, 30000, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
   const machiningPlanPath = resolvePathValue(options, options.machiningPlanPath)
   const partsDir = resolvePathValue(options, options.partsDir)
   const assemblyStepPath = resolvePathValue(options, options.assemblyStepPath)
   if (!machiningPlanPath) {
-    warnings.push('没有传入加工计划路径，图纸几何按设计参数推导（装配级数据不完整）')
+    warnings.push('没有可用的加工计划，图纸几何按设计参数推导（装配级数据不完整）')
   }
   if (!partsDir) {
-    warnings.push('没有传入逐件 STEP 目录，图纸将用设计尺寸合成板件与镶件轮廓')
+    warnings.push('没有可用的逐件三维模型目录，图纸将用设计尺寸合成板件与镶件轮廓')
   }
   const request = {
     name: sanitiseName(options.name || (options.design.product && options.design.product.name) || 'mold'),
@@ -296,7 +294,7 @@ export async function buildManufacturingDrawings(env) {
   if (!run.ok || !payload || payload.ok !== true) {
     const detail = errorText(run, payload)
     if (run && run.code === -2) {
-      warnings.push('加工图生成超时（' + Math.round(timeoutMs / 1000) + ' 秒），已降级为设计参数推导或示意图纸')
+      warnings.push('加工图生成超时（' + Math.round(timeoutMs / 1000) + ' 秒），未替换原图纸')
     }
     return { ok: false, sheets: [], report: null, warnings, error: '加工图生成失败：' + detail }
   }
@@ -313,7 +311,7 @@ export async function buildManufacturingDrawings(env) {
       sheets: [],
       report: null,
       warnings,
-      error: '加工图产物校验失败：' + (warnings.slice(-3).join('；') || '五张图都没有有效的 DXF/PDF 产物'),
+      error: '加工图产物校验失败：' + (warnings.slice(-3).join('；') || '五张图都没有有效的图纸文件'),
     }
   }
   const presentIds = new Set(sheets.map((sheet) => sheet.id))
@@ -323,10 +321,14 @@ export async function buildManufacturingDrawings(env) {
   if (sheets.length < MANUFACTURING_SHEETS.length) {
     warnings.push('只生成了 ' + sheets.length + ' / ' + MANUFACTURING_SHEETS.length + ' 张加工图')
   }
+  if (MANUFACTURING_SHEETS.some((spec) => !presentIds.has(spec.id)) || sheets.length !== MANUFACTURING_SHEETS.length ||
+      sheets.some((sheet) => !sheet.svg || !sheet.dxf)) {
+    return { ok: false, sheets: [], report: null, warnings, error: '加工图缺页或缺少图纸文件，请检查几何与绘图环境。' }
+  }
   const totalDims = sheets.reduce((sum, sheet) => sum + sheet.dimCount, 0)
-  if (totalDims < 20) warnings.push('全模真实 DIMENSION 实体只有 ' + totalDims + ' 个（要求 ≥ 20）')
+  if (totalDims < 20) warnings.push('全模尺寸标注只有 ' + totalDims + ' 处（要求 ≥ 20）')
   for (const sheet of sheets) {
-    if (sheet.dimCount < 4) warnings.push('图纸 ' + sheet.id + ' 的真实 DIMENSION 实体只有 ' + sheet.dimCount + ' 个（要求 ≥ 4）')
+    if (sheet.dimCount < 4) warnings.push('图纸 ' + sheet.id + ' 的尺寸标注只有 ' + sheet.dimCount + ' 处（要求 ≥ 4）')
   }
   let report = buildFallbackReport(sheets, warnings)
   if (payload.report && typeof payload.report === 'object' && !Array.isArray(payload.report)) {
@@ -335,7 +337,7 @@ export async function buildManufacturingDrawings(env) {
     if (!Array.isArray(report.warnings)) report.warnings = warnings.slice()
   }
   const elapsedMs = Date.now() - started
-  if (elapsedMs > DEFAULT_TIMEOUT_MS) warnings.push('加工图耗时 ' + Math.round(elapsedMs / 1000) + ' 秒，超过 180 秒预算')
+  if (elapsedMs > DEFAULT_TIMEOUT_MS) warnings.push('加工图耗时 ' + Math.round(elapsedMs / 1000) + ' 秒，超过 180 秒建议时长')
   if (options.logger && typeof options.logger.info === 'function') {
     options.logger.info('模具加工图完成', {
       sheets: sheets.length,
@@ -344,4 +346,58 @@ export async function buildManufacturingDrawings(env) {
     })
   }
   return { ok: true, sheets, report, warnings, error: null }
+}
+
+// 临时目录与成图目录在同一文件系统，避免失败的重绘把不同版次的图纸混在一起。
+export async function buildManufacturingDrawings(env) {
+  const target = env && resolvePathValue(env, env.outDir)
+  if (!target || !env.design) return renderSheets(env)
+  let stage
+  const restored = []
+  try {
+    if (!ensureDirectory(target)) {
+      return { ok: false, sheets: [], report: null, warnings: [], error: '无法创建加工图输出目录，请检查同名文件和写入权限。' + target }
+    }
+    stage = fs.mkdtempSync(path.join(path.dirname(target), '.drawing-'))
+    const result = await renderSheets({ ...env, outDir: stage })
+    if (!result.ok) return result
+    const writes = []
+    for (const sheet of result.sheets) {
+      for (const format of ['dxf', 'svg', 'pdf', 'png']) {
+        const source = sheet[format]
+        const file = path.join(target, sheet.id + '.' + format)
+        if (!source) {
+          if (fs.existsSync(file)) throw new Error('新版本缺少 ' + path.basename(file) + '，原图纸已保留')
+          continue
+        }
+        if (path.dirname(source) !== stage || path.basename(source) !== path.basename(file)) {
+          throw new Error('图纸路径与预期不符。' + sheet.id)
+        }
+        writes.push({ source, file })
+        sheet[format] = file
+      }
+    }
+    for (const { source, file } of writes) {
+      const backup = fs.existsSync(file) ? source + '.previous' : ''
+      if (backup) fs.copyFileSync(file, backup)
+      fs.renameSync(source, file)
+      restored.push({ file, backup })
+    }
+    return result
+  } catch (error) {
+    const warnings = []
+    for (const { file, backup } of restored.reverse()) {
+      try {
+        if (backup) fs.renameSync(backup, file)
+        else fs.unlinkSync(file)
+      } catch {
+        warnings.push('原图纸恢复失败，请检查 ' + (backup || file))
+      }
+    }
+    if (warnings.length) stage = null
+    const reason = error instanceof Error ? error.message : String(error)
+    return { ok: false, sheets: [], report: null, warnings, error: ['加工图写入失败，' + reason, ...warnings].join('；') }
+  } finally {
+    if (stage) fs.rmSync(stage, { recursive: true, force: true })
+  }
 }

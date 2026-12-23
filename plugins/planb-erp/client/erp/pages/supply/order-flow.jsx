@@ -6,7 +6,8 @@
  * 页面只负责选择、确认与结果提示，不直接写业务表，保证库存与凭证勾稽仍由服务端负责。
  */
 import { useState } from 'react'
-import { setEntityFocus } from '../../focus.js'
+import { DOCUMENT_PAGE_MAP, openDocumentDetail } from '../../focus.js'
+import { useActionGate } from '../../action-visibility.js'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
 import {
@@ -82,11 +83,7 @@ function stepStateLabel(state) {
 }
 
 function openDocDetail(type, id, number, navigate) {
-  const page = DOC_PAGE[type]
-  if (!page || !id || typeof navigate !== 'function') return false
-  setEntityFocus({ page, type, id, number: number || '' })
-  navigate(page)
-  return true
+  return openDocumentDetail(type, id, number, navigate)
 }
 
 function stepStateTone(state) {
@@ -112,13 +109,8 @@ function docTypeLabel(type) {
   return DOC_TYPE_LABELS[String(type || '')] || ''
 }
 
-const DOC_PAGE = {
-  sales_order: 'sales-orders', sales_quotation: 'sales-quotations', sales_contract: 'sales-contracts',
-  sales_delivery: 'sales-deliveries', sales_outbound: 'sales-outbounds', sales_invoice: 'sales-invoices', receipt: 'receipts',
-  purchase_order: 'purchase-orders', purchase_requisition: 'purchase-requisitions',
-  purchase_inbound: 'purchase-inbounds', purchase_invoice: 'purchase-invoices', payment: 'payments',
-  work_order: 'work-orders',
-}
+const DOC_PAGE = DOCUMENT_PAGE_MAP
+
 
 function docTitle(doc) {
   const label = docTypeLabel(doc.type)
@@ -401,6 +393,7 @@ const PAYMENT_KEYS = ['payment', 'payments', 'pay']
 
 export default function OrderFlowPage() {
   const { toast, confirm, navigate, bootstrap, currentPeriod } = useErp()
+  const { canWrite } = useActionGate()
   const company = (bootstrap && bootstrap.company) || {}
 
   const [tab, setTab] = useState('sales')
@@ -471,16 +464,10 @@ export default function OrderFlowPage() {
   const detailUpstream = detailLinks.filter((link) => link && link.direction === 'up')
   const detailPushState = pushStateMeta(detailRow && detailRow.push_status)
 
-  let detailPushes = detailData && Array.isArray(detailData.available_pushes) ? detailData.available_pushes : []
-  if (!detailPushes.length && detailRow && detailRow.next_step) {
-    detailPushes = [{
-      step: detailRow.next_step,
-      label: findStepLabel(detailSteps, detailRow.next_step) || '推进流程',
-      enabled: !detailClosed,
-      reason: detailClosed ? '订单已关闭，不能再推进' : '',
-    }]
-  }
-  const disabledPushes = detailPushes.filter((item) => item && item.enabled !== true)
+  const detailPushes = detailData && Array.isArray(detailData.available_pushes) ? detailData.available_pushes : []
+  // 只有宿主判定可执行（enabled）的动作才显示按钮；其余仅只读展示状态与原因
+  const actionablePushes = detailPushes.filter((item) => item && item.enabled && !detailClosed)
+  const disabledPushes = detailPushes.filter((item) => !item || !item.enabled || detailClosed)
 
   const reloadAll = () => {
     listQuery.reload()
@@ -567,12 +554,15 @@ export default function OrderFlowPage() {
             key: 'view', icon: 'eye', label: '查看',
             onClick: () => setDetail({ type, id: row.id }),
           },
-          {
-            key: 'push', icon: pushIcon(nextStep), label: '推进',
-            disabled: !nextStep || closed || Boolean(busyKey),
-            onClick: () => runPush(type, row.id, nextStep, nextLabel),
-          },
         ]
+        // 仅当宿主返回可执行的下一步（enabled）且操作员可写时才显示「推进」；草稿未审批/已关闭/待前置只保留查看
+        if (canWrite && !closed && row.next_enabled && nextStep) {
+          items.push({
+            key: 'push', icon: pushIcon(nextStep), label: '推进',
+            disabled: Boolean(busyKey),
+            onClick: () => runPush(type, row.id, nextStep, nextLabel),
+          })
+        }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
       },
     },
@@ -764,22 +754,21 @@ export default function OrderFlowPage() {
 
             <div className="erp-divider" />
             <div className="erp-small erp-strong" style={{ marginBottom: 6 }}>可下推动作</div>
-            {detailPushes.length ? (
+            {actionablePushes.length ? (
               <div className="erp-row">
-                {detailPushes.map((action, index) => {
+                {actionablePushes.map((action, index) => {
                   const step = action && action.step
                   const label = (action && action.label) || '推进'
                   const key = detailType + '-' + (detailRow.id === undefined ? '' : detailRow.id) + '-' + (step || index)
-                  const enabled = Boolean(action && action.enabled) && !detailClosed
                   const blocked = Boolean(busyKey) && busyKey !== key
                   return (
                     <Button
                       key={key}
                       icon={pushIcon(step)}
-                      variant={enabled ? 'primary' : 'secondary'}
-                      disabled={!enabled || blocked}
+                      variant="primary"
+                      disabled={blocked}
                       busy={busyKey === key}
-                      title={!enabled ? (action && action.reason ? action.reason : '当前不可下推') : label}
+                      title={label}
                       onClick={() => runPush(detailType, detailRow.id, step, label)}
                     >
                       {label}
@@ -787,13 +776,17 @@ export default function OrderFlowPage() {
                   )
                 })}
               </div>
-            ) : <div className="erp-small erp-muted">当前没有可下推动作。</div>}
+            ) : (
+              <div className="erp-small erp-muted">
+                {detailClosed ? '订单已关闭，没有可下推动作。' : '当前没有可下推动作；满足前置条件后才会出现下推按钮。'}
+              </div>
+            )}
             {disabledPushes.length ? (
               <div className="erp-warning-box is-warn" style={{ marginTop: 8 }}>
                 <Icon name="info" size={13} />
                 <span>
-                  暂不可下推：
-                  {disabledPushes.map((action) => (action.label || action.step || '动作') + '（' + (action.reason || '条件未满足') + '）').join('；')}
+                  暂不可下推（只读）：
+                  {disabledPushes.map((action) => (action.label || action.step || '动作') + '（' + (action.reason || (detailClosed ? '订单已关闭' : '条件未满足')) + '）').join('；')}
                 </span>
               </div>
             ) : null}

@@ -425,7 +425,8 @@ def shape_bbox(shape):
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     box = Bnd_Box()
-    BRepBndLib.Add_s(occ(shape), box, False)
+    # 曲面控制点的外包范围会使整件基准偏移。按几何极值定位，排除预览三角化缓存。
+    BRepBndLib.AddOptimal_s(occ(shape), box, False, False)
     if box.IsVoid():
         return None
     xmin, ymin, zmin, xmax, ymax, zmax = box.Get()

@@ -2,7 +2,9 @@
 
 对话式 PLC 编程插件：先澄清控制器、IO、动作顺序与安全联锁，再生成梯形图项目，
 在右侧「PLC 工作台」里看梯形图、切换 X 输入、运行场景并核对断言；同时导出
-`.st` / `.il` / IO `.csv` / 说明 `.md`。
+`.st` / `.il` / IO `.csv` / 说明 `.md`。交付文件主名使用中文：项目主文件名必须包含中文
+（例如 `输送线控制.plc`），导出的程序文件沿用项目中文主名（`输送线控制.st`、`输送线控制.il`、
+`输送线控制.io.csv`、`输送线控制.md`），仿真报告为 `输送线控制-仿真报告.md`。
 
 **没有左侧菜单入口**：不注册 `sidebar.panellist` 或 `main`。插件只注册右侧预览
 provider（`plc` kind）与五个 Agent 工具，入口是对话与 `.plc` 交付物。
@@ -25,9 +27,10 @@ pnpm run plugins:sync     # 同步到 .planb-dsh-runtime/home/plugins/planb-plc
    `ask_user_question` 只问 2–4 个关键项。需求缺少控制器、IO、动作顺序或
    安全/联锁时，插件不会直接猜。
 2. **生成**：确认后调用 `plc_generate`。工具先校验，有错误不落盘；成功后
-   写入 `.plc` 项目与 `.st` / `.il` / `.io.csv` / `.md`。
+   写入中文主名的 `.plc` 项目与 `.st` / `.il` / `.io.csv` / `.md`；省略路径时按项目名称生成
+   `plc/<中文名称>/<中文名称>.plc`。
 3. **仿真**：调用 `plc_simulate` 跑项目里的场景，返回断言与最终状态，并写
-   `.simulation.md`。
+   `<项目主名>-仿真报告.md`。
 4. **查看**：Agent 用 `present` 展示交付物；点击 `.plc` 文件即可在右侧打开
    PLC 工作台。
 
@@ -147,13 +150,17 @@ X 输入在输入条或监视表里切换；Y/M/T/C/D 由扫描逻辑写入。
 | 工具 | 作用 |
 | --- | --- |
 | `plc_clarify` | 生成澄清清单与可直接用于 `ask_user_question` 的 questions；不写文件 |
-| `plc_generate` | 校验并创建/覆盖 `.plc`，同时导出 `.st` / `.il` / `.io.csv` / `.md` |
+| `plc_generate` | 校验并创建/覆盖中文主名的 `.plc`，同时导出 `.st` / `.il` / `.io.csv` / `.md` |
 | `plc_validate` | 只读校验地址、类型、输出驱动、预设、场景/断言引用 |
-| `plc_simulate` | 运行场景/自由仿真，返回断言、最终状态并写 `.simulation.md` |
+| `plc_simulate` | 运行场景/自由仿真，返回断言、最终状态并写 `<项目主名>-仿真报告.md` |
 | `plc_export` | 重新导出选定的 ST / IL / CSV / MD |
 
 所有路径都限制在当前会话工作区；只读权限拒绝写入；覆盖已有 `.plc` 需要
-`overwrite: true`。生成工具不会执行用户提供的脚本或命令。
+`overwrite: true`。生成工具不会执行用户提供的脚本或命令。项目主文件名不含中文时，
+生成工具会用中文报错并提示改用中文文件名；已有英文名的旧项目仍可读取、校验、仿真和导出。
+旧项目重新导出或写仿真报告时，会按项目的中文名称生成中文主文件名。
+工具返回只说明完成内容、关键结果、风险和下一步，不展示内部字段名或程序代码片段；
+导出的项目说明只保留参数、IO 清单、梯形图逻辑说明、场景与边界，不写入源码或实现说明。
 
 ## 程序文件边界
 
@@ -171,16 +178,16 @@ X 输入在输入条或监视表里切换；Y/M/T/C/D 由扫描逻辑写入。
 pnpm run verify:plc
 ```
 
-验收脚本不启动 Electron、不调用模型，覆盖：项目校验、启动保持/停止复位、
+验收脚本不启动 Electron、不调用模型，覆盖：项目校验、中文主名与默认路径、启动保持/停止复位、
 计数与定时器、比较/MOVE/ADD/TOF、ST/IL/CSV/Markdown 导出、五个宿主工具、
-路径穿越拒绝、只读拒绝、覆盖保护与客户端 bundle 注册（24 项）。
+路径穿越拒绝、只读拒绝、覆盖保护与客户端 bundle 注册（29 项）。
 
 UI 截图可用宿主截图驱动：
 
 ```bash
 PLANB_UI_SHOTS=/tmp/plc-shots \
 PLANB_UI_SHOTS_PLC=1 \
-PLANB_UI_SHOTS_PLC_PATH=plc/conveyor/conveyor.plc \
+PLANB_UI_SHOTS_PLC_PATH=plc/输送线控制/输送线控制.plc \
 pnpm run start:no-build
 ```
 

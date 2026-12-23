@@ -434,8 +434,8 @@ async function main() {
     assert.equal(fit.material.thermoplastic, true)
     assert.equal(fit.evidence.quantity, 50000, 'evidence.quantity=' + fit.evidence.quantity)
     assert.equal(fit.evidence.solidCount, 1)
-    const report = readTextIfExists(path.join(folderOf('gate-analyze-suitable'), 'input', 'input-report.md'))
-    assert.match(report, /工艺可行性/, 'input-report.md 未写入工艺可行性章节')
+    const report = readTextIfExists(path.join(folderOf('gate-analyze-suitable'), 'input', '产品分析说明.md'))
+    assert.match(report, /工艺可行性/, '产品分析说明.md 未写入工艺可行性章节')
     suitableFit = fit
     verdictLog.push({ case: '正常塑料件/analyze', detail: fitSummary(fit) })
     return fitSummary(fit)
@@ -459,7 +459,7 @@ async function main() {
     const fit = assertProcessFitShape(report.processFit, { verdict: 'suitable' })
     assert.equal(fit.blockers.length, 0)
     verdictLog.push({ case: '正常塑料件/scheme', detail: fitSummary(fit) })
-    return 'report.processFit ' + fitSummary(fit) + ' · report.json/.mold 已生成'
+    return 'report.processFit ' + fitSummary(fit) + ' · 方案文件与方案数据已生成'
   })
 
   // 拒绝场景：analyze 取证 + scheme 拒绝 + 目录清理
@@ -472,8 +472,9 @@ async function main() {
         assert.match(output, /工艺可行性/, 'analyze output 未显示工艺可行性判定')
         assert.match(output, /不建议/, 'analyze output 未显示「不建议」')
         assert.match(output, /替代工艺|建议工艺|替代方案/, 'analyze output 未给出替代工艺')
-        assert.match(output, /mold_scheme_generate/, 'analyze output 未提示后续 mold_scheme_generate 会拒绝生成')
+        assert.match(output, /不会生成模具方案|不会再生成方案/, 'analyze output 未提示后续不会生成模具方案')
         assert.match(output, /未生成|不会.*生成|拒绝生成/, 'analyze output 未提示不会生成方案')
+        assert.doesNotMatch(output, /mold_scheme_generate|\bPython\b|\bJSON\b|schema/i, 'analyze output 含工具名或实现措辞')
         const analysis = readJson(analysisJsonOf(scenario.analyzeFolder))
         const fit = assertProcessFitShape(analysis.processFit, { verdict: 'not-recommended', sourceBase: '3d' })
         const codes = fit.blockers.map((item) => item.code)
@@ -560,12 +561,12 @@ async function main() {
       'report.risks 未加入 caution 对应的 high/medium 风险项',
     )
     // 报告文本（Markdown 与 HTML）都应有工艺可行性章节
-    const markdown = readTextIfExists(path.join(folder, 'scheme.md'))
-    const html = readTextIfExists(path.join(folder, 'report.html'))
-    assert.match(markdown, /工艺可行性/, 'scheme.md 缺少工艺可行性章节')
-    assert.match(html, /工艺可行性/, 'report.html 缺少工艺可行性章节')
+    const markdown = readTextIfExists(path.join(folder, '方案说明书.md'))
+    const html = readTextIfExists(path.join(folder, '方案报告.html'))
+    assert.match(markdown, /工艺可行性/, '方案说明书.md 缺少工艺可行性章节')
+    assert.match(html, /工艺可行性/, '方案报告.html 缺少工艺可行性章节')
     verdictLog.push({ case: '小齿轮/scheme', detail: fitSummary(fit) })
-    return fitSummary(fit) + ' · scheme.md/report.html 含工艺可行性章节'
+    return fitSummary(fit) + ' · 方案说明书.md/方案报告.html 含工艺可行性章节'
   })
 
   // mold_reference 三档与替代工艺
@@ -581,7 +582,7 @@ async function main() {
   })
 
   // 所有拒绝路径的产物汇总复核（gate-contract.md §7 最后一条）
-  await check('所有拒绝路径都没有 report.json/.mold/drawings/3d', () => {
+  await check('所有拒绝路径都没有方案文件/方案数据/图纸/三维目录', () => {
     const findings = []
     for (const scenario of REFUSAL_SCENARIOS) {
       const folder = folderOf(scenario.schemeFolder)

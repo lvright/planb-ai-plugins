@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "planb-pack-print",
   "name": "包装印刷工程",
-  "version": "0.3.0",
-  "description": "由盒型尺寸或 SVG 刀版生成包装印刷方案：基于结构数据模型库的参数化 2D/3D 折盒、刀模/拼版/开纸图、SVG 工艺预检与特殊工艺分色图、2D 轮廓级防重叠自检、印刷工艺、BOM 与报价。",
+  "version": "0.4.0",
+  "description": "生成纸盒、瓦楞箱、软包装袋、卷筒不干胶和商业印品方案，含分层刀版、成型动画、拼版、开纸或分切、工艺、成本及签样预检。",
   "author": "iuniva",
   "icon": "package",
   "accent": "violet",
@@ -31,30 +31,82 @@
   "configFields": [
     {
       "key": "defaultStyle",
-      "label": "默认盒型",
+      "label": "默认产品结构",
       "type": "select",
       "default": "rte",
-      "description": "未指定盒型时使用的结构。",
+      "description": "未指定结构时采用的包装或印品类型。",
       "options": [
         {
-          "label": "反向插口盒（RTE）",
-          "value": "rte"
+          "value": "rte",
+          "label": "反向插口盒"
         },
         {
-          "label": "正向插口盒（STE）",
-          "value": "ste"
+          "value": "ste",
+          "label": "正向插口盒"
         },
         {
-          "label": "封套（sleeve）",
-          "value": "sleeve"
+          "value": "sleeve",
+          "label": "封套 / 套筒"
         },
         {
-          "label": "瓦楞开槽箱（RSC）",
-          "value": "rsc"
+          "value": "rsc",
+          "label": "瓦楞开槽箱（RSC）"
         },
         {
-          "label": "浅盘 / 托盘（tray）",
-          "value": "tray"
+          "value": "tray",
+          "label": "浅盘 / 托盘"
+        },
+        {
+          "value": "hsc",
+          "label": "半开槽无盖箱"
+        },
+        {
+          "value": "fol",
+          "label": "全叠盖瓦楞箱"
+        },
+        {
+          "value": "three-side-seal",
+          "label": "三边封平袋"
+        },
+        {
+          "value": "pillow",
+          "label": "背封枕袋"
+        },
+        {
+          "value": "stand-up",
+          "label": "插底自立袋"
+        },
+        {
+          "value": "side-gusset",
+          "label": "侧风琴背封袋"
+        },
+        {
+          "value": "zipper-pouch",
+          "label": "拉链自立袋"
+        },
+        {
+          "value": "roll-label",
+          "label": "圆角矩形不干胶标签"
+        },
+        {
+          "value": "round-label",
+          "label": "圆形或椭圆不干胶标签"
+        },
+        {
+          "value": "flyer",
+          "label": "单张宣传单"
+        },
+        {
+          "value": "card",
+          "label": "圆角卡片"
+        },
+        {
+          "value": "bifold",
+          "label": "对折宣传页"
+        },
+        {
+          "value": "z-fold",
+          "label": "风琴三折页"
         }
       ]
     },
@@ -63,47 +115,91 @@
       "label": "默认材料",
       "type": "select",
       "default": "SBS-350",
-      "description": "未指定材料时使用；盒型与材料家族不匹配时会拒绝。",
+      "description": "未指定材料时优先使用同家族默认材料。",
       "options": [
         {
-          "label": "SBS 白卡 250g",
-          "value": "SBS-250"
+          "value": "SBS-250",
+          "label": "SBS 单面白卡 250g"
         },
         {
-          "label": "SBS 白卡 300g",
-          "value": "SBS-300"
+          "value": "SBS-300",
+          "label": "SBS 单面白卡 300g"
         },
         {
-          "label": "SBS 白卡 350g",
-          "value": "SBS-350"
+          "value": "SBS-350",
+          "label": "SBS 单面白卡 350g"
         },
         {
-          "label": "FBB 白底白板 350g",
-          "value": "FBB-350"
+          "value": "SBS-400",
+          "label": "SBS 单面白卡 400g"
         },
         {
-          "label": "CCNB 灰底白板 350g",
-          "value": "CCNB-350"
+          "value": "FBB-300",
+          "label": "FBB 白底白板 300g"
         },
         {
-          "label": "牛卡 300g",
-          "value": "KRAFT-300"
+          "value": "FBB-350",
+          "label": "FBB 白底白板 350g"
         },
         {
-          "label": "E 楞瓦楞",
-          "value": "CORR-E"
+          "value": "CCNB-350",
+          "label": "CCNB 灰底白板 350g"
         },
         {
-          "label": "B 楞瓦楞",
-          "value": "CORR-B"
+          "value": "KRAFT-300",
+          "label": "牛卡纸 300g"
         },
         {
-          "label": "C 楞瓦楞",
-          "value": "CORR-C"
+          "value": "RECYCLED-300",
+          "label": "再生纸板 300g"
         },
         {
-          "label": "BC 双瓦楞",
-          "value": "CORR-BC"
+          "value": "CORR-E",
+          "label": "E 楞瓦楞纸板"
+        },
+        {
+          "value": "CORR-B",
+          "label": "B 楞瓦楞纸板"
+        },
+        {
+          "value": "CORR-C",
+          "label": "C 楞瓦楞纸板"
+        },
+        {
+          "value": "CORR-BC",
+          "label": "BC 双瓦楞纸板"
+        },
+        {
+          "value": "pet-pe-90",
+          "label": "PET / PE 90 μm"
+        },
+        {
+          "value": "bopp-cpp-60",
+          "label": "BOPP / CPP 60 μm"
+        },
+        {
+          "value": "pet-al-pe-100",
+          "label": "PET / 铝箔 / PE 100 μm"
+        },
+        {
+          "value": "label-paper",
+          "label": "铜版纸不干胶含底纸"
+        },
+        {
+          "value": "label-bopp",
+          "label": "白色 BOPP 不干胶含底纸"
+        },
+        {
+          "value": "coated-157",
+          "label": "双铜纸 157 g/m²"
+        },
+        {
+          "value": "coated-250",
+          "label": "双铜纸 250 g/m²"
+        },
+        {
+          "value": "uncoated-100",
+          "label": "双胶纸 100 g/m²"
         }
       ]
     },
@@ -203,6 +299,12 @@
     "preview-provider",
     "2d-drawings",
     "dxf",
-    "svg"
+    "svg",
+    "flexible-packaging",
+    "roll-label",
+    "commercial-print",
+    "gravure",
+    "web-imposition",
+    "preflight"
   ]
 }

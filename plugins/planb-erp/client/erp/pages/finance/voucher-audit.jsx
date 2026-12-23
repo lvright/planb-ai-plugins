@@ -3,6 +3,7 @@
  *
  * 左侧列表只显示当前期间未结账的草稿与已审核凭证；右侧显示勾选汇总与服务端
  * 处理结果（成功数、逐条失败原因），失败条目会保留勾选以便逐张处理。
+ * 批量审核仅出现在待审核页签，批量过账仅出现在待过账页签；无权限或已结账时隐藏。
  */
 import React, { useEffect, useState } from 'react'
 import { api } from '../../api.js'
@@ -13,6 +14,7 @@ import {
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, money, periodLabel } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const TAB_ITEMS = [
   { key: 'draft', label: '待审核' },
@@ -31,6 +33,8 @@ function periodsOf(bootstrap) {
 export default function VoucherAuditPage() {
   const { bootstrap, currentPeriod, toast, refreshBootstrap } = useErp()
   const periods = periodsOf(bootstrap)
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.accounting })
+  const canWrite = canPermission(ACTION_PERMISSIONS.accounting)
   const [period, setPeriod] = useState(currentPeriod || '')
   const [tab, setTab] = useState('draft')
   const [selected, setSelected] = useState([])
@@ -44,6 +48,7 @@ export default function VoucherAuditPage() {
   const summary = query.data ? query.data.summary : null
   const row = periods.find((item) => item.value === period)
   const closed = Boolean(row && row.status === 'closed')
+  const canBatch = canWrite && !closed
   const selectedRows = rows.filter((item) => selected.includes(item.id))
   const selectedAmount = selectedRows.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
   const makers = []
@@ -61,15 +66,15 @@ export default function VoucherAuditPage() {
   }
 
   const runBatch = async (kind) => {
-    if (!selected.length) {
-      toast('请先勾选要处理的凭证。', 'warning')
-      return
-    }
+    const targetStatus = kind === 'audit' ? 'draft' : 'audited'
+    const targets = rows.filter((item) => selected.includes(item.id) && item.status === targetStatus)
+    if (!targets.length || !canBatch) return
+    const ids = targets.map((item) => item.id)
     setBusy(kind)
     setResult(null)
     try {
       const path = kind === 'audit' ? '/accounting/vouchers/batch-audit' : '/accounting/vouchers/batch-post'
-      const data = await api.post(path, kind === 'audit' ? { ids: selected, auditor: '财务主管' } : { ids: selected })
+      const data = await api.post(path, kind === 'audit' ? { ids, auditor: '财务主管' } : { ids })
       setResult({ kind, processed: data.processed, failed: Array.isArray(data.failed) ? data.failed : [] })
       toast((kind === 'audit' ? '批量审核' : '批量过账') + '处理完成：成功 ' + data.processed + ' 张，失败 ' + (data.failed ? data.failed.length : 0) + ' 张', data.failed && data.failed.length ? 'warning' : 'success')
       setSelected([])
@@ -83,7 +88,7 @@ export default function VoucherAuditPage() {
   }
 
   const columns = [
-    {
+    ...(canBatch ? [{
       key: '__select', title: '', width: 38,
       render: (item) => (
         <span onClick={(event) => event.stopPropagation()}>
@@ -95,7 +100,7 @@ export default function VoucherAuditPage() {
           />
         </span>
       ),
-    },
+    }] : []),
     { key: 'number', title: '凭证字号', width: 104 },
     { key: 'date', title: '日期', width: 96, render: (item) => date(item.date) },
     { key: 'summary', title: '摘要', render: (item) => <span title={item.summary}>{item.summary}</span> },
@@ -181,12 +186,18 @@ export default function VoucherAuditPage() {
 
         <div className="erp-stack">
           <Section title="批量操作" icon="check">
-            <div className="erp-row" style={{ marginBottom: 10, justifyContent: 'space-between' }}>
-              <span className="erp-small erp-muted">已选 {selected.length} 张 · 借方合计 {money(selectedAmount)} · 贷方合计 {money(selectedAmount)}</span>
-              <Button size="sm" variant="ghost" onClick={toggleAll} disabled={!rows.length}>
-                {selected.length === rows.length && rows.length ? '取消全选' : '全选当前列表'}
-              </Button>
-            </div>
+            {canBatch ? (
+              <div className="erp-row" style={{ marginBottom: 10, justifyContent: 'space-between' }}>
+                <span className="erp-small erp-muted">已选 {selected.length} 张 · 借方合计 {money(selectedAmount)} · 贷方合计 {money(selectedAmount)}</span>
+                <Button size="sm" variant="ghost" onClick={toggleAll} disabled={!rows.length}>
+                  {selected.length === rows.length && rows.length ? '取消全选' : '全选当前列表'}
+                </Button>
+              </div>
+            ) : (
+              <div className="erp-small erp-muted" style={{ marginBottom: 10 }}>
+                {!canWrite ? '当前账号无记账权限，批量操作已隐藏。' : '当前期间已结账，批量操作已隐藏。'}
+              </div>
+            )}
             <div className="erp-form-grid is-1">
               <div>
                 <div className="erp-field-label">制单人</div>
@@ -194,27 +205,27 @@ export default function VoucherAuditPage() {
               </div>
             </div>
             <div className="erp-row">
-              <Button
-                icon="check"
-                variant="primary"
-                onClick={() => runBatch('audit')}
-                busy={busy === 'audit'}
-                disabled={!selected.length || closed}
-                title={closed ? '已结账期间只读' : ''}
-              >
-                批量审核
-              </Button>
-              <Button
-                icon="check-circle"
-                onClick={() => runBatch('post')}
-                busy={busy === 'post'}
-                disabled={!selected.length || closed}
-                title={closed ? '已结账期间只读' : ''}
-              >
-                批量过账
-              </Button>
+              {canBatch && tab === 'draft' && selected.length ? (
+                <Button
+                  icon="check"
+                  variant="primary"
+                  onClick={() => runBatch('audit')}
+                  busy={busy === 'audit'}
+                >
+                  批量审核
+                </Button>
+              ) : null}
+              {canBatch && tab === 'audited' && selected.length ? (
+                <Button
+                  icon="check-circle"
+                  onClick={() => runBatch('post')}
+                  busy={busy === 'post'}
+                >
+                  批量过账
+                </Button>
+              ) : null}
             </div>
-            {closed ? <div className="erp-small erp-muted" style={{ marginTop: 8 }}>已结账期间不可审核或过账。</div> : null}
+            {canBatch && !selected.length ? <div className="erp-small erp-muted" style={{ marginTop: 8 }}>勾选凭证后显示批量审核或批量过账按钮。</div> : null}
           </Section>
 
           <Section title="处理结果" icon="activity">

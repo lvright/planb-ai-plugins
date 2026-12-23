@@ -1,11 +1,12 @@
 {
   "schema": "planb-pack/materials/v1",
-  "updated": "2026-12-08",
+  "updated": "2026-12-18",
   "currency": "CNY",
   "notes": [
     "价格为 2026 年华南地区常见纸板采购参考区间，不含运费、税与最小起订量；实际报价以供应商为准。",
     "克重、厚度与耐破/边压强度是标称值，批量与回潮会造成波动；结构计算只按标称厚度与克重估算。",
-    "折叠纸盒的纹向建议与盒高方向一致；瓦楞纸板的楞向按拼版数据中的 grain 字段校验。"
+    "折叠纸盒的纹向建议与盒高方向一致；瓦楞纸板的楞向按拼版数据中的 grain 字段校验。",
+    "薄膜按整套复合结构的基材总价估算，复合、熟化和制袋另计。标签克重含底纸与胶。各项标称参数及费率均需供应商确认。"
   ],
   "boards": [
     {
@@ -376,6 +377,214 @@
       "burstKpa": 1600,
       "maxBoxMm": 1600,
       "notes": "重载/堆码场景；模切与开槽需按 7 mm 厚度留间隙。"
+    },
+    {
+      "id": "pet-pe-90",
+      "name": "PET / PE 90 μm",
+      "shortName": "PET / PE 90 μm",
+      "family": "flexible",
+      "grade": "PET/PE",
+      "gsm": 90,
+      "caliperMm": 0.09,
+      "priceCnyPerM2": 1.28,
+      "coating": "复合热封膜",
+      "recycled": false,
+      "grain": "machine",
+      "printMethods": [
+        "gravure",
+        "web-flexo",
+        "web-digital"
+      ],
+      "finishings": [
+        "film-varnish"
+      ],
+      "maxBoxMm": 1300,
+      "notes": "PET 印刷层，PE 热封层。复合前确认电晕值、附着力及封口窗口。",
+      "sealLayer": "PE",
+      "plies": 2
+    },
+    {
+      "id": "bopp-cpp-60",
+      "name": "BOPP / CPP 60 μm",
+      "shortName": "BOPP / CPP 60 μm",
+      "family": "flexible",
+      "grade": "BOPP/CPP",
+      "gsm": 56,
+      "caliperMm": 0.06,
+      "priceCnyPerM2": 0.91,
+      "coating": "复合热封膜",
+      "recycled": false,
+      "grain": "machine",
+      "printMethods": [
+        "gravure",
+        "web-flexo",
+        "web-digital"
+      ],
+      "finishings": [
+        "film-varnish"
+      ],
+      "maxBoxMm": 1300,
+      "notes": "CPP 热封层，按实测温度与停留时间做封口试验。",
+      "sealLayer": "CPP",
+      "plies": 2
+    },
+    {
+      "id": "pet-al-pe-100",
+      "name": "PET / 铝箔 / PE 100 μm",
+      "shortName": "PET / 铝箔 / PE 100 μm",
+      "family": "flexible",
+      "grade": "PET/AL/PE",
+      "gsm": 119,
+      "caliperMm": 0.1,
+      "priceCnyPerM2": 2.38,
+      "coating": "高阻隔铝箔复合膜",
+      "recycled": false,
+      "grain": "machine",
+      "printMethods": [
+        "gravure",
+        "web-flexo",
+        "web-digital"
+      ],
+      "finishings": [
+        "film-varnish"
+      ],
+      "maxBoxMm": 1300,
+      "notes": "需检测铝箔针孔、耐折性、两道复合剥离力与阻隔性。",
+      "sealLayer": "PE",
+      "plies": 3
+    },
+    {
+      "id": "label-paper",
+      "name": "铜版纸不干胶含底纸",
+      "shortName": "铜版纸不干胶含底纸",
+      "family": "label",
+      "grade": "Paper",
+      "gsm": 161,
+      "caliperMm": 0.155,
+      "priceCnyPerM2": 1.31,
+      "coating": "涂布纸 / 压敏胶 / 格拉辛底纸",
+      "recycled": false,
+      "grain": "machine",
+      "printMethods": [
+        "web-flexo",
+        "web-digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "uv-spot",
+        "foil-stamp"
+      ],
+      "maxBoxMm": 520,
+      "notes": "确认贴标曲率、基材及使用温湿度。",
+      "linerGsm": 60
+    },
+    {
+      "id": "label-bopp",
+      "name": "白色 BOPP 不干胶含底纸",
+      "shortName": "白色 BOPP 不干胶含底纸",
+      "family": "label",
+      "grade": "BOPP",
+      "gsm": 127,
+      "caliperMm": 0.132,
+      "priceCnyPerM2": 1.78,
+      "coating": "白膜 / 压敏胶 / 格拉辛底纸",
+      "recycled": false,
+      "grain": "machine",
+      "printMethods": [
+        "web-flexo",
+        "web-digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "uv-spot",
+        "foil-stamp"
+      ],
+      "maxBoxMm": 520,
+      "notes": "确认膜面附着、胶型与低温贴标适配。",
+      "linerGsm": 60
+    },
+    {
+      "id": "coated-157",
+      "name": "双铜纸 157 g/m²",
+      "shortName": "双铜纸 157 g/m²",
+      "family": "commercial",
+      "grade": "Coated",
+      "gsm": 157,
+      "caliperMm": 0.135,
+      "priceCnyPerM2": 1.14,
+      "coating": "双面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss"
+      ],
+      "maxBoxMm": 1300,
+      "notes": "适用于单张及折页，跨折图像先试折。"
+    },
+    {
+      "id": "coated-250",
+      "name": "双铜纸 250 g/m²",
+      "shortName": "双铜纸 250 g/m²",
+      "family": "commercial",
+      "grade": "Coated",
+      "gsm": 250,
+      "caliperMm": 0.23,
+      "priceCnyPerM2": 1.85,
+      "coating": "双面涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss"
+      ],
+      "maxBoxMm": 1300,
+      "notes": "适用于卡片及厚折页，折前压线。"
+    },
+    {
+      "id": "uncoated-100",
+      "name": "双胶纸 100 g/m²",
+      "shortName": "双胶纸 100 g/m²",
+      "family": "commercial",
+      "grade": "Uncoated",
+      "gsm": 100,
+      "caliperMm": 0.115,
+      "priceCnyPerM2": 0.73,
+      "coating": "未涂布",
+      "recycled": false,
+      "grain": "long",
+      "printMethods": [
+        "offset",
+        "digital"
+      ],
+      "finishings": [
+        "laminate-matte",
+        "laminate-gloss",
+        "varnish-water",
+        "uv-spot",
+        "foil-stamp",
+        "emboss"
+      ],
+      "maxBoxMm": 1300,
+      "notes": "复核吸墨、网点扩大及背透。"
     }
   ]
 }

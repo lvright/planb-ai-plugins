@@ -193,7 +193,17 @@ export function listReceivables(store, query) {
 }
 
 export function getReceivable(store, id) {
-  return getDoc(store, id, AR_DOC)
+  const detail = getDoc(store, id, AR_DOC)
+  const db = store.requireDb()
+  // 附带未过账收款草稿的占用金额，页面据此隐藏重复的登记收款入口
+  const draft = get(db, `SELECT COUNT(*) AS n, COALESCE(SUM(a.amount), 0) AS amount
+    FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id
+    WHERE a.receivable_id = ? AND r.status = 'draft'`, [Number(detail.row.id)])
+  return {
+    ...detail,
+    open_draft_count: draft ? Number(draft.n) || 0 : 0,
+    open_draft_amount: round2(draft ? draft.amount : 0),
+  }
 }
 
 export function listPayables(store, query) {
@@ -201,7 +211,17 @@ export function listPayables(store, query) {
 }
 
 export function getPayable(store, id) {
-  return getDoc(store, id, AP_DOC)
+  const detail = getDoc(store, id, AP_DOC)
+  const db = store.requireDb()
+  // 附带未过账付款草稿的占用金额，页面据此隐藏重复的登记付款入口
+  const draft = get(db, `SELECT COUNT(*) AS n, COALESCE(SUM(a.amount), 0) AS amount
+    FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+    WHERE a.payable_id = ? AND p.status = 'draft'`, [Number(detail.row.id)])
+  return {
+    ...detail,
+    open_draft_count: draft ? Number(draft.n) || 0 : 0,
+    open_draft_amount: round2(draft ? draft.amount : 0),
+  }
 }
 
 /** 手工应收单：按价税合计入账，同时确认收入与销项税。 */

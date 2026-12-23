@@ -1,6 +1,6 @@
 {
   "schema": "planb-pack/styles/v1",
-  "updated": "2026-12-08",
+  "updated": "2026-12-18",
   "styles": [
     {
       "id": "rte",
@@ -188,6 +188,435 @@
         "四墙折起后为开口结构，无顶盖；需要盖时另配天地盖盖板。",
         "墙角为对接缝，纸厚与压痕位置影响缝隙；批量前需首件试折。"
       ]
+    },
+    {
+      "id": "hsc",
+      "code": "HSC",
+      "name": "半开槽无盖箱",
+      "family": "corrugated",
+      "closure": "slotted",
+      "tuck": "none",
+      "description": "顶部敞开，底部两对摇盖，适合周转与展示。",
+      "defaults": {
+        "lengthMm": 400,
+        "widthMm": 300,
+        "depthMm": 300
+      },
+      "ranges": {
+        "lengthMm": [
+          80,
+          1600
+        ],
+        "widthMm": [
+          60,
+          1200
+        ],
+        "depthMm": [
+          80,
+          1800
+        ]
+      },
+      "boardFamilies": [
+        "corrugated"
+      ],
+      "grain": "flatX",
+      "defaultQuantity": 2000
+    },
+    {
+      "id": "fol",
+      "code": "FOL",
+      "name": "全叠盖瓦楞箱",
+      "family": "corrugated",
+      "closure": "slotted",
+      "tuck": "none",
+      "description": "前后主摇盖接近全宽，先内后外覆盖短摇盖。",
+      "defaults": {
+        "lengthMm": 360,
+        "widthMm": 220,
+        "depthMm": 240
+      },
+      "ranges": {
+        "lengthMm": [
+          80,
+          1600
+        ],
+        "widthMm": [
+          60,
+          1200
+        ],
+        "depthMm": [
+          80,
+          1800
+        ]
+      },
+      "boardFamilies": [
+        "corrugated"
+      ],
+      "grain": "flatX",
+      "defaultQuantity": 2000
+    },
+    {
+      "id": "three-side-seal",
+      "code": "THREE-SIDE-SEAL",
+      "name": "三边封平袋",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "tuck": "none",
+      "description": "单膜底折，两侧热封与顶封，无底褶。",
+      "defaults": {
+        "lengthMm": 150,
+        "widthMm": 0,
+        "depthMm": 220
+      },
+      "ranges": {
+        "lengthMm": [
+          50,
+          500
+        ],
+        "widthMm": [
+          0,
+          0
+        ],
+        "depthMm": [
+          70,
+          650
+        ]
+      },
+      "boardFamilies": [
+        "flexible"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 10000
+    },
+    {
+      "id": "pillow",
+      "code": "PILLOW",
+      "name": "背封枕袋",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "tuck": "none",
+      "description": "单膜卷筒，背部鳍封与两端横封。",
+      "defaults": {
+        "lengthMm": 120,
+        "widthMm": 0,
+        "depthMm": 190
+      },
+      "ranges": {
+        "lengthMm": [
+          50,
+          500
+        ],
+        "widthMm": [
+          0,
+          0
+        ],
+        "depthMm": [
+          70,
+          650
+        ]
+      },
+      "boardFamilies": [
+        "flexible"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 10000
+    },
+    {
+      "id": "stand-up",
+      "code": "STAND-UP",
+      "name": "插底自立袋",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "tuck": "none",
+      "description": "单膜折入底褶，底深为完全展开尺寸。",
+      "defaults": {
+        "lengthMm": 160,
+        "widthMm": 70,
+        "depthMm": 240
+      },
+      "ranges": {
+        "lengthMm": [
+          50,
+          500
+        ],
+        "widthMm": [
+          20,
+          250
+        ],
+        "depthMm": [
+          70,
+          650
+        ]
+      },
+      "boardFamilies": [
+        "flexible"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 10000
+    },
+    {
+      "id": "side-gusset",
+      "code": "SIDE-GUSSET",
+      "name": "侧风琴背封袋",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "tuck": "none",
+      "description": "左右各折入半侧深，背封和端封。",
+      "defaults": {
+        "lengthMm": 140,
+        "widthMm": 60,
+        "depthMm": 260
+      },
+      "ranges": {
+        "lengthMm": [
+          50,
+          500
+        ],
+        "widthMm": [
+          20,
+          250
+        ],
+        "depthMm": [
+          70,
+          650
+        ]
+      },
+      "boardFamilies": [
+        "flexible"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 10000
+    },
+    {
+      "id": "zipper-pouch",
+      "code": "ZIPPER-POUCH",
+      "name": "拉链自立袋",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "tuck": "none",
+      "description": "插底结构，双面拉链带和易撕定位。",
+      "defaults": {
+        "lengthMm": 180,
+        "widthMm": 80,
+        "depthMm": 260
+      },
+      "ranges": {
+        "lengthMm": [
+          50,
+          500
+        ],
+        "widthMm": [
+          20,
+          250
+        ],
+        "depthMm": [
+          70,
+          650
+        ]
+      },
+      "boardFamilies": [
+        "flexible"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 10000
+    },
+    {
+      "id": "roll-label",
+      "code": "ROLL-LABEL",
+      "name": "圆角矩形不干胶标签",
+      "family": "label",
+      "closure": "kiss-cut",
+      "tuck": "none",
+      "description": "底纸连续，面材半穿模切，圆角半径可调。",
+      "defaults": {
+        "lengthMm": 80,
+        "widthMm": 50,
+        "depthMm": 0
+      },
+      "ranges": {
+        "lengthMm": [
+          20,
+          350
+        ],
+        "widthMm": [
+          20,
+          450
+        ],
+        "depthMm": [
+          0,
+          0
+        ]
+      },
+      "boardFamilies": [
+        "label"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 10000
+    },
+    {
+      "id": "round-label",
+      "code": "ROUND-LABEL",
+      "name": "圆形或椭圆不干胶标签",
+      "family": "label",
+      "closure": "kiss-cut",
+      "tuck": "none",
+      "description": "长宽为两轴直径，等径时生成圆形半穿线。",
+      "defaults": {
+        "lengthMm": 60,
+        "widthMm": 60,
+        "depthMm": 0
+      },
+      "ranges": {
+        "lengthMm": [
+          20,
+          350
+        ],
+        "widthMm": [
+          20,
+          450
+        ],
+        "depthMm": [
+          0,
+          0
+        ]
+      },
+      "boardFamilies": [
+        "label"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 10000
+    },
+    {
+      "id": "flyer",
+      "code": "FLYER",
+      "name": "单张宣传单",
+      "family": "commercial",
+      "closure": "trim",
+      "tuck": "none",
+      "description": "成品长宽，四边裁切，支持双面印刷。",
+      "defaults": {
+        "lengthMm": 210,
+        "widthMm": 297,
+        "depthMm": 0
+      },
+      "ranges": {
+        "lengthMm": [
+          20,
+          900
+        ],
+        "widthMm": [
+          20,
+          1100
+        ],
+        "depthMm": [
+          0,
+          0
+        ]
+      },
+      "boardFamilies": [
+        "commercial"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 1000
+    },
+    {
+      "id": "card",
+      "code": "CARD",
+      "name": "圆角卡片",
+      "family": "commercial",
+      "closure": "trim",
+      "tuck": "none",
+      "description": "成品长宽，按指定圆角裁切。",
+      "defaults": {
+        "lengthMm": 90,
+        "widthMm": 54,
+        "depthMm": 0
+      },
+      "ranges": {
+        "lengthMm": [
+          20,
+          900
+        ],
+        "widthMm": [
+          20,
+          1100
+        ],
+        "depthMm": [
+          0,
+          0
+        ]
+      },
+      "boardFamilies": [
+        "commercial"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 1000
+    },
+    {
+      "id": "bifold",
+      "code": "BIFOLD",
+      "name": "对折宣传页",
+      "family": "commercial",
+      "closure": "trim",
+      "tuck": "none",
+      "description": "折后单页尺寸，展开两联，中央折线。",
+      "defaults": {
+        "lengthMm": 148,
+        "widthMm": 210,
+        "depthMm": 0
+      },
+      "ranges": {
+        "lengthMm": [
+          20,
+          900
+        ],
+        "widthMm": [
+          20,
+          1100
+        ],
+        "depthMm": [
+          0,
+          0
+        ]
+      },
+      "boardFamilies": [
+        "commercial"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 1000
+    },
+    {
+      "id": "z-fold",
+      "code": "Z-FOLD",
+      "name": "风琴三折页",
+      "family": "commercial",
+      "closure": "trim",
+      "tuck": "none",
+      "description": "折后单页尺寸，展开三等联，两道反向折线。",
+      "defaults": {
+        "lengthMm": 99,
+        "widthMm": 210,
+        "depthMm": 0
+      },
+      "ranges": {
+        "lengthMm": [
+          20,
+          900
+        ],
+        "widthMm": [
+          20,
+          1100
+        ],
+        "depthMm": [
+          0,
+          0
+        ]
+      },
+      "boardFamilies": [
+        "commercial"
+      ],
+      "grain": "flatY",
+      "defaultQuantity": 1000
     }
   ]
 }

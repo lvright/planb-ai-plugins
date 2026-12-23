@@ -13,6 +13,7 @@
  */
 import React, { useMemo, useState } from 'react'
 import { setEntityFocus, useFocusDetail } from '../../focus.js'
+import { useActionGate } from '../../action-visibility.js'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
 import {
@@ -102,6 +103,7 @@ function emptyForm(period, warehouses) {
 export default function PurchaseOrdersPage() {
   const { currentPeriod, toast, confirm, refreshBootstrap, navigate, currentUser } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) })
   const lookups = useLookups({ suppliers: true, materials: true, warehouses: true, employees: true })
 
   const [keyword, setKeyword] = useState('')
@@ -408,7 +410,17 @@ export default function PurchaseOrdersPage() {
       toast('选中的订单中没有可下推的已确认订单', 'warning')
       return
     }
-    setBatchPush({ open: true, step: '', rows: rowsToPush, running: false, results: null })
+    let steps = null
+    for (const row of rowsToPush) {
+      const available = Array.isArray(row.push_available_steps) ? row.push_available_steps : []
+      steps = steps === null ? new Set(available) : new Set(available.filter((step) => steps.has(step)))
+    }
+    const options = PUSH_TARGET_OPTIONS.filter((item) => !steps || steps.has(item.value))
+    if (!options.length) {
+      toast('选中的订单当前没有共同可下推的目标', 'warning')
+      return
+    }
+    setBatchPush({ open: true, step: '', rows: rowsToPush, steps: options.map((item) => item.value), running: false, results: null })
   }
 
   const closeBatchPush = () => {
@@ -450,12 +462,12 @@ export default function PurchaseOrdersPage() {
 
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    if (!list.length) return []
-    const launchers = list.filter((row) => canLaunchApproval(row.approval_status))
-    const drafts = list.filter((row) => row.status === 'draft' && !guard.isClosed(row.period))
-    const confirmed = list.filter((row) => row.status === 'confirmed' && !guard.isClosed(row.period))
-    const pushable = list.filter((row) => row.status === 'confirmed' && !guard.isClosed(row.period))
-    const confirmable = drafts.filter((row) => !confirmBlockedByApproval(row))
+    if (!list.length || !canWrite) return []
+    const launchers = list.filter((row) => allow({ statuses: ['draft'], approval: 'launchable' }, row))
+    const drafts = list.filter((row) => allow({ statuses: ['draft'], approval: 'not_pending' }, row))
+    const confirmed = list.filter((row) => allow({ statuses: ['confirmed'] }, row))
+    const pushable = list.filter((row) => allow({ statuses: ['confirmed'], when: (doc) => Number(doc.push_available_count) > 0 }, row))
+    const confirmable = list.filter((row) => allow({ statuses: ['draft'], approval: 'passed', approvalRequired: confirmRequiresApproval }, row))
     const items = []
     if (launchers.length) items.push({ key: 'approval-launch', label: '批量提交审核', onClick: async () => { await runApprovalBatch(launchers, helpers) } })
     if (pushable.length) items.push({ key: 'batch-push', label: '批量下推 (' + pushable.length + ')', onClick: async () => { openBatchPush(pushable) } })
@@ -487,40 +499,37 @@ export default function PurchaseOrdersPage() {
     {
       key: 'actions', title: '操作', width: 200, align: 'center',
       render: (row) => {
-        const closed = guard.isClosed(row.period)
         const items = [
           { key: 'view', icon: 'eye', label: '查看详情', onClick: () => setDetailId(row.id) },
-          { key: 'flow', icon: 'link', label: '下推', onClick: () => setFlowId(row.id) },
           { key: 'print', icon: 'printer', label: '打印', onClick: () => setPrintId(row.id) },
         ]
-        // 未提交审核 / 已驳回 / 已撤销可再次提交审核
-        if (canLaunchApproval(row.approval_status)) {
+        // 下推仅在已确认、未关闭、期间开放、有可下推动作且有写权限时显示；其余只保留只读查看链路
+        const pushable = canWrite && allow({ statuses: ['confirmed'], when: (doc) => Number(doc.push_available_count) > 0 }, row)
+        if (pushable) {
+          items.push({ key: 'flow', icon: 'link', label: '下推', onClick: () => setFlowId(row.id) })
+        } else if (row.status === 'confirmed' || row.status === 'closed') {
+          items.push({ key: 'flow-view', icon: 'link', label: '查看链路', onClick: () => setFlowId(row.id) })
+        }
+        if (canWrite && allow({ statuses: ['draft'], approval: 'launchable' }, row)) {
           items.push({ key: 'approval-launch', icon: 'send', label: '提交审核', onClick: () => setApprovalRow(row) })
         }
-        // 「查看审批」仅待审批申请显示；在本页打开受控审批流抽屉就地处理，不再跳审批中心
         if (row.approval_status === 'pending') {
           items.push({ key: 'approval-view', icon: 'check-circle', label: '查看审批', shortLabel: '审批', onClick: () => setApprovalDocId(row.id) })
         }
         if (row.status === 'draft') {
-          const approvalBlocked = confirmBlockedByApproval(row)
-          items.push({
-            key: 'confirm', icon: 'check-circle',
-            label: closed ? row.period + ' 期间已结账，不能确认订单' : (approvalBlocked ? '需审批通过后确认' : '确认订单'),
-            disabled: closed || approvalBlocked,
-            onClick: () => runAction(row, 'confirm', '确认采购订单', '确认后订单可用于入库与开票，且不能再修改明细。', '确认订单', '采购订单已确认'),
-          })
-          items.push({
-            key: 'delete', icon: 'trash', danger: true,
-            label: closed ? row.period + ' 期间已结账，不能删除订单' : '删除草稿',
-            disabled: closed,
-            onClick: () => removeOrder(row),
-          })
+          if (allow({ statuses: ['draft'], approval: 'passed', approvalRequired: confirmRequiresApproval }, row)) {
+            items.push({
+              key: 'confirm', icon: 'check-circle', label: '确认订单',
+              onClick: () => runAction(row, 'confirm', '确认采购订单', '确认后订单可用于入库与开票，且不能再修改明细。', '确认订单', '采购订单已确认'),
+            })
+          }
+          if (allow({ statuses: ['draft'], approval: 'not_pending' }, row)) {
+            items.push({ key: 'delete', icon: 'trash', danger: true, label: '删除草稿', onClick: () => removeOrder(row) })
+          }
         }
-        if (row.status === 'confirmed') {
+        if (row.status === 'confirmed' && allow({ statuses: ['confirmed'] }, row)) {
           items.push({
-            key: 'close', icon: 'lock',
-            label: closed ? row.period + ' 期间已结账，不能关闭订单' : '关闭订单',
-            disabled: closed,
+            key: 'close', icon: 'lock', label: '关闭订单',
             onClick: () => runAction(row, 'close', '关闭采购订单', '关闭后订单不能再入库或开票，仅用于归档。', '关闭订单', '采购订单已关闭'),
           })
         }
@@ -569,10 +578,12 @@ export default function PurchaseOrdersPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="link" onClick={openRequisitionPicker} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新增采购订单' : '从审批通过且未转单的采购申请单引入明细'}>引入采购申请</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新增采购订单' : '新增采购订单'}>新增采购订单</Button>
+            {canWrite && !guard.currentClosed ? (
+              <>
+                <Button icon="link" onClick={openRequisitionPicker}>引入采购申请</Button>
+                <Button icon="plus" variant="primary" onClick={openCreate}>新增采购订单</Button>
+              </>
+            ) : null}
           </>
         )}
       />
@@ -620,7 +631,7 @@ export default function PurchaseOrdersPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的采购订单"
           emptyDescription="调整筛选条件，或新建一张采购订单作为入库与开票依据。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增采购订单</Button>}
+          emptyAction={!canWrite || guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增采购订单</Button>}
         />
       )}
 
@@ -656,7 +667,7 @@ export default function PurchaseOrdersPage() {
               <Select
                 value={batchPush.step}
                 onChange={(event) => setBatchPush({ ...batchPush, step: event.target.value })}
-                options={PUSH_TARGET_OPTIONS}
+                options={PUSH_TARGET_OPTIONS.filter((item) => !batchPush.steps || batchPush.steps.includes(item.value))}
                 placeholder="请选择要生成的下游单据"
                 disabled={batchPush.running || Boolean(batchPush.results)}
               />
@@ -793,10 +804,16 @@ export default function PurchaseOrdersPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            <Button icon="edit" onClick={() => navigate('order-changes')}>变更单</Button>
-            <Button icon="link" onClick={() => setFlowId(detailRow.id)}>上查/下推</Button>
             <Button icon="printer" onClick={() => setPrintId(detailRow.id)}>打印</Button>
-            {canLaunchApproval(detailRow.approval_status) ? (
+            {canWrite && detailRow.status === 'confirmed' && allow({ approval: 'not_pending' }, detailRow) ? (
+              <Button icon="edit" onClick={() => navigate('order-changes')}>变更单</Button>
+            ) : null}
+            {canWrite && detailRow.status === 'confirmed' && !detailClosed && Number(detailRow.push_available_count) > 0 ? (
+              <Button icon="link" onClick={() => setFlowId(detailRow.id)}>上查/下推</Button>
+            ) : (detailRow.status === 'confirmed' || detailRow.status === 'closed' ? (
+              <Button icon="link" onClick={() => setFlowId(detailRow.id)}>查看链路</Button>
+            ) : null)}
+            {canWrite && detailRow.status === 'draft' && allow({ statuses: ['draft'], approval: 'launchable' }, detailRow) ? (
               <Button icon="send" onClick={() => { setDetailId(0); setApprovalRow(detailRow) }}>提交审核</Button>
             ) : null}
             {detailRow.approval_status === 'pending' ? (
@@ -804,19 +821,28 @@ export default function PurchaseOrdersPage() {
             ) : null}
             {detailRow.status === 'draft' && !detailClosed ? (
               <>
-                <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
-                <Button icon="trash" variant="outline" onClick={() => removeOrder(detailRow)}>删除</Button>
-                <Button icon="check-circle" variant="primary" disabled={confirmBlockedByApproval(detailRow)}
-                  title={confirmBlockedByApproval(detailRow) ? '需审批通过后才能确认订单' : '确认采购订单'}
-                  onClick={() => runAction(detailRow, 'confirm', '确认采购订单', '确认后订单可用于入库与开票，且不能再修改明细。', '确认订单', '采购订单已确认')}>
-                  {confirmBlockedByApproval(detailRow) ? '需审批通过后确认' : '确认订单'}
-                </Button>
+                {allow({ statuses: ['draft'], approval: 'not_pending' }, detailRow) ? (
+                  <>
+                    <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
+                    <Button icon="trash" variant="outline" onClick={() => removeOrder(detailRow)}>删除</Button>
+                  </>
+                ) : null}
+                {allow({ statuses: ['draft'], approval: 'passed', approvalRequired: confirmRequiresApproval }, detailRow) ? (
+                  <Button icon="check-circle" variant="primary"
+                    onClick={() => runAction(detailRow, 'confirm', '确认采购订单', '确认后订单可用于入库与开票，且不能再修改明细。', '确认订单', '采购订单已确认')}>
+                    确认订单
+                  </Button>
+                ) : null}
               </>
             ) : null}
             {detailRow.status === 'confirmed' && !detailClosed ? (
               <>
-                <Button icon="package" onClick={() => { setDetailId(0); navigate('purchase-inbounds') }}>去入库</Button>
-                <Button icon="lock" variant="warning" onClick={() => runAction(detailRow, 'close', '关闭采购订单', '关闭后订单不能再入库或开票，仅用于归档。', '关闭订单', '采购订单已关闭')}>关闭订单</Button>
+                {canWrite && (Array.isArray(detailRow.push_available_steps) ? detailRow.push_available_steps.includes('inbound') : Number(detailRow.push_available_count) > 0) ? (
+                  <Button icon="package" onClick={() => { setDetailId(0); navigate('purchase-inbounds') }}>去入库</Button>
+                ) : null}
+                {allow({ statuses: ['confirmed'] }, detailRow) ? (
+                  <Button icon="lock" variant="warning" onClick={() => runAction(detailRow, 'close', '关闭采购订单', '关闭后订单不能再入库或开票，仅用于归档。', '关闭订单', '采购订单已关闭')}>关闭订单</Button>
+                ) : null}
               </>
             ) : null}
           </>

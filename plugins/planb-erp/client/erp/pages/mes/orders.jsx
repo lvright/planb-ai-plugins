@@ -13,6 +13,7 @@ import {
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, money, periodLabel, qty, statusLabel } from '../../format.js'
+import { useActionGate } from '../../action-visibility.js'
 import { ClosedPeriodNotice, defaultDateOf, usePeriodGuard } from '../supply/kit.jsx'
 
 const STATUS_TABS = [
@@ -20,6 +21,7 @@ const STATUS_TABS = [
   { key: 'planned', label: '已计划' },
   { key: 'released', label: '已下达' },
   { key: 'in_progress', label: '生产中' },
+  { key: 'paused', label: '已暂停' },
   { key: 'completed', label: '已完工' },
   { key: 'closed', label: '已关闭' },
 ]
@@ -38,6 +40,12 @@ function orderClosedOf(guard, row) {
   return guard.isClosed(period)
 }
 
+/** 未完工数量：剩余不超过 0.004 视为已完工，不再显示完工动作。 */
+function remainingOf(row) {
+  if (!row) return 0
+  return Math.max(0, Number(row.qty || 0) - Number(row.completed_qty || 0))
+}
+
 function operationTone(status) {
   if (status === 'done') return 'success'
   if (status === 'doing') return 'amber'
@@ -47,6 +55,7 @@ function operationTone(status) {
 export default function MesOrdersPage() {
   const { currentPeriod, toast, confirm, navigate } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => orderClosedOf(guard, row) })
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -182,7 +191,7 @@ export default function MesOrdersPage() {
   }
 
   const openComplete = (row) => {
-    const remaining = Math.max(0, Number(row.qty) - Number(row.completed_qty))
+    const remaining = remainingOf(row)
     setCompleteTarget(row)
     setCompleteQty(String(remaining > 0 ? remaining : row.qty))
     setCompleteError('')
@@ -245,17 +254,19 @@ export default function MesOrdersPage() {
     return true
   }
 
-  // 已结账期间与已关闭工单不进入批量队列；完工只对已下达 / 生产中且有剩余数量的工单可用。
+  // 写操作按状态、期间、权限与剩余数量统一判断；不满足条件的工单不进入批量队列。
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const open = list.filter((row) => row.status !== 'closed' && !orderClosedOf(guard, row))
-    const planned = open.filter((row) => row.status === 'planned')
-    const released = open.filter((row) => row.status === 'released')
-    const working = open.filter((row) => row.status === 'in_progress')
-    const paused = open.filter((row) => row.status === 'paused')
-    const completable = open.filter((row) => (row.status === 'released' || row.status === 'in_progress') && Number(row.qty) - Number(row.completed_qty) > 0.004)
-    const closeable = open.filter((row) => row.status !== 'planned')
+    const planned = list.filter((row) => allow({ statuses: ['planned'] }, row))
+    const released = list.filter((row) => allow({ statuses: ['released'] }, row))
+    const working = list.filter((row) => allow({ statuses: ['in_progress'] }, row))
+    const paused = list.filter((row) => allow({ statuses: ['paused'] }, row))
+    const completable = list.filter((row) => allow({
+      statuses: ['released', 'in_progress', 'completed'],
+      when: (item) => remainingOf(item) > 0.004,
+    }, row))
+    const closeable = list.filter((row) => allow({ notStatuses: ['planned', 'closed'] }, row))
     const items = []
     if (planned.length) items.push({ key: 'release', label: '批量下达 (' + planned.length + ')', onClick: async () => { if (await batchAction('release', planned, '下达')) helpers.clear() } })
     if (released.length) items.push({ key: 'start', label: '批量开工 (' + released.length + ')', onClick: async () => { if (await batchAction('start', released, '开工')) helpers.clear() } })
@@ -267,16 +278,16 @@ export default function MesOrdersPage() {
   }
 
   const rowActionItems = (row) => {
-    const closed = orderClosedOf(guard, row)
     const items = [{ key: 'view', icon: 'eye', label: '查看详情', onClick: () => setDetailId(row.id) }]
-    if (!closed) {
-      if (row.status === 'planned') items.push({ key: 'release', icon: 'send', label: '下达工单', onClick: () => runAction(row, 'release') })
-      if (row.status === 'released') items.push({ key: 'start', icon: 'play', label: '开工', onClick: () => runAction(row, 'start') })
-      if (row.status === 'in_progress') items.push({ key: 'pause', icon: 'pause', label: '暂停生产', onClick: () => runAction(row, 'pause') })
-      if (row.status === 'paused') items.push({ key: 'resume', icon: 'play', label: '恢复生产', onClick: () => runAction(row, 'resume') })
-      if (row.status === 'released' || row.status === 'in_progress') items.push({ key: 'complete', icon: 'check-circle', label: '完工', onClick: () => openComplete(row) })
-      if (row.status !== 'planned' && row.status !== 'closed') items.push({ key: 'close', icon: 'lock', label: '关闭工单', danger: true, onClick: () => runAction(row, 'close') })
-    }
+    if (allow({ statuses: ['planned'] }, row)) items.push({ key: 'release', icon: 'send', label: '下达工单', onClick: () => runAction(row, 'release') })
+    if (allow({ statuses: ['released'] }, row)) items.push({ key: 'start', icon: 'play', label: '开工', onClick: () => runAction(row, 'start') })
+    if (allow({ statuses: ['in_progress'] }, row)) items.push({ key: 'pause', icon: 'pause', label: '暂停生产', onClick: () => runAction(row, 'pause') })
+    if (allow({ statuses: ['paused'] }, row)) items.push({ key: 'resume', icon: 'play', label: '恢复生产', onClick: () => runAction(row, 'resume') })
+    if (allow({
+      statuses: ['released', 'in_progress', 'completed'],
+      when: (item) => remainingOf(item) > 0.004,
+    }, row)) items.push({ key: 'complete', icon: 'check-circle', label: '完工', onClick: () => openComplete(row) })
+    if (allow({ notStatuses: ['planned', 'closed'] }, row)) items.push({ key: 'close', icon: 'lock', label: '关闭工单', danger: true, onClick: () => runAction(row, 'close') })
     return items
   }
 
@@ -360,7 +371,15 @@ export default function MesOrdersPage() {
     { key: 'amount', title: '金额', width: 108, align: 'right', render: (row) => money(row.amount) },
   ]
 
-  const canQuickReport = detailRow && (detailRow.status === 'released' || detailRow.status === 'in_progress') && !detailClosed
+  // 新建与表单一律按日期所在期间判断；详情「去报工」同样受权限、期间与剩余数量约束。
+  const canCreate = canWrite && !guard.currentClosed
+  const formPeriod = form ? String(form.date || '').slice(0, 7) : ''
+  const formPeriodClosed = Boolean(formPeriod) && guard.isClosed(formPeriod)
+  const canSave = canWrite && Boolean(form) && !formPeriodClosed
+  const canQuickReport = detailRow ? allow({
+    statuses: ['released', 'in_progress'],
+    when: (row) => remainingOf(row) > 0.004 && !guard.currentClosed,
+  }, detailRow) : false
   const statusMap = {}
   for (const item of statusCounts || []) statusMap[item.status] = Number(item.count || 0)
   const statusTotal = statusCounts
@@ -375,8 +394,7 @@ export default function MesOrdersPage() {
         actions={(
           <>
             <Button icon="clipboard" onClick={() => navigate('mes-report')}>扫码报工</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新建工单' : '新建工单'}>新建工单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate}>新建工单</Button> : null}
           </>
         )}
       />
@@ -423,7 +441,7 @@ export default function MesOrdersPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的工单"
           emptyDescription="调整筛选条件，或新建工单；下达后即可在扫码报工页提交良品与不良。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建工单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建工单</Button> : undefined}
         />
       )}
 
@@ -436,13 +454,14 @@ export default function MesOrdersPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy}>保存工单</Button>
+            {canSave ? <Button variant="primary" onClick={save} busy={busy}>保存工单</Button> : null}
           </>
         )}
       >
         {form ? (
           <>
             {formError ? <div className="erp-warning-box is-danger" style={{ marginBottom: 12 }}><Icon name="alert-circle" size={14} />{formError}</div> : null}
+            {formPeriodClosed ? <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}><Icon name="lock" size={14} />{formPeriod} 期间已结账，不能新建工单，请改选未结账期间的下单日期。</div> : null}
             <FormGrid columns={3}>
               <Field label="下单日期" required><Input type="date" value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value })} /></Field>
               <Field label="成品" required>

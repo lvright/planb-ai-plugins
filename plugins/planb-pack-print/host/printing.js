@@ -107,7 +107,7 @@ function methodCandidates(cat, board, family) {
   const supported = new Set(Array.isArray(board && board.printMethods) ? board.printMethods : [])
   return all.filter((method) => {
     if (!method || !method.id) return false
-    if (method.family !== family) return false
+    if (method.family !== family && !method.families?.includes(family)) return false
     if (supported.size > 0 && !supported.has(method.id)) return false
     return true
   })
@@ -155,7 +155,7 @@ function decorateCandidates(cat, board, context, sheet, warnings) {
     const cost = estimateMethod(method, context)
     return { method, fit, colorOk, cost }
   })
-  if (decorated.length === 0) warnings.push('纸板 ' + context.boardName + ' 没有与 ' + context.family + ' 家族匹配的印刷方式，已按默认规则估算。')
+  if (decorated.length === 0) warnings.push('纸板 ' + context.boardName + ' 没有与当前产品类型匹配的印刷方式，已按默认规则估算。')
   return decorated
 }
 
@@ -202,7 +202,7 @@ function selectionReason(chosen, context, decorated, auto) {
     if (context.family === 'corrugated') {
       parts.push('瓦楞箱优先联线柔性版：水性墨、可联线开槽/模切，适合运输包装')
     } else if (method.id === 'digital') {
-      parts.push('订单 ' + context.quantity + ' 件不超过数码经济批量 ' + DIGITAL_BATCH_MAX_QUANTITY + ' 件，数字印刷无版费、调机短')
+      parts.push('订单 ' + context.quantity + ' 件，数字印刷符合当前开纸及幅宽条件，无版费、调机短')
     } else if (context.quantity <= DIGITAL_BATCH_MAX_QUANTITY) {
       parts.push('订单 ' + context.quantity + ' 件虽在数码经济批量内，但拼版用纸/尺寸或颜色数更适合单张胶印，版费按订单量摊薄')
     } else {
@@ -228,6 +228,19 @@ function selectionReason(chosen, context, decorated, auto) {
 function selectPrintingMethod({ spec, cat, board, imposition, context }) {
   const warnings = []
   const requested = String(spec.printMethod || 'auto')
+  if (imposition.roll) {
+    const method = cat.getPrintMethod(imposition.methodId)
+    const roll = imposition.roll
+    const extraSets = method.plateLife ? Math.ceil(roll.grossRepeats / method.plateLife) : 0
+    const makeReadyHours = method.makeReadyHours + context.colorTotal * extraSets * method.plateSetupHours
+    const surface = spec.printSurface === 'reverse' ? '里印' : '表印'
+    const selection = requested === 'auto' ? '按订单量、幅宽、版周及色组选用' : '按指定工艺选用'
+    return {
+      method, auto: requested === 'auto', warnings,
+      reason: selection + method.name + '，' + surface + ' ' + context.colorTotal + ' 色。幅宽 ' + roll.webWidthMm + ' mm，版周 ' + roll.repeatMm + ' mm，' + roll.lanes + ' 道。' + (extraSets ? '按 ' + extraSets + ' 套版估算。' : '无版费。'),
+      entry: { cost: { extraSets, makeReadyHours, makeReadySheets: roll.setupRepeats } },
+    }
+  }
   const sheet = printSheetOf(imposition)
   const decorated = decorateCandidates(cat, board, context, sheet, warnings)
   const usable = usableCandidates(decorated)
@@ -250,7 +263,7 @@ function selectPrintingMethod({ spec, cat, board, imposition, context }) {
     }
   } else {
     auto = true
-    chosen = autoPick(usable, context, warnings)
+    chosen = usable.find((item) => item.method.id === imposition.methodId) || autoPick(usable, context, warnings)
     if (!chosen) {
       const fallback = decorated.slice().sort((a, b) => a.cost.totalCny - b.cost.totalCny || String(a.method.id).localeCompare(String(b.method.id)))[0]
       chosen = fallback || null
@@ -278,15 +291,16 @@ function buildColors(spec, method, passes, plateSets) {
   const process = Math.max(0, Math.round(toNumber(spec.processColors, 4)))
   const spots = Array.isArray(spec.spotColors) ? spec.spotColors.filter((item) => String(item || '').trim()).map((item) => String(item).trim()) : []
   const total = process + spots.length
-  const plateCount = method.id === 'digital' ? 0 : total * passes * Math.max(1, plateSets)
+  const digital = method.id === 'digital' || method.id === 'web-digital'
+  const plateCount = digital ? 0 : total * passes * Math.max(1, plateSets)
   const parts = []
-  if (method.id === 'digital') {
+  if (digital) {
     parts.push(process + ' 色数码直印（CMYK，无印版）')
     if (spots.length > 0) parts.push(spots.length + ' 个专色需四色模拟，签样确认色差')
   } else {
     parts.push(process + ' 色工艺')
     if (spots.length > 0) parts.push(spots.length + ' 个专色（' + spots.join('、') + '）')
-    parts.push('共 ' + plateCount + ' 块印版（' + total + ' 色 × ' + passes + ' 面' + (plateSets > 1 ? ' × ' + plateSets + ' 套' : '') + '）')
+    parts.push('共 ' + plateCount + (method.id === 'gravure' ? ' 支版辊' : ' 块印版') + '（' + total + ' 色 × ' + passes + ' 面' + (plateSets > 1 ? ' × ' + plateSets + ' 套' : '') + '）')
   }
   return {
     process,
@@ -299,10 +313,10 @@ function buildColors(spec, method, passes, plateSets) {
 
 function buildInk({ spec, method, sheetCount, sheetAreaM2, passes }) {
   const requestedCoverage = toNumber(spec.inkCoveragePct, 0)
-  const defaultCoverage = (INK_COVERAGE_DEFAULT[method.id] || 0.5) * 100
+  const defaultCoverage = (method.inkCoverageDefault || INK_COVERAGE_DEFAULT[method.id] || 0.5) * 100
   const coveragePct = clampNumber(requestedCoverage > 0 ? requestedCoverage : defaultCoverage, 5, 100)
   const coverage = coveragePct / 100
-  const gramsPerM2 = INK_GRAMS_PER_M2[method.id] || 2
+  const gramsPerM2 = method.inkGramsPerM2 || INK_GRAMS_PER_M2[method.id] || 2
   const printedAreaM2 = sheetCount * sheetAreaM2 * passes
   const grams = Math.round(printedAreaM2 * coverage * gramsPerM2)
   const costCny = roundTo((grams / 1000) * toNumber(method.inkCostCnyPerKg, 0), 2)
@@ -389,6 +403,7 @@ function stepNote(id, context) {
 
 function buildSteps(cat, context) {
   const templates = cat.getProcessTemplate ? cat.getProcessTemplate(context.family) : []
+  if (context.roll || context.family === 'commercial') return printProductSteps(templates, context)
   const list = Array.isArray(templates) && templates.length > 0 ? templates : [
     { id: 'prepress', name: '文件检查与拼版', department: '印前', description: '检查印刷文件并输出拼版。' },
     { id: 'printing', name: '印刷', department: '印刷', description: '按印刷方式上机。' },
@@ -396,7 +411,7 @@ function buildSteps(cat, context) {
     { id: 'gluing', name: '糊盒', department: '糊盒', description: '粘口涂胶折合成型。' },
     { id: 'packing', name: '检验包装', department: '包装', description: '抽检计数装箱。' },
   ]
-  return list.map((template, index) => {
+  return list.filter(({ id }) => context.colorTotal || !['plate-making', 'printing'].includes(id)).map((template, index) => {
     const id = String(template.id || 'step-' + (index + 1))
     const hours = roundTo(Math.max(0, stepHours(id, context)), 2)
     return {
@@ -412,6 +427,44 @@ function buildSteps(cat, context) {
   })
 }
 
+function printProductSteps(templates, context) {
+  const { spec, roll, board } = context
+  const route = templates.filter(({ id }) => {
+    if (id === 'printing') return context.colorTotal > 0
+    if (id === 'plate-making') return context.plateCount > 0
+    if (id === 'surface') return context.finishingCount > 0
+    if (id === 'rounding') return spec.style === 'card' && spec.cornerRadiusMm > 0
+    if (id === 'folding') return spec.style === 'bifold' || spec.style === 'z-fold'
+    return true
+  })
+  if (context.colorTotal && spec.family === 'flexible' && spec.printSurface === 'surface') {
+    const index = route.findIndex((item) => item.id === 'laminating')
+    route.splice(route.findIndex((item) => item.id === 'printing'), 0, route.splice(index, 1)[0])
+  }
+  return route.map(({ id, name, department, description, setupHours, speedPerHour, unit }, index) => {
+    let quantity = stepQuantityText(id, context, context.plateCount)
+    let hours = stepHours(id, context)
+    let note = description
+    if (speedPerHour) {
+      const runs = id === 'laminating' ? board.plies - 1 : 1
+      const count = unit === 'm' ? roll.grossLengthM : unit === '张' ? context.sheetCount : context.quantity
+      const passes = id === 'folding' && spec.style === 'z-fold' ? 2 : runs
+      hours = setupHours * runs + count * passes / speedPerHour
+      quantity = roundTo(count * passes, 3) + ' ' + unit
+      if (id === 'laminating') note = runs + ' 道复合，熟化等待时间另排，按胶黏剂技术单确认。'
+      if (id === 'bag-making') note = spec.styleName + '，纵封 ' + spec.sealMm + ' mm，横封 ' + spec.endSealMm + ' mm。' + (spec.style === 'zipper-pouch' ? '拉链中心距袋口 ' + spec.zipperOffsetMm + ' mm。' : '')
+      if (id === 'folding') note = (passes === 2 ? '两折风琴页' : '对折页') + '，顺纹试折，核对正反版序及爆线。'
+      if (id === 'rounding') note = '四角半径 ' + spec.cornerRadiusMm + ' mm。'
+    }
+    if (roll && id === 'printing') {
+      quantity = roll.runLengthM + ' m'
+      note = (spec.printSurface === 'reverse' ? '里印，核对镜像与印色顺序。' : '表印，核对耐磨及附着力。') + '调机另用 ' + roll.setupLengthM + ' m。'
+    }
+    if (id === 'plate-making' && context.methodId === 'gravure') quantity = context.plateCount + ' 支'
+    return { seq: index + 1, id, name, department, description, quantity, hours: roundTo(hours, 3), setupHours: setupHours || 0, note }
+  })
+}
+
 function qcCriterion(check, method) {
   const id = String(check.id || '')
   const criterion = String(check.criterion || '')
@@ -422,7 +475,18 @@ function qcCriterion(check, method) {
 
 function buildQc(cat, spec, method, finishings) {
   const checks = Array.isArray(cat.QC_CHECKS) ? cat.QC_CHECKS : []
-  const ids = new Set(['board', 'color', 'register', 'die-cut', 'glue'])
+  const ids = new Set(spec.processColors + spec.spotColors.length > 0 ? ['color', 'register'] : [])
+  if (spec.family === 'flexible') {
+    ids.add('lamination').add('seal')
+    if (spec.style === 'zipper-pouch') ids.add('zipper')
+  } else if (spec.family === 'label') ids.add('liner').add('rewind')
+  else if (spec.family === 'commercial') {
+    ids.add('trim')
+    if (spec.style === 'bifold' || spec.style === 'z-fold') ids.add('folding')
+  } else {
+    ids.add('die-cut').add('glue')
+    if (spec.family === 'corrugated') ids.add('board')
+  }
   if (finishings.length > 0) ids.add('surface')
   return checks
     .filter((check) => ids.has(String(check.id || '')))
@@ -436,9 +500,15 @@ function buildQc(cat, spec, method, finishings) {
 }
 
 function buildArtwork(spec, method, context) {
-  const guidelines = Array.isArray(context.cat.ARTWORK_GUIDELINES) ? context.cat.ARTWORK_GUIDELINES.slice() : []
+  const guidelines = Array.isArray(context.cat.ARTWORK_GUIDELINES)
+    ? context.cat.ARTWORK_GUIDELINES.filter((line) => !line.includes('瓦楞') && !line.startsWith('刀线/')) : []
   const extra = []
-  extra.push('出血 ' + toNumber(spec.bleedMm, 3) + ' mm、安全线距刀线 ' + toNumber(spec.safeMm, 5) + ' mm；按盒型纹向 ' + String(spec.grain || 'auto') + ' 拼版。')
+  extra.push('出血 ' + toNumber(spec.bleedMm, 3) + ' mm、安全线距刀线 ' + toNumber(spec.safeMm, 5) + ' mm。刀线、折线、工艺层与印刷图层分开。')
+  if (spec.family === 'flexible') {
+    extra.push(spec.printSurface === 'reverse' ? '按读图方向确认图文，里印制版镜像，隔膜核样，核对色序、打底白墨与复合粘接。' : '表印按正读方向确认，检查电晕、附着、耐磨和墨层耐热。')
+    extra.push('袋面图文避开热封、折入、拉链及易撕口。核对纵向走料和光标，检查背面倒向与底褶套位。')
+  } else if (spec.family === 'label') extra.push('核对标签出标方向、卷芯、底纸宽度和排废间距，实机验证传感器与剥标。')
+  else if (spec.family === 'commercial') extra.push('核对正反面翻版方式、页码及裁切方向，折页以白样检查折向与跨页图文。')
   if (Array.isArray(spec.spotColors) && spec.spotColors.length > 0) {
     extra.push('专色按 ' + spec.spotColors.join('、') + ' 单独命名（PANTONE C/U），并与印刷厂确认色号。')
   }
@@ -481,7 +551,8 @@ export function buildPrinting({ box, spec, imposition, catalog } = {}) {
   const sheetAreaM2 = sheetAreaM2Of(imposition) || 0.5
   const ups = Math.max(1, Math.round(toNumber(imposition && imposition.ups, 1)))
   const spoilageGuesses = toNumber(input.sheetCount, 0)
-  let sheetCount = Math.round(toNumber(imposition && imposition.grossSheets, 0))
+  const roll = imposition?.roll
+  let sheetCount = Math.round(toNumber(roll ? roll.runRepeats : imposition?.grossSheets, 0))
   if (sheetCount <= 0) sheetCount = Math.round(toNumber(imposition && imposition.sheetsRequired, 0))
   if (sheetCount <= 0) sheetCount = Math.max(1, Math.ceil((quantity / ups) * 1.05) + (spoilageGuesses > 0 ? spoilageGuesses : 0))
   const boardPricePerM2 = cat.boardPricePerM2 ? toNumber(cat.boardPricePerM2(board), 0) : toNumber(board && board.priceCnyPerM2, 0)
@@ -504,15 +575,17 @@ export function buildPrinting({ box, spec, imposition, catalog } = {}) {
 
   const selection = selectPrintingMethod({ spec: input, cat, board, imposition, context })
   const method = selection.method
-  const passes = passesFor(method, printSides)
-  const plateSets = method.id === 'digital' ? 0 : (selection.entry.cost.extraSets || 1)
+  const blank = colorTotal === 0
+  const passes = blank ? 0 : passesFor(method, printSides)
+  const plateSets = method.plateLife ? selection.entry.cost.extraSets : 0
   const colorInfo = buildColors(input, method, passes, plateSets)
-  const ink = buildInk({ spec: input, method, sheetCount, sheetAreaM2, passes })
-  const makeReadyHours = roundTo(selection.entry.cost.makeReadyHours, 2)
-  const makeReadySheets = Math.round(selection.entry.cost.makeReadySheets)
-  const runHours = roundTo((sheetCount / Math.max(1, toNumber(method.speedSheetsPerHour, 1))) * passes, 2)
+  if (blank) colorInfo.description = '白样，无工艺色和专色。'
+  const ink = blank ? { grams: 0, coveragePct: 0, costCny: 0, note: '白样无需油墨。' } : buildInk({ spec: input, method, sheetCount, sheetAreaM2, passes })
+  const makeReadyHours = blank ? 0 : roundTo(selection.entry.cost.makeReadyHours, 2)
+  const makeReadySheets = blank ? 0 : Math.round(selection.entry.cost.makeReadySheets)
+  const runHours = blank ? 0 : roundTo(roll ? roll.runLengthM / (60 * method.speedMPerMinute) : sheetCount * passes / method.speedSheetsPerHour, 4)
   const methodSpoilage = toNumber(method.spoilagePct, 2)
-  const spoilagePct = roundTo(clampNumber(methodSpoilage + colorInfo.spots.length * SPOT_SPOILAGE_EXTRA_PCT, methodSpoilage, MAX_SPOILAGE_PCT), 2)
+  const spoilagePct = roll?.spoilagePct ?? roundTo(clampNumber(methodSpoilage + colorInfo.spots.length * SPOT_SPOILAGE_EXTRA_PCT, methodSpoilage, MAX_SPOILAGE_PCT), 2)
   const finishContext = {
     quantity,
     sheetCount,
@@ -521,6 +594,9 @@ export function buildPrinting({ box, spec, imposition, catalog } = {}) {
   }
   const finishing = buildFinishing(input, cat, finishContext)
   const planContext = {
+    spec: input,
+    roll,
+    board,
     family,
     quantity,
     colorTotal,
@@ -532,11 +608,11 @@ export function buildPrinting({ box, spec, imposition, catalog } = {}) {
     makeReadyHours,
     runHours,
   }
-  const warnings = selection.warnings.slice()
-  if (printSides === 2) warnings.push('双面印刷按 2 次过纸计算印版与调机，套印与交期风险高于单面。')
+  const warnings = blank ? [] : selection.warnings.slice()
+  if (!blank && printSides === 2) warnings.push('双面印刷按 2 次过纸计算印版与调机，套印与交期风险高于单面。')
   if (method.id === 'digital' && colorInfo.spots.length > 0) warnings.push('数字印刷无专色墨，专色（' + colorInfo.spots.join('、') + '）按四色模拟，需签样确认。')
   if (family === 'corrugated' && ink.coveragePct > 85) warnings.push('瓦楞大面积实地（覆盖率 ' + ink.coveragePct + '%）易露白或塌楞，建议降覆盖或改浅网。')
-  if (method.id !== 'digital' && toNumber(method.plateLife, 0) > 0 && sheetCount > toNumber(method.plateLife, 0)) {
+  if (!blank && !roll && method.id !== 'digital' && toNumber(method.plateLife, 0) > 0 && sheetCount > toNumber(method.plateLife, 0)) {
     warnings.push('印刷张数 ' + sheetCount + ' 超过单套印版寿命 ' + method.plateLife + ' 张，需备 ' + Math.ceil(sheetCount / toNumber(method.plateLife, 1)) + ' 套印版。')
   }
   const heavyFinishings = finishing.filter((item) => item.id === 'foil-stamp' || item.id === 'uv-spot' || item.id === 'emboss').length
@@ -551,22 +627,31 @@ export function buildPrinting({ box, spec, imposition, catalog } = {}) {
       height: toNumber(method.maxSheetMm && method.maxSheetMm.height, 0),
     },
   }
+  if (roll) {
+    pres.speedMPerMinute = method.speedMPerMinute
+    pres.speedSheetsPerHour = roundTo(60000 * method.speedMPerMinute / roll.repeatMm, 1)
+    pres.maxSheetMm = { width: method.maxWebMm, height: method.maxRepeatMm }
+    if (!blank && plateSets > 1) warnings.push('超过单套印版使用寿命，本单预计需要 ' + plateSets + ' 套版。')
+  }
 
   return {
     method: String(method.id),
-    methodName: String(method.name),
-    reason: selection.reason,
+    blank,
+    methodName: blank ? '白样免印' : String(method.name),
+    reason: blank ? '零工艺色且无专色，仅沿用参考幅面和加工放数。制版、印刷调机与运行均不计费。' : selection.reason,
     colors: colorInfo,
     printSides,
     passes,
     press: pres,
     ink,
     makeReady: {
+      ...(roll ? { lengthM: roll.setupLengthM } : {}),
       sheets: makeReadySheets,
       hours: makeReadyHours,
       costCny: roundTo(makeReadyHours * pres.hourRateCny, 2),
     },
     run: {
+      ...(roll ? { lengthM: roll.runLengthM } : {}),
       sheets: sheetCount,
       hours: runHours,
       costCny: roundTo(runHours * pres.hourRateCny, 2),
@@ -575,7 +660,7 @@ export function buildPrinting({ box, spec, imposition, catalog } = {}) {
     finishing,
     steps: buildSteps(cat, planContext),
     qc: buildQc(cat, input, method, finishing),
-    artwork: buildArtwork(input, method, { family, cat, colorTotal: colorInfo.total }),
+    artwork: blank ? { bleedMm: input.bleedMm, safeMm: input.safeMm, guidelines: ['核对成品结构、裁切和后道加工尺寸。'] } : buildArtwork(input, method, { family, cat, colorTotal: colorInfo.total }),
     warnings,
   }
 }

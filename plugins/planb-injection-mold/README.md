@@ -3,15 +3,19 @@
 从产品图纸生成注塑模具方案：产品分析 → 分型/排位/模架/浇注/冷却/顶出设计 → 标准件 BOM →
 模具工艺与交期 → 参数化报价 → 2D 模具图纸 → 3D 模具装配 → `.mold` 交互方案。
 
-插件不注册左侧菜单，只通过对话工具与 `.mold` 交付物进入：点击工作区里的 `.mold` 文件，
-右侧预览坞打开「注塑模具方案」工作台（概览 / 3D / 2D 图纸 / 制造 / BOM / 工艺 / 报价 / 风险）。
+插件不注册左侧菜单，只通过对话工具与交互方案交付物进入：点击工作区里的 `模具方案.mold` 文件，
+右侧预览坞打开「注塑模具方案」工作台（概览 / 三维 / 二维图纸 / 制造 / 物料清单 / 工艺 / 报价 / 风险）。
 
 几何精细度由 `detail` 控制：
 
 - `machining`（默认，L3-A 加工级）：板件真实开框/孔系/冷却钻孔/浇注切除、标准件实体、
-  XCAF 命名着色装配 STEP、逐件 STEP、真实 HLR 加工图（DXF 含 DIMENSION 实体）与干涉/间隙报告；
+  命名着色装配三维模型、逐件模型、真实投影加工图（含真实尺寸标注）与干涉/间隙记录；
   典型 1–4 分钟。
 - `schematic`（快速示意）：盒体示意装配 + 参数化示意图纸，约 10–20 秒，适合方案讨论与反复迭代。
+
+## 加工级几何校核
+
+单实体产品按分型面切分，逐腔回读实际切深并核对体积。缺少可用产品实体时 `cavityVerification.status` 为 `unverified`。图纸按本体与法兰实际尺寸分别标注，导向副按极限尺寸建模。装配与干涉记录（内部文件 `3d/assembly-report.json`）中的 `stepVerification` 和 `interference` 用于复核，三维重建后重新出图。参见[制图与实体质量校核](../../../docs/CAD/制图与实体质量校核.md)。
 
 ## 能力
 
@@ -25,15 +29,15 @@
   装配 → 试模 → 修模 → 验收，逐工序工时、设备、费率、金额与交期。
 - **报价**：设计/材料/标准件/加工/热处理/表面/试模/管理费/风险储备/利润/税，分组占比、
   单腔摊销、腔数/精度/数量敏感性、付款与交期条款；新增规则估算区间（低/典型/高）、置信度、
-  成本驱动、估算假设与供应商询价包 `rfq.md`。
+  成本驱动、估算假设与供应商询价包（`供应商询价包.md`）。
 - **加工级 3D（detail=machining）**：A/B 板开镶件沉台（带法兰座与背衬）；导柱压入孔、导套孔、
   回针/顶针/KO 孔、螺钉沉头孔、主流道/分流道/浇口真实切除、冷却钻孔按回路从侧面钻入；
   导柱导套、回针、顶针、弹簧、螺钉、定位圈、浇口套、吊环、水嘴/堵头为实体零件；
-  产品按收缩率放大后切出所有腔位的型腔/型芯；XCAF 命名着色装配 STEP + 逐件 STEP + 加工计划 +
-  装配/干涉报告 + HLR 等轴测 SVG。
+  产品按收缩率放大后切出所有腔位的型腔/型芯；命名着色装配三维模型 + 逐件模型 + 加工计划 +
+  装配/干涉记录 + 等轴测图。
 - **加工级 2D（detail=machining）**：总装（A1，真实剖视 + 动模板俯视 + 明细表 + 尺寸链 + 技术要求）、
-  型腔/型芯镶件图（A2，HLR 三视图 + 公差/表面注释）、顶针布置图、冷却水路图（A3）；DXF 含真实
-  DIMENSION 实体（全模 ≥ 20 个）、SVG/PDF/PNG；图纸由 OCC HLR 投影生成，不是手绘示意。
+  型腔/型芯镶件图（A2，真实投影三视图 + 公差/表面注释）、顶针布置图、冷却水路图（A3）；
+  图纸含真实尺寸标注（全模 ≥ 20 处），输出二维图纸、矢量预览、打印版与图片；图纸由三维实体投影生成，不是手绘示意。
 - **干涉/制造可见化**：「制造」页展示加工计划摘要、装配/出图耗时、干涉逐对明细（设计意图类别、
   原因、最小距离、重叠体积、允许偏差）与通过/警告状态；无法自动判定的 pair 标记 needsReview。
 - **收缩/拔模补偿**：按材料收缩率放大产品后切腔；对分型面上下半的平面侧壁做 OCC DraftAngle 拔模
@@ -41,12 +45,12 @@
   design/report/drawings/machining-plan/parts-manifest。
 - **多腔与热流道/滑块**：1/2/4/8 腔布局；热流道生成分流板/热喷嘴/阀针/热浇口套并真实切除模板；
   滑块生成滑块体/斜导柱/耐磨板/滑座/镶件。
-- **P0 结构增强（2.2.0）**：真实模架参考库 6 系列 / 48 规格（LKM ACI/AII/DCI、FUTABA SB、HASCO-A、DME-A），标准件库 20 类 / 118 项带几何字段；导柱头+颈+杆、导套法兰+通孔、回针/顶针带头、内六角螺钉、真实螺旋弹簧、支撑柱/销钉/水嘴/堵头/吊环；模板孔系与标准件坐标一致；结构校核 15 项（板叠/导柱啮合/导套压入/螺钉啮合/回针/顶针/弹簧压缩/同轴/KO/水路/BOM/来源/干涉/零件数）。数据为公称尺寸参考（dataQuality=reference），不是原厂认证 CAD。
+- **P0 结构增强（2.2.0）**：真实模架参考库 6 系列 / 48 规格（LKM ACI/AII/DCI、FUTABA SB、HASCO-A、DME-A），当前标准件库 23 类 / 132 项带几何字段；导柱头+颈+杆、导套法兰+通孔、回针/顶针带头、内六角螺钉、真实螺旋弹簧、支撑柱/销钉/水嘴/堵头/吊环；模板孔系与标准件坐标一致；结构校核 15 项（板叠/导柱啮合/导套压入/螺钉啮合/回针/顶针/弹簧压缩/同轴/KO/水路/BOM/来源/干涉/零件数）。数据为公称尺寸参考（dataQuality=reference），不是原厂认证 CAD。
 - **P1 机构级（2.3.0）**：滑块（滑块体/镶件/斜导柱/2 耐磨板/滑座/限位/螺钉，行程 ≥ 倒扣+3 mm、角度 12–20°、5 点运动采样）、斜顶（斜顶杆/头/导滑槽/耐磨板，行程=顶出）、热流道（分流板/热喷嘴/阀针/热浇口套/热电偶/接线盒/模板切除，喷嘴同轴 ≤0.2 mm）、冷却（隔水片/喷泉管/集水块）；新增 `mechanism-check.js` 8 项机构校核（行程/斜导柱/滑块间隙/斜顶/热流道同轴与碰撞/隔水片/机构 BOM），写入报告/.mold/制造页「机构」卡。
-- **P2 CAE（2.4.0，研究级）**：新增第 8 个工具 mold_cae。CalculiX：gmsh 从产品 STEP 生成 C3D4 体网格，导出/真实运行热-弹性 deck（材料、初始温度、三点约束、厚度方向温度梯度），解析 .dat/.frd 得最大位移/最大 von Mises；OpenFOAM/openInjMoldSim：导出 product.stl + case 骨架（system/constant/0、process.json、run 脚本），solver 缺失时明确 solver-missing、不伪造结果。输出 cae/cae-report.json、报告「CAE 分析（研究级）」章节、制造页 CAE 卡；研究/筛选级，不是 Moldflow/Moldex3D 签核。
+- **P2 CAE（2.4.0，研究级）**：新增第 8 个工具 mold_cae。热弹性分析：从产品模型生成体网格，导出/实际运行热弹性分析输入（材料、初始温度、三点约束、厚度方向温度梯度），解析结果得最大位移/最大 von Mises 应力；注塑流动分析：导出产品表面模型与计算案例骨架（网格、材料、边界、工艺参数、运行脚本），求解器缺失时明确标注未实际运行、不伪造结果。输出 CAE 使用说明、热弹性分析输入与结果、注塑流动分析计算案例，并更新报告「CAE 分析（研究级）」章节与制造页 CAE 卡；研究/筛选级，不是专业模流或有限元签核。
 - **交互方案**：`.mold` 内联量化网格与图纸 SVG，3D 分解/显隐/线框/半透明，新增**角色配色**（面板/A板/B板/支承板/方铁/顶针板/镶件/产品/水嘴/堵头/顶针/回弹/螺钉/吊环等分别配色）、
   **X/Y/Z 剖切**、**型腔视图**与**装配校验**徽标（assembly-validation + alignment）；
-  3D 页保留原有 Viewer3D 的全部功能；模型数据通过宿主 CAD 网格接口从 `3d/mold-assembly.step` 读取完整装配网格，替换原来的量化裁剪预览网格（不再只显示 30 件）；
+  3D 页保留原有 Viewer3D 的全部功能；模型数据通过宿主 CAD 网格接口从 `3d/模具装配.step` 读取完整装配网格，替换原来的量化裁剪预览网格（不再只显示 30 件）；
   3D 页默认结构透视：模板/板件低透明度，镶件/顶针/弹簧/水路/滑块/产品高饱和角色色并带边线，内部结构可见；
   双栏布局：左侧为模型画布与分解、X/Y/Z 剖切、型腔、线框、透明、定位产品、**成型件（带浇口/流道余料）**、重置控件，右侧为完整零件列表（显隐/隔离）；不跳转、不切换视图；
   「成型件（带余料）」展示注塑成型后尚未脱模的制件：产品 + 浇口凝料 + 流道余料 + 主流道/冷料井余料，隐藏模具本体单独取景；
@@ -57,7 +61,7 @@
 
 1. 仓库内开发：`pnpm run plugins:sync` 后重启 iuniva（或 `pnpm run restart:packaged`）。
    插件卡片「注塑模具工程」默认启用。
-2. 宿主侧 Python（几何分析、加工级装配、HLR 加工图）：
+2. 宿主侧计算环境（几何分析、加工级装配、真实投影加工图）：
    - 必需：`cadquery`、`OCP`、`ezdxf`、`numpy`；
    - PDF 输入：`PyMuPDF`；PDF/PNG 出图：`matplotlib`。
    - 在插件设置里填 Python 绝对路径，或留空自动探测 `python3` / Anaconda。
@@ -71,12 +75,13 @@
 | 工具 | 用途 |
 | --- | --- |
 | `mold_reference` | 能力、输入格式、选项（含 detail）、产物、数据口径、工作流与边界 |
-| `mold_input_analyze` | 产品图纸解析 + DFM 预检，写 `input/analysis.json` 与产品网格 |
+| `mold_input_analyze` | 产品图纸解析 + DFM 预检，生成产品分析说明与产品网格（内部记录 `input/analysis.json`） |
 | `mold_standard_parts` | 模架/标准件/材料目录查询（类别、关键词、直径/长度） |
-| `mold_scheme_generate` | 全链路生成方案、BOM、工艺、报价、2D 图纸、3D 装配与 `.mold` |
-| `mold_3d_build` | 由已有方案重建 3D 装配（可按 detail 覆盖加工级/示意级） |
-| `mold_2d_drawings` | 由已有方案重建 2D 图纸（加工级 HLR 图或示意图纸） |
-| `mold_quote` | 按数量/地区/精度/加工模式/试模次数重算报价（区间/置信度/驱动/假设/RFQ） |
+| `mold_scheme_generate` | 全链路生成方案、物料清单、工艺、报价、二维图纸、三维装配与交互方案 |
+| `mold_3d_build` | 由已有方案重建三维装配（可按 detail 覆盖加工级/示意级） |
+| `mold_2d_drawings` | 由已有方案重建二维图纸（加工级真实投影图或示意图纸） |
+| `mold_quote` | 按数量/地区/精度/加工模式/试模次数重算报价（区间/置信度/驱动/假设/询价包） |
+| `mold_cae` | 研究级 CAE：热弹性分析与注塑流动分析计算包及结果 |
 
 ## 产物
 
@@ -84,46 +89,47 @@
 
 ```text
 mold/<name>/
-  <name>.mold                 交互方案（右侧预览）
-  report.json                 全量结构化报告（含 detail 与 manufacturing 摘要）
-  scheme.md / report.html     方案说明书与自包含报告
-  process.md/.csv quote.md/.csv rfq.md
-  bom.csv / standard-parts.csv
-  input/                      analysis.json、input-report.md、product-mesh.json、product.step
-  drawings/                   01-mold-assembly、02-cavity-insert、03-core-insert、
-                              04-ejector-layout、05-cooling（DXF/SVG/PDF/PNG）+ report.json
-  3d/                         mold-assembly.step（XCAF 命名/着色）、.stl、
+  模具方案.mold                交互方案（右侧预览）
+  方案说明书.md / 方案报告.html  方案说明书与方案报告
+  工艺说明.md / 工艺路线.csv     工艺说明与工艺路线
+  报价单.md / 报价明细.csv       报价单与报价明细
+  供应商询价包.md               供应商询价包
+  物料清单.csv / 标准件清单.csv   物料清单与标准件清单
+  input/                      产品分析说明.md（交付）、analysis.json、product-mesh.json、product.step（内部）
+  drawings/                   01-模具总装图、02-型腔镶件图、03-型芯镶件图、
+                              04-顶针布置图、05-冷却水路图（各类图纸文件）+ report.json（内部）
+  3d/                         模具装配.step、模具装配.stl、等轴测图.svg、
                               machining-plan.json、parts-manifest.json、
                               assembly-report.json（加工特征 + 干涉/间隙）、
-                              preview-meshes.json、parts/<id>.step、isometric.svg
+                              preview-meshes.json、parts/<id>.step（内部）
+  cae/                        CAE使用说明.md、热弹性分析/、注塑流动分析/（cae-report.json 为内部记录）
 ```
 
 ## 验证
 
 ```bash
-pnpm run verify:injection-mold        # 21 项：示意级回归（detail=schematic，约 1–2 分钟）
+pnpm run verify:injection-mold        # 示意级回归（含中文交付名与文档措辞检查，约 1–2 分钟）
 pnpm run verify:injection-mold:l3     # L3-A 加工级验收（detail=machining，约 3–4 分钟）
 pnpm run verify:injection-mold:gate   # 22 项工艺可行性闸门验收（金属/轴/钣金/装配/微型/低批量拒绝、齿轮有条件、拒绝产物清理、规则文本）
 pnpm run verify:injection-mold:p0     # 12 项 P0 结构/标准件/2D 制图验收（默认重新生成 machining 方案，约 5–8 分钟）
 pnpm run verify:injection-mold:p1     # 15 项 P1 机构/运动/热流道/冷却/2D/UI 验收（约 4–6 分钟）
-pnpm run verify:injection-mold:p2     # 15 项 P2 CAE（CalculiX 实跑 + OpenFOAM case + UI/旧回归，约 1–2 分钟）
+pnpm run verify:injection-mold:p2     # 15 项 P2 CAE（热弹性分析实际运行 + 注塑流动分析计算包 + UI/旧回归，约 1–2 分钟）
 ```
 
-P2 验收（新增 15 项，实测 15/15）：工具注册 8 个、CalculiX deck 字段/网格、真实 ccx 求解（样例 1345 节点/4862 C3D4，maxDisp 1.776 mm / maxVon 9.64 MPa；加工级样例 2595 节点/11012 单元，maxDisp 2.50 mm / maxVon 1.65 MPa）、DAT/FRD 独立交叉核对、OpenFOAM case 15 个文件、cae-report/报告/.mold/UI/确定性/旧回归。
+P2 验收（15 项）：工具注册 8 个、热弹性分析输入与网格、真实求解（样例 1345 节点/4862 四面体单元，maxDisp 1.776 mm / maxVon 9.64 MPa；加工级样例 2595 节点/11012 单元，maxDisp 2.50 mm / maxVon 1.65 MPa）、结果文件独立交叉核对、注塑流动分析计算案例 15 个文件、CAE 使用说明/报告/交互方案/UI/确定性/旧回归。
 
-P1 验收（新增 15 项，实测 15/15）：机构触发/plan 几何/行程角度/滑块全行程间隙/斜导柱/热流道喷嘴同轴/冷却隔水片/机构 BOM/3D 装配机构实体/`.mold`/2D 机构剖视/UI 机构卡/旧回归/校核器降级/性能。P1 样本 102 零件/255 对/非预期 0、DIMENSION 65、`.mold` 1.66 MB。
+P1 机构样件按逐件 STEP 标识核对场景文件，102 件与 5 张图均应保留，另核对 255 对接触与间隙和 65 个 DIMENSION。
 
 P0 验收（新增 12 项）：模架/标准件库数据、BOM 几何字段、加工计划标准件尺寸、装配标准件、结构校核 15 项、2D 气泡/孔表/局部放大、DXF LEADER/MTEXT/CIRCLE、SVG/标题栏、逐件 STEP 体积、BOM CSV、`.mold` 预算与性能。实测 12/12（首次全新生成 3D 116 s / 2D 46 s；复用已生成方案可直接复核）。
 
-L3 验收覆盖（实测 11/11）：加工计划（8 板/孔/沉头/沉台/冷却钻孔/浇注）、装配报告（75 零件/75 solid、
-183 对干涉检查/预期接触 50/非预期 0/needsReview 0）、STEP 2.35 MB 可重新导入 104 solid 与 XCAF 命名/颜色、
-板件圆柱孔面 37/46、逐件 STEP 与产品收缩尺寸（scaleFactor 1.005）、5 张 DXF 的 DIMENSION 40/图层、
-PDF 页幅、`.mold` 1.41 MB/81 264 三角形/75 零件、确定性、降级与性能（3D ≤ 240 s、2D ≤ 180 s）。
+L3 验收包括多单位板件、偏心孔、83 孔阵列、窗口、异常轮廓拦截和 STEP 回读。三维样件为 8 块板、82 件装配，核查 208 对接触与间隙、5 张图和 57 个可重算尺寸。加工级预览与逐件清单比对 ID，重建后检查旧图纸状态及失败保护。
+
+单视图产品按板件近似。圆孔和闭合内轮廓按贯通开口处理。检查 `drawing.stepVerification` 的净面积和体积，并结合剖视确认深度。加工级重绘先核对整套图纸，失败时保留已有成图。冷却、顶出和孔系坐标见 `manufacturing.drawings.coordinateTables`。
 缺少 Python 几何依赖时退出码 2。
 
 ## 工艺可行性闸门（生成前判定，不建议的产品不生成）
 
-在画任何模具之前先判定“该不该用单色热塑性注塑模”。命中硬性限制时 **mold_scheme_generate 返回 ok:false，不写任何模具文件**，
+在画任何模具之前先判定“该不该用单色热塑性注塑模”。命中硬性限制时 **方案生成返回失败，不写任何模具文件**，
 并给出原因与替代工艺；有条件的产品继续生成但强制带风险与“不可直接开模”提示。
 
 | 判定 | 典型产品 | 行为 |
@@ -148,8 +154,8 @@ PDF 页幅、`.mold` 1.41 MB/81 264 三角形/75 零件、确定性、降级与�
 
 - 只覆盖**单色热塑性注塑模**；压铸、冲压、吹塑/吸塑、双色/包胶与叠模不在范围内。
 - 分型/浇口/冷却/顶出是规则化启发式设计，**没有模流、填充/保压/翘曲、冷却时间、结构强度与寿命仿真**。
-- `detail=machining` 只把几何做到加工级（开框/孔系/冷却钻孔/浇注切除/标准件实体/干涉间隙/HLR 图纸）。
-  真实模流/翘曲/真实接触、电极、CAM 刀路、GD&T 分配属于 L3-B，未实现；mold_cae 只做研究级 CalculiX 热-弹性趋势与 openInjMoldSim/OpenFOAM case 骨架，不是 Moldflow/Moldex3D 签核；
+- 加工级只把几何做到开框/孔系/冷却钻孔/浇注切除/标准件实体/干涉间隙/真实投影图纸。
+  真实模流/翘曲/真实接触、电极、CAM 刀路、GD&T 分配属于 L3-B，未实现；研究级 CAE 只做热弹性趋势与注塑流动分析计算包，不是专业模流或有限元签核；
   不能声称“可直接开模”。
 - 2D 公差带是按精度等级的参考文本，不是经审签的正式模具图；3D 不含螺纹、公差配合与热处理变形。
 - 干涉检查是**设计意图分类**（contact/guided/fastener/cooling/slide/product/clear）加容差判定，
@@ -159,7 +165,7 @@ PDF 页幅、`.mold` 1.41 MB/81 264 三角形/75 零件、确定性、降级与�
 - 滑块/斜顶几何与部件已生成，但自动倒扣识别只覆盖侧向孔等有限特征，复杂抽芯可能不触发，需人工确认。
 - 报价是规则估算：区间/置信度/驱动/假设可解释，但未经历史报价统计校准，不是厂商报价单。
 - DWG 依赖 ODA File Converter；PDF 矢量化是启发式路径；STL 无法可靠识别孔与倒扣。
-- 未检测到 Python 时：方案/BOM/工艺/报价/示意图纸/.mold 仍生成，加工级 3D/HLR 图纸会回退或跳过并警告。
+- 未检测到几何计算环境时：方案/物料清单/工艺/报价/示意图纸/交互方案仍生成，加工级三维装配与投影图纸会回退或跳过并给出警告。
 
 ## 目录
 
@@ -170,10 +176,10 @@ plugins/planb/planb-injection-mold/
                    python/（mold_analyze.py、mold_machining.py、mold_assembly.py、
                    mold_drawings_l3.py、mold_drawings_pdf.py）
   client/          预览工作台（JSX 源码 + 构建产物 index.js）
-  data/            模架、标准件、材料、费率、工艺规则、CAE 材料 JSON
-  benchmark/verify 21 项示意级回归 + verify-injection-mold-l3.mjs 加工级验收
+  data/            模架、标准件、材料、费率、工艺规则、CAE 材料参数
+  benchmark/verify 示意级回归 + verify-injection-mold-l3.mjs 加工级验收
                    + verify-injection-mold-gate.mjs 工艺闸门 + verify-injection-mold-p0.mjs P0 结构/图纸
-                   + verify-injection-mold-p1.mjs P1 机构/运动/2D/UI
+                   + verify-injection-mold-p1.mjs P1 机构/运动/二维/UI
                    + verify-injection-mold-p2.mjs P2 CAE + ui-shots-l3.mjs 截图
   scripts/         客户端构建
 ```

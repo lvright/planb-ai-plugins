@@ -3,7 +3,8 @@
  * 支持调整项手工录入、保存编制结果与打印。
  *
  * 数据取 /cash/reconciliation：宿主按金额与方向配对当月流水与账面分录，
- * 剩余部分即未达账项；保存走 POST /cash/reconciliation。已结账期间只读。
+ * 剩余部分即未达账项；保存走 POST /cash/reconciliation。保存按期间结账与出纳权限
+ * 直接隐藏，只保留查看与导出。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api.js'
@@ -15,6 +16,7 @@ import {
 } from '../../ui.jsx'
 import { FinanceReportActions } from '../../finance-report.jsx'
 import { date, dateTime, money, statusLabel } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 function periodOfRow(row) {
   if (!row) return ''
@@ -36,6 +38,8 @@ function round2(value) {
 
 export default function ReconciliationPage() {
   const { bootstrap, currentPeriod, toast, confirm } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.cash })
+  const canWrite = canPermission(ACTION_PERMISSIONS.cash)
   const periods = useMemo(() => {
     const list = (bootstrap && Array.isArray(bootstrap.periods)) ? bootstrap.periods : []
     return list.map((row) => ({ ...row, period: periodOfRow(row), status: row.status || 'open' }))
@@ -71,6 +75,8 @@ export default function ReconciliationPage() {
 
   const periodRow = periods.find((item) => item.period === period) || null
   const closed = Boolean(periodRow && periodRow.status === 'closed')
+  const canSave = canWrite && !closed && Boolean(data)
+  const locked = closed || !canWrite
   const company = (bootstrap && bootstrap.company) || {}
   const accountOptions = accounts.map((row) => ({ value: row.id, label: row.name + ' · ' + row.account_no }))
 
@@ -102,6 +108,7 @@ export default function ReconciliationPage() {
   }))
 
   const save = async () => {
+    if (!canSave) return
     if (!bankAccountId) {
       toast('请先选择银行账户', 'warning')
       return
@@ -184,7 +191,7 @@ export default function ReconciliationPage() {
           <>
             <FinanceReportActions title="银行存款余额调节表" period={period} orientation="landscape" disabled={!data} filename={'银行存款余额调节表-' + period} />
             <Button icon="refresh" onClick={() => query.reload()}>刷新</Button>
-            <Button icon="save" variant="primary" onClick={save} busy={saving} disabled={closed || query.loading || !data}>保存</Button>
+            {canSave ? <Button icon="save" variant="primary" onClick={save} busy={saving}>保存</Button> : null}
           </>
         )}
       />
@@ -209,7 +216,13 @@ export default function ReconciliationPage() {
       {closed ? (
         <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
           <Icon name="lock" size={14} />
-          <span>{periodLabelOf(period)} 已结账，保存已禁用；调节表以结账时数据为准。</span>
+          <span>{periodLabelOf(period)} 已结账，保存按钮已隐藏；调节表以结账时数据为准。</span>
+        </div>
+      ) : null}
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无出纳权限，保存操作已隐藏，仅可查看与导出。</span>
         </div>
       ) : null}
 
@@ -275,7 +288,7 @@ export default function ReconciliationPage() {
                       <td>加：银行已收、企业未收</td>
                       <td className="is-num" style={{ padding: '2px 6px' }}>
                         <Input type="number" className="is-num" step="0.01" value={adjustIn}
-                          disabled={closed}
+                          disabled={locked}
                           onChange={(event) => setAdjustIn(event.target.value)} />
                       </td>
                     </tr>
@@ -283,7 +296,7 @@ export default function ReconciliationPage() {
                       <td>减：银行已付、企业未付</td>
                       <td className="is-num" style={{ padding: '2px 6px' }}>
                         <Input type="number" className="is-num" step="0.01" value={adjustOut}
-                          disabled={closed}
+                          disabled={locked}
                           onChange={(event) => setAdjustOut(event.target.value)} />
                       </td>
                     </tr>
@@ -305,7 +318,7 @@ export default function ReconciliationPage() {
             <div className="erp-divider" />
             <FormGrid columns={2}>
               <Field label="编制说明" hint="保存后随调节表一并留存。">
-                <Input value={remark} onChange={(event) => setRemark(event.target.value)} disabled={closed}
+                <Input value={remark} onChange={(event) => setRemark(event.target.value)} disabled={locked}
                   placeholder="例如：期末未达账项已与银行流水逐笔核对" />
               </Field>
               <Field label="差额校验">

@@ -578,12 +578,18 @@ export function listWorkOrders(store, query = {}) {
   const totalRow = get(db, 'SELECT COUNT(*) AS n FROM work_orders w LEFT JOIN materials m ON m.id = w.material_id' + where, params)
   const rows = all(db, `SELECT w.*, m.code AS material_code, m.name AS material_name, m.unit AS material_unit,
       b.code AS bom_code,
-      (SELECT COUNT(*) FROM work_order_materials wm WHERE wm.work_order_id = w.id) AS material_count
+      (SELECT COUNT(*) FROM work_order_materials wm WHERE wm.work_order_id = w.id) AS material_count,
+      (SELECT COALESCE(SUM(CASE WHEN wm.required_qty - wm.issued_qty > 0.004 THEN wm.required_qty - wm.issued_qty ELSE 0 END), 0)
+        FROM work_order_materials wm WHERE wm.work_order_id = w.id) AS pending_issue_qty
     FROM work_orders w
     LEFT JOIN materials m ON m.id = w.material_id
     LEFT JOIN boms b ON b.id = w.bom_id` + where +
     ' ORDER BY w.date DESC, w.id DESC LIMIT ? OFFSET ?', [...params, pageSize, (page - 1) * pageSize])
-  for (const row of rows) row.progress = Number(row.qty) > 0 ? round2(Number(row.completed_qty) / Number(row.qty) * 100) : 0
+  for (const row of rows) {
+    row.progress = Number(row.qty) > 0 ? round2(Number(row.completed_qty) / Number(row.qty) * 100) : 0
+    // 待领 / 待倒冲用料合计：与领料、倒冲接口按 BOM 未领数量判断的口径一致
+    row.pending_issue_qty = round2(row.pending_issue_qty)
+  }
   const summaryRow = get(db, `SELECT COUNT(*) AS total,
       COALESCE(SUM(CASE WHEN w.status IN ('planned', 'released') THEN w.qty ELSE 0 END), 0) AS planned_qty,
       COALESCE(SUM(w.completed_qty), 0) AS completed_qty

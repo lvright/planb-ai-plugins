@@ -2,7 +2,8 @@
  * 固定资产卡片：卡片列表、类别/状态/部门筛选、KPI、新增编辑、详情与处置。
  *
  * 原值、累计折旧与净值一律取宿主 /assets/assets 的实时计算值；新增卡片默认
- * 同步生成购入凭证，处置由 /assets/assets/:id/dispose 生成清理凭证。查看已
+ * 同步生成购入凭证，处置由 /assets/assets/:id/dispose 生成清理凭证。新增、编辑与处置
+ * 按权限、当前期间结账与卡片状态直接隐藏；已处置卡片只保留查看。查看已
  * 结账期间时禁用所有写操作，避免宿主期间校验报错。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -16,6 +17,7 @@ import {
 } from '../../ui.jsx'
 import { FinanceReportActions, listModelOf } from '../../finance-report.jsx'
 import { date, money, periodLabel, today } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const STATUS_OPTIONS = [
   { value: 'in_use', label: '使用中' },
@@ -104,6 +106,13 @@ function formOf(asset) {
 export default function AssetsPage() {
   const { bootstrap, toast, confirm, currentPeriod } = useErp()
   const { periods, closed } = usePeriodInfo()
+  const { allow, canPermission } = useActionGate({
+    permission: ACTION_PERMISSIONS.business,
+    closedOf: () => closed,
+  })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
+  const canCreate = canWrite && !closed
+  const canEditRow = (row) => allow({ notStatuses: ['disposed'] }, row)
   const [keyword, setKeyword] = useState('')
   const query = useDebounced(keyword)
   const [category, setCategory] = useState('')
@@ -350,7 +359,7 @@ export default function AssetsPage() {
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     const eligible = list.filter((row) => row.status !== 'disposed')
-    if (closed || !eligible.length) return []
+    if (!canCreate || !eligible.length) return []
     return [{
       key: 'dispose',
       label: '批量处置 (' + eligible.length + ')',
@@ -399,15 +408,20 @@ export default function AssetsPage() {
     { key: 'status', title: '状态', width: 78, render: (row) => <StatusBadge status={row.status} /> },
     {
       key: 'actions', title: '操作', width: 112, align: 'center',
-      render: (row) => (
-        <div onClick={(event) => event.stopPropagation()}>
-          <RowActions items={[
-            { key: 'detail', icon: 'eye', label: '查看详情', onClick: () => openDetail(row) },
-            { key: 'edit', icon: 'edit', label: '编辑卡片', disabled: closed || row.status === 'disposed', onClick: () => openEdit(row) },
-            { key: 'dispose', icon: 'corner-up-right', label: '处置资产', disabled: closed || row.status === 'disposed', onClick: () => openDispose(row) },
-          ]} />
-        </div>
-      ),
+      render: (row) => {
+        const items = [{ key: 'detail', icon: 'eye', label: '查看详情', onClick: () => openDetail(row) }]
+        if (canEditRow(row)) {
+          items.push(
+            { key: 'edit', icon: 'edit', label: '编辑卡片', onClick: () => openEdit(row) },
+            { key: 'dispose', icon: 'corner-up-right', label: '处置资产', onClick: () => openDispose(row) },
+          )
+        }
+        return (
+          <div onClick={(event) => event.stopPropagation()}>
+            <RowActions items={items} />
+          </div>
+        )
+      },
     },
   ]
 
@@ -425,7 +439,7 @@ export default function AssetsPage() {
           <>
             <FinanceReportActions title="固定资产卡片" period={currentPeriod} orientation="landscape" disabled={!rows.length} filename={'固定资产卡片-' + currentPeriod}  fetchModel={fetchReportModel} />
             <Button icon="refresh" onClick={reloadAll}>刷新</Button>
-            <Button icon="plus" variant="primary" disabled={closed} onClick={openCreate}>新增资产</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate}>新增资产</Button> : null}
           </>
         )}
       />
@@ -433,7 +447,13 @@ export default function AssetsPage() {
       {closed ? (
         <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
           <Icon name="lock" size={14} />
-          <span>{periodLabel(currentPeriod)} 已结账，新增、修改与处置按钮已禁用；请切换到进行中期间后再操作。</span>
+          <span>{periodLabel(currentPeriod)} 已结账，新增、修改与处置按钮已隐藏；请切换到进行中期间后再操作。</span>
+        </div>
+      ) : null}
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，新增、编辑与处置操作已隐藏，仅可查看与导出。</span>
         </div>
       ) : null}
       {summaryQuery.error ? (
@@ -494,7 +514,7 @@ export default function AssetsPage() {
         ) : null}
         emptyTitle="还没有固定资产卡片"
         emptyDescription="新增卡片后，系统按期自动计算月折旧，并在折旧计提页汇总生成凭证。"
-        emptyAction={<Button size="sm" variant="primary" icon="plus" disabled={closed} onClick={openCreate}>新增资产</Button>}
+        emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增资产</Button> : undefined}
       />
 
       <Drawer
@@ -506,7 +526,7 @@ export default function AssetsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={() => { setFormOpen(false); setEditing(null) }} disabled={saving}>取消</Button>
-            <Button variant="primary" onClick={save} busy={saving}>{editing ? '保存修改' : '创建卡片'}</Button>
+            {canCreate ? <Button variant="primary" onClick={save} busy={saving}>{editing ? '保存修改' : '创建卡片'}</Button> : null}
           </>
         )}
       >
@@ -589,8 +609,12 @@ export default function AssetsPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(null)}>关闭</Button>
-            <Button icon="corner-up-right" variant="outline" disabled={closed || detailRow.status === 'disposed'} onClick={() => openDispose(detailRow)}>处置</Button>
-            <Button icon="edit" variant="primary" disabled={closed || detailRow.status === 'disposed'} onClick={() => openEdit(detailRow)}>编辑卡片</Button>
+            {canEditRow(detailRow) ? (
+              <>
+                <Button icon="corner-up-right" variant="outline" onClick={() => openDispose(detailRow)}>处置</Button>
+                <Button icon="edit" variant="primary" onClick={() => openEdit(detailRow)}>编辑卡片</Button>
+              </>
+            ) : null}
           </>
         ) : <Button variant="ghost" onClick={() => setDetailId(null)}>关闭</Button>}
       >

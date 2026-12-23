@@ -181,7 +181,15 @@ function standardRowOf(db, id) {
 
 function inspectionRowOf(db, id) {
   const row = get(db, `SELECT i.*, m.code AS material_code, m.name AS material_name, m.spec, m.unit,
-      s.code AS standard_code, s.name AS standard_name
+      s.code AS standard_code, s.name AS standard_name,
+      COALESCE((SELECT SUM(d.qty) FROM quality_dispositions d
+        WHERE d.inspection_id = i.id AND d.status IN ('draft', 'posted')), 0) AS occupied_qty,
+      COALESCE((SELECT SUM(d.qty) FROM quality_dispositions d
+        WHERE d.inspection_id = i.id AND d.status = 'posted'), 0) AS posted_qty,
+      (SELECT r.id FROM quality_8d_reports r WHERE r.source_type = 'inspection' AND r.source_id = i.id
+        AND r.status IN ('open', 'in_progress') ORDER BY r.id DESC LIMIT 1) AS open_8d_id,
+      (SELECT r.number FROM quality_8d_reports r WHERE r.source_type = 'inspection' AND r.source_id = i.id
+        AND r.status IN ('open', 'in_progress') ORDER BY r.id DESC LIMIT 1) AS open_8d_number
     FROM quality_inspections i
     LEFT JOIN materials m ON m.id = i.material_id
     LEFT JOIN quality_standards s ON s.id = i.standard_id
@@ -189,6 +197,13 @@ function inspectionRowOf(db, id) {
   if (!row) throw new Error('质检单不存在。')
   row.type_label = TYPE_LABELS[row.type] || row.type
   row.result_label = RESULT_LABELS[row.result] || row.result
+  // 待处置数量与在途 8D：口径与 pending-inspections / 8D 发起校验一致，供页面隐藏不满足条件的动作
+  row.occupied_qty = round2(row.occupied_qty)
+  row.posted_qty = round2(row.posted_qty)
+  row.remaining_qty = round2(Math.max(0, round2(row.unqualified_qty) - row.occupied_qty))
+  row.open_8d_id = int(row.open_8d_id)
+  row.open_8d_number = text(row.open_8d_number)
+  row.has_open_8d = row.open_8d_id > 0
   row.defect_items = parseJson(row.defect_items_json, [])
   if (!Array.isArray(row.defect_items)) row.defect_items = []
   row.defect_items = defectItemsViewOf(row.defect_items)
@@ -590,11 +605,26 @@ export function listQualityInspections(store, query = {}) {
   const totalRow = get(db, 'SELECT COUNT(*) AS n' + from + where, params)
   const rows = all(db, `SELECT i.*, m.code AS material_code, m.name AS material_name, m.spec, m.unit,
       s.code AS standard_code, s.name AS standard_name,
+      COALESCE((SELECT SUM(d.qty) FROM quality_dispositions d
+        WHERE d.inspection_id = i.id AND d.status IN ('draft', 'posted')), 0) AS occupied_qty,
+      COALESCE((SELECT SUM(d.qty) FROM quality_dispositions d
+        WHERE d.inspection_id = i.id AND d.status = 'posted'), 0) AS posted_qty,
+      (SELECT r.id FROM quality_8d_reports r WHERE r.source_type = 'inspection' AND r.source_id = i.id
+        AND r.status IN ('open', 'in_progress') ORDER BY r.id DESC LIMIT 1) AS open_8d_id,
+      (SELECT r.number FROM quality_8d_reports r WHERE r.source_type = 'inspection' AND r.source_id = i.id
+        AND r.status IN ('open', 'in_progress') ORDER BY r.id DESC LIMIT 1) AS open_8d_number,
       COALESCE(pi.number, wo.number, po.number, so.number) AS source_number` + from + where +
     ' ORDER BY i.date DESC, i.id DESC LIMIT ? OFFSET ?', [...params, pageSize, (page - 1) * pageSize])
   for (const row of rows) {
     row.type_label = TYPE_LABELS[row.type] || row.type
     row.result_label = RESULT_LABELS[row.result] || row.result
+    // 待处置数量与在途 8D：口径与 pending-inspections / 8D 发起校验一致，供页面隐藏不满足条件的动作
+    row.occupied_qty = round2(row.occupied_qty)
+    row.posted_qty = round2(row.posted_qty)
+    row.remaining_qty = round2(Math.max(0, round2(row.unqualified_qty) - row.occupied_qty))
+    row.open_8d_id = int(row.open_8d_id)
+    row.open_8d_number = text(row.open_8d_number)
+    row.has_open_8d = row.open_8d_id > 0
     const defects = parseJson(row.defect_items_json, [])
     row.defect_item_count = Array.isArray(defects) ? defects.length : 0
     delete row.defect_items_json

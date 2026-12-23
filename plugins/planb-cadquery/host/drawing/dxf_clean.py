@@ -22,20 +22,11 @@ import json
 import os
 import sys
 
+from drawing_units import INSUNITS
+
 MARKER = "PLANB_DXF_CLEAN_RESULT "
 SCHEMA = "planb-dxf-clean/v1"
 DEFAULT_TOLERANCE_MM = 0.01
-
-# $INSUNITS -> (名称, 换算到 mm 的比例)
-INSUNITS = {
-    0: ("unitless", None),
-    1: ("inch", 25.4),
-    2: ("foot", 304.8),
-    4: ("mm", 1.0),
-    5: ("cm", 10.0),
-    6: ("m", 1000.0),
-}
-
 
 def import_ezdxf():
     import ezdxf
@@ -95,7 +86,7 @@ def set_point(entity, kind, index, x, y):
     entity.set_points(points, format="xyb")
 
 
-def snap_endpoints(entities, tolerance):
+def snap_endpoints(entities, tolerance, unit_to_mm=1.0):
     """
     端点/顶点按容差聚类，统一挪到簇心。返回统计
     """
@@ -105,7 +96,8 @@ def snap_endpoints(entities, tolerance):
             point = get_point(entity, kind, index)
             points.append((entity, kind, index, float(point[0]), float(point[1])))
     if not points:
-        return {"endpoints": 0, "clusters": 0, "moved": 0}
+        return {"endpoints": 0, "clusters": 0, "moved": 0, "maxMovedMm": 0.0,
+                "nearMissPairs": 0, "maxNearMissMm": 0.0}
 
     parent = list(range(len(points)))
 
@@ -171,9 +163,9 @@ def snap_endpoints(entities, tolerance):
         "endpoints": len(points),
         "clusters": clusters,
         "moved": moved,
-        "maxMovedMm": round(max_moved, 4),
+        "maxMovedMm": round(max_moved * unit_to_mm, 4),
         "nearMissPairs": near_pairs,
-        "maxNearMissMm": round(near_max, 4),
+        "maxNearMissMm": round(near_max * unit_to_mm, 4),
     }
 
 
@@ -221,13 +213,12 @@ def clean_doc(doc, tolerance_mm=DEFAULT_TOLERANCE_MM, scale_to_mm=False):
     在已加载的 DXF 解析库 文档上就地清理，返回统计（不读写文件）
     """
     msp = doc.modelspace()
-    tolerance = max(float(tolerance_mm or DEFAULT_TOLERANCE_MM), 1e-6)
+    tolerance_mm = max(float(tolerance_mm or DEFAULT_TOLERANCE_MM), 1e-6)
     warnings = []
     # 开口端点按“精确重合”判定：这样清理前后的数字可比
-    open_before = count_open_ends(list(msp), 1e-6)
-
     insunits = int(doc.header.get("$INSUNITS", 0) or 0)
     unit_name, scale_to_mm_ratio = INSUNITS.get(insunits, ("unknown", None))
+    open_before = count_open_ends(list(msp), 1e-6 / (scale_to_mm_ratio or 1.0))
     if scale_to_mm_ratio is None:
         warnings.append("图纸未声明单位（$INSUNITS=%d），尺寸按当前数值处理，请确认是 mm。" % insunits)
 
@@ -246,6 +237,8 @@ def clean_doc(doc, tolerance_mm=DEFAULT_TOLERANCE_MM, scale_to_mm=False):
             scaled = True
             warnings.append("已按 $INSUNITS=%s 缩放 ×%s 到 mm。" % (unit_name, scale_to_mm_ratio))
 
+    unit_to_mm = 1.0 if scaled else scale_to_mm_ratio or 1.0
+    tolerance = tolerance_mm / unit_to_mm
     entities = list(msp)
     before = len(entities)
 
@@ -274,13 +267,13 @@ def clean_doc(doc, tolerance_mm=DEFAULT_TOLERANCE_MM, scale_to_mm=False):
         else:
             seen.add(key)
 
-    snapped = snap_endpoints(list(msp), tolerance)
+    snapped = snap_endpoints(list(msp), tolerance, unit_to_mm)
     snapped["openEndsBefore"] = open_before
-    snapped["openEnds"] = count_open_ends(list(msp), 1e-6)
+    snapped["openEnds"] = count_open_ends(list(msp), 1e-6 / unit_to_mm)
     after = len(list(msp))
 
     return {
-        "toleranceMm": round(tolerance, 6),
+        "toleranceMm": round(tolerance_mm, 6),
         "units": {
             "insunits": insunits,
             "name": unit_name,

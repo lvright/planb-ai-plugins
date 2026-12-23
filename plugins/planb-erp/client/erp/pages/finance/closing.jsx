@@ -10,6 +10,7 @@ import { useErp, useQuery } from '../../hooks.js'
 import { Badge, Button, DataTable, EmptyState, ErrorBlock, Kpi, LoadingBlock, PageHeader, Section, Select, Toolbar } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { money, periodLabel } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 function periodsOf(bootstrap) {
   const rows = bootstrap && Array.isArray(bootstrap.periods) ? bootstrap.periods : []
@@ -26,6 +27,8 @@ function round2(value) {
 
 export default function ClosingPage() {
   const { bootstrap, currentPeriod, navigate, toast, confirm, refreshBootstrap } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.accounting })
+  const canWrite = canPermission(ACTION_PERMISSIONS.accounting)
   const periods = periodsOf(bootstrap)
   const [period, setPeriod] = useState(currentPeriod || '')
   const [busy, setBusy] = useState(false)
@@ -155,7 +158,7 @@ export default function ClosingPage() {
             <Kpi label="本期营业收入" value={money(data.income)} icon="trending-up" foot={<span>损益类科目贷方净额</span>} />
             <Kpi label="本期成本费用" value={money(data.expense)} icon="trending-down" foot={<span>损益类科目借方净额</span>} />
             <Kpi label="预计结转利润" value={money(data.profit)} tone={data.profit >= 0 ? 'accent' : 'warn'} icon="calculator" foot={<span>转入本年利润（4103）</span>} />
-            <Kpi label="结账检查" value={passCount + ' / ' + checks.length} tone={passCount === checks.length ? 'accent' : 'warn'} icon="check-circle" foot={<span>{data.canClose ? '满足结账条件' : '尚有检查项未通过'}</span>} />
+            <Kpi label="结账检查" value={passCount + ' / ' + checks.length} tone={passCount === checks.length ? 'accent' : 'warn'} icon="check-circle" foot={<span>{data.canClose ? '满足结账条件' : (data.previousClosed === false ? '上一期间尚未结账' : '尚有检查项未通过')}</span>} />
           </div>
 
           {data.closingVoucher ? (
@@ -169,7 +172,7 @@ export default function ClosingPage() {
           ) : null}
 
           <div className="erp-split-2" style={{ marginBottom: 12 }}>
-            <Section title="结账检查项" icon="check-circle" extra={<Badge tone={data.canClose ? 'success' : 'amber'}>{data.canClose ? '可以结账' : '待处理'}</Badge>}>
+            <Section title="结账检查项" icon="check-circle" extra={<Badge tone={data.canClose ? 'success' : 'amber'}>{data.canClose ? '可以结账' : (data.previousClosed === false ? '上一期未结账' : '待处理')}</Badge>}>
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {checks.map((check) => (
                   <div className="erp-list-row" key={check.key}>
@@ -187,20 +190,23 @@ export default function ClosingPage() {
                   <Icon name="lock" size={14} />
                   <span>本期已结账，不能再次执行结转或结账；如需调整请先在期末结账页反结账。</span>
                 </div>
-              ) : (
+              ) : canWrite && entries.length ? (
                 <div className="erp-row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
                   <Button
                     icon="rotate-ccw"
                     variant="primary"
                     onClick={execute}
                     busy={busy}
-                    disabled={!entries.length}
-                    title={entries.length ? '生成本期结转损益凭证' : '本期没有需要结转的损益发生额'}
                   >
                     {data.closingVoucher ? '重新生成结转凭证' : '执行结转损益'}
                   </Button>
                 </div>
-              )}
+              ) : !canWrite ? (
+                <div className="erp-warning-box is-info" style={{ marginTop: 10 }}>
+                  <Icon name="lock" size={14} />
+                  <span>当前账号无记账权限，结转执行操作已隐藏。</span>
+                </div>
+              ) : null}
               {!entries.length ? (
                 <div className="erp-small erp-muted" style={{ marginTop: 8 }}>本期损益类科目没有已过账发生额，无法生成结转凭证。</div>
               ) : null}

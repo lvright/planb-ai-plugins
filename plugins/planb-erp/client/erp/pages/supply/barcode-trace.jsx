@@ -14,6 +14,7 @@ import {
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { dateTime, money, qty } from '../../format.js'
+import { DOCUMENT_PAGE_MAP, openDocumentDetail } from '../../focus.js'
 
 /** 可追溯实体类型：中文名、Badge 色调与时间线图标，未知类型回退为通用单据。 */
 const ENTITY_TYPES = {
@@ -511,7 +512,7 @@ const LABEL_CANDIDATE_COLUMNS = [
 ]
 
 export default function BarcodeTracePage() {
-  const { bootstrap, toast } = useErp()
+  const { bootstrap, toast, navigate } = useErp()
   const company = bootstrap && bootstrap.company ? (bootstrap.company.short_name || bootstrap.company.name) : ''
 
   const [scanText, setScanText] = useState('')

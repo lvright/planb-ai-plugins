@@ -51,7 +51,7 @@ export default function InventoryStockPage() {
 
   const exportCsv = () => {
     if (!rows.length) { toast('当前筛选没有可导出的库存记录', 'warning'); return }
-    downloadCsv('库存查询-' + (currentPeriod || 'export') + '.csv',
+    downloadCsv('库存查询-' + (currentPeriod || '全部期间') + '.csv',
       ['物料编码', '物料名称', '规格', '存货类别', '仓库', '单位', '结存数量', '预留数量', '可用数量', '安全库存', '平均成本', '库存金额', '库存状态'],
       rows.map((row) => [
         row.code, row.name, row.spec || '', row.category || '', row.warehouse_name || '', row.unit || '',

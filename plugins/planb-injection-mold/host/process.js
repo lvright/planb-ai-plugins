@@ -218,7 +218,7 @@ function emptyProcess() {
     totalAmountCny: 0,
     leadTimeDays: 0,
     milestones: [],
-    notes: ['缺少模具设计数据，未生成工艺路线；请先完成 mold_scheme_generate 的设计步骤']
+    notes: ['缺少模具设计数据，未生成工艺路线；请先完成模具方案设计']
   }
 }
 
@@ -230,14 +230,14 @@ export function buildProcess({ analysis, design, options, catalog } = {}) {
   const api = resolveCatalog(catalog)
   const warnings = []
   if (!design || typeof design !== 'object' || !design.moldBase) {
-    warnings.push('缺少设计数据（design.moldBase），未生成工艺路线')
+    warnings.push('缺少模具设计数据，未生成工艺路线')
     return { process: emptyProcess(), risks: [], warnings }
   }
   const context = buildContext({ analysis, design, options, catalog: api })
   const template = context.template
   const steps = Array.isArray(template.steps) ? template.steps : []
   if (!steps.length) {
-    warnings.push('工艺模板为空（data/processes.json），未生成工艺路线')
+    warnings.push('工艺规则数据缺失，未生成工艺路线')
     return { process: emptyProcess(), risks: [], warnings }
   }
   if (context.rates && context.rates.matched === false) {
@@ -296,10 +296,10 @@ export function buildProcess({ analysis, design, options, catalog } = {}) {
 
   const notes = [
     '工时与费率口径：工序金额 =（准备工时 + 加工工时）× 区域费率（' + text(context.rates.name) + '；CNC ' + hourRate(context.rates, 'cncCnyPerHour') + ' 元/小时、EDM ' + hourRate(context.rates, 'edmCnyPerHour') + ' 元/小时、设计 ' + hourRate(context.rates, 'designCnyPerHour') + ' 元/小时）',
-    '工时随产品尺寸、腔数、镶件数量、精度等级与钢材加工性缩放：本次 ' + context.cavityCount + ' 腔、' + context.insertCount + ' 件镶件、' + context.precision + ' 精度',
+    '工时随产品尺寸、腔数、镶件数量、精度等级与钢材加工性缩放：本次 ' + context.cavityCount + ' 腔、' + context.insertCount + ' 件镶件、' + ({ standard: '普通级', precision: '精密级', high: '高精度' }[context.precision] || context.precision) + ' 精度',
     '交期按前置关系的关键路径累计，含模架采购与热处理外协等待，不含客户确认、节假日与模具运输',
-    '本工艺金额只含加工与人工工时，材料、标准件、试模材料费、管理费、风险金、利润与税在报价模块单列',
-    '加急（machining=fast）按工时 85% 估算，须以加班或增机台兑现'
+    '本工艺金额只含加工与人工工时，材料、标准件、试模材料费、管理费、风险金、利润与税在报价中单列',
+    '加急方式按工时 85% 估算，须以加班或增机台兑现'
   ]
 
   const risks = []

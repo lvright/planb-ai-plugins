@@ -2,7 +2,7 @@
  * 增值税申报：按期间测算销项、进项与应纳增值税，生成申报记录并缴纳税款。
  *
  * 申报表数据来自 /tax/vat-summary，申报记录与缴款走 /tax/filings；
- * 缴款会生成银行付款凭证，已结账期间不能申报或缴款。
+ * 缴款会生成银行付款凭证。生成申报与缴款按权限、期间结账与申报状态/税额直接隐藏。
  */
 import React, { useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -17,6 +17,7 @@ import { money } from '../../format.js'
 import {
   ClosedPeriodNotice, isPeriodClosed, periodOptionsOf, printReport, ReportPaper, ReportSignature, todayText,
 } from '../reports/report-common.jsx'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const TAX_TYPE_LABELS = {
   vat: '增值税',
@@ -45,6 +46,8 @@ function statusTone(status) {
 
 export default function VatFilingPage() {
   const { bootstrap, currentPeriod, toast, confirm, navigate } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.business })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
   const company = (bootstrap && bootstrap.company) || {}
   const periodOptions = useMemo(() => periodOptionsOf(bootstrap), [bootstrap])
   const [period, setPeriod] = useState(currentPeriod || '')
@@ -67,6 +70,12 @@ export default function VatFilingPage() {
   const payable = Number(vat.vat_payable) || 0
   const surtax = Number(vat.surtax) || 0
   const totalPayable = payable + surtax
+  const vatPaid = Boolean(vatFiling && vatFiling.status === 'paid')
+  const surtaxPaid = Boolean(surtaxFiling && surtaxFiling.status === 'paid')
+  const canGenerateVat = canWrite && !closed && !vatPaid
+  const canGenerateSurtax = canWrite && !closed && !surtaxPaid && surtax > 0
+  // 行缴款按行期间结账状态、申报状态、税额与权限判断；不满足直接不渲染缴款动作
+  const canPayRow = (row) => canWrite && row.status !== 'paid' && Number(row.tax_amount) > 0 && !isPeriodClosed(bootstrap, row.period)
 
   const reloadAll = () => {
     vatQuery.reload()
@@ -154,7 +163,7 @@ export default function VatFilingPage() {
 
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    const payableRows = list.filter((row) => row.status !== 'paid' && Number(row.tax_amount) > 0 && !isPeriodClosed(bootstrap, row.period))
+    const payableRows = list.filter((row) => canPayRow(row))
     if (!payableRows.length) return []
     return [{
       key: 'pay',
@@ -207,6 +216,12 @@ export default function VatFilingPage() {
       />
 
       <ClosedPeriodNotice period={targetPeriod} closed={closed} />
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，生成申报与缴款操作已隐藏，仅可查看与导出。</span>
+        </div>
+      ) : null}
 
       <div className="erp-kpi-grid" style={{ marginBottom: 12 }}>
         <div className="erp-kpi">
@@ -270,8 +285,8 @@ export default function VatFilingPage() {
           <span className="erp-small erp-muted">
             申报状态：增值税 {vatFiling ? filingStatusLabel(vatFiling.status) : '未生成'} · 附加税费 {surtaxFiling ? filingStatusLabel(surtaxFiling.status) : '未生成'}
           </span>
-          <Button size="sm" variant="soft" icon="file-plus" onClick={() => generate('vat')} busy={busy === 'vat'} disabled={closed}>生成增值税申报</Button>
-          <Button size="sm" variant="soft" icon="file-plus" onClick={() => generate('surtax')} busy={busy === 'surtax'} disabled={closed || payable <= 0}>生成附加税费申报</Button>
+          {canGenerateVat ? <Button size="sm" variant="soft" icon="file-plus" onClick={() => generate('vat')} busy={busy === 'vat'}>生成增值税申报</Button> : null}
+          {canGenerateSurtax ? <Button size="sm" variant="soft" icon="file-plus" onClick={() => generate('surtax')} busy={busy === 'surtax'}>生成附加税费申报</Button> : null}
         </div>
 
         <ReportSignature items={['制表：财务部', '复核：', '打印：' + todayText()]} />
@@ -304,20 +319,23 @@ export default function VatFilingPage() {
               { key: 'paid_at', title: '缴纳日期', width: 104, render: (row) => row.paid_at || '—' },
               {
                 key: 'actions', title: '操作', align: 'center', width: 48,
-                render: (row) => (
-                  <RowActions items={[{
-                    key: 'pay',
-                    icon: 'check',
-                    label: row.status === 'paid' ? '已缴纳' : '缴款',
-                    disabled: closed || row.status === 'paid' || Number(row.tax_amount) <= 0 || busy === 'pay-' + row.id,
-                    onClick: () => pay(row),
-                  }]} />
-                ),
+                render: (row) => {
+                  if (!canPayRow(row)) return <RowActions items={[]} />
+                  return (
+                    <RowActions items={[{
+                      key: 'pay',
+                      icon: 'check',
+                      label: '缴款',
+                      disabled: busy === 'pay-' + row.id,
+                      onClick: () => pay(row),
+                    }]} />
+                  )
+                },
               },
             ]}
             emptyTitle="还没有申报记录"
             emptyDescription="先在上方生成增值税或附加税费申报，再在这里缴款。"
-            emptyAction={<Button size="sm" variant="primary" icon="file-plus" onClick={() => generate('vat')} disabled={closed}>生成增值税申报</Button>}
+            emptyAction={canGenerateVat ? <Button size="sm" variant="primary" icon="file-plus" onClick={() => generate('vat')}>生成增值税申报</Button> : undefined}
           />
         )}
       </Section>

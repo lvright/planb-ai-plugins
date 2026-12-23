@@ -7,6 +7,7 @@
 import * as catalogDefault from './catalog.js'
 import { nestSheet } from './nesting.js'
 import { validateImposition } from './layout-check.js'
+import { buildWebImposition } from './web-imposition.js'
 
 const EPSILON = 1e-6
 
@@ -28,7 +29,7 @@ function preferredMethod(spec, family, quantity) {
   const explicit = String(spec.printMethod || 'auto')
   if (explicit !== 'auto') return explicit
   if (family === 'corrugated') return 'flexo'
-  if (quantity > 0 && quantity <= 500) return 'digital'
+  if (quantity > 0 && quantity <= 500 && spec.processColors + spec.spotColors.length <= 4 && !spec.spotColors.length) return 'digital'
   return 'offset'
 }
 
@@ -74,8 +75,9 @@ function evaluateSplit(spec, parent, split, method, options) {
   if (options.allowRotate) orientations.push({ rotated: true, widthMm: pieceHeightMm, heightMm: pieceWidthMm })
   let best = null
   for (const orientation of orientations) {
-    const cols = Math.floor((availableWidth + EPSILON) / orientation.widthMm)
-    const rows = Math.floor((availableHeight + EPSILON) / orientation.heightMm)
+    // 末件外侧只需出血和留边，间距只出现在相邻两件之间。
+    const cols = Math.floor((availableWidth + gapMm + EPSILON) / orientation.widthMm)
+    const rows = Math.floor((availableHeight + gapMm + EPSILON) / orientation.heightMm)
     if (cols < 1 || rows < 1) continue
     const ups = cols * rows
     const grainOk = grainMatches(spec, parent, orientation.rotated)
@@ -120,7 +122,7 @@ function cutPlanFor(candidate) {
   if (split.rows > 1) openingCuts.push({ direction: 'h', positionMm: round(parent.heightMm / split.rows, 2), note: parent.name + ' 横向' + split.rows + ' 等分。' })
   const instructions = [
     parent.name + ' ' + parent.widthMm + '×' + parent.heightMm + ' mm 开 ' + split.cols + '×' + split.rows + ' 为 ' + split.name + ' ' + split.widthMm + '×' + split.heightMm + ' mm。',
-    '印刷后按拼版十字线分切，' + candidate.ups + ' 个盒型单元/张；净 ' + candidate.sheetsRequired + ' 张、含放数 ' + candidate.grossSheets + ' 张。',
+    '印刷后按拼版十字线分切，每张 ' + candidate.ups + ' 件。净 ' + candidate.sheetsRequired + ' 张、含放数 ' + candidate.grossSheets + ' 张。',
     '咬口 ' + candidate.gripMm + ' mm 侧不得安排成品内容；颜色条与规矩线放在留边内。',
   ]
   if (!candidate.grainOk) instructions.push('当前拼版纹向/楞向不满足规则，需与纸板供应商和印刷机确认。')
@@ -146,7 +148,7 @@ function evaluateNest(spec, box, parent, printSheet, method, options) {
       marginMm: options.marginMm,
       gripMm: options.gripMm,
       grain: options.grain,
-      allowRotate: true,
+      allowRotate: options.allowRotate,
       resolutionMm: options.resolutionMm || 2,
       method,
       maxPieces: 80,
@@ -187,6 +189,7 @@ export function buildImposition(box, spec, catalog) {
   const warnings = []
   if (!box || !box.flat) throw new Error('缺少盒型展开数据，无法拼版。')
   const family = String(spec.family || box.family || 'folding-carton')
+  if (family === 'flexible' || family === 'label') return buildWebImposition(box, spec, cat)
   const quantity = Math.max(1, Math.round(number(spec.quantity, 1000)))
   const bleedMm = number(spec.bleedMm, family === 'corrugated' ? 5 : 3)
   const gapMm = number(spec.gapMm, family === 'corrugated' ? 4 : 3)
@@ -200,7 +203,7 @@ export function buildImposition(box, spec, catalog) {
   const evaluateAll = (filterMethodId) => {
     const result = []
     for (const parent of parents) {
-      if (parent.family !== family) continue
+      if (parent.family !== family && !parent.families?.includes(family)) continue
       if (filterMethodId && Array.isArray(parent.printMethods) && !parent.printMethods.includes(filterMethodId)) continue
       for (const split of parent.splits || []) {
         if (spec.sheetParent && spec.sheetParent !== 'auto' && parent.id !== spec.sheetParent && split.id !== spec.sheetParent) continue
@@ -214,21 +217,37 @@ export function buildImposition(box, spec, catalog) {
     }
     return result
   }
-  if (method) candidates = evaluateAll(methodId)
-  if (candidates.length === 0) {
-    warnings.push('指定的印刷方式没有可用的纸张/开数，已放宽印刷方式约束重新选择。')
-    method = null
-    candidates = evaluateAll('')
-    if (candidates.length > 0) {
-      const methods = candidates[0].parent.printMethods || []
-      methodId = methods.find((id) => id === 'offset') || methods[0] || methodId
-      method = cat.getPrintMethod(methodId) || null
+  const board = cat.getBoard(spec.boardId)
+  const supported = (press) => press && (!board || board.printMethods.includes(press.id))
+    && (press.family === family || press.families?.includes(family))
+    && spec.processColors + spec.spotColors.length <= press.maxColors
+  const methods = [method]
+  if (!spec.printMethod || spec.printMethod === 'auto') {
+    methods.push(...Object.values(cat.PRINT_METHODS).filter((press) => press.id !== methodId))
+  }
+  const widthLimit = spec.maxPressWidthMm ?? Infinity
+  for (const press of methods.filter(supported)) {
+    method = press
+    const result = evaluateAll(method.id)
+    const withinWidth = result.filter((candidate) => candidate.printSheet.widthMm <= widthLimit)
+    if (withinWidth.length) {
+      candidates = withinWidth
+      break
     }
+    // 所有机台都超限时保留最优估算，供预检明确阻断并显示实际幅宽。
+    if (!candidates.length) candidates = result
+  }
+  if (candidates.length) {
+    methodId = candidates[0].methodId
+    method = cat.getPrintMethod(methodId)
+  }
+  if (!candidates.length && spec.printMethod && spec.printMethod !== 'auto') {
+    throw new Error('指定印刷方式无法满足材料、色组或拼版幅面要求，请调整印刷方式或开纸规格。')
   }
   if (candidates.length === 0) throw new Error('没有可用的拼版方案：盒型展开 ' + box.flat.widthMm + '×' + box.flat.heightMm + ' mm 超出当前纸板家族可选的全张/开数范围。请换材料、改尺寸或安装专用开纸规格。')
   const layoutMode = ['auto', 'rect', 'nest'].includes(String(spec.layoutMode || 'auto')) ? String(spec.layoutMode || 'auto') : 'auto'
   let nestCandidates = []
-  if (layoutMode !== 'rect') {
+  if (layoutMode !== 'rect' && (family !== 'commercial' || layoutMode === 'nest')) {
     const seeds = candidates.slice().sort((left, right) => {
       if (left.grainOk !== right.grainOk) return left.grainOk ? -1 : 1
       if (left.ups !== right.ups) return right.ups - left.ups
@@ -236,7 +255,7 @@ export function buildImposition(box, spec, catalog) {
     }).slice(0, 3)
     for (const seed of seeds) {
       const nested = evaluateNest(spec, box, seed.parent, seed.printSheet, method, {
-        quantity, bleedMm, gapMm, marginMm, gripMm, grain: spec.grain, resolutionMm: 2,
+        quantity, bleedMm, gapMm, marginMm, gripMm, allowRotate, grain: spec.grain, resolutionMm: 2,
       })
       if (nested) nestCandidates.push(nested)
     }
@@ -244,7 +263,7 @@ export function buildImposition(box, spec, catalog) {
   if (nestCandidates.length > 0) {
     if (layoutMode === 'nest') {
       candidates = nestCandidates
-      warnings.push('已启用异形排样：按刀模实际轮廓嵌套，不再使用矩形 ups 网格。')
+      warnings.push('已启用异形排样：按刀模实际轮廓嵌套，不再使用矩形拼版网格。')
     } else {
       candidates = candidates.concat(nestCandidates)
     }
@@ -260,8 +279,8 @@ export function buildImposition(box, spec, catalog) {
   })
   const best = candidates[0]
   const grainOkAll = candidates.some((item) => item.grainOk)
-  if (!best.grainOk) warnings.push('所有候选拼版的纹向/楞向都不满足规则；已选 ups 最高的方案，需与纸板供应商确认。')
-  if (!grainOkAll && spec.grain && spec.grain !== 'auto') warnings.push('指定纹向 ' + spec.grain + ' 与可选开纸方向冲突。')
+  if (!best.grainOk) warnings.push('所有候选拼版的纹向/楞向都不满足规则；已选每张出数最高的方案，需与纸板供应商确认。')
+  if (!grainOkAll && spec.grain && spec.grain !== 'auto') warnings.push('指定纹向/楞向与可选开纸方向冲突。')
   const sheetAreaM2 = best.sheetAreaM2
   const placements = []
   if (best.layout === 'nest' && Array.isArray(best.placements)) {
@@ -273,12 +292,12 @@ export function buildImposition(box, spec, catalog) {
           index: row * best.cols + col,
           row,
           col,
-          xMm: round(marginMm + col * best.pieceWidthMm, 2),
-          yMm: round(marginMm + gripMm + row * best.pieceHeightMm, 2),
+          xMm: round(marginMm + bleedMm + col * best.pieceWidthMm, 2),
+          yMm: round(marginMm + gripMm + bleedMm + row * best.pieceHeightMm, 2),
           rotated: best.rotated,
           rotationDeg: best.rotated ? 90 : 0,
-          localMinX: box.flat.minX,
-          localMinY: box.flat.minY,
+          localMinX: best.rotated ? box.flat.minY : box.flat.minX,
+          localMinY: best.rotated ? -(box.flat.minX + box.flat.widthMm) : box.flat.minY,
         })
       }
     }

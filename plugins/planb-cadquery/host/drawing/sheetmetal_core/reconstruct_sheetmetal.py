@@ -5,8 +5,8 @@
 python3 reconstruct_sheetmetal.py --input <dwg|dxf> --outdir <dir> [--title-thickness 1.0]
 
 产物：
-views.json / profile.json / holes.json / recon.json / report.md
-part.step / part.stl / part.png / overlay-front.png / overlay-top.png / overlay-left.png
+views.json / profile.json / holes.json / recon.json / 折弯件重建报告.md
+零件.step / 零件.stl / 零件.png / 重投影对比-主视.png / 重投影对比-上视.png / 重投影对比-左视.png
 失败时打印明确原因并非 0 退出，不伪造几何
 """
 from __future__ import annotations
@@ -28,6 +28,13 @@ import section_profile  # noqa: E402
 import verification  # noqa: E402
 
 TARGET_VIEWS = (('front', '主视'), ('top', '上视'), ('left', '左视'))
+ROLE_LABELS = {'front': '主视', 'back': '后视', 'top': '上视', 'bottom': '仰视',
+               'left': '左视', 'right': '右视', 'iso': '轴测'}
+CHECK_LABELS = {'scale': '单位换算', 'bbox_vs_views': '外形尺寸核对', 'single_solid': '单实体检查',
+                'valid_solid': '实体有效性', 'web_openings': '腹板开口',
+                'flange_hole_counts': '翼缘孔数', 'volume_vs_analytic': '体积核对',
+                'silhouette_iou_front': '主视轮廓重合度', 'silhouette_iou_top': '上视轮廓重合度',
+                'silhouette_iou_left': '左视轮廓重合度'}
 
 
 def write_json(path, payload):
@@ -97,34 +104,34 @@ def render_part_png(path, shape):
 def build_report(out_dir, ctx):
     lines = []
     add = lines.append
-    add('# 折弯钣金件确定性重建报告')
+    add('# 折弯钣金件重建报告')
     add('')
     add('- 输入：`%s`' % ctx['input'])
     add('- 生成时间：%s' % ctx['timestamp'])
     add('- 输出目录：`%s`' % os.path.abspath(out_dir))
     add('')
-    add('## 1. 视图识别（dxf_views.py）')
+    add('## 1. 视图识别')
     add('')
     add('| 视图 | 角色 | 尺寸 mm | 图纸位置 mm | 内环数 | 圆数 |')
     add('| --- | --- | --- | --- | --- | --- |')
     for view in ctx['views']['views']:
         add('| %s | %s | %.2f×%.2f | (%.1f,%.1f) | %d | %d |'
-            % (view['id'], view['role'], view['bboxMm'][0], view['bboxMm'][1],
+            % (view['id'], ROLE_LABELS.get(view['role'], '视图'), view['bboxMm'][0], view['bboxMm'][1],
                view['pageBoxMm'][0], view['pageBoxMm'][1], len(view['innerLoops']), view['circleCount']))
     add('')
-    add('聚类间距 gap=%.2fmm；找到 %d 个视图；主视图=%s，截面视图=%s（role=%s）'
+    add('视图间距 %.2f mm；找到 %d 个视图；主视图=%s，截面视图=%s'
         % (ctx['views']['gapMm'], ctx['views']['viewCount'], ctx['frontViewId'],
-           ctx['profile']['sourceViewId'], ctx['profile']['sourceRole']))
+           ctx['profile']['sourceViewId']))
     add('')
-    add('## 2. 截面参数（section_profile.py）')
+    add('## 2. 截面参数')
     add('')
     profile = ctx['profile']
     add('- 截面类型：**%s**（%s），开口方向 %s' % (profile['shape'], profile['shapeFamily'],
                                               profile['openDirection']))
-    add('- 腹板高度 web = %.2f mm；腹板厚 %.2f mm' % (profile['webMm'], profile['webThicknessMm']))
-    add('- 翼缘长度（自腹板外表面）bottom=%.2f mm, top=%.2f mm'
+    add('- 腹板高度 %.2f mm；腹板厚 %.2f mm' % (profile['webMm'], profile['webThicknessMm']))
+    add('- 翼缘长度（自腹板外表面）下翼缘 %.2f mm，上翼缘 %.2f mm'
         % (profile['flangeMm']['bottom'], profile['flangeMm']['top']))
-    add('- 壁厚 t = %.3f mm（平行边法 %.3f / 扫描线法 %.3f）'
+    add('- 壁厚 %.3f mm（平行边法 %.3f / 扫描线法 %.3f）'
         % (profile['thicknessMm'], profile['thicknessMeasurements']['parallelEdgeMm'] or -1,
            profile['thicknessMeasurements']['scanlineMm'] or -1))
     add('- 折弯圆角：外 R=%s mm，内 R=%s mm（%d 条边界圆弧）'
@@ -132,7 +139,7 @@ def build_report(out_dir, ctx):
     add('- 截面多边形顶点数 %d，面积 %.3f mm²' % (len(profile['profile2d']['points']),
                                           profile['profile2d']['areaMm2']))
     add('')
-    add('## 3. 孔/开口映射（holes_map.py）')
+    add('## 3. 孔与开口')
     add('')
     counts = ctx['holes']['counts']
     add('| 项目 | 数值 |')
@@ -145,7 +152,7 @@ def build_report(out_dir, ctx):
     add('| 原始翼缘圆（上/下视图） | %d / %d（同心圆=沉孔，去重） |'
         % (counts['rawFlangeCirclesTop'], counts['rawFlangeCirclesBottom']))
     add('')
-    add('## 4. 实体自检（bent_build.py + verification.py）')
+    add('## 4. 实体自检')
     add('')
     stats = ctx['stats']
     add('| 指标 | 实测 | 期望/图纸 | 误差 | 判定 |')
@@ -154,33 +161,33 @@ def build_report(out_dir, ctx):
         measured = stats['bboxMm'][index]
         expected = ctx['expectedBbox'][index]
         error = measured - expected
-        add('| bbox %s | %.3f | %.3f | %+.3f mm | %s |'
-            % (axis, measured, expected, error, 'PASS' if abs(error) <= 0.5 else 'FAIL'))
-    add('| 实体数量 | %d | 1 | - | %s |' % (stats['solidCount'], 'PASS' if stats['solidCount'] == 1 else 'FAIL'))
-    add('| 实体有效性 | %s | True | - | %s |' % (stats['valid'], 'PASS' if stats['valid'] else 'FAIL'))
+        add('| 外形 %s | %.3f | %.3f | %+.3f mm | %s |'
+            % (axis, measured, expected, error, '通过' if abs(error) <= 0.5 else '未通过'))
+    add('| 实体数量 | %d | 1 | - | %s |' % (stats['solidCount'], '通过' if stats['solidCount'] == 1 else '未通过'))
+    add('| 实体有效性 | %s | 有效 | - | %s |' % ('有效' if stats['valid'] else '无效', '通过' if stats['valid'] else '未通过'))
     volume_analytic = ctx['volumeAnalytic']
     volume_error = abs(stats['volumeMm3'] - volume_analytic) / volume_analytic if volume_analytic else 0
-    add('| 体积 | %.1f mm³ | %.1f mm³（解析） | %.2f%% | %s |'
+    add('| 体积 | %.1f mm³ | %.1f mm³（理论） | %.2f%% | %s |'
         % (stats['volumeMm3'], volume_analytic, 100 * volume_error,
-           'PASS' if volume_error <= 0.10 else 'FAIL'))
+           '通过' if volume_error <= 0.10 else '未通过'))
     for line in ctx['holeCheckLines']:
         add(line)
     add('')
-    add('## 5. HLR 三视图重投影校验')
+    add('## 5. 三视图重投影校验')
     add('')
-    add('| 视图 | 线框 F1 | 线框 IoU | 图纸覆盖率 | 模型覆盖率 | 轮廓 IoU | 判定（轮廓 IoU≥0.8） |')
+    add('| 视图 | 线稿重合度 | 线稿覆盖率 | 图纸覆盖率 | 模型覆盖率 | 轮廓重合度 | 判定（轮廓重合度≥0.8） |')
     add('| --- | --- | --- | --- | --- | --- | --- |')
     for role, label in TARGET_VIEWS:
         item = ctx['verification']['views'].get(role)
         if not item:
-            add('| %s | - | - | - | - | - | FAIL（缺视图） |' % label)
+            add('| %s | - | - | - | - | - | 未通过（缺视图） |' % label)
             continue
         add('| %s | %.3f | %.3f | %.3f | %.3f | %.3f | %s |'
             % (label, item['lineF1'], item['lineIoU'], item['drawingCoverage'],
                item['modelCoverage'], item['silhouetteIoU'],
-               'PASS' if item['silhouetteIoU'] >= 0.8 else 'FAIL'))
+               '通过' if item['silhouetteIoU'] >= 0.8 else '未通过'))
     add('')
-    add('overlay：`overlay-front.png` / `overlay-top.png` / `overlay-left.png`（红=图纸，绿=模型，蓝=模型轮廓未被图纸覆盖处）')
+    add('重投影对比图：重投影对比-主视.png / 重投影对比-上视.png / 重投影对比-左视.png（红=图纸，绿=模型，蓝=模型轮廓未被图纸覆盖处）')
     add('')
     add('## 6. 假设与限制')
     add('')
@@ -193,7 +200,7 @@ def build_report(out_dir, ctx):
     add('')
     add(ctx['conclusion'])
     add('')
-    report_path = os.path.join(out_dir, 'report.md')
+    report_path = os.path.join(out_dir, '折弯件重建报告.md')
     with open(report_path, 'w', encoding='utf-8') as handle:
         handle.write('\n'.join(lines) + '\n')
     return report_path
@@ -216,7 +223,7 @@ def run(input_path, out_dir, gap=None, title_thickness=None, min_hole_area=20.0)
         return fail(out_dir, '找不到主视图（无足够内环的最大的正交视图）',
                     {'views': [(view['id'], view['role'], view['bboxMm']) for view in views_payload['views']]})
     if 'left' not in role_views and 'right' not in role_views:
-        return fail(out_dir, '找不到截面视图（left/right 角色缺失）',
+        return fail(out_dir, '找不到截面视图（缺少左视或右视图）',
                     {'views': [(view['id'], view['role'], view['bboxMm']) for view in views_payload['views']]})
     warnings.extend(views_payload.get('warnings') or [])
     front_view = role_views['front']
@@ -246,7 +253,7 @@ def run(input_path, out_dir, gap=None, title_thickness=None, min_hole_area=20.0)
     try:
         build = bent_build.build_part(profile, front_view['bboxMm'][0], holes, out_dir, export=True)
     except Exception as error:  # noqa: BLE001
-        return fail(out_dir, 'BRep 建模失败：%s' % error)
+        return fail(out_dir, '实体建模失败：%s' % error)
     stats = build['stats']
     shape = build['shape']
 
@@ -267,7 +274,7 @@ def run(input_path, out_dir, gap=None, title_thickness=None, min_hole_area=20.0)
             model_segments = verification.polylines_to_segments(hlr['visible'] + hlr['hidden'])
             result = verification.compare_view(model_segments, view, '%s(%s)' % (label, view['id']))
             overlay_path = verification.save_overlay(
-                os.path.join(out_dir, 'overlay-%s.png' % role), result, view, label,
+                os.path.join(out_dir, '重投影对比-%s.png' % ROLE_LABELS.get(role, '视图')), result, view, label,
                 extra_lines=['view=%s role=%s bbox=%.1fx%.1f' % (view['id'], view['role'],
                                                                  view['bboxMm'][0], view['bboxMm'][1])])
             overlays[role] = os.path.basename(overlay_path)
@@ -306,7 +313,12 @@ def run(input_path, out_dir, gap=None, title_thickness=None, min_hole_area=20.0)
     web_openings_ok = holes['counts']['webOpenings'] >= 1
     flange_counts = {'top': holes['counts']['flangeHolesTop'],
                      'bottom': holes['counts']['flangeHolesBottom']}
+    calibration = views_payload.get("calibration") or {}
     checks = [
+        {'name': 'scale', 'ok': not calibration.get('requiresReview'),
+         'detail': '图纸单位码 %s，换算 %g mm/单位，来源 %s' % (
+             views_payload['source'].get('insunits'), calibration.get('mmPerUnit', 1.0),
+             calibration.get('source', 'unknown'))},
         {'name': 'bbox_vs_views', 'ok': bbox_ok,
          'detail': '实测 %s / 图纸 %s / 误差 %s' % (stats['bboxMm'], expected_bbox, bbox_errors)},
         {'name': 'single_solid', 'ok': stats['solidCount'] == 1,
@@ -315,7 +327,7 @@ def run(input_path, out_dir, gap=None, title_thickness=None, min_hole_area=20.0)
         {'name': 'web_openings', 'ok': web_openings_ok,
          'detail': '腹板开口 %d 个' % holes['counts']['webOpenings']},
         {'name': 'flange_hole_counts', 'ok': flange_counts['top'] > 0 and flange_counts['bottom'] > 0,
-         'detail': '上翼缘 %d 孔 / 下翼缘 %d 孔（原始圆 9/13 去重）' % (flange_counts['top'], flange_counts['bottom'])},
+         'detail': '上翼缘 %d 孔 / 下翼缘 %d 孔' % (flange_counts['top'], flange_counts['bottom'])},
         {'name': 'volume_vs_analytic', 'ok': abs(stats['volumeMm3'] - volume_analytic) <= 0.10 * volume_analytic,
          'detail': '实测 %.1f / 解析 %.1f mm³' % (stats['volumeMm3'], volume_analytic)},
     ]
@@ -327,7 +339,7 @@ def run(input_path, out_dir, gap=None, title_thickness=None, min_hole_area=20.0)
 
     # 7. 输出
     try:
-        part_png = render_part_png(os.path.join(out_dir, 'part.png'), shape)
+        part_png = render_part_png(os.path.join(out_dir, '零件.png'), shape)
     except Exception:  # noqa: BLE001
         part_png = None
     conclusion = conclusionValue(checks, stats, holes, verification_result)
@@ -358,12 +370,13 @@ def run(input_path, out_dir, gap=None, title_thickness=None, min_hole_area=20.0)
         'expected': {'bboxMm': expected_bbox, 'bboxErrorsMm': bbox_errors,
                      'webOpenings': holes['counts']['webOpenings'],
                      'webHoles': holes['counts']['webHoles'],
-                     'flangeHolesTop': hole_checks and holes['counts']['flangeHolesTop'],
+                     'flangeHolesTop': holes['counts']['flangeHolesTop'],
                      'flangeHolesBottom': holes['counts']['flangeHolesBottom'],
                      'volumeAnalyticMm3': round(volume_analytic, 2)},
         'verification': {'views': verification_result['views'],
                          'errors': verification_result['errors']},
         'checks': checks,
+        'calibration': calibration,
         'assumptions': sorted(set(assumptions)),
         'warnings': sorted(set(warnings)),
         'needsReview': not all(check['ok'] for check in checks),
@@ -422,14 +435,14 @@ def conclusionValue(checks, stats, holes, verification_result):
            for role, _ in TARGET_VIEWS]
     sil_text = '、'.join('%s %.3f' % (role, value) if value is not None else '%s 缺失' % role
                          for role, value in sil)
-    text = ('确定性重建完成：单实体、bbox %.2f×%.2f×%.2f mm，腹板开口 %d 个，翼缘孔 %d 个（上 %d/下 %d）。'
-            '轮廓 IoU：%s。自检 %d/%d 通过。'
+    text = ('重建完成：单实体、外形尺寸 %.2f×%.2f×%.2f mm，腹板开口 %d 个，翼缘孔 %d 个（上 %d/下 %d）。'
+            '轮廓重合度：%s。自检 %d/%d 通过。'
             % (stats['bboxMm'][0], stats['bboxMm'][1], stats['bboxMm'][2],
                holes['counts']['webOpenings'], holes['counts']['flangeHolesTotal'],
                holes['counts']['flangeHolesTop'], holes['counts']['flangeHolesBottom'],
                sil_text, len(passed), len(checks)))
     if failed:
-        text += ' 未通过项：' + '；'.join('%s（%s）' % (item['name'], item['detail']) for item in failed)
+        text += ' 未通过项：' + '；'.join(CHECK_LABELS.get(item['name'], '检查项') for item in failed)
     else:
         text += ' 全部硬指标达标。'
     return text

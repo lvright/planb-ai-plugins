@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { boundsFromParts, categoryLabel, roleColor, roleLabel, sortParts } from './decode.js'
 
-const WEBGL_FALLBACK = '当前环境不支持 3D 预览'
+const WEBGL_FALLBACK = '当前环境不支持三维预览'
 
 /** 交给宿主右侧 iuniva 3D 查看器的装配 STEP；返回相对工作区路径。 */
 export function builtIn3DPath(scene, docPath = '') {
@@ -91,7 +91,7 @@ export function buildPartGeometry(part) {
 /** 3D 场景底座的渲染循环、相机、光照与轨道交互。 */
 export class MoldViewer3D {
   constructor(container, scene, options = {}) {
-    if (!container) throw new Error('3D 容器不存在')
+    if (!container) throw new Error('三维视图容器不存在')
     if (typeof window === 'undefined' || typeof document === 'undefined') throw new Error(WEBGL_FALLBACK)
     this.container = container
     this.sceneData = scene || {}
@@ -983,20 +983,20 @@ export function Viewer3D({ scene, docPath = '' }) {
                   <path d="M12 3 2.6 20h18.8L12 3Z" />
                   <path d="M12 9v5M12 17v.4" />
                 </svg>
-                <span>{failure === WEBGL_FALLBACK ? WEBGL_FALLBACK : '3D 视图初始化失败'}</span>
+                <span>{failure === WEBGL_FALLBACK ? WEBGL_FALLBACK : '三维视图初始化失败'}</span>
               </div>
               <div className="fmold-canvas-fallback-desc">
                 {failure === WEBGL_FALLBACK
-                  ? '当前窗口或系统没有可用的 WebGL 上下文；概览、2D 图纸、BOM、工艺、报价与风险页签不受影响。'
+                  ? '当前窗口或系统没有可用的三维图形环境；概览、二维图纸、物料清单、工艺、报价与风险页签不受影响。'
                   : failure}
               </div>
             </div>
           ) : null}
           {renderable.length === 0 ? (
             <div className="fmold-canvas-fallback" role="status">
-              <div className="fmold-canvas-fallback-title">暂无可显示的 3D 网格</div>
+              <div className="fmold-canvas-fallback-title">暂无可显示的三维网格</div>
               <div className="fmold-canvas-fallback-desc">
-                方案 JSON 的 parts 没有有效网格数据；请确认生成方案时开启了 3D 构建，或查看 2D 图纸页签。
+                方案中没有可用的三维网格数据；请确认生成方案时开启了三维装配，或查看二维图纸页签。
               </div>
             </div>
           ) : null}
@@ -1017,7 +1017,7 @@ export function Viewer3D({ scene, docPath = '' }) {
           {viewParts.length === 0 ? (
             <div className="fmold-empty" style={{ minHeight: 120 }}>
               <div className="fmold-empty-title">没有零件</div>
-              <div className="fmold-empty-desc">方案 JSON 的 parts 为空。</div>
+              <div className="fmold-empty-desc">方案中没有三维零件数据。</div>
             </div>
           ) : viewParts.map((part) => {
             const hidden = visibleMap.get(part.id) === false
@@ -1248,7 +1248,7 @@ function buildStepScene(scene, result, mode = 'injection') {
     }
     return {
       id: 'step-part-' + (index + 1),
-      name: mesh.name || ('STEP 零件 ' + (index + 1)),
+      name: mesh.name || ('三维零件 ' + (index + 1)),
       category,
       color: stepColor(mesh.name, category, index),
       visible: true,
@@ -1333,7 +1333,7 @@ function buildStepScene(scene, result, mode = 'injection') {
 }
 
 /**
- * 模具 3D 页：保留原有 Viewer3D 的全部功能，只把预览网格替换为 3d/die-assembly.step 的完整装配网格。
+ * 模具 3D 页：保留原有 Viewer3D 的全部功能，只把预览网格替换为 3d/模具装配.step 的完整装配网格。
  * 模型来自与右侧 STEP 预览同一个文件，因此零件数、颜色、位置与生成 STEP 一致。
  */
 export function Mold3DView({ scene, docPath = '' }) {
@@ -1350,14 +1350,14 @@ export function Mold3DView({ scene, docPath = '' }) {
     const bridge = typeof window !== 'undefined' ? window.__PLANB__ : null
     const host = bridge && bridge.host
     if (!host || typeof host.readPreviewCadMesh !== 'function') {
-      setState({ status: 'fallback', scene, error: '当前宿主未提供 STEP 网格读取接口，已回退预览网格' })
+      setState({ status: 'fallback', scene, error: '当前环境未提供三维模型读取能力，已回退预览网格' })
       return undefined
     }
     host.readPreviewCadMesh(path).then((result) => {
       if (disposed) return
-      if (!result || result.error) throw new Error(result && result.error ? result.error : '无法读取 STEP 装配')
+      if (!result || result.error) throw new Error(result && result.error ? result.error : '无法读取三维装配模型')
       const fullScene = buildStepScene(scene, result, 'injection')
-      if (!fullScene) throw new Error('STEP 装配没有可渲染实体')
+      if (!fullScene) throw new Error('三维装配模型没有可渲染实体')
       setState({ status: 'ready', scene: fullScene, error: '' })
     }).catch((error) => {
       if (disposed) return
@@ -1369,8 +1369,8 @@ export function Mold3DView({ scene, docPath = '' }) {
   if (state.status === 'loading') {
     return (
       <div className="fmold-native3d">
-        <div className="fmold-native3d-bar"><span className="fmold-native3d-title">模具 3D · 正在读取完整 STEP 装配…</span></div>
-        <div className="fmold-loading"><span className="fmold-spinner" />解析 3d/mold-assembly.step 的完整零件网格</div>
+        <div className="fmold-native3d-bar"><span className="fmold-native3d-title">模具三维 · 正在读取完整三维装配模型…</span></div>
+        <div className="fmold-loading"><span className="fmold-spinner" />正在加载模具装配三维模型的完整零件网格</div>
       </div>
     )
   }
@@ -1378,7 +1378,7 @@ export function Mold3DView({ scene, docPath = '' }) {
     return (
       <div className="fmold-native3d">
         <div className="fmold-native3d-bar">
-          <span className="fmold-native3d-title">模具 3D · 预览网格</span>
+          <span className="fmold-native3d-title">模具三维 · 预览网格</span>
           {state.error ? <span className="fmold-native3d-error">{state.error}</span> : null}
         </div>
         <div className="fmold-native3d-body"><Viewer3D scene={state.scene} docPath={docPath} /></div>

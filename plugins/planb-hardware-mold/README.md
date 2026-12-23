@@ -18,13 +18,17 @@
 按中面规则化展开成平板毛坯，并把**全部内轮廓**（圆孔 / 矩形 / 长槽 / 圆角矩形 / 异形）识别为开口，
 用于冲头拆分、BOM、工艺、图纸与加工级装配。
 
-几何精细度由 `detail` 控制（插件设置 `detailLevel` 默认 schematic）：
+几何精细度由 `detail` 控制，插件设置 `detailLevel` 默认 `machining`。已有显式设置继续生效。
 
-- `schematic`（默认，快速示意）：参数化示意图纸（SVG）+ 纯 JS 盒体/圆柱示意装配与预览网格，
+- `schematic`（快速示意）：参数化示意图纸（SVG）+ 纯 JS 盒体/圆柱示意装配与预览网格，
   约 10–30 秒，适合方案讨论与反复迭代；Python 可用时仍导出示意级 STEP/STL。
 - `machining`（加工级）：板件真实开孔/开框、冲头与凹模镶块实体、导向件/弹簧/紧固件实体、
   XCAF 命名着色装配 STEP + 逐件 STEP、加工计划、HLR 加工图（DXF 含 DIMENSION 实体）、
   干涉/间隙报告；较慢，需要 Python 几何环境。
+
+加工级冲裁方案以单工位对置复合结构为参考。落料刃口按凹模外形定尺寸，冲孔按下模凸模定尺寸，配对轮廓作单边等距偏置。图纸从逐件 STEP 生成断面、俯视、轴测和冲头详图。连续模分站、折弯工位、固定、卸料与排废需另行设计。深拉深仍按独立参考链路处理。参见[制图与实体质量校核](../../../docs/CAD/制图与实体质量校核.md)。
+
+平板从 DXF 声明单位换算到毫米。按模型坐标核对偏心孔、窗口与所有内环，`drawing.stepVerification` 给出开口数、净面积和体积。加工级重绘在整套图纸校验完成后写入，三维重建后旧图标为 `stale`。标准冲裁样件含 37 个零件、4 张图和 28 个可重算尺寸，多开口样件另验 4 个异形冲头。
 
 ## 能力
 
@@ -69,7 +73,7 @@
 - **交互方案**：`.hmold`（schema `planb-hardware-mold/scene/v1`）内联量化网格与图纸 SVG，
   3D 分解/显隐/线框/半透明，新增**角色配色**（模板/凸模/凹模/压边/顶件/导向/弹簧/紧固/产品分别配色）、
   **X/Y/Z 剖切**、**型腔视图**与**装配校验**徽标；
-  3D 页保留原有 Viewer3D 的全部功能；模型数据通过宿主 CAD 网格接口从 `3d/die-assembly.step` 读取完整装配网格，替换原来的量化裁剪预览网格（不再只显示 30 件）；
+  3D 页保留原有 Viewer3D 的全部功能；模型数据通过宿主 CAD 网格接口从 `3d/模具装配.step` 读取完整装配网格，替换原来的量化裁剪预览网格（不再只显示 30 件）；
   3D 页默认结构透视：模板/板件低透明度，凸模/凹模/导向/弹簧/紧固件/产品高饱和角色色并带边线，内部结构可见；
   双栏布局：左侧为模型画布与分解、X/Y/Z 剖切、型腔、线框、透明、定位产品、重置控件，右侧为完整零件列表（显隐/隔离）；不跳转、不切换视图；
   2D 缩放平移与图纸切换，BOM 分组过滤（异形冲头单独标记）、工艺阶段分组、
@@ -99,7 +103,7 @@
 - **P1 成形模 2D 图（参考图）**：4 张固定图幅 **A1/A3/A2/A2**：01 成形模总装图、02 成形工序与排样图、
   03 工作零件图（拉深凸模/凹模/压边圈）、04 零件明细与技术条件；GB/T 14689 图幅、GB/T 14691 字体、
   标题栏/明细栏/剖视/件号气泡/孔表、未注公差 GB/T 1804，真实 HLR 投影 + DIMENSION。
-  实测 DIMENSION 14/4/5/4 = **27 个**、实体 1475、ATTRIB 112，DXF（R2010、$INSUNITS=4）可读。
+  成形参考图历史实测 DIMENSION 14/4/5/4，共 **27 个**，实体 1475，ATTRIB 112，DXF（R2010、$INSUNITS=4）可读。
   该组图为**成形骨架参考图**，不是目标件实际工作零件图、不能直接下发加工。
 - **P2 拉深工艺解析校核**：拉深比 **1.267**（毛坯/冲头等效圆 50.22/39.64 mm）< 极限首次拉深比 1.9 →
   1 次拉深；拉深力取圆筒公式与冲头周长公式较大值 **39.78 kN**（圆筒式 24.85 kN）、
@@ -121,7 +125,7 @@
 - 数据：`data/standards/` 7 个 JSON（公开标准资料整理，采购前核对最新版本）：
   `gb-t-2851-die-bases.json`（5 系列 43 档模架）、`gb-t-2861-guide-components.json`
   （导柱 8 直径系列、导套 8 系列，含台阶固定段/法兰/油槽参数）、`gb-t-70-1-fasteners.json`
-  （M3–M20 共 9 规格内六角圆柱头螺钉）、`gb-t-119-1-pins.json`（Φ3–Φ25 共 10 规格圆柱销）、
+  （M3–M20 共 9 规格内六角圆柱头螺钉）、`gb-t-119-2-pins.json`（淬硬，Φ3–Φ25 共 10 规格圆柱销）、
   `gb-t-2089-springs.json`（15 种圆柱螺旋压缩弹簧）、`other-common-parts.json`（卸料螺钉/限位块/
   挡料块/导正销/斜楔顶升块）、`index.json`（索引、材料密度、采购提示）。
 - 几何库：`host/python/hmold_standard_parts.py` 用 CadQuery/OCP 生成真实实体：台阶导柱（导向段+固定段+
@@ -205,13 +209,13 @@
 | 工具 | 用途 |
 | --- | --- |
 | `hardware_reference` | 能力、输入格式、选项、产物、数据口径、工作流、能力边界与工艺可行性闸门 |
-| `hardware_input_analyze` | 板件图纸解析 + 冲压 DFM 预检 + processFit，写 `input/analysis.json` 与 `input-report.md` |
+| `hardware_input_analyze` | 板件图纸解析 + 冲压工艺预检，写内部 `input/analysis.json` 与交付文档 `input/板件分析报告.md` |
 | `hardware_standard_parts` | 模架/导向件/冲头凹模/弹簧/螺钉销钉/模具钢/板材目录查询 |
-| `hardware_scheme_generate` | 一次生成：设计、排样、力与压力机、BOM、工艺、报价、2D 图纸、3D 装配与 `.hmold`；成形件自动走拉深模结构 |
-| `hardware_3d_build` | 由已有 `.hmold`/report.json 重建 3D 装配（可覆盖 detail；成形模输出成形装配与 forming-plan） |
-| `hardware_2d_drawings` | 由已有方案重建 2D 图纸（加工级 HLR 图或示意图纸；成形模输出 4 张成形参考图） |
+| `hardware_scheme_generate` | 一次生成：设计、排样、力与压力机、BOM、工艺、报价、二维图纸、三维装配与 `五金模具方案.hmold`；成形件自动走拉深模结构 |
+| `hardware_3d_build` | 由已有方案重建三维装配（可覆盖加工级/示意级；成形模输出成形装配与成形计划） |
+| `hardware_2d_drawings` | 由已有方案重建二维图纸（加工级投影图或示意图纸；成形模输出 4 张成形参考图） |
 | `hardware_quote` | 按数量/地区/精度/加工模式/试模轮次重算报价，不改设计 |
-| `hardware_simulation` | 成形模 P3 仿真桥接：生成 CalculiX deck/run 脚本/README，可选实跑并解析最大位移/von Mises/减薄；无求解器 status=solver-missing，不伪造 FEA |
+| `hardware_simulation` | 成形模仿真：准备位移驱动简化计算模型，可选实跑并给出最大位移/应力/减薄，输出中文 `成形仿真说明.md`；无求解器时只准备计算，不伪造仿真数值 |
 
 主要选项（默认值）：`material: 'SECC'`、`thicknessMm: 0`（沿用分析）、`quantity: 20000`、
 `dieType: 'auto'`、`stripMode: 'auto'`、`precision: 'standard'`、`region: 'shenzhen'`、
@@ -224,27 +228,28 @@ productType `auto|flat|bracket|enclosure|contact|spring|shaft|deep-draw|machined
 
 ## 产物
 
-所有产物写入当前会话工作区的 `hardware-mold/<name>/`：
+所有产物写入当前会话工作区的 `hardware-mold/<name>/`。面向用户的交付文件统一使用中文主文件名，内部工作文件不对外交付：
 
 ```text
 hardware-mold/<name>/
-  <name>.hmold                 交互方案（右侧预览，≤2 MB）
-  report.json                  全量结构化报告
-  scheme.md / report.html      方案说明书与自包含报告
-  process.md/.csv quote.md/.csv
-  bom.csv / standard-parts.csv / rfq.md
-  input/                       analysis.json、input-report.md、product-mesh.json、product.step（Python 可用时）
-  drawings/                    板件路径：01-die-assembly / 02-strip-layout / 03-punch-die-plate / 04-parts-detail；
-                               成形路径：01-die-assembly / 02-process-layout / 03-working-parts / 04-parts-detail
-                               （DXF/SVG，Python 可用时另出 PDF/PNG）+ report.json
-  3d/                          die-assembly.step（machining 为 XCAF 命名/着色）、.stl、
-                               parts/<id>.step、parts-manifest.json、machining-plan.json、
-                               forming-plan.json（成形模结构/板叠/标准件/工作零件）、
-                               assembly-report.json（加工特征 + 干涉/间隙）、
-                               preview-meshes.json、isometric.svg
-  simulation/                  成形模 P3：forming.inp、forming-tools.inp、run-ccx.sh、README.md、
-                               forming.frd/.dat/.sta（实跑时）、simulation.json（状态/结果/边界/解析兜底）
+  五金模具方案.hmold           交互方案（右侧预览，≤2 MB）
+  方案说明书.md / 方案报告.html 方案说明书与自包含报告
+  工艺说明.md / 工艺路线.csv    工艺说明与工艺路线
+  报价单.md / 报价明细.csv      报价单与报价明细
+  物料清单.csv / 标准件清单.csv 物料清单与标准件清单
+  供应商询价包.md              供应商询价包
+  input/                       板件分析报告.md（交付）；analysis.json、product-mesh.json、product.step 为内部文件
+  drawings/                    板件路径：01-模具总装图 / 02-排样图 / 03-凸模固定板与凹模板 / 04-零件明细与技术要求；
+                               成形路径：01-成形模总装图 / 02-成形工序与排样图 / 03-工作零件图 / 04-零件明细与技术条件
+                               （DXF/SVG，计算环境可用时另出 PDF/PNG）
+  3d/                          模具装配.step、模具装配.stl、等轴测图.svg、parts/<id>.step；
+                               parts-manifest.json、machining-plan.json、forming-plan.json、
+                               assembly-report.json、preview-meshes.json 为内部文件
+  simulation/                  成形仿真说明.md（交付）；forming.inp、forming-tools.inp、run-ccx.sh、
+                               forming.frd/.dat/.sta（实跑时）、simulation.json 为内部计算文件
 ```
+
+内部 JSON 只服务后续工具与装配校验，不出现在交付物列表，也不写进用户文档；工具返回只说明完成了什么、关键结果、风险与下一步。
 
 ## 验证
 
@@ -253,7 +258,7 @@ pnpm run verify:hardware-mold:gate    # 工艺可行性闸门：三档判定、�
 pnpm run verify:hardware-mold         # 示意级回归：分析/设计/BOM/工艺/报价/2D/3D/.hmold/客户端
 pnpm run verify:hardware-mold:l3      # 加工级验收：加工计划、装配/逐件 STEP、HLR 图纸 DIMENSION、干涉检查
 # 预览截图（Electron，写 /tmp）：
-node plugins/planb/planb-hardware-mold/benchmark/verify/ui-shots.mjs --scene <path/to/*.hmold>
+node plugins/planb/planb-hardware-mold/benchmark/verify/ui-shots.mjs --scene <path/to/五金模具方案.hmold>
 ```
 
 三个 verify 脚本位于 `benchmark/verify/`，夹具由 `benchmark/fixtures/make-fixtures.py` 生成（11 个夹具，含
@@ -273,8 +278,8 @@ HLR 图纸含全部开口与 DIMENSION。断言条数与耗时会随脚本演进
 hardware_scheme_generate(detail=machining) → hardware_simulation(run=true)；产物保留在
 `/tmp/hmold-p0p3-e2e/workspace/hardware-mold/battery/`。实测结果：
 
-- 分析约 4.9 s、方案生成约 23.8 s、仿真约 0.75 s；产物含 report.json/scheme.md/report.html、
-  4 张图纸 DXF/SVG/PDF/PNG、3d 装配 STEP/STL + 26 个逐件 STEP、simulation deck/结果。
+- 分析约 4.9 s、方案生成约 23.8 s、仿真约 0.75 s；产物含方案说明书、方案报告、4 张图纸、
+  三维装配模型与 26 个逐件模型、成形仿真说明与内部计算文件。
 - P0：下盖外壳（3 实体选外壳、忽略 2 内部实体），有效料厚 1.6367 mm（2V/A），壁厚 1–3.83 mm 非均匀；
   毛坯 49×40.43 mm（surface-area/neutral-layer，置信度 low），拉深深度 4.413 mm；成形装配 26 零件/26 实体，
   8 块模板总高 228 mm，6 对干涉检查（预期接触 1/导向 2/间隙 3）、非预期 0。
@@ -313,12 +318,12 @@ conditional 注意项，窄小到无法稳定冲压时可升为硬性拒绝。
 - 板材 14 种（SPCC/SECC/SGCC/SUS304/SUS430/AL5052/AL6061/C2680/C1100/Q235/65Mn 及 DC01/SUS301/AL1060）：
   密度、抗拉/屈服/抗剪强度、延伸率、最小折弯半径系数、回弹角、冲裁间隙系数、参考价。
 - 模具钢 10 种（Q235/45#/65Mn/CrWMn/9SiCr/Cr12/Cr12MoV/SKD11/DC53/SKH-9）：硬度、热处理、耐磨/韧性/加工性、参考价。
-- 标准模架：GB/T 2851.1/.2/.3/.4/.5 五个系列 × 12 档，含上下模座厚、导柱直径/数量、重量与参考价。
+- 标准模架：参照 GB/T 2851-2008 编排的五个选型系列 × 12 档，含上下模座厚、导柱直径/数量、重量与参考价。
 - 标准件 12 类（导柱/导套/模具弹簧/氮气弹簧/落料凸模/冲孔凸模/凹模镶块/内六角螺钉/圆柱销/卸料螺钉/
   定位销/侧导板），共 63 条目录；另提供模架/板材/模具钢三个目录虚拟类别。
 - 成形/标准件参数表：`data/standards/` 7 个 JSON（公开资料整理，采购前核对）——GB/T 2851 模架
   5 系列 43 档、GB/T 2861 导柱/导套各 8 个直径系列、GB/T 70.1 内六角螺钉 M3–M20 共 9 规格、
-  GB/T 119.1 圆柱销 Φ3–Φ25 共 10 规格、GB/T 2089 压缩弹簧 15 种、卸料螺钉/限位块/挡料块/导正销/斜楔
+  GB/T 119.2-2000 淬硬圆柱销 Φ3–Φ25 共 10 规格、GB/T 2089 压缩弹簧 15 种、卸料螺钉/限位块/挡料块/导正销/斜楔
   常用结构件，以及索引（材料密度、来源与免责声明）。成形工艺参数（极限拉深比、压边比压区间、
   K 因子表/DIN 6935、拉深/压边力经验系数、毛坯修边余量、成形风险规则）在 `host/python/hmold_forming_process.py`。
 - 费率 8 个地区（深圳/东莞/苏州/宁波/青岛/成都/重庆/其他），含设计/CAM/CNC/铣/磨/线割/EDM/钻/车/钳工/
@@ -336,8 +341,7 @@ conditional 注意项，窄小到无法稳定冲压时可升为硬性拒绝。
   材料为三点硬化+平台近似；FRD 与 DAT 输出口径差异已在 simulation.json 标注；无 ccx 时只导出 deck，
   **不伪造 FEA 数值**。成形解析校核（拉深力/压边力/拉深比/K 因子）是经验公式，不是 FEA；
   起皱/拉裂/回弹只做经验风险提示。
-- `hardware_reference` 文本与部分报告 boundary 仍保留旧版“深拉深不在范围”的表述，属待同步文案；
-  实际路由以 hardware_scheme_generate 的成形分支为准（本 README 与 docs 已更新）。
+- 五金模具方案与注塑模具方案是两套独立能力；成形件按方案生成时的成形分支处理。
 - 排样、间隙、冲裁/卸料/折弯力、模架与模板结构是**规则化工程估算**：没有冲压仿真（材料流动、回弹补偿、
   成形极限、模具应力/疲劳），没有真实试模数据、CAM 刀路与 GD&T 公差分配。
 - 折弯回弹只给经验补偿建议，不做回弹仿真；连续模排样是规则排样，不替代工艺工程师评审。
@@ -350,7 +354,7 @@ conditional 注意项，窄小到无法稳定冲压时可升为硬性拒绝。
 - **异形冲头按形状分组**：同形状 + 尺寸 + 面积的开口合并为一套 profile 冲头，冲头刃口强度、让位与
   防跳屑只做规则化估算，逐开口的冲头结构与废料排出需工艺评审。
 - 2D 图纸（含加工级 DIMENSION）是参数化示意/加工参考图，不是经审签的正式模具图，不能直接下发加工。
-- 3D 装配是几何示意或加工级几何，不含螺纹、公差配合、热处理变形与真实装配顺序；布尔失败会降级盒体示意并警告。
+- 加工级冲裁图覆盖孔系、导向配合和单边间隙。板件轮廓无效或缺少开口时停止生成对应实体。螺纹、热处理变形与真实装配顺序仍需工艺确认。
 - 加工级 3D 按主模板叠装建模（典型 6 块：上下模座/凹模板/卸料板/固定板/垫板）；设计中的导料板、
   侧刃挡块等附加板不进入装配模型，只产生闭合高度/板厚映射 warning，不影响干涉统计口径。
 - 干涉检查是相邻零件最小距离 + 公共体积筛查，容差按装配关系与孔径推导（接触/导向/紧固/间隙），
@@ -368,14 +372,15 @@ plugins/planb/planb-hardware-mold/
   host/             index.js、tool-definitions.js、python.js；
                     analyze/catalog/process-fit（输入与数据层）、
                     scheme/process/cost/report（设计/工艺/报价/报告）、
-                    preview/meshes（预览）、drawing/exporters/manufacturing-drawings（2D/3D 编排）、
+                    preview/meshes（预览）、drawing/exporters/manufacturing-drawings（二维/三维编排）、
+                    wording（面向用户的文案净化）、
                     python/（hmold_analyze.py、hmold_sheetmetal.py、hmold_forming.py、hmold_forming_process.py、
                     hmold_forming_assembly.py、hmold_forming_drawings.py、hmold_drafting.py、
                     hmold_standard_parts.py、hmold_simulation.py、hmold_assembly.py、
                     hmold_drawings.py、hmold_drawings_pdf.py）
   client/           client.jsx / preview.jsx / viewer3d.jsx / drawing2d.jsx / tables.jsx / decode.js / styles.js
   data/             materials / die-bases / standard-parts / stamp-rules / processes / rates / process-fit-rules /
-                    standards/（GB/T 2851/2861/70.1/119.1/2089 参数表与常用结构件、索引）
+                    standards/（GB/T 2851/2861/70.1/119.2/2089 参数表与常用结构件、索引）
   benchmark/        fixtures/make-fixtures.py + verify/（gate、示意级、加工级验证与 ui-shots.mjs；成形/仿真
                     目前为一次性 e2e，尚未固化脚本）
   scripts/          build-client.mjs（client/index.js 构建）

@@ -9,12 +9,7 @@
  */
 
 const path = require('node:path')
-const {
-  analyzeProject,
-  describeCondition,
-  describeOutput,
-  SCHEMA,
-} = require('./engine')
+const { analyzeProject } = require('./engine')
 
 const DEVICE_ORDER = { X: 0, Y: 1, M: 2, T: 3, C: 4, D: 5 }
 
@@ -263,14 +258,101 @@ function projectToCsv(compiled) {
     else if (entry.kind === 'counter') preset = String(entry.preset ?? 1)
     else if (entry.kind === 'word') preset = String(entry.initial ?? 0)
     else if (entry.kind === 'bool') preset = entry.initial ? 'TRUE' : 'FALSE'
-    const type = entry.kind === 'timer' ? 'TON/' + (compiled.timerModes.get(entry.address) || 'TON') : entry.kind === 'counter' ? 'CTU' : entry.kind === 'word' ? 'INT' : 'BOOL'
-    rows.push([entry.address, entry.name, type, entry.direction, preset, entry.comment])
+    const type = typeText(entry, compiled)
+    rows.push([entry.address, entry.name, type, directionText(entry), preset, entry.comment])
   }
   return '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
 }
 
 function markdownCell(value) {
   return String(value === undefined || value === null ? '' : value).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+}
+
+const COMPARE_WORDS = {
+  '==': '等于', '=': '等于', '!=': '不等于', '<>': '不等于',
+  '>': '大于', '>=': '大于等于', '<': '小于', '<=': '小于等于',
+}
+const VENDOR_NAMES = { mitsubishi: '三菱', siemens: '西门子', generic: '通用' }
+
+function deviceLabel(compiled, address) {
+  const entry = compiled.devices.get(address)
+  if (!entry) return address
+  return entry.name && entry.name !== address ? address + '（' + entry.name + '）' : address
+}
+
+function scalarLabel(compiled, value) {
+  if (!value) return '0'
+  return value.kind === 'device' ? deviceLabel(compiled, value.value) : String(value.value)
+}
+
+function conditionText(node, compiled) {
+  if (!node) return '始终成立'
+  switch (node.type) {
+    case 'contact':
+      return deviceLabel(compiled, node.device) + (node.mode === 'NC' ? '断开' : '导通')
+    case 'compare': {
+      const right = node.rightKind === 'device' ? deviceLabel(compiled, node.right) : String(node.right)
+      return deviceLabel(compiled, node.left) + (COMPARE_WORDS[node.op] || '等于') + ' ' + right
+    }
+    case 'and':
+      return node.items.map((item) => conditionText(item, compiled)).join('，且')
+    case 'or':
+      return node.items.map((item) => conditionText(item, compiled)).join('，或')
+    case 'always':
+      return '始终成立'
+    case 'never':
+      return '始终不成立'
+    default:
+      return '始终成立'
+  }
+}
+
+function outputText(output, compiled) {
+  const target = deviceLabel(compiled, output.device)
+  switch (output.type) {
+    case 'coil': return '驱动 ' + target
+    case 'set': return '置位 ' + target
+    case 'reset': return '复位 ' + target
+    case 'ton': return '通电延时定时器 ' + target + '，延时 ' + output.presetMs + ' 毫秒'
+    case 'tof': return '断电延时定时器 ' + target + '，延时 ' + output.presetMs + ' 毫秒'
+    case 'ctu': return '计数器 ' + target + ' 计数，预设 ' + output.preset + ' 次'
+      + (output.reset ? '，复位条件为' + conditionText(output.reset, compiled) : '')
+    case 'move': return '把 ' + scalarLabel(compiled, output.value) + ' 写入 ' + target
+    case 'add': return target + ' 累加 ' + scalarLabel(compiled, output.value)
+    case 'sub': return target + ' 递减 ' + scalarLabel(compiled, output.value)
+    default: return '输出到 ' + target
+  }
+}
+
+function assertionText(assertion, compiled) {
+  const target = deviceLabel(compiled, assertion.device)
+  if (typeof assertion.value === 'boolean') {
+    const negative = assertion.op === '<>' || assertion.op === '!='
+    return target + '应为 ' + (negative ? (assertion.value ? 'OFF' : 'ON') : (assertion.value ? 'ON' : 'OFF'))
+  }
+  return target + (COMPARE_WORDS[assertion.op] || '等于') + ' ' + assertion.value
+}
+
+function typeText(entry, compiled) {
+  if (entry.kind === 'timer') {
+    return compiled.timerModes.get(entry.address) === 'TOF' ? '断电延时定时器' : '通电延时定时器'
+  }
+  if (entry.kind === 'counter') return '计数器'
+  if (entry.kind === 'word') return '整数'
+  return '开关量'
+}
+
+function directionText(entry) {
+  if (entry.direction === 'input') return '输入'
+  if (entry.direction === 'output') return '输出'
+  return '内部'
+}
+
+function presetText(entry) {
+  if (entry.kind === 'timer') return (entry.presetMs ?? 0) + ' 毫秒'
+  if (entry.kind === 'counter') return String(entry.preset ?? 1)
+  if (entry.kind === 'word') return String(entry.initial ?? 0)
+  return entry.initial ? 'ON' : 'OFF'
 }
 
 function projectToMarkdown(compiled, options = {}) {
@@ -285,10 +367,10 @@ function projectToMarkdown(compiled, options = {}) {
   }
   lines.push('| 项目 | 内容 |')
   lines.push('| --- | --- |')
-  lines.push('| 格式 | `' + SCHEMA + '`（iuniva PLC 项目） |')
-  lines.push('| 控制器 | ' + markdownCell(project.controller.vendor) + ' · ' + markdownCell(project.controller.model) + ' |')
-  lines.push('| 扫描周期 | ' + project.scanMs + ' ms |')
-  lines.push('| 规模 | ' + compiled.stats.io + ' 个 IO · ' + compiled.stats.tags + ' 个内部软元件 · ' + compiled.stats.rungs + ' 条 rung · ' + compiled.stats.timers + ' 个定时器 · ' + compiled.stats.counters + ' 个计数器 |')
+  lines.push('| 项目类型 | iuniva PLC 项目 |')
+  lines.push('| 控制器 | ' + markdownCell(VENDOR_NAMES[project.controller.vendor] || project.controller.vendor) + ' · ' + markdownCell(project.controller.model) + ' |')
+  lines.push('| 扫描周期 | ' + project.scanMs + ' 毫秒 |')
+  lines.push('| 规模 | ' + compiled.stats.io + ' 个 IO · ' + compiled.stats.tags + ' 个内部软元件 · ' + compiled.stats.rungs + ' 条梯形图支路 · ' + compiled.stats.timers + ' 个定时器 · ' + compiled.stats.counters + ' 个计数器 |')
   lines.push('| 生成时间 | ' + generatedAt + ' |')
   lines.push('')
   if (project.assumptions.length) {
@@ -309,7 +391,7 @@ function projectToMarkdown(compiled, options = {}) {
   lines.push('| --- | --- | --- | --- | --- |')
   for (const entry of sortDevices(compiled.devices)) {
     if (entry.declared !== 'io') continue
-    lines.push('| `' + entry.address + '` | ' + markdownCell(entry.name) + ' | ' + entry.direction + ' | ' + (entry.kind === 'word' ? 'INT' : 'BOOL') + ' | ' + markdownCell(entry.comment) + ' |')
+    lines.push('| ' + entry.address + ' | ' + markdownCell(entry.name) + ' | ' + directionText(entry) + ' | ' + typeText(entry, compiled) + ' | ' + markdownCell(entry.comment) + ' |')
   }
   lines.push('')
   lines.push('## 内部软元件')
@@ -318,20 +400,19 @@ function projectToMarkdown(compiled, options = {}) {
   lines.push('| --- | --- | --- | --- | --- |')
   for (const entry of sortDevices(compiled.devices)) {
     if (entry.declared === 'io') continue
-    const type = entry.kind === 'timer' ? (compiled.timerModes.get(entry.address) || 'TON') : entry.kind === 'counter' ? 'CTU' : entry.kind === 'word' ? 'INT' : 'BOOL'
-    const preset = entry.kind === 'timer' ? (entry.presetMs ?? 0) + ' ms' : entry.kind === 'counter' ? String(entry.preset ?? 1) : entry.kind === 'word' ? String(entry.initial ?? 0) : entry.initial ? 'TRUE' : 'FALSE'
-    lines.push('| `' + entry.address + '` | ' + markdownCell(entry.name) + ' | ' + type + ' | ' + preset + ' | ' + markdownCell(entry.comment) + ' |')
+    lines.push('| ' + entry.address + ' | ' + markdownCell(entry.name) + ' | ' + typeText(entry, compiled) + ' | ' + presetText(entry) + ' | ' + markdownCell(entry.comment) + ' |')
   }
   lines.push('')
   lines.push('## 梯形图逻辑')
   lines.push('')
   if (project.rungs.length === 0) {
-    lines.push('_还没有梯形图 rung。_')
+    lines.push('还没有梯形图支路。')
   } else {
-    lines.push('| Rung | 说明 | 条件 | 输出 |')
+    lines.push('| 支路 | 说明 | 执行条件 | 动作 |')
     lines.push('| --- | --- | --- | --- |')
     for (const rung of project.rungs) {
-      lines.push('| `' + rung.id + '` | ' + markdownCell(rung.comment) + ' | `' + markdownCell(describeCondition(rung.condition)) + '` | ' + markdownCell(rung.outputs.map(describeOutput).join('；')) + ' |')
+      lines.push('| ' + rung.id + ' | ' + markdownCell(rung.comment) + ' | ' + markdownCell(conditionText(rung.condition, compiled))
+        + ' | ' + markdownCell(rung.outputs.map((output) => outputText(output, compiled)).join('；')) + ' |')
     }
   }
   lines.push('')
@@ -345,14 +426,14 @@ function projectToMarkdown(compiled, options = {}) {
         lines.push(scenario.description)
         lines.push('')
       }
-      lines.push('- 时长：' + scenario.durationMs + ' ms，事件 ' + scenario.events.length + ' 个，断言 ' + scenario.expect.length + ' 个')
+      lines.push('- 时长：' + scenario.durationMs + ' 毫秒，事件 ' + scenario.events.length + ' 个，断言 ' + scenario.expect.length + ' 个')
       if (scenario.expect.length) {
         lines.push('')
-        lines.push('| 时刻 | 断言 |')
+        lines.push('| 时刻 | 期望结果 |')
         lines.push('| --- | --- |')
         for (const assertion of scenario.expect) {
-          const expected = assertion.device + ' ' + assertion.op + ' ' + (typeof assertion.value === 'boolean' ? (assertion.value ? 'TRUE' : 'FALSE') : assertion.value)
-          lines.push('| ' + assertion.atMs + ' ms | `' + markdownCell(expected) + '`' + (assertion.comment ? ' · ' + markdownCell(assertion.comment) : '') + ' |')
+          lines.push('| ' + assertion.atMs + ' 毫秒 | ' + markdownCell(assertionText(assertion, compiled))
+            + (assertion.comment ? ' · ' + markdownCell(assertion.comment) : '') + ' |')
         }
       }
       lines.push('')
@@ -360,10 +441,10 @@ function projectToMarkdown(compiled, options = {}) {
   }
   lines.push('## 能力边界')
   lines.push('')
-  lines.push('- 这是**离线扫描级仿真**与程序文本导出，不是 PLC 固件，也不是 GX Works / TIA Portal 的原生工程文件。')
+  lines.push('- 这是离线扫描级仿真与程序文本导出，不是 PLC 固件，也不是目标 PLC 编程软件的原生工程文件。')
   lines.push('- 不建模扫描周期抖动、中断、硬件诊断、运动控制、通信与安全回路；急停/安全门必须由独立安全硬件或安全 PLC 实现。')
-  lines.push('- `.st` 与 `.il` 导出用于阅读、评审和迁移参考，未在目标 PLC IDE 中做导入/编译验证；下载真机前必须由 PLC 工程师复核。')
-  lines.push('- 定时器按固定 `scanMs` 推进，计数器按条件上升沿递增；仿真通过不等于现场安全验收。')
+  lines.push('- 导出的结构化文本（ST）与指令表（IL）用于阅读、评审和迁移参考，未在目标 PLC 编程软件中做导入或编译验证；下载到真机前必须由 PLC 工程师复核。')
+  lines.push('- 定时器按固定扫描周期推进，计数器按条件上升沿递增；仿真通过不等于现场安全验收。')
   lines.push('')
   return lines.join('\n')
 }

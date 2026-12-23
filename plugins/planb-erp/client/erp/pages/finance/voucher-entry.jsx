@@ -4,6 +4,7 @@
  * 分录行支持科目选择（只列明细科目）、借贷金额、部门/客户/供应商/项目
  * 辅助核算与现金流量项目；保存走 /accounting/vouchers，保存后可继续审核、
  * 过账。从凭证查询页“复制/编辑”跳转时通过 sessionStorage 带入原凭证。
+ * 保存与删除等写操作按权限、目标期间结账与凭证状态直接隐藏，只读场景保留查看。
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
@@ -14,6 +15,7 @@ import {
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, money, periodLabel, rmbUpper, today } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const VOUCHER_TYPES = [
   { value: '记', label: '记账凭证（记）' },
@@ -86,6 +88,8 @@ export default function VoucherEntryPage() {
   const { bootstrap, currentPeriod, navigate, toast, confirm, currentUser } = useErp()
   const periods = periodsOf(bootstrap)
   const company = (bootstrap && bootstrap.company) || {}
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.accounting })
+  const canWrite = canPermission(ACTION_PERMISSIONS.accounting)
   const [form, setForm] = useState(() => ({
     date: today(), type_code: '记', attachment_count: '0', summary: '',
   }))
@@ -93,6 +97,7 @@ export default function VoucherEntryPage() {
   const [editingId, setEditingId] = useState(null)
   const [sourceNumber, setSourceNumber] = useState('')
   const [sourceStatus, setSourceStatus] = useState('')
+  const [sourceKind, setSourceKind] = useState('manual')
   const [loadError, setLoadError] = useState('')
   const [loadingVoucher, setLoadingVoucher] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -144,7 +149,18 @@ export default function VoucherEntryPage() {
   const periodRow = periods.find((item) => item.value === formPeriod)
   const closed = Boolean(periodRow && periodRow.status === 'closed')
   const readOnly = sourceStatus === 'audited' || sourceStatus === 'posted'
-  const locked = closed || readOnly
+  const autoVoucher = sourceKind !== 'manual'
+  const locked = closed || readOnly || !canWrite || autoVoucher
+  // 写动作统一可见性：无权限、目标期间已结账、非草稿或自动凭证时不渲染保存 / 删除
+  const canSave = canWrite && !closed && !readOnly && !autoVoucher
+  const canDelete = canWrite && !closed && Boolean(editingId) && sourceStatus === 'draft' && !autoVoucher
+  const saveBlockReason = !canWrite
+    ? '当前账号没有记账权限，保存操作已隐藏。'
+    : autoVoucher
+      ? '自动凭证由业务单据或结转流程生成，不能在此修改。'
+      : closed
+        ? '当前凭证期间已结账，不能保存。'
+        : '已审核或已过账凭证不能在录入页修改。'
 
   let debitTotal = 0
   let creditTotal = 0
@@ -206,6 +222,7 @@ export default function VoucherEntryPage() {
     setEditingId(null)
     setSourceNumber('')
     setSourceStatus('')
+    setSourceKind('manual')
     setForm({ date: today(), type_code: '记', attachment_count: '0', summary: '' })
     setLines([blankLine(), blankLine()])
     setSaveError('')
@@ -213,7 +230,7 @@ export default function VoucherEntryPage() {
   }
 
   const saveAndNew = async () => {
-    if (closed || readOnly) { setSaveError(closed ? '当前凭证期间已结账，不能保存。' : '已审核或已过账凭证不能在录入页修改。'); return }
+    if (!canSave) { setSaveError(saveBlockReason); return }
     if (!balanced) { setSaveError('借贷不平衡或金额为零，不能保存凭证。'); return }
     const payload = buildPayload()
     if (!payload) return
@@ -270,6 +287,7 @@ export default function VoucherEntryPage() {
   const fillFromVoucher = (voucher, mode) => {
     setSourceNumber(voucher.number || '')
     setSourceStatus(mode === 'edit' ? voucher.status : '')
+    setSourceKind(mode === 'edit' ? (voucher.source || 'manual') : 'manual')
     setEditingId(mode === 'edit' ? voucher.id : null)
     setForm({
       date: mode === 'edit' ? voucher.date : today(),
@@ -386,14 +404,7 @@ export default function VoucherEntryPage() {
   }
 
   const saveVoucher = async (mode) => {
-    if (closed) {
-      setSaveError('当前凭证期间已结账，不能保存。')
-      return
-    }
-    if (readOnly) {
-      setSaveError('已审核或已过账凭证不能在录入页修改。')
-      return
-    }
+    if (!canSave) { setSaveError(saveBlockReason); return }
     if (!balanced) {
       setSaveError('借贷不平衡或金额为零，不能保存凭证。')
       return
@@ -434,7 +445,7 @@ export default function VoucherEntryPage() {
   }
 
   const deleteVoucher = async () => {
-    if (!editingId) return
+    if (!canDelete) return
     const ok = await confirm({
       title: '删除凭证',
       description: '确定删除草稿凭证 ' + (sourceNumber || '') + ' 吗？删除后不可恢复。',
@@ -472,7 +483,7 @@ export default function VoucherEntryPage() {
       const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault()
-        saveVoucher('draft')
+        if (canSave) saveVoucher('draft')
         return
       }
       if (event.altKey && (event.key === 'a' || event.key === 'A') && !typing) {
@@ -545,6 +556,18 @@ export default function VoucherEntryPage() {
             <span>该凭证为{sourceStatus === 'posted' ? '已过账' : '已审核'}状态，只读；如需修改请先在凭证查询页反审核或反过账。</span>
           </div>
         ) : null}
+        {!canWrite ? (
+          <div className="erp-warning-box is-warn" style={{ marginBottom: 8 }}>
+            <Icon name="lock" size={14} />
+            <span>当前账号没有记账权限，保存与删除等写操作已隐藏，仅可查看凭证。</span>
+          </div>
+        ) : null}
+        {autoVoucher ? (
+          <div className="erp-warning-box is-warn" style={{ marginBottom: 8 }}>
+            <Icon name="lock" size={14} />
+            <span>自动凭证由业务单据或结转流程生成，只读；如需调整请回到来源业务单据或反结账处理。</span>
+          </div>
+        ) : null}
         {saveError ? (
           <div className="erp-warning-box is-danger" style={{ marginBottom: 8 }}>
             <Icon name="alert-circle" size={14} />
@@ -564,8 +587,8 @@ export default function VoucherEntryPage() {
 
           <div className="erp-voucher-entry-toolbar">
             <div className="erp-voucher-entry-tools">
-              <Button size="sm" variant="primary" icon="plus" onClick={saveAndNew} busy={busy === 'draft-new'} disabled={locked || !balanced}>保存并新增</Button>
-              <Button size="sm" variant="primary" icon="save" onClick={() => saveVoucher('draft')} busy={busy === 'draft'} disabled={locked || !balanced}>保存</Button>
+              {canSave ? <Button size="sm" variant="primary" icon="plus" onClick={saveAndNew} busy={busy === 'draft-new'} disabled={!balanced}>保存并新增</Button> : null}
+              {canSave ? <Button size="sm" variant="primary" icon="save" onClick={() => saveVoucher('draft')} busy={busy === 'draft'} disabled={!balanced}>保存</Button> : null}
               <Button size="sm" variant="secondary" icon="command" onClick={() => setShortcutOpen(true)}>快捷键</Button>
               <div className="erp-voucher-entry-menu-wrap">
                 <Button size="sm" variant="secondary" icon="file-text" className="erp-voucher-template-btn" onClick={() => setTemplateOpen((value) => !value)}>模板 <Icon name="chevron-down" size={11} /></Button>
@@ -582,11 +605,11 @@ export default function VoucherEntryPage() {
                 <Button size="sm" variant="secondary" icon="more-horizontal" onClick={() => setMoreOpen((value) => !value)}>更多</Button>
                 {moreOpen ? (
                   <div className="erp-voucher-entry-menu">
-                    <button type="button" className="erp-voucher-entry-menu-item" disabled={locked || !balanced} onClick={() => { setMoreOpen(false); saveVoucher('audited') }}>保存并审核</button>
-                    <button type="button" className="erp-voucher-entry-menu-item" disabled={locked || !balanced} onClick={() => { setMoreOpen(false); saveVoucher('posted') }}>保存并过账</button>
-                    <button type="button" className="erp-voucher-entry-menu-item" disabled={Boolean(busy)} onClick={() => { setMoreOpen(false); resetForm(null) }}>新增空白凭证</button>
+                    {canSave ? <button type="button" className="erp-voucher-entry-menu-item" disabled={!balanced} onClick={() => { setMoreOpen(false); saveVoucher('audited') }}>保存并审核</button> : null}
+                    {canSave ? <button type="button" className="erp-voucher-entry-menu-item" disabled={!balanced} onClick={() => { setMoreOpen(false); saveVoucher('posted') }}>保存并过账</button> : null}
+                    {canWrite ? <button type="button" className="erp-voucher-entry-menu-item" disabled={Boolean(busy)} onClick={() => { setMoreOpen(false); resetForm(null) }}>新增空白凭证</button> : null}
                     <button type="button" className="erp-voucher-entry-menu-item" onClick={() => { setMoreOpen(false); navigate('vouchers') }}>凭证查询</button>
-                    <button type="button" className="erp-voucher-entry-menu-item is-danger" disabled={!editingId || sourceStatus !== 'draft' || closed || Boolean(busy)} onClick={() => { setMoreOpen(false); deleteVoucher() }}>删除当前凭证</button>
+                    {canDelete ? <button type="button" className="erp-voucher-entry-menu-item is-danger" disabled={Boolean(busy)} onClick={() => { setMoreOpen(false); deleteVoucher() }}>删除当前凭证</button> : null}
                   </div>
                 ) : null}
               </div>
@@ -684,8 +707,8 @@ export default function VoucherEntryPage() {
           <div className="erp-voucher-entry-foot">
             <div className="erp-voucher-maker">制单人：<span>{owner}</span> <Icon name="edit" size={13} /></div>
             <div className="erp-voucher-entry-foot-actions">
-              <Button size="sm" variant="primary" onClick={saveAndNew} busy={busy === 'draft-new'} disabled={locked || !balanced}>保存并新增</Button>
-              <Button size="sm" variant="primary" onClick={() => saveVoucher('draft')} busy={busy === 'draft'} disabled={locked || !balanced}>保存</Button>
+              {canSave ? <Button size="sm" variant="primary" onClick={saveAndNew} busy={busy === 'draft-new'} disabled={!balanced}>保存并新增</Button> : null}
+              {canSave ? <Button size="sm" variant="primary" onClick={() => saveVoucher('draft')} busy={busy === 'draft'} disabled={!balanced}>保存</Button> : null}
               <Button size="sm" variant="secondary" onClick={() => resetForm(null)} disabled={Boolean(busy)}>清除</Button>
             </div>
           </div>
@@ -709,7 +732,7 @@ export default function VoucherEntryPage() {
         </div>
         <div className="erp-warning-box is-info" style={{ marginTop: 10 }}>
           <Icon name="info" size={14} />
-          <span>不平衡时保存按钮禁用；保存草稿后可继续编辑，审核/过账后只读。金额单元格可直接输入完整金额，自动按亿至分对齐。</span>
+          <span>不平衡时保存按钮禁用；无权限、期间已结账或非草稿时保存按钮隐藏。保存草稿后可继续编辑，审核/过账后只读。金额单元格可直接输入完整金额，自动按亿至分对齐。</span>
         </div>
       </Modal>
 

@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePython, runPythonHelper } from './python.js'
+import { businessText } from './wording.js'
 
 const REPORT_SCHEMA = 'planb-hardware-mold/drawings-report/v1'
 const DEFAULT_TIMEOUT_MS = 300000
@@ -103,11 +104,9 @@ function pythonModulesOf(env) {
 }
 
 function errorText(run, payload) {
-  if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return payload.error.trim()
-  if (run && typeof run.error === 'string' && run.error.trim() !== '') return run.error.trim()
-  const stderr = String((run && run.stderr) || '').trim().split('\n').slice(-5).join(' ')
-  if (stderr) return stderr.slice(-600)
-  return 'Python 辅助进程没有返回加工图结果'
+  if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return businessText(payload.error.trim())
+  if (run && typeof run.error === 'string' && run.error.trim() !== '') return businessText(run.error.trim())
+  return '二维图纸计算没有返回结果'
 }
 
 function collectWarnings(payload, warnings) {
@@ -216,11 +215,11 @@ function buildFallbackReport(sheets, warnings) {
  * 生成 4 张 HLR 加工图：总装（A1）、排样（A3）、凸模固定板/凹模板（A2）、零件明细（A2）。
  * 失败一律返回 { ok:false, error, warnings }，不抛异常。
  */
-export async function buildManufacturingDrawings(env) {
+async function renderSheets(env) {
   const options = env && typeof env === 'object' ? env : {}
   const warnings = []
   if (!options.design || typeof options.design !== 'object') {
-    return { ok: false, sheets: [], report: null, warnings, error: '缺少模具设计方案（design），无法生成加工图' }
+    return { ok: false, sheets: [], report: null, warnings, error: '缺少模具设计方案，无法生成二维图纸' }
   }
   const analysis = options.analysis && typeof options.analysis === 'object' ? options.analysis : {}
   const product = analysis.product && typeof analysis.product === 'object' ? analysis.product : {}
@@ -233,15 +232,15 @@ export async function buildManufacturingDrawings(env) {
   const expectedSheets = formingMode ? FORMING_SHEETS : MANUFACTURING_SHEETS
   const outDir = resolvePathValue(options, options.outDir)
   if (!outDir) {
-    return { ok: false, sheets: [], report: null, warnings, error: '缺少加工图输出目录（outDir）' }
+    return { ok: false, sheets: [], report: null, warnings, error: '缺少图纸输出目录，无法生成二维图纸' }
   }
   if (!ensureDirectory(outDir)) {
-    return { ok: false, sheets: [], report: null, warnings, error: '无法创建加工图输出目录：' + outDir }
+    return { ok: false, sheets: [], report: null, warnings, error: '无法创建图纸输出目录，请检查写入权限后重试' }
   }
   const helperName = formingMode ? 'hmold_forming_drawings.py' : 'hmold_drawings.py'
   const helperPath = path.join(pluginRootOf(options), 'host', 'python', helperName)
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, sheets: [], report: null, warnings, error: '找不到加工图 Python 脚本：' + helperPath }
+    return { ok: false, sheets: [], report: null, warnings, error: '二维图纸组件不完整，请重新安装插件后再试' }
   }
   const python = pythonCommandOf(options)
   if (!python) {
@@ -250,7 +249,7 @@ export async function buildManufacturingDrawings(env) {
       sheets: [],
       report: null,
       warnings,
-      error: '缺少 Python 几何环境：需要 cadquery / OCP / ezdxf / matplotlib。请在插件设置里填写 Python 解释器路径，或安装依赖后重试',
+      error: '缺少几何与出图环境，无法生成二维图纸；请在插件设置中完成环境配置后重试',
     }
   }
   const modules = pythonModulesOf(options)
@@ -263,18 +262,18 @@ export async function buildManufacturingDrawings(env) {
       sheets: [],
       report: null,
       warnings,
-      error: '缺少 Python 依赖（' + missing.join(' / ') + '），无法做 HLR 投影与 DXF 生成；请安装后重试',
+      error: '缺少二维出图组件（投影与图纸生成），无法生成加工图；请安装完整后重试',
     }
   }
   // 缺 matplotlib 时仍然产出 DXF/SVG，PDF/PNG 降级不生成并写警告
   const formats = modules.matplotlib ? ['dxf', 'svg', 'pdf', 'png'] : ['dxf', 'svg']
-  if (!modules.matplotlib) warnings.push('缺少 matplotlib，只生成 DXF/SVG，PDF/PNG 降级不生成')
+  if (!modules.matplotlib) warnings.push('缺少图纸渲染组件，本次只生成二维图纸文件，打印版与图片不生成')
   const timeoutMs = clampNumber(options.timeoutMs, 30000, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
   const machiningPlanPath = resolvePathValue(options, options.machiningPlanPath)
   const partsDir = resolvePathValue(options, options.partsDir)
   const assemblyStepPath = resolvePathValue(options, options.assemblyStepPath)
-  if (!machiningPlanPath && !formingMode) warnings.push('没有传入加工计划路径，图纸几何按设计参数推导（孔位与镶块轮廓为近似）')
-  if (!partsDir) warnings.push('没有传入逐件 STEP 目录，总装与明细图按参数化轮廓绘制')
+  if (!machiningPlanPath && !formingMode) warnings.push('未取得加工计划，图纸几何按设计参数推导（孔位与镶块轮廓为近似）')
+  if (!partsDir) warnings.push('未取得逐件三维零件，总装图与明细图按参数化轮廓绘制')
   const request = {
     name: sanitizeName(options.name || (options.design.part && options.design.part.name), 'hardware-mold'),
     design: options.design,
@@ -310,9 +309,9 @@ export async function buildManufacturingDrawings(env) {
   if (!run.ok || !payload || payload.ok !== true) {
     const detail = errorText(run, payload)
     if (run && run.code === -2) {
-      warnings.push('加工图生成超时（' + Math.round(timeoutMs / 1000) + ' 秒），已降级为示意图纸')
+      warnings.push('加工图生成超时（' + Math.round(timeoutMs / 1000) + ' 秒），未替换原图纸')
     }
-    return { ok: false, sheets: [], report: null, warnings, error: '加工图生成失败：' + detail }
+    return { ok: false, sheets: [], report: null, warnings, error: '加工图生成未完成：' + detail + '；请检查模型内容与出图环境后重试' }
   }
   collectWarnings(payload, warnings)
   const rawSheets = Array.isArray(payload.sheets) ? payload.sheets : []
@@ -336,6 +335,10 @@ export async function buildManufacturingDrawings(env) {
   }
   if (sheets.length < expectedSheets.length) {
     warnings.push('只生成了 ' + sheets.length + ' / ' + expectedSheets.length + ' 张加工图')
+  }
+  if (expectedSheets.some((spec) => !presentIds.has(spec.id)) || sheets.length !== expectedSheets.length ||
+      sheets.some((sheet) => !sheet.svg || !sheet.dxf)) {
+    return { ok: false, sheets: [], report: null, warnings, error: '加工图不完整或缺少必要图纸文件，请检查几何与出图环境' }
   }
   const totalDims = sheets.reduce((sum, sheet) => sum + sheet.dimCount, 0)
   if (totalDims < 20) warnings.push('全模真实 DIMENSION 实体只有 ' + totalDims + ' 个（要求 ≥ 20）')
@@ -391,6 +394,61 @@ export async function buildManufacturingDrawings(env) {
     options.logger.info('五金模具加工图完成', { sheets: sheets.length, dims: totalDims, elapsedMs })
   }
   return { ok: true, sheets, report, warnings, error: null, mode: formingMode ? 'forming' : 'machining' }
+}
+
+// 临时目录与成图目录在同一文件系统，避免失败的重绘把不同版次的图纸混在一起。
+export async function buildManufacturingDrawings(env) {
+  const target = env && resolvePathValue(env, env.outDir)
+  if (!target || !env.design) return renderSheets(env)
+  let stage
+  const restored = []
+  try {
+    if (!ensureDirectory(target)) {
+      return { ok: false, sheets: [], report: null, warnings: [], error: '无法创建加工图输出目录，请检查同名文件和写入权限。' + target }
+    }
+    stage = fs.mkdtempSync(path.join(path.dirname(target), '.drawing-'))
+    const result = await renderSheets({ ...env, outDir: stage })
+    if (!result.ok) return result
+    const writes = []
+    for (const sheet of result.sheets) {
+      const fileBase = String(sheet.fileBase || sheet.id || '')
+      for (const format of ['dxf', 'svg', 'pdf', 'png']) {
+        const source = sheet[format]
+        const file = path.join(target, fileBase + '.' + format)
+        if (!source) {
+          if (fs.existsSync(file)) throw new Error('新版本缺少 ' + path.basename(file) + '，原图纸已保留')
+          continue
+        }
+        if (path.dirname(source) !== stage || path.basename(source) !== path.basename(file)) {
+          throw new Error('图纸路径与预期不符。' + sheet.id)
+        }
+        writes.push({ source, file })
+        sheet[format] = file
+      }
+    }
+    for (const { source, file } of writes) {
+      const backup = fs.existsSync(file) ? source + '.previous' : ''
+      if (backup) fs.copyFileSync(file, backup)
+      fs.renameSync(source, file)
+      restored.push({ file, backup })
+    }
+    return result
+  } catch (error) {
+    const warnings = []
+    for (const { file, backup } of restored.reverse()) {
+      try {
+        if (backup) fs.renameSync(backup, file)
+        else fs.unlinkSync(file)
+      } catch {
+        warnings.push('原图纸恢复失败，请检查 ' + (backup || file))
+      }
+    }
+    if (warnings.length) stage = null
+    const reason = error instanceof Error ? error.message : String(error)
+    return { ok: false, sheets: [], report: null, warnings, error: ['加工图写入失败，' + reason, ...warnings].join('；') }
+  } finally {
+    if (stage) fs.rmSync(stage, { recursive: true, force: true })
+  }
 }
 
 /** 读取成形计划 JSON（失败只写 warning，不阻断开图）。 */

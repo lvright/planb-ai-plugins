@@ -72,6 +72,32 @@ const SERIES_BRANDS = {
 }
 
 const GATE_LABELS = { side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
+const OPTION_LABELS = {
+  material: '材料',
+  cavityCount: '型腔数',
+  gateType: '浇口类型',
+  moldBaseSeries: '模架系列',
+  precision: '精度等级',
+  region: '地区',
+  texture: '外观处理',
+  machining: '加工方式',
+  trialShots: '试模次数',
+  thicknessMm: '板厚',
+  toleranceGrade: '尺寸精度',
+  hotRunner: '热流道',
+  draftCompensation: '拔模补偿',
+  draftAngleDeg: '拔模角',
+  slider: '滑块策略',
+  insertMode: '镶件方式',
+  machineTonnageT: '注塑机吨位',
+  productType: '产品类型',
+  detail: '几何精细度',
+  build2d: '二维图纸',
+  build3d: '三维装配',
+  buildPdf: '打印版图纸',
+  quantity: '订单数量',
+  currency: '币种',
+}
 
 const THREE_PLATE_SERIES = ['LKM-DCI']
 
@@ -324,7 +350,7 @@ function deriveBaseV2(input) {
     fitPin: 'H7/g6',
     fitBushing: 'H7/r6',
     positions: cornerBasePositions(wMm, lMm, guideInset),
-    standard: 'GB/T 4169.4-2011 / GB/T 4169.5-2011',
+    standard: 'GB/T 4169.4-2006 / GB/T 4169.3-2006',
   }
   const screwGroups = [
     { fromPlate: 'top-clamp', toPlate: 'cavity-plate', marginX: 25, marginY: 25 },
@@ -369,7 +395,7 @@ function deriveBaseV2(input) {
       { xMm: rx, yMm: -ry },
       { xMm: -rx, yMm: -ry },
     ],
-    standard: 'GB/T 4169.3-2011',
+    standard: 'GB/T 4169.13-2006',
   }
   const supportDia = maxEdge <= 250 ? 25 : maxEdge <= 350 ? 30 : maxEdge <= 450 ? 40 : 50
   const supportPositions = wMm < 200
@@ -399,7 +425,7 @@ function deriveBaseV2(input) {
   const springOuter = nearestStandard([16, 20, 25, 30, 40], clamp(ejectorPinDia * 6, 16, 40))
   const springFree = clamp(roundUp(finite(plateStack.spacerMm, 0), 5), 50, 125)
   const ejector = {
-    ejectorPinStd: 'GB/T 4169.1-2011',
+    ejectorPinStd: 'GB/T 4169.1-2006',
     ejectorPinDiaMm: ejectorPinDia,
     springOuterDiaMm: springOuter,
     springWireDiaMm: round1(springOuter * 0.16),
@@ -586,7 +612,7 @@ function pickPart(catalog, spec) {
 function estimatedPart(spec) {
   const price = round2(finite(spec.priceCny, 0))
   if (Array.isArray(spec.warnings)) {
-    spec.warnings.push('标准件目录缺少' + spec.label + '，按参考价 ' + price + ' CNY/' + toText(spec.unit, '件') + ' 估算')
+    spec.warnings.push('标准件目录缺少' + spec.label + '，按参考价 ' + price + ' 元/' + toText(spec.unit, '件') + ' 估算')
   }
   return {
     id: 'estimate-' + String(spec.id || spec.name),
@@ -646,7 +672,7 @@ function enumOption(input, key, warnings) {
   if (value === undefined || value === null || value === '') return DEFAULT_OPTIONS[key]
   const candidate = String(value).trim()
   if (OPTION_ENUMS[key].includes(candidate)) return candidate
-  warnings.push('选项 ' + key + ' 的值 ' + candidate + ' 无效，已回退默认值 ' + DEFAULT_OPTIONS[key])
+  warnings.push('「' + (OPTION_LABELS[key] || key) + '」设置值无效，已回退默认设置')
   return DEFAULT_OPTIONS[key]
 }
 
@@ -654,7 +680,7 @@ function booleanOption(input, key, warnings) {
   const value = input[key]
   if (value === undefined || value === null || value === '') return DEFAULT_OPTIONS[key]
   if (typeof value === 'boolean') return value
-  warnings.push('选项 ' + key + ' 需要布尔值，已回退默认值 ' + String(DEFAULT_OPTIONS[key]))
+  warnings.push('「' + (OPTION_LABELS[key] || key) + '」设置值无效，已回退默认设置')
   return DEFAULT_OPTIONS[key]
 }
 
@@ -720,7 +746,7 @@ function normalizeOptionsDetailed(partial) {
   if (input.currency !== undefined && input.currency !== null && input.currency !== '') {
     const currency = String(input.currency).trim().toUpperCase()
     if (currency === 'CNY') options.currency = 'CNY'
-    else warnings.push('只支持 CNY 计价，已忽略币种 ' + currency)
+    else warnings.push('只支持人民币计价，已忽略币种 ' + currency)
   }
 
   return { options, warnings }
@@ -748,7 +774,7 @@ function resolveMaterial(catalog, options, warnings) {
   const result = invokeCatalog(catalog, 'getPlastic', [options.material])
   let material = result.ok && result.value && typeof result.value === 'object' ? result.value : null
   if (!material) {
-    warnings.push('标准材料目录不可用（' + (result.error || 'getPlastic 返回空') + '），' + options.material + ' 按内置 ABS 参考值估算')
+    warnings.push('标准材料目录不可用，' + options.material + ' 按内置 ABS 参考值估算')
     material = { ...FALLBACK_PLASTIC, id: options.material, name: options.material }
   }
   if (material.matched === false) {
@@ -782,7 +808,7 @@ function resolveSteel(catalog, query, warnings) {
   const result = invokeCatalog(catalog, 'selectMoldSteel', [query])
   let steel = result.ok && result.value && typeof result.value === 'object' ? result.value : null
   if (!steel) {
-    warnings.push('钢料目录不可用（' + (result.error || 'selectMoldSteel 返回空') + '），镶件按 P20 参考价估算')
+    warnings.push('钢料目录不可用，镶件按 P20 参考价估算')
     steel = { ...FALLBACK_STEEL }
   }
   const rawHeat = steel.heatTreatment && typeof steel.heatTreatment === 'object' ? steel.heatTreatment : null
@@ -1100,7 +1126,7 @@ function selectBase({ catalog, seriesId, layout, requiredAMm, requiredBMm, rules
     seriesId: seriesId === 'auto' ? undefined : seriesId,
   }
   const result = invokeCatalog(catalog, 'selectMoldBase', [request])
-  if (!result.ok) warnings.push('模架目录不可用（' + (result.error || 'selectMoldBase 失败') + '），按非标模架估算')
+  if (!result.ok) warnings.push('模架目录不可用，按非标模架估算')
   const selected = result.ok && result.value && typeof result.value === 'object' ? result.value : null
   if (selected && Array.isArray(selected.warnings)) {
     for (const item of selected.warnings) {
@@ -1513,7 +1539,7 @@ function buildGating({ gateType, options, material, layout, count, weightG, cavi
     spruePart = normalizePart(part || estimatedPart({
       name: '浇口套',
       spec: 'A 型 Φ' + targetDia,
-      standard: 'GB/T 4169.19',
+      standard: 'GB/T 4169.19-2006',
       material: 'SKD61',
       unit: '件',
       priceCny: targetDia >= 20 ? 220 : 180,
@@ -1718,10 +1744,10 @@ function buildCooling({ material, insertSize, cavityHeightMm, rules, catalog, wa
       { category: 'water-fitting', spec: fittingPart.spec || fittingSize + ' 英寸', qty: fittingQty, unitPriceCny: fittingPart.priceCny },
       { category: 'water-plug', spec: plugPart.spec || '1/4 英寸', qty: plugQty, unitPriceCny: plugPart.priceCny },
     ],
-    pressureTest: '1.0 MPa 保压 30 分钟，无渗漏',
+    pressureTest: '按批准规程逐回路试压，记录压力、保压时间和渗漏情况',
     notes: [
       '冷却介质为常温水，模温约 ' + round1(material.moldTempC) + ' °C',
-      '水路距型面 ' + distanceMm + ' mm（约 1.8D），间距 ' + pitchMm + ' mm（约 3D）',
+      '水路距型面 ' + distanceMm + ' mm（约 1.8 倍水路直径），间距 ' + pitchMm + ' mm（约 3 倍水路直径）',
       coolingType === 'baffle'
         ? '型芯较深，增加隔水片 ' + baffles.length + ' 片强化芯部冷却，隔水片与镶件/顶针/螺钉间距需按加工计划复核'
         : coolingType === 'bubbler'
@@ -1783,7 +1809,7 @@ function buildEjection({ layout, widthMm, lengthMm, weightG, projectedAreaCm2, m
       || estimatedPart({
         name: '顶针',
         spec: 'Φ' + targetDia + '×' + targetLength,
-        standard: 'GB/T 4169.8',
+        standard: 'GB/T 4169.1-2006',
         material: 'SKD61',
         unit: '件',
         priceCny: 6 + targetDia * 2,
@@ -1819,7 +1845,7 @@ function buildEjection({ layout, widthMm, lengthMm, weightG, projectedAreaCm2, m
       || estimatedPart({
         name: '复位弹簧',
         spec: 'Φ' + springTarget + '×' + pinLengthMm,
-        standard: 'GB/T 4169.22',
+        standard: 'GB/T 2089-2009（弹簧类型待核）',
         material: '60Si2Mn',
         unit: '件',
         priceCny: 18 + springTarget * 0.2,
@@ -2308,7 +2334,7 @@ function buildStandardParts({ catalog, moldBase, ejectionResult, coolingResult, 
     {
       name: '导柱',
       spec: 'Φ' + guideDia + '×' + guideLength,
-      standard: 'GB/T 4169.4-2011',
+      standard: 'GB/T 4169.4-2006',
       material: 'SUJ2',
       unit: '件',
       priceCny: 8 + guideDia * 1.8,
@@ -2425,7 +2451,7 @@ function buildStandardParts({ catalog, moldBase, ejectionResult, coolingResult, 
     {
       name: '圆柱销',
       spec: 'Φ' + dowelDia + '×40',
-      standard: 'GB/T 119.1',
+      standard: 'GB/T 119.2-2000',
       material: 'GCr15',
       unit: '件',
       priceCny: 6 + dowelDia * 0.5,
@@ -2922,7 +2948,7 @@ function buildDesignRisks(context) {
       '向供应商确认加厚板的加工周期与价格')
   }
   if (geometry.thicknessAssumed) {
-    push('medium', 'thickness-assumed', '2D 图纸厚度未解析',
+    push('medium', 'thickness-assumed', '二维图纸厚度未解析',
       '图纸没有解析出板厚，方案按 ' + round2(geometry.heightMm) + ' mm 假设',
       '在图纸标注板厚或显式传入 thicknessMm')
   }
@@ -2951,29 +2977,29 @@ function buildAssumptions(context) {
   const plateSteel = finite(rules.plateSteelCnyPerKg, 14)
   const list = []
   list.push('所有价格为国内 2024–2025 年参考估算（标准件取目录价），不含税费、包装运输、试模料费与改模费用，最终以供应商报价为准')
-  list.push('模架与标准件数据为公称尺寸参考库（dataQuality=reference，来源见 design.moldBase.library 与 BOM 的 source 字段），不是厂商认证 CAD 或原厂订货数据，加工前必须按供应商最新样本复核')
-  list.push('收缩补偿方式 uniform：收缩率取材料目录典型值 ' + round2(material.shrinkagePct) + '%，型腔/型芯按 '
+  list.push('模架与标准件数据为公称尺寸参考库，不是厂商认证模型或原厂订货数据，加工前必须按供应商最新样本复核')
+  list.push('收缩补偿采用整体放大：收缩率取材料目录典型值 ' + round2(material.shrinkagePct) + '%，型腔/型芯按 '
     + round(1 + material.shrinkagePct / 100, 4) + ' 倍整体放大，产品体积/重量仍为单件原始值；齿轮、异形件与玻纤取向件需要非均匀收缩专项，不能只靠整体放大')
   const draftAngleForNote = finite(options.draftAngleDeg, 0) > 0
     ? round2(options.draftAngleDeg)
     : round2(finite(material.minDraftDeg, finite(geometry.draftMinDeg, 1)))
   list.push('拔模补偿：按材料最小拔模角 ' + draftAngleForNote + '° 对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；'
-    + '实际应用角度、失败面数与回退情况由 3D 加工级装配回写 machining-plan.json 与 assembly-report.json')
+    + '实际应用角度、失败面数与回退情况记录在加工级装配的加工计划与装配记录中')
   list.push('缺少产品三维朝向信息，分型位置按产品高度 60% 假设，型芯侧包胶较深以便产品留在型芯侧')
   if (geometry.base === '2d') {
-    list.push('2D 输入按图纸轮廓拉伸建模，厚度取 ' + round2(geometry.heightMm) + ' mm；型腔/型芯按平板类产品估算')
+    list.push('二维图纸按主视图轮廓拉伸建模，厚度取 ' + round2(geometry.heightMm) + ' mm；型腔/型芯按平板类产品估算')
   }
-  list.push('模架按型腔排布外形 + 单边 ' + finite(rules.requirements && rules.requirements.baseMarginMm, 55) + ' mm 余量选择标准系列；A/B 板厚由镶件深度与背衬反推，必要时按 S50C 钢料 ' + plateSteel + ' CNY/kg 估算加价')
+  list.push('模架按型腔排布外形 + 单边 ' + finite(rules.requirements && rules.requirements.baseMarginMm, 55) + ' mm 余量选择标准系列；A/B 板厚由镶件深度与背衬反推，必要时按 S50C 钢料 ' + plateSteel + ' 元/kg 估算加价')
   if (insertResult.integral) {
-    list.push('型腔/型芯直接在 A/B 板上加工（integral 模式），镶件行不计钢料；钢料成本已包含在模架价格内，加工工时由工艺/报价模块计算')
+    list.push('型腔/型芯直接在 A/B 板上加工（整体式），镶件行不计钢料；钢料成本已包含在模架价格内，加工工时由工艺与报价环节计算')
   } else {
     list.push('镶件钢料按毛坯实体重量 × 目录钢价计算，含热处理时另计热处理费；不含加工余量损耗与热处理变形修磨')
   }
   list.push('浇口与流道尺寸按壁厚和件重经验公式估算；冷流道重量按流道体积 × 材料密度估算，热流道按每点 2 g 残料估算')
   list.push('顶针按投影面积经验布点 ' + ejection.pinSummary.count + ' 支，未避让产品孔位、滑块与镶件拼缝，详细设计需核对')
-  list.push('冷却水路由距型面约 1.8D、间距约 3D 的经验规则生成，未做模流分析；实际流量、压降与模温需按模流结果校核')
+  list.push('冷却水路按距型面约 1.8 倍水路直径、间距约 3 倍直径的经验规则生成，未做模流分析；实际流量、压降与模温需按模流结果校核')
   list.push('注塑机吨位按估算锁模力就近选择标准吨位，未校核机台模板尺寸、射胶量与开模行程')
-  list.push('standardParts 已汇总全部外购标准件（含顶针/弹簧/水路件/浇口套/热流道）；ejection.pins、cooling.fittings、gating.sprue/hotRunner 中的单价是同一批件的明细，汇总报价时不能重复计入')
+  list.push('标准件清单已汇总全部外购标准件（含顶针、弹簧、水路件、浇口套与热流道）；顶针、水路配件、浇口套与热流道明细中的单价属于同一批件，汇总报价时不能重复计入')
   list.push('未包含模流分析、模具强度校核、干涉检查，以及热流道温控箱以外的辅机费用')
   if (gating.type === 'hot-runner') {
     list.push('热流道系统按 ' + gating.hotRunner.drops + ' 点针阀式估算，温控箱按 ' + gating.hotRunner.controller + ' 配置，接线与调试费用不算在内')
@@ -3073,8 +3099,8 @@ export function designSummary(design) {
   }
   const compensation = source.compensation && typeof source.compensation === 'object' ? source.compensation : {}
   if (finite(compensation.scaleFactor, 0) > 0) {
-    keySpecs.push('尺寸补偿 ' + toText(compensation.mode, 'uniform') + '：×' + formatNumber(compensation.scaleFactor)
-      + ' 收缩 + ' + formatNumber(compensation.draftAngleDeg) + '° 拔模（' + (compensation.draftEnabled === false ? '未启用' : '加工级 3D 执行') + '）')
+    keySpecs.push('尺寸补偿 整体放大：×' + formatNumber(compensation.scaleFactor)
+      + ' 收缩 + ' + formatNumber(compensation.draftAngleDeg) + '° 拔模（' + (compensation.draftEnabled === false ? '未启用' : '加工级装配执行') + '）')
   }
   if (finite(base.wMm, 0) > 0) {
     const stack = base.plateStack && typeof base.plateStack === 'object' ? base.plateStack : {}
@@ -3115,7 +3141,7 @@ export function buildScheme(input) {
   const partingPositionMm = round1(heightMm * 0.6)
   const cavityDepthMm = round1(heightMm - partingPositionMm + 2)
   const coreHeightMm = round1(partingPositionMm + 2)
-  // 拔模角：优先用调用方覆盖值，否则取材料最小拔模角；实际应用结果由 3D 加工级装配回写
+  // 拔模角：优先用调用方覆盖值，否则取材料最小拔模角；实际应用结果由加工级装配记录
   const draftAngleSource = options.draftAngleDeg > 0 ? 'options' : 'material'
   const draftAngleDeg = round2(options.draftAngleDeg > 0
     ? options.draftAngleDeg
@@ -3316,8 +3342,8 @@ export function buildScheme(input) {
       draftAngleDeg: round2(draftAngleDeg),
       draftSource: draftAngleSource,
       draftEnabled: options.draftCompensation !== false,
-      note: '型腔/型芯按 1 + 收缩率整体放大（uniform）；齿轮、异形件与玻纤取向件还需非均匀收缩专项补偿，不能只靠整体放大',
-      draftNote: '按材料最小拔模角对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；实体拔模由 3D 加工级装配执行，失败会回退未拔模并写警告',
+      note: '型腔/型芯按 1 + 收缩率整体放大；齿轮、异形件与玻纤取向件还需非均匀收缩专项补偿，不能只靠整体放大',
+      draftNote: '按材料最小拔模角对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；实体拔模由加工级装配执行，失败会回退未拔模并写入警告',
     },
     moldBase,
     inserts: insertResult.inserts,

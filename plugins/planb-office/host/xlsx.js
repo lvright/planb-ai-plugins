@@ -3,9 +3,7 @@
 /**
  * Excel（.xlsx）生成与读取。
  *
- * 生成端使用 inlineStr 而不是 sharedStrings：部件更少、写一次不用回填索引；
- * 公式只写 `<f>`，由 workbook 的 fullCalcOnLoad 让 Excel/WPS 打开时重算。
- * 读取端兼容 sharedStrings、inlineStr、布尔与公式串，够用于“生成后自检”和读外部表。
+ * 公式缓存只接受调用方提供的值，工作簿打开时仍会重算。
  */
 
 const {
@@ -25,6 +23,7 @@ const SHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const MAX_READ_CELLS = 200000
 const MAX_READ_ROWS = 20000
+const ALIGNMENTS = ['', ' horizontal="center"', ' horizontal="left" indent="1"', ' horizontal="right" indent="1"']
 
 function columnName(index) {
   let value = index + 1
@@ -38,7 +37,7 @@ function columnName(index) {
 }
 
 function sheetName(raw, used) {
-  let name = String(raw || 'Sheet').replace(/[\[\]:*?/\\]/g, '_').trim().slice(0, 31)
+  let name = String(raw || 'Sheet').replace(/[\[\]:*?/\\]/g, '_').trim().slice(0, 31).replace(/^'+|'+$/g, '')
   if (!name) name = 'Sheet'
   let candidate = name
   let suffix = 2
@@ -59,26 +58,31 @@ function stylesXml(formats, font) {
   const fonts = '<fonts count="3">'
     + '<font><sz val="11"/><color rgb="FF1F2937"/><name val="' + fontName + '"/><family val="2"/></font>'
     + '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="' + fontName + '"/><family val="2"/></font>'
-    + '<font><b/><sz val="14"/><color rgb="FF0B1526"/><name val="' + fontName + '"/><family val="2"/></font>'
+    + '<font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="' + fontName + '"/><family val="2"/></font>'
     + '</fonts>'
-  const fills = '<fills count="4">'
+  const fills = '<fills count="5">'
     + '<fill><patternFill patternType="none"/></fill>'
     + '<fill><patternFill patternType="gray125"/></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FF2F6FED"/><bgColor indexed="64"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFEAF1FB"/><bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FF1F5998"/><bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FF102B49"/><bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFF0F5FB"/><bgColor indexed="64"/></patternFill></fill>'
     + '</fills>'
-  const thin = '<border><left style="thin"><color rgb="FFC9D3E0"/></left><right style="thin"><color rgb="FFC9D3E0"/></right>'
-    + '<top style="thin"><color rgb="FFC9D3E0"/></top><bottom style="thin"><color rgb="FFC9D3E0"/></bottom><diagonal/></border>'
+  const thin = '<border><left/><right/><top/><bottom style="thin"><color rgb="FFD6E1EE"/></bottom><diagonal/></border>'
   const borders = '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' + thin + '</borders>'
   const cellXfs = [
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
-    '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>',
-    '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>',
+    '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
   ]
-  formats.forEach((format, index) => {
-    cellXfs.push('<xf numFmtId="' + (164 + index) + '" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>')
-  })
+  // 每个数字格式共享相同的一组底色与对齐方式，避免隔行底色覆盖数字格式。
+  const formatIds = [0, ...formats.map((_, index) => 164 + index)]
+  for (const id of formatIds) {
+    for (const fill of [0, 4]) {
+      for (const align of ALIGNMENTS) {
+        cellXfs.push('<xf numFmtId="' + id + '" fontId="0" fillId="' + fill + '" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"' + align + '/></xf>')
+      }
+    }
+  }
   return DECL + '<styleSheet xmlns="' + SHEET_NS + '">'
     + (numFmts ? '<numFmts count="' + formats.length + '">' + numFmts + '</numFmts>' : '')
     + fonts + fills + borders
@@ -91,31 +95,81 @@ function stylesXml(formats, font) {
 }
 
 function cellXml(reference, value, style) {
-  if (value === null || value === undefined || value === '') return ''
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return '<c r="' + reference + '" s="' + style + '"><v>' + value + '</v></c>'
+  const start = '<c r="' + reference + '" s="' + style + '"'
+  if (value == null || value === '') return start + '/>'
+  if (typeof value === 'string' && value.startsWith('=') && value.length > 1) {
+    return start + '><f>' + escapeXml(value.slice(1)) + '</f></c>'
   }
-  if (typeof value === 'boolean') {
-    return '<c r="' + reference + '" s="' + style + '" t="b"><v>' + (value ? 1 : 0) + '</v></c>'
+  let formula = ''
+  if (typeof value === 'object') {
+    const expression = typeof value.formula === 'string' ? value.formula.trim().replace(/^=/, '').trim() : ''
+    if (!expression) throw new Error(reference + ' 的公式内容不能为空')
+    formula = '<f>' + escapeXml(expression) + '</f>'
+    value = value.cached
+    if (value == null) return start + '>' + formula + '</c>'
+    if (typeof value === 'string') return start + ' t="str">' + formula + '<v>' + escapeXml(value) + '</v></c>'
+    if (!Number.isFinite(value) && typeof value !== 'boolean') throw new Error(reference + ' 的公式缓存值仅支持数字、文本或布尔值')
   }
-  const text = String(value)
-  if (text.startsWith('=') && text.length > 1) {
-    return '<c r="' + reference + '" s="' + style + '"><f>' + escapeXml(text.slice(1)) + '</f></c>'
-  }
-  return '<c r="' + reference + '" s="' + style + '" t="inlineStr"><is><t xml:space="preserve">' + escapeXml(text) + '</t></is></c>'
+  if (Number.isFinite(value)) return start + '>' + formula + '<v>' + value + '</v></c>'
+  if (typeof value === 'boolean') return start + ' t="b">' + formula + '<v>' + (value ? 1 : 0) + '</v></c>'
+  return start + ' t="inlineStr"><is><t xml:space="preserve">' + escapeXml(value) + '</t></is></c>'
 }
 
-function normalizeSheet(sheet) {
-  const headers = Array.isArray(sheet.headers) ? sheet.headers : []
-  const rows = Array.isArray(sheet.rows) ? sheet.rows : []
-  const columnCount = rows.reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), Math.max(headers.length, Array.isArray(sheet.widths) ? sheet.widths.length : 0, 1))
-  const widths = Array.isArray(sheet.widths) ? sheet.widths : []
-  const formats = Array.isArray(sheet.formats) ? sheet.formats : []
-  return { headers, rows, columnCount, widths, formats }
+// 列宽以数字字符计量。未知公式结果预留常用金额宽度，不让长公式本身撑宽整列。
+function displayValue(value) {
+  if (typeof value === 'string' && value.startsWith('=') && value.length > 1) return undefined
+  if (value && typeof value === 'object') return value.cached
+  return value
+}
+
+function lineWidths(value, format = '') {
+  if (value == null) return [12]
+  if (typeof value === 'number') {
+    const pattern = format.split(';')[0]
+    if (!pattern) return [String(value).length]
+    const decimals = /\.(0+)/.exec(pattern)?.[1].length || 0
+    const percent = pattern.includes('%')
+    const digits = String(Math.floor(Math.abs(value) * (percent ? 100 : 1))).length
+    const commas = pattern.includes(',') ? Math.floor((digits - 1) / 3) : 0
+    const length = digits + commas + (value < 0 ? 1 : 0) + (decimals ? decimals + 1 : 0) + (percent ? 1 : 0)
+    return [Math.max(pattern.length, length)]
+  }
+  return String(value ?? '').split(/\r\n?|\n/).map((line) => {
+    let width = 0
+    for (const char of line) width += char.codePointAt(0) > 255 ? 2 : 1
+    return width
+  })
+}
+
+function alignmentIndex(column, value) {
+  if (column.center || typeof value === 'boolean') return 1
+  if (column.width < 12 || value == null) return 0
+  if (typeof value === 'string') return 2
+  return column.fixed ? 0 : 3
+}
+
+function dataBarXml(columns, start, end) {
+  if (end < start) return ''
+  return Array.from(columns, (column, index) => {
+    const name = columnName(column)
+    return '<conditionalFormatting sqref="' + name + start + ':' + name + end + '">'
+      + '<cfRule type="dataBar" priority="' + (index + 1) + '"><dataBar showValue="1">'
+      + '<cfvo type="min"/><cfvo type="max"/><color rgb="FF74B4F5"/>'
+      + '</dataBar></cfRule></conditionalFormatting>'
+  }).join('')
 }
 
 function sheetXml(sheet, index, selected, formats) {
-  const { headers, rows, columnCount, widths } = normalizeSheet(sheet)
+  const headers = Array.isArray(sheet.headers) ? sheet.headers : []
+  const rows = Array.isArray(sheet.rows) ? sheet.rows : []
+  const widths = Array.isArray(sheet.widths) ? sheet.widths : []
+  const columnCount = rows.reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), Math.max(headers.length, widths.length, 1))
+  const dataBars = new Set(Array.isArray(sheet.dataBars) ? sheet.dataBars : [])
+  for (const column of dataBars) {
+    if (!Number.isInteger(column) || column < 0 || column >= columnCount) {
+      throw new Error(sheet.name + ' 的数据条列索引需在 0 到 ' + (columnCount - 1) + ' 之间')
+    }
+  }
   const hasTitle = Boolean(sheet.title)
   const headerRow = hasTitle ? 2 : 1
   const firstDataRow = headers.length ? headerRow + 1 : headerRow
@@ -125,52 +179,73 @@ function sheetXml(sheet, index, selected, formats) {
   if (headers.length) allRows.push(headers.slice(0, columnCount))
   for (const row of rows) allRows.push(Array.isArray(row) ? row : [])
   const rowCount = allRows.length
+  if (columnCount > 16384 || rowCount > 1048576) throw new Error(sheet.name + ' 超出工作表行列上限')
   const lastColumn = columnName(columnCount - 1)
   const dimension = 'A1:' + lastColumn + Math.max(1, rowCount)
 
-  const sheetFormats = Array.isArray(sheet.formats) ? sheet.formats : []
-  const styleFor = (columnIndex) => {
-    const format = typeof sheetFormats[columnIndex] === 'string' ? sheetFormats[columnIndex].trim() : ''
-    if (format) {
-      const formatIndex = formats.indexOf(format)
-      if (formatIndex >= 0) return 4 + formatIndex
+  const filtered = headers.length > 0 && sheet.autoFilter !== false && rows.length > 0
+  const headerPadding = filtered ? 5 : 2
+  const columns = Array.from({ length: columnCount }, (_, i) => {
+    const format = Array.isArray(sheet.formats) && typeof sheet.formats[i] === 'string' ? sheet.formats[i].trim() : ''
+    const width = Number(widths[i])
+    const fixed = Number.isFinite(width) && width > 0
+    return {
+      name: columnName(i),
+      format,
+      style: 3 + (formats.indexOf(format) + 1) * 2 * ALIGNMENTS.length,
+      center: /^(序号|序|项次|No\.?)$/i.test(String(headers[i] || '').trim()),
+      fixed,
+      width: fixed ? Math.min(width, 255) : dataBars.has(i) ? 18 : 10,
     }
-    return 3
+  })
+  for (let i = hasTitle ? 1 : 0; i < rowCount; i++) {
+    const header = i + 1 < firstDataRow
+    allRows[i].forEach((value, col) => {
+      const column = columns[col]
+      if (column.fixed || column.width >= 48 || value == null) return
+      for (const width of lineWidths(displayValue(value), header ? '' : column.format)) {
+        const required = header ? Math.ceil(width * 1.1) + headerPadding : width + 5
+        column.width = Math.max(column.width, Math.min(48, required))
+      }
+    })
   }
-
+  const totalWidth = columns.reduce((sum, column) => sum + column.width, 0)
   const sheetRows = allRows.map((row, rowIndex) => {
     const rowNumber = rowIndex + 1
+    const title = hasTitle && rowNumber === 1
+    const header = headers.length > 0 && rowNumber === headerRow
+    const stripe = (rowNumber - firstDataRow) % 2 ? ALIGNMENTS.length : 0
     const cells = []
-    for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
-      const value = Array.isArray(row) ? row[columnIndex] : columnIndex === 0 ? row : undefined
-      const reference = columnName(columnIndex) + rowNumber
-      let style = 3
-      if (hasTitle && rowIndex === 0) style = 1
-      else if (headers.length && rowIndex === headerRow - 1) style = 2
-      else style = styleFor(columnIndex)
-      const xml = cellXml(reference, value, style)
-      if (xml) cells.push(xml)
+    let lines = 1
+    for (let i = 0; i < (header ? columnCount : row.length); i++) {
+      const column = columns[i]
+      const value = displayValue(row[i])
+      const align = alignmentIndex(column, value)
+      const style = title ? 1 : header ? 2 : column.style + stripe + align
+      cells.push(cellXml(column.name + rowNumber, row[i], style))
+      if (typeof value !== 'string') continue
+      const contentWidth = title ? (totalWidth - 2) / 1.5 : header ? (column.width - headerPadding) / 1.1 : column.width - (align === 2 ? 5 : 2)
+      const available = Math.max(2, contentWidth)
+      const wrapped = lineWidths(value).reduce((count, width) => count + Math.max(1, Math.ceil(width / available)), 0)
+      lines = Math.max(lines, wrapped)
     }
-    const height = hasTitle && rowIndex === 0 ? ' ht="28" customHeight="1"' : headers.length && rowIndex === headerRow - 1 ? ' ht="22" customHeight="1"' : ''
-    return '<row r="' + rowNumber + '"' + height + '>' + cells.join('') + '</row>'
+    const height = Math.min(409, title ? lines * 25 + 13 : lines * 18 + (header ? 10 : 6))
+    return '<row r="' + rowNumber + '" ht="' + height + '" customHeight="1">' + cells.join('') + '</row>'
   }).join('')
 
-  const cols = columnCount
-    ? '<cols>' + Array.from({ length: columnCount }, (_, columnIndex) => {
-      const width = Number(widths[columnIndex]) > 0 ? Number(widths[columnIndex]) : 12
-      return '<col min="' + (columnIndex + 1) + '" max="' + (columnIndex + 1) + '" width="' + width + '" customWidth="1"/>'
-    }).join('') + '</cols>'
-    : ''
+  const cols = '<cols>' + columns.map((column, i) => (
+    '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + column.width + '" customWidth="1"/>'
+  )).join('') + '</cols>'
 
   const freeze = sheet.freezeHeader !== false && headers.length > 0
   const pane = freeze
     ? '<pane ySplit="' + headerRow + '" topLeftCell="A' + (headerRow + 1) + '" activePane="bottomLeft" state="frozen"/>'
       + '<selection pane="bottomLeft" activeCell="A' + (headerRow + 1) + '" sqref="A' + (headerRow + 1) + '"/>'
     : '<selection activeCell="A1" sqref="A1"/>'
-  const sheetView = '<sheetViews><sheetView' + (selected ? ' tabSelected="1"' : '') + ' workbookViewId="0">' + pane + '</sheetView></sheetViews>'
+  const sheetView = '<sheetViews><sheetView showGridLines="0"' + (selected ? ' tabSelected="1"' : '') + ' workbookViewId="0">' + pane + '</sheetView></sheetViews>'
 
   const lastRowNumber = Math.max(headerRow, rowCount)
-  const filter = headers.length && sheet.autoFilter !== false && rows.length > 0
+  const filter = filtered
     ? '<autoFilter ref="A' + headerRow + ':' + lastColumn + lastRowNumber + '"/>'
     : ''
   const merges = []
@@ -186,6 +261,7 @@ function sheetXml(sheet, index, selected, formats) {
 
   return {
     xml: DECL + '<worksheet xmlns="' + SHEET_NS + '" xmlns:r="' + R_NS + '">'
+      + '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
       + '<dimension ref="' + dimension + '"/>'
       + sheetView
       + '<sheetFormatPr defaultRowHeight="18"/>'
@@ -193,7 +269,11 @@ function sheetXml(sheet, index, selected, formats) {
       + '<sheetData>' + sheetRows + '</sheetData>'
       + filter
       + mergeXml
-      + '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
+      + dataBarXml(dataBars, firstDataRow, rowCount)
+      + '<printOptions horizontalCentered="1"/>'
+      + '<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.6" header="0.25" footer="0.25"/>'
+      + '<pageSetup paperSize="9" orientation="' + (totalWidth > 90 ? 'landscape' : 'portrait') + '" fitToWidth="1" fitToHeight="0"/>'
+      + '<headerFooter><oddFooter>&amp;L&amp;A&amp;R第 &amp;P 页，共 &amp;N 页</oddFooter></headerFooter>'
       + '</worksheet>',
     rowCount: Math.max(1, rowCount),
     columnCount,
@@ -227,11 +307,18 @@ function buildXlsx(spec, options = {}) {
   const sheetEntries = sheets.map((sheet, index) => (
     '<sheet name="' + escapeXml(sheet.name) + '" sheetId="' + (index + 1) + '" r:id="rId' + (index + 1) + '"/>'
   )).join('')
+  const printTitles = sheets.map((sheet, index) => {
+    const count = sheet.built.firstDataRow - 1
+    if (!count) return ''
+    const reference = "'" + sheet.name.replace(/'/g, "''") + "'!$1:$" + count
+    return '<definedName name="_xlnm.Print_Titles" localSheetId="' + index + '">' + escapeXml(reference) + '</definedName>'
+  }).join('')
   const workbook = DECL + '<workbook xmlns="' + SHEET_NS + '" xmlns:r="' + R_NS + '">'
     + '<fileVersion appName="xl" lastEdited="7" lowestEdited="7" rupBuild="27126"/>'
     + '<workbookPr defaultThemeVersion="166925"/>'
     + '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="12000"/></bookViews>'
     + '<sheets>' + sheetEntries + '</sheets>'
+    + (printTitles ? '<definedNames>' + printTitles + '</definedNames>' : '')
     + '<calcPr calcId="191029" fullCalcOnLoad="1"/>'
     + '</workbook>'
 
@@ -361,7 +448,7 @@ function readWorksheet(xmlText, name, shared, budget) {
 function readXlsx(files) {
   const workbookPath = findMainPart(files, /spreadsheetml\.sheet\.main\+xml/) || 'xl/workbook.xml'
   const workbookRaw = files.get(workbookPath)
-  if (!workbookRaw) throw new Error('缺少工作簿部件：' + workbookPath)
+  if (!workbookRaw) throw new Error('Excel 工作簿内容缺失，请确认文件完整')
   const baseDir = workbookPath.includes('/') ? workbookPath.slice(0, workbookPath.lastIndexOf('/')) : ''
   const root = parseXml(workbookRaw.toString('utf8'), workbookPath)
   const relsPath = (baseDir ? baseDir + '/' : '') + '_rels/' + (workbookPath.split('/').pop()) + '.rels'

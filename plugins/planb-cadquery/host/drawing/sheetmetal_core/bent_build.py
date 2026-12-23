@@ -244,8 +244,8 @@ def export_shapes(shape, out_dir, occ=None):
     if occ is None:
         occ = occ_imports()
     os.makedirs(out_dir, exist_ok=True)
-    step_path = os.path.join(out_dir, 'part.step')
-    stl_path = os.path.join(out_dir, 'part.stl')
+    step_path = os.path.join(out_dir, '零件.step')
+    stl_path = os.path.join(out_dir, '零件.stl')
     writer = occ['STEPControl_Writer']()
     status = writer.Transfer(shape, occ['STEPControl_AsIs'])
     writer.Write(step_path)

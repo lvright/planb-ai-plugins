@@ -8,6 +8,7 @@
  */
 import { all, get, int, nowStamp, round2, run, text, today } from './common.js'
 import { createPayment, createReceipt } from './arap.js'
+import { orderApprovalRequired } from './approval-flows.js'
 import { flowPushPolicyOf } from './push-policy.js'
 import { saveWorkOrder } from './production.js'
 import {
@@ -770,6 +771,31 @@ function purchasePushes(ctx) {
   ]
 }
 
+/** 订单所属期间是否已结账：结账期间只读，下推动作必须隐藏并拒绝。 */
+function periodClosedOf(db, period) {
+  const target = text(period)
+  if (!/^\d{4}-\d{2}/.test(target)) return false
+  const row = get(db, 'SELECT status FROM periods WHERE year = ? AND month = ?',
+    [Number(target.slice(0, 4)), Number(target.slice(5, 7))])
+  return Boolean(row && row.status === 'closed')
+}
+
+/** 订单确认的审批闸门：流程要求审核时，未通过的订单不允许在流程入口直接确认。 */
+function orderApprovalGateOf(db, type, orderRow) {
+  const docType = type === 'sales' ? 'sales_order' : 'purchase_order'
+  const required = orderApprovalRequired(db, docType)
+  const approvalStatus = String((orderRow && orderRow.approval_status) || 'none')
+  const blocked = Boolean(required && orderRow && orderRow.status === 'draft' && approvalStatus !== 'approved')
+  let reason = ''
+  if (blocked) {
+    if (approvalStatus === 'pending') reason = '订单审批中（待审批），审批通过后才能确认订单。'
+    else if (approvalStatus === 'rejected') reason = '订单审批已驳回，请重新提交审核并在审批通过后确认订单。'
+    else if (approvalStatus === 'cancelled') reason = '订单审批已撤销，请重新提交审核并在审批通过后确认订单。'
+    else reason = '订单尚未提交审批，请先提交审核并在审批通过后确认订单。'
+  }
+  return { required, approvalStatus, blocked, reason }
+}
+
 /** 行级下推状态：列表与详情共用，页面据此判断能否批量下推、展示推进入度。 */
 function pushStateOf(pushes, orderStatus) {
   const actions = pushes.filter((item) => item.step !== 'confirm')
@@ -874,7 +900,29 @@ function buildFlowRow(store, type, orderRow, options = {}) {
   const steps = type === 'sales' ? salesSteps(ctx) : purchaseSteps(ctx)
   const info = finalizeSteps(steps, orderRow.status)
   const pushes = type === 'sales' ? salesPushes(ctx) : purchasePushes(ctx)
+  // 确认动作同样受审批闸门约束：否则草稿订单会渲染出可点但必然被宿主拒绝的确认按钮
+  const approvalGate = orderApprovalGateOf(db, type, orderRow)
+  const periodClosed = periodClosedOf(db, orderRow.period)
+  if (periodClosed && orderRow.status !== 'closed') {
+    const reason = '订单所属期间 ' + orderRow.period + ' 已结账，不能下推。'
+    for (const item of pushes) {
+      if (!item || item.status === 'done' || item.status === 'skipped') continue
+      item.status = 'waiting'
+      item.status_label = PUSH_STATUS_LABELS.waiting
+      item.enabled = false
+      item.reason = reason
+    }
+  } else if (approvalGate.blocked) {
+    const confirmPush = pushes.find((item) => item && item.step === 'confirm')
+    if (confirmPush) {
+      confirmPush.status = 'waiting'
+      confirmPush.status_label = PUSH_STATUS_LABELS.waiting
+      confirmPush.enabled = false
+      confirmPush.reason = approvalGate.reason
+    }
+  }
   const pushState = pushStateOf(pushes, orderRow.status)
+  const nextPush = pushes.find((item) => item && item.step === info.nextStep) || null
   const row = {
     type,
     id: Number(orderRow.id),
@@ -894,6 +942,11 @@ function buildFlowRow(store, type, orderRow, options = {}) {
     step_label: info.stepLabel,
     next_step: info.nextStep,
     next_label: info.nextLabel,
+    next_enabled: Boolean(nextPush && nextPush.enabled && orderRow.status !== 'closed'),
+    next_reason: nextPush ? (nextPush.reason || '') : (orderRow.status === 'closed' ? '订单已关闭，不能再推进。' : ''),
+    approval_required: approvalGate.required,
+    approval_status: approvalGate.approvalStatus,
+    period_closed: periodClosed,
     progress: info.progress,
     complete: info.complete,
     steps: info.steps,
@@ -905,8 +958,31 @@ function buildFlowRow(store, type, orderRow, options = {}) {
     row.available_pushes = pushes
     // 下查关系：document_links 两端都查，返回目标单据类型（客户端路由类型）供列表页跳转
     row.links = linkedDocsOf(db, ORDER_TYPES[type], orderRow.id)
+  } else if (options.pushes) {
+    row.available_pushes = pushes
   }
   return row
+}
+
+/** 订单列表与详情补下推摘要：页面据此只在存在可下推动作时展示「下推」入口。 */
+export function orderPushSummaryOf(store, docType, orderRow) {
+  const closed = Boolean(orderRow && orderRow.status === 'closed')
+  const empty = {
+    push_status: closed ? 'blocked' : 'waiting', push_available_count: 0, push_done_count: 0,
+    push_total_count: 0, push_draft_count: 0, push_waiting_count: 0, push_available_steps: [],
+  }
+  if (!orderRow || orderRow.status !== 'confirmed') return empty
+  const type = docType === 'purchase_order' ? 'purchase' : 'sales'
+  const row = buildFlowRow(store, type, orderRow, { pushes: true })
+  return {
+    push_status: row.push_status,
+    push_available_count: row.push_available_count,
+    push_done_count: row.push_done_count,
+    push_total_count: row.push_total_count,
+    push_draft_count: row.push_draft_count,
+    push_waiting_count: row.push_waiting_count,
+    push_available_steps: (row.available_pushes || []).filter((item) => item && item.enabled && item.step !== 'confirm').map((item) => item.step),
+  }
 }
 
 /** 下推前统一拦截已关闭与未确认订单，避免把 service 的中文校验绕过去。 */
@@ -1240,6 +1316,7 @@ export function pushFlowOrder(store, typeValue, idValue, body = {}) {
   if (!STEP_KEYS[type].includes(step)) throw new Error('不支持下推步骤：' + (step || '（空）'))
   if (step !== 'confirm' && !flowPushPolicyOf(type, step)) throw new Error('该步骤不在下推规则内：' + step)
   const detail = type === 'sales' ? getSalesOrder(db, id) : getPurchaseOrder(db, id)
+  if (periodClosedOf(db, detail.row.period)) throw new Error('订单所属期间 ' + detail.row.period + ' 已结账，不能再下推。')
   const date = pushDate(db, body && body.date, detail.row)
   const ctx = type === 'sales' ? salesContext(store, detail.row, detail.lines) : purchaseContext(store, detail.row, detail.lines)
   let created = []

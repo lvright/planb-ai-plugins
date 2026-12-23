@@ -11,6 +11,7 @@ import { ErpContext, useLocalState, useQuery } from './hooks.js'
 import { Button, Checkbox, EmptyState, ErrorBlock, IconButton, LoadingBlock, Segmented } from './ui.jsx'
 import { Icon } from './icons.jsx'
 import { date, isNum, numOf, plain, qty, rmbUpper, statusLabel } from './format.js'
+import { buildPrintBrand, PrintBrandHeader, brandHasContent } from './print-brand.jsx'
 
 /** 支持套打的单据类型；类型之外的调用只给提示，不发请求。 */
 const DOC_META = {
@@ -316,6 +317,7 @@ export function DocumentPrintModal(props) {
   const hasId = id !== undefined && id !== null && id !== ''
   const erp = useContext(ErpContext) || {}
   const company = erp && erp.bootstrap && erp.bootstrap.company ? erp.bootstrap.company : {}
+  const printBrand = buildPrintBrand(company, erp && erp.bootstrap ? erp.bootstrap.printSettings : undefined, { preferInvoiceTitle: true })
   const [saved, setSaved] = useLocalState(SETTINGS_KEY, DEFAULT_SETTINGS)
   const settings = { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) }
   const paper = settings.paper === 'A5' ? 'A5' : 'A4'
@@ -480,16 +482,6 @@ export function DocumentPrintModal(props) {
     if (bankAccountText) metaItems.push({ label: '银行账户', value: String(bankAccountText) })
     if (order.currency) metaItems.push({ label: '币别', value: order.currency })
     metaItems.push({ label: '单据状态', value: statusTextOf(order.status) })
-    const companyName = company.invoice_title || company.name || company.short_name || '本公司'
-    const companySub = [
-      company.address ? String(company.address) : '',
-      company.phone ? '电话 ' + String(company.phone) : '',
-      company.tax_no ? '纳税人识别号 ' + String(company.tax_no) : '',
-    ].filter(Boolean).join(' · ')
-    const bankText = [
-      company.bank_name ? '开户行 ' + String(company.bank_name) : '',
-      company.bank_account ? '账号 ' + String(company.bank_account) : '',
-    ].filter(Boolean).join(' · ')
     const supportsPrice = meta.showPrice !== false
     const supportsTax = meta.showTax !== false
     const showPrice = supportsPrice && Boolean(settings.showPrice)
@@ -520,15 +512,16 @@ export function DocumentPrintModal(props) {
           {supportsPrice ? <Checkbox checked={showPrice} onChange={(checked) => updateSettings({ showPrice: checked })}>显示单价</Checkbox> : null}
           {supportsTax ? <Checkbox checked={showTax} onChange={(checked) => updateSettings({ showTax: checked })}>显示税额</Checkbox> : null}
           <Checkbox checked={showSign} onChange={(checked) => updateSettings({ showSign: checked })}>显示签章栏</Checkbox>
-          <span className="erp-doc-print-settings-hint">打印时自动隐藏工作台其余区域，只输出本纸面</span>
+          <span className="erp-doc-print-settings-hint">打印时只输出本纸面 · 抬头 / Logo 取自「系统设置 → 打印设置」</span>
         </div>
         <div className="erp-doc-print-preview">
           <div className={'erp-doc-print-sheet' + (paper === 'A5' ? ' is-a5' : '')}>
-            <div className="erp-doc-print-company">
-              <div className="erp-doc-print-company-name">{companyName}</div>
-              {companySub ? <div className="erp-doc-print-company-sub">{companySub}</div> : null}
-              <hr className="erp-doc-print-rule" />
-            </div>
+            {brandHasContent(printBrand) ? (
+              <div className="erp-doc-print-company">
+                <PrintBrandHeader brand={printBrand} variant="doc" />
+                <hr className="erp-doc-print-rule" />
+              </div>
+            ) : null}
             <div className="erp-doc-print-title">{docTitle}</div>
             <div className="erp-doc-print-meta">
               {metaItems.map((item) => (
@@ -595,7 +588,7 @@ export function DocumentPrintModal(props) {
               </div>
             ) : null}
             <div className="erp-doc-print-foot-note">
-              <span>{bankText || '—'}</span>
+              <span>{printBrand.footerText || ''}</span>
               <span>打印时间：{printTimeText()}</span>
             </div>
           </div>

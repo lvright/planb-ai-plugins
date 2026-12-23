@@ -11,6 +11,8 @@
 import React, { useMemo, useState } from 'react'
 import { api, describeError } from '../../api.js'
 import { useDebounced, useErp, useQuery } from '../../hooks.js'
+import { openDocumentDetail } from '../../focus.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, Checkbox, DataTable, ErrorBlock, Input, PageHeader, Pagination,
   SearchInput, Segmented, StatusBadge, Toolbar,
@@ -74,7 +76,7 @@ function linkBadgeOf(row, navigate) {
   if (row.work_order_number) {
     return (
       <button type="button" className="erp-row-text" title={'生产工单 ' + row.work_order_number}
-        onClick={(event) => { stopClick(event); navigate('work-orders') }}>
+        onClick={(event) => { stopClick(event); if (!openDocumentDetail('work_order', row.work_order_id, row.work_order_number, navigate)) navigate('work-orders') }}>
         {row.work_order_number}
       </button>
     )
@@ -82,7 +84,7 @@ function linkBadgeOf(row, navigate) {
   if (row.requisition_number) {
     return (
       <button type="button" className="erp-row-text" title={'采购申请 ' + row.requisition_number}
-        onClick={(event) => { stopClick(event); navigate('purchase-requisitions') }}>
+        onClick={(event) => { stopClick(event); if (!openDocumentDetail('purchase_requisition', row.requisition_id, row.requisition_number, navigate)) navigate('purchase-requisitions') }}>
         {row.requisition_number}
       </button>
     )
@@ -91,10 +93,12 @@ function linkBadgeOf(row, navigate) {
 }
 
 export default function MrpOrdersPage() {
-  const { navigate, toast, confirm, can } = useErp()
+  const { navigate, toast, confirm } = useErp()
   const guard = usePeriodGuard()
   const company = guard.company || {}
-  const canWrite = can('business.write')
+  // 行下达 / 取消、生成 MRP 计划与批量下达都要求业务写权限且当前期间未结账；查看、筛选与关联单据跳转始终保留
+  const { allow, canWrite } = useActionGate({ closedOf: () => guard.currentClosed })
+  const canOperate = allow({})
 
   const [sourceType, setSourceType] = useState('sales_order')
   const [sourceKeyword, setSourceKeyword] = useState('')
@@ -319,7 +323,7 @@ export default function MrpOrdersPage() {
       toast('当前筛选没有可导出的计划订单', 'warning')
       return
     }
-    downloadCsv('MRP计划订单.csv',
+    downloadCsv('物料需求计划订单.csv',
       ['计划订单号', '运行号', '来源类型', '来源单号', '类型', '层级', '物料编码', '物料名称', '规格',
         '需求数量', '库存', '在途', '净需求', '计划数量', '交期', 'BOM', '状态', '关联单据'],
       orders.map((row) => [
@@ -346,14 +350,14 @@ export default function MrpOrdersPage() {
   })
 
   const sourceColumns = [
-    {
+    ...(canOperate ? [{
       key: 'pick', title: '', width: 40, align: 'center',
       render: (row) => (
         <span onClick={stopClick} style={{ display: 'inline-flex' }}>
           <Checkbox checked={Number(selectedSourceId) === Number(row.id)} onChange={() => toggleSource(row)} />
         </span>
       ),
-    },
+    }] : []),
     { key: 'number', title: sourceType === 'sales_order' ? '销售订单' : '生产工单', width: 150, render: (row) => <span className="erp-strong">{row.number}</span> },
     { key: 'date', title: '单据日期', width: 100, render: (row) => date(row.date) },
     sourceType === 'sales_order'
@@ -383,11 +387,11 @@ export default function MrpOrdersPage() {
   ]
 
   const orderColumns = [
-    pickColumn(
+    ...(canOperate ? [pickColumn(
       (row) => selectedSet.has(Number(row.id)),
       toggleOrder,
-      (row) => row.status !== 'planned' || !canWrite,
-    ),
+      (row) => row.status !== 'planned',
+    )] : []),
     { key: 'number', title: '计划订单号', width: 138, render: (row) => <span className="erp-strong">{row.number}</span> },
     {
       key: 'type', title: '类型', width: 70, align: 'center',
@@ -430,16 +434,20 @@ export default function MrpOrdersPage() {
     },
     { key: 'status', title: '状态', width: 82, render: (row) => statusBadgeOf(ORDER_STATUS_BADGES, row.status) },
     { key: 'linked', title: '关联单据', width: 126, render: (row) => linkBadgeOf(row, navigate) },
-    ...(canWrite ? [{
+    ...(canOperate ? [{
       key: 'actions', title: '操作', width: 96, sticky: 'right',
-      render: (row) => (row.status === 'planned' ? (
-        <div className="erp-row-actions" onClick={stopClick}>
-          <button type="button" className="erp-row-text" title="下达为草稿工单或采购申请"
-            disabled={busyOrderId === Number(row.id) || releasing} onClick={() => releaseOne(row)}>下达</button>
-          <button type="button" className="erp-row-text is-danger" title="取消这张计划订单"
-            disabled={busyOrderId === Number(row.id) || releasing} onClick={() => cancelOne(row)}>取消</button>
-        </div>
-      ) : <span className="erp-dim">—</span>),
+      render: (row) => {
+        // 行下达 / 取消只在待发布行显示；已转单与已取消行只读，不提供任何操作按钮
+        if (!allow({ when: (item) => item.status === 'planned' }, row)) return <span className="erp-dim">—</span>
+        return (
+          <div className="erp-row-actions" onClick={stopClick}>
+            <button type="button" className="erp-row-text" title="下达为草稿工单或采购申请"
+              disabled={busyOrderId === Number(row.id) || releasing} onClick={() => releaseOne(row)}>下达</button>
+            <button type="button" className="erp-row-text is-danger" title="取消这张计划订单"
+              disabled={busyOrderId === Number(row.id) || releasing} onClick={() => cancelOne(row)}>取消</button>
+          </div>
+        )
+      },
     }] : []),
   ]
 
@@ -490,10 +498,12 @@ export default function MrpOrdersPage() {
           )}
           right={(
             <>
-              <span className="erp-small erp-muted">已选 {selectedSourceId ? 1 : 0} 张</span>
-              <Button variant="primary" icon="layers" busy={generating} onClick={generatePlan} disabled={!canWrite}>
-                生成 MRP 计划
-              </Button>
+              {canOperate ? <span className="erp-small erp-muted">已选 {selectedSourceId ? 1 : 0} 张</span> : null}
+              {canOperate ? (
+                <Button variant="primary" icon="layers" busy={generating} onClick={generatePlan}>
+                  生成 MRP 计划
+                </Button>
+              ) : null}
             </>
           )}
         />
@@ -509,7 +519,7 @@ export default function MrpOrdersPage() {
           columns={sourceColumns}
           loading={sourcesQuery.loading}
           maxHeight={220}
-          onRowClick={(row) => toggleSource(row)}
+          onRowClick={canOperate ? (row) => toggleSource(row) : undefined}
           emptyTitle="没有可分析的未完成单据"
           emptyDescription={sourceType === 'sales_order'
             ? '销售订单只有草稿与已确认状态参与 MRP 计划，已关闭订单请先确认或新建。'
@@ -639,15 +649,13 @@ export default function MrpOrdersPage() {
                 <Pagination page={orderPage} pageSize={orderPageSize} total={orderTotal} onChange={setOrderPage}
                   onPageSizeChange={(size) => { setOrderPageSize(size); setOrderPage(1) }} />
                 <div className="erp-row" style={{ gap: 8 }}>
-                  {canWrite ? (
+                  {canOperate ? (
                     <>
                       <Checkbox checked={allPlannedSelected} onChange={toggleAllPlanned}>全选本页待发布（{plannedRows.length}）</Checkbox>
                       <Button variant="primary" icon="play" busy={releasing} disabled={!selectedPlannedIds.length}
                         onClick={releaseSelected}>批量下达（{selectedPlannedIds.length}）</Button>
                     </>
-                  ) : (
-                    <span className="erp-small erp-muted">当前账号没有业务单据写权限，只能查看计划。</span>
-                  )}
+                  ) : null}
                 </div>
               </div>
             ) : undefined}

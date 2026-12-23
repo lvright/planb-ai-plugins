@@ -1,6 +1,6 @@
 {
   "name": "planb-plc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "PLC 编程与离线仿真：对话澄清、梯形图项目、扫描级仿真、右侧预览工作台。",
   "type": "commonjs",

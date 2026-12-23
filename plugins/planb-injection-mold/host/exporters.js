@@ -73,9 +73,7 @@ function pythonModulesOf(env) {
 function errorText(run, payload) {
   if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return payload.error.trim()
   if (run && typeof run.error === 'string' && run.error.trim() !== '') return run.error.trim()
-  const stderr = String((run && run.stderr) || '').trim().split('\n').slice(-4).join(' ')
-  if (stderr) return stderr.slice(-500)
-  return 'Python 辅助进程没有返回结果'
+  return '几何计算组件没有返回结果，请稍后重试。'
 }
 
 function normalizeParts(rawParts) {
@@ -128,23 +126,23 @@ function fileExists(filePath, minBytes = 1) {
 function readPartsFile(filePath, warnings) {
   if (!filePath) return []
   if (!fileExists(filePath, 10)) {
-    warnings.push('没有生成 3D 装配零件网格文件，预览将退回纯 JavaScript 网格')
+    warnings.push('没有生成三维装配零件网格，预览将使用示意几何')
     return []
   }
   try {
     const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'))
     if (!payload || typeof payload !== 'object') {
-      warnings.push('装配零件网格文件内容不是 JSON 对象')
+      warnings.push('三维装配零件网格内容异常，预览将使用示意几何')
       return []
     }
     if (payload.schema && payload.schema !== MESH_SCHEMA) {
-      warnings.push('装配零件网格 schema 不符（应为 ' + MESH_SCHEMA + '）')
+      warnings.push('三维装配零件网格版本不匹配，预览将使用示意几何')
     }
     const parts = normalizeParts(payload.parts)
-    if (!parts.length) warnings.push('装配零件网格为空，预览将退回纯 JavaScript 网格')
+    if (!parts.length) warnings.push('三维装配零件网格为空，预览将使用示意几何')
     return parts
   } catch (error) {
-    warnings.push('装配零件网格读取失败：' + (error instanceof Error ? error.message : String(error)))
+    warnings.push('三维装配零件网格读取失败，预览将使用示意几何')
     return []
   }
 }
@@ -156,25 +154,25 @@ async function buildSchematic3dAssembly(env) {
   const options = env && typeof env === 'object' ? env : {}
   const warnings = []
   if (!options.design || typeof options.design !== 'object') {
-    return { ok: false, error: '缺少模具设计方案，无法生成 3D 装配', warnings }
+    return { ok: false, error: '缺少模具设计方案，无法生成三维装配', warnings }
   }
   const outDir = resolveDirectory(options, options.outDir)
   if (!outDir) {
-    return { ok: false, error: '缺少 3D 输出目录（outDir），无法生成装配文件', warnings }
+    return { ok: false, error: '缺少三维输出目录，无法生成装配文件', warnings }
   }
   if (!ensureDirectory(outDir)) {
-    return { ok: false, error: '无法创建 3D 输出目录：' + outDir, warnings }
+    return { ok: false, error: '无法创建三维输出目录：' + outDir, warnings }
   }
   const pluginDir = pluginRootOf(options)
   const helperPath = path.join(pluginDir, 'host', 'python', 'mold_assembly.py')
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, error: '找不到 3D 装配 Python 脚本：' + helperPath, warnings }
+    return { ok: false, error: '找不到三维装配计算组件，请检查插件安装是否完整。', warnings }
   }
   const python = pythonCommandOf(options) || pythonCommandOf({ ...options, pythonPath: '' })
   if (!python) {
     return {
       ok: false,
-      error: '缺少 Python 几何环境：需要 cadquery / OCP。请安装后在插件设置里填写 Python 解释器路径',
+      error: '缺少三维几何计算环境，请在插件设置中检查计算环境配置，或安装所需组件后重试。',
       warnings,
     }
   }
@@ -182,7 +180,7 @@ async function buildSchematic3dAssembly(env) {
   if (!modules.cadquery || !modules.OCP) {
     return {
       ok: false,
-      error: '缺少 cadquery / OCP，无法生成模具 3D 装配；请安装 cadquery 后重试',
+      error: '缺少三维建模组件，无法生成模具三维装配；请安装所需组件后重试。',
       warnings,
     }
   }
@@ -204,7 +202,7 @@ async function buildSchematic3dAssembly(env) {
   const run = await runPythonHelper({ helperPath, request, pythonPath: python, timeoutMs, logger: options.logger })
   const payload = run && run.payload && typeof run.payload === 'object' ? run.payload : null
   if (!run.ok || !payload || payload.ok !== true) {
-    return { ok: false, error: '3D 装配生成失败：' + errorText(run, payload), warnings }
+    return { ok: false, error: '三维装配生成失败：' + errorText(run, payload), warnings }
   }
   for (const warning of Array.isArray(payload.warnings) ? payload.warnings : []) {
     const text = String(warning || '').trim()
@@ -221,13 +219,13 @@ async function buildSchematic3dAssembly(env) {
     return resolved
   }
   const files = {
-    step: resolveFile(rawFiles.step, 500, '模具装配 STEP'),
-    stl: resolveFile(rawFiles.stl, 200, '模具装配 STL'),
-    isometricSvg: resolveFile(rawFiles.isometricSvg, 100, '等轴测 SVG'),
+    step: resolveFile(rawFiles.step, 500, '模具装配三维模型'),
+    stl: resolveFile(rawFiles.stl, 200, '模具装配轻量模型'),
+    isometricSvg: resolveFile(rawFiles.isometricSvg, 100, '等轴测图'),
   }
   const parts = readPartsFile(resolveDirectory(options, rawFiles.parts), warnings)
   if (!files.step && !files.stl) {
-    return { ok: false, error: '3D 装配 STEP 与 STL 都未生成：' + (warnings.slice(-2).join('；') || '未知原因'), warnings }
+    return { ok: false, error: '三维装配模型都未生成：' + (warnings.slice(-2).join('；') || '原因未知'), warnings }
   }
   if (options.logger && typeof options.logger.info === 'function') {
     options.logger.info('模具 3D 装配完成', {
@@ -262,26 +260,26 @@ function readJsonObject(filePath, label, warnings) {
   try {
     const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'))
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      warnings.push(label + ' 不是 JSON 对象：' + path.basename(filePath))
+      warnings.push(label + ' 内容异常：' + path.basename(filePath))
       return null
     }
     return payload
   } catch (error) {
-    warnings.push(label + ' 读取失败：' + (error instanceof Error ? error.message : String(error)))
+    warnings.push(label + ' 读取失败')
     return null
   }
 }
 
 function normalizePreviewParts(payload, warnings) {
   if (!payload || typeof payload !== 'object') {
-    warnings.push('加工级预览网格内容不是 JSON 对象')
+    warnings.push('加工级预览网格内容异常')
     return []
   }
   if (payload.schema !== PREVIEW_MESH_SCHEMA) {
-    warnings.push('加工级预览网格 schema 不符（应为 ' + PREVIEW_MESH_SCHEMA + '）')
+    warnings.push('加工级预览网格版本不匹配')
   }
   const parts = normalizeParts(payload.parts)
-  if (!parts.length) warnings.push('加工级预览网格为空，3D 预览将退回纯 JavaScript 网格')
+  if (!parts.length) warnings.push('加工级预览网格为空，三维预览将使用示意几何')
   return parts
 }
 
@@ -292,25 +290,25 @@ function machiningTimeoutOf(options) {
 async function buildMachining3dAssembly(options) {
   const warnings = []
   if (!options.design || typeof options.design !== 'object') {
-    return { ok: false, error: '缺少模具设计方案，无法生成加工级 3D 装配', warnings }
+    return { ok: false, error: '缺少模具设计方案，无法生成加工级三维装配', warnings }
   }
   const outDir = resolveDirectory(options, options.outDir)
   if (!outDir) {
-    return { ok: false, error: '缺少 3D 输出目录（outDir），无法生成加工级装配文件', warnings }
+    return { ok: false, error: '缺少三维输出目录，无法生成加工级装配文件', warnings }
   }
   if (!ensureDirectory(outDir)) {
-    return { ok: false, error: '无法创建 3D 输出目录：' + outDir, warnings }
+    return { ok: false, error: '无法创建三维输出目录：' + outDir, warnings }
   }
   const pluginDir = pluginRootOf(options)
   const helperPath = path.join(pluginDir, 'host', 'python', 'mold_assembly.py')
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, error: '找不到 3D 装配 Python 脚本：' + helperPath, warnings }
+    return { ok: false, error: '找不到三维装配计算组件，请检查插件安装是否完整。', warnings }
   }
   const python = pythonCommandOf(options) || pythonCommandOf({ ...options, pythonPath: '' })
   if (!python) {
     return {
       ok: false,
-      error: '缺少 Python 几何环境：需要 cadquery / OCP。请安装后在插件设置里填写 Python 解释器路径',
+      error: '缺少三维几何计算环境，请在插件设置中检查计算环境配置，或安装所需组件后重试。',
       warnings,
     }
   }
@@ -318,7 +316,7 @@ async function buildMachining3dAssembly(options) {
   if (!modules.cadquery || !modules.OCP) {
     return {
       ok: false,
-      error: '缺少 cadquery / OCP，无法生成加工级 3D 装配；请安装 cadquery 后重试',
+      error: '缺少三维建模组件，无法生成加工级三维装配；请安装所需组件后重试。',
       warnings,
     }
   }
@@ -349,7 +347,7 @@ async function buildMachining3dAssembly(options) {
   const run = await runPythonHelper({ helperPath, request, pythonPath: python, timeoutMs, logger: options.logger })
   const payload = run && run.payload && typeof run.payload === 'object' ? run.payload : null
   if (!run.ok || !payload || payload.ok !== true) {
-    return { ok: false, error: '加工级 3D 装配生成失败：' + errorText(run, payload), warnings }
+    return { ok: false, error: '加工级三维装配生成失败：' + errorText(run, payload), warnings }
   }
   for (const warning of Array.isArray(payload.warnings) ? payload.warnings : []) {
     const text = String(warning || '').trim()
@@ -366,22 +364,22 @@ async function buildMachining3dAssembly(options) {
     return resolved
   }
   const files = {
-    step: resolveFile(rawFiles.step, 500, '模具装配 STEP'),
-    stl: resolveFile(rawFiles.stl, 200, '模具装配 STL'),
-    isometricSvg: resolveFile(rawFiles.isometricSvg, 100, '等轴测 SVG'),
+    step: resolveFile(rawFiles.step, 500, '模具装配三维模型'),
+    stl: resolveFile(rawFiles.stl, 200, '模具装配轻量模型'),
+    isometricSvg: resolveFile(rawFiles.isometricSvg, 100, '等轴测图'),
     machiningPlan: resolveFile(rawFiles.machiningPlan, 200, '加工计划'),
-    partsManifest: resolveFile(rawFiles.partsManifest, 100, '逐件 STEP 明细'),
+    partsManifest: resolveFile(rawFiles.partsManifest, 100, '逐件模型明细'),
     assemblyReport: resolveFile(rawFiles.assemblyReport, 100, '装配报告'),
     previewMeshes: resolveFile(rawFiles.previewMeshes, 100, '预览网格'),
     parts: [],
   }
-  const manifest = readJsonObject(files.partsManifest, '逐件 STEP 明细', warnings)
+  const manifest = readJsonObject(files.partsManifest, '逐件模型明细', warnings)
   if (manifest && manifest.schema !== PARTS_MANIFEST_SCHEMA) {
-    warnings.push('逐件 STEP 明细 schema 不符（应为 ' + PARTS_MANIFEST_SCHEMA + '）')
+    warnings.push('逐件模型明细版本不匹配')
   }
   const report = readJsonObject(files.assemblyReport, '装配报告', warnings)
   if (report && report.schema !== ASSEMBLY_REPORT_SCHEMA) {
-    warnings.push('装配报告 schema 不符（应为 ' + ASSEMBLY_REPORT_SCHEMA + '）')
+    warnings.push('装配报告版本不匹配')
   }
   const previewPayload = readJsonObject(files.previewMeshes, '预览网格', warnings)
   const parts = normalizePreviewParts(previewPayload, warnings)
@@ -389,7 +387,7 @@ async function buildMachining3dAssembly(options) {
     if (!item || typeof item !== 'object') continue
     const resolved = resolveDirectory(options, item.file)
     if (!resolved || !fileExists(resolved, 100)) {
-      warnings.push('零件 ' + String(item.id || '') + ' 的逐件 STEP 未生成或为空')
+      warnings.push('零件 ' + String(item.id || '') + ' 的逐件模型未生成或为空')
       continue
     }
     files.parts.push({
@@ -399,17 +397,20 @@ async function buildMachining3dAssembly(options) {
     })
   }
   if (manifest && Array.isArray(manifest.parts) && manifest.parts.length < MIN_PARTS_COUNT) {
-    warnings.push('逐件 STEP 只有 ' + manifest.parts.length + ' 件，低于加工级装配的预期零件数')
+    warnings.push('逐件模型只有 ' + manifest.parts.length + ' 件，低于加工级装配的预期零件数')
   }
   if (!files.step) {
     return {
       ok: false,
-      error: '加工级 3D 装配没有生成有效 STEP：' + (warnings.slice(-2).join('；') || '未知原因'),
+      error: '加工级三维装配没有生成有效模型：' + (warnings.slice(-2).join('；') || '原因未知'),
       warnings,
     }
   }
-  if (!report) warnings.push('装配报告缺失，加工级 3D 响应只含文件与预览网格')
-  if (!files.parts.length) warnings.push('逐件 STEP 列表为空，3D 预览仍可用')
+  if (!report) warnings.push('装配报告缺失，加工级三维结果只含文件与预览网格')
+  const degraded = Boolean(payload.degraded || report?.degraded || report?.schema !== ASSEMBLY_REPORT_SCHEMA
+    || !report?.interference?.checkedPairs || report.interference.unexpected?.length
+    || report.interference.needsReview?.length || report.interference.summary?.status !== 'ok')
+  if (!files.parts.length) warnings.push('逐件模型列表为空，三维预览仍可用')
   if (options.logger && typeof options.logger.info === 'function') {
     options.logger.info('加工级模具 3D 装配完成', {
       parts: parts.length,
@@ -423,9 +424,9 @@ async function buildMachining3dAssembly(options) {
     detail: MACHINING_DETAIL,
     files,
     parts,
-    report: report || {},
+    report: { ...report, degraded },
     warnings,
-    degraded: false,
+    degraded,
     error: null,
   }
 }
@@ -482,29 +483,29 @@ export async function renderDrawingsPdf(env) {
   if (!drawingsDir) {
     return {
       ok: false,
-      error: '还没有可转换的 2D 图纸 DXF：请先生成 2D 模具图纸（drawings/*.dxf）后重试',
+      error: '还没有可转换的二维图纸，请先生成二维模具图纸后重试。',
       warnings,
     }
   }
   const pluginDir = pluginRootOf(options)
   const helperPath = path.join(pluginDir, 'host', 'python', 'mold_drawings_pdf.py')
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, error: '找不到图纸转 PDF 的 Python 脚本：' + helperPath, warnings }
+    return { ok: false, error: '找不到图纸打印版计算组件，请检查插件安装是否完整。', warnings }
   }
   const python = pythonCommandOf(options)
   if (!python) {
     return {
       ok: false,
-      error: '缺少 Python 环境：需要 ezdxf / matplotlib。请安装后在插件设置里填写 Python 解释器路径',
+      error: '缺少图纸打印环境，请在插件设置中检查计算环境配置，或安装所需组件后重试。',
       warnings,
     }
   }
   const modules = pythonModulesOf(options)
   if (!modules.ezdxf) {
-    return { ok: false, error: '缺少 ezdxf，无法读取 DXF 图纸；请安装 ezdxf 后重试', warnings }
+    return { ok: false, error: '缺少二维图纸处理组件，无法读取图纸；请安装后重试。', warnings }
   }
   if (!modules.matplotlib) {
-    return { ok: false, error: '缺少 matplotlib，无法把 DXF 渲染成 PDF；请安装 matplotlib 后重试', warnings }
+    return { ok: false, error: '缺少图纸打印组件，无法生成打印版图纸；请安装后重试。', warnings }
   }
   const name = sanitizeName(options.name || 'mold')
   const request = {
@@ -520,7 +521,7 @@ export async function renderDrawingsPdf(env) {
   const run = await runPythonHelper({ helperPath, request, pythonPath: python, timeoutMs, logger: options.logger })
   const payload = run && run.payload && typeof run.payload === 'object' ? run.payload : null
   if (!run.ok || !payload || payload.ok !== true) {
-    return { ok: false, error: '图纸转 PDF 失败：' + errorText(run, payload), warnings }
+    return { ok: false, error: '图纸打印版生成失败：' + errorText(run, payload), warnings }
   }
   for (const warning of Array.isArray(payload.warnings) ? payload.warnings : []) {
     const text = String(warning || '').trim()
@@ -531,7 +532,7 @@ export async function renderDrawingsPdf(env) {
     if (!item || typeof item !== 'object') continue
     const pdf = resolveDirectory(options, item.pdf)
     if (!pdf || !fileExists(pdf, 200)) {
-      warnings.push('图纸 ' + String(item.id || '') + ' 的 PDF 未生成或为空')
+      warnings.push('图纸 ' + String(item.id || '') + ' 的打印版未生成或为空')
       continue
     }
     let pdfHeader = ''
@@ -540,7 +541,7 @@ export async function renderDrawingsPdf(env) {
     } catch {
       pdfHeader = ''
     }
-    if (pdfHeader !== '%PDF') warnings.push('图纸 ' + String(item.id || '') + ' 的 PDF 文件头异常')
+    if (pdfHeader !== '%PDF') warnings.push('图纸 ' + String(item.id || '') + ' 的打印版文件校验未通过')
     const png = resolveDirectory(options, item.png)
     files.push({
       id: String(item.id || path.basename(pdf, '.pdf')),
@@ -552,7 +553,7 @@ export async function renderDrawingsPdf(env) {
     })
   }
   if (!files.length) {
-    return { ok: false, error: '所有 DXF 图纸都没有生成有效 PDF：' + (warnings.slice(-2).join('；') || '未知原因'), warnings }
+    return { ok: false, error: '所有图纸都没有生成有效打印版：' + (warnings.slice(-2).join('；') || '原因未知'), warnings }
   }
   if (options.logger && typeof options.logger.info === 'function') {
     options.logger.info('2D 图纸 PDF 完成', { files: files.length })

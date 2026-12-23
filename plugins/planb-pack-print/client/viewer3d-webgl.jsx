@@ -9,18 +9,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import {
   buildFoldModel,
+  boundsAtProgress,
+  FILM_COLORS,
   computeNodeMatrices,
   sceneBounds,
   stageJumpTarget,
   stageStates,
 } from './fold.js'
 import { formatDimensions, formatMm, formatPercent } from './decode.js'
+import { buildPouchMesh } from './pouch-geometry.js'
 
 const PLAY_DURATION_MS = 5200
 const PITCH_LIMIT = 1.25
 const DEFAULT_VIEW = { yaw: -0.62, pitch: 0.38, zoom: 1 }
-const PAPER_THICKNESS_MIN = 0.22
-const PAPER_THICKNESS_MAX = 1.4
 
 const NODE_COLORS = {
   panel: '#b7cae1',
@@ -69,18 +70,19 @@ function makePanelGeometry(points, thickness) {
   shape.moveTo(points[0][0], points[0][1])
   for (let index = 1; index < points.length; index += 1) shape.lineTo(points[index][0], points[index][1])
   shape.closePath()
-  const depth = clamp(thickness, PAPER_THICKNESS_MIN, PAPER_THICKNESS_MAX)
+  const depth = clamp(thickness, 0.2, 10)
   const bevel = Math.min(depth * 0.22, 0.16)
   const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth,
+    depth: depth - 2 * bevel,
     bevelEnabled: true,
     bevelSegments: 1,
     bevelSize: bevel,
+    bevelOffset: -bevel,
     bevelThickness: bevel,
     curveSegments: 3,
     steps: 1,
   })
-  geometry.translate(0, 0, -depth / 2)
+  geometry.translate(0, 0, -depth / 2 + bevel)
   geometry.computeVertexNormals()
   return geometry
 }
@@ -107,9 +109,53 @@ function lightenColor(color, amount) {
   }
 }
 
+// 只在工艺分区边界拆点，保证弯曲膜面的平滑法线，并让封口保留清晰边界。
+function createFilm(mesh) {
+  const geometry = new THREE.BufferGeometry()
+  const index = []
+  const palette = []
+  const sources = []
+  const groups = new Map()
+  mesh.faces.forEach((face, i) => {
+    const kind = mesh.faceKinds?.[i] || 'panel'
+    if (!groups.has(kind)) groups.set(kind, new Map())
+    const points = groups.get(kind)
+    const color = new THREE.Color(FILM_COLORS[kind])
+    for (const original of face) {
+      if (!points.has(original)) {
+        points.set(original, sources.length)
+        sources.push(original)
+        palette.push(color.r, color.g, color.b)
+      }
+      index.push(points.get(original))
+    }
+  })
+  geometry.setIndex(index)
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sources.length * 3), 3).setUsage(THREE.DynamicDrawUsage))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(palette, 3))
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.36, metalness: 0.06, side: THREE.DoubleSide,
+  })
+  const surface = new THREE.Mesh(geometry, material)
+  surface.castShadow = true
+  surface.receiveShadow = true
+  surface.userData.sources = sources
+  return surface
+}
+
+function updateFilm(surface, mesh) {
+  const geometry = surface.geometry
+  const positions = geometry.attributes.position
+  surface.userData.sources.forEach((original, index) => positions.setXYZ(index, ...mesh.vertices[original]))
+  positions.needsUpdate = true
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+}
+
 export function Viewer3D({ scene, onUnavailable }) {
   const fold = scene.box.fold
   const model = useMemo(() => buildFoldModel(fold), [fold])
+  const pouch = scene.spec.family === 'flexible'
   const meshMode = !model && scene.box.mesh.vertices.length >= 3
   const [progress, setProgress] = useState(1)
   const [playing, setPlaying] = useState(false)
@@ -195,14 +241,14 @@ export function Viewer3D({ scene, onUnavailable }) {
     host.appendChild(renderer.domElement)
     renderer.domElement.className = 'fpack-canvas'
     renderer.domElement.setAttribute('role', 'img')
-    renderer.domElement.setAttribute('aria-label', '盒型 3D 折叠预览，可拖拽旋转、滚轮缩放')
+    renderer.domElement.setAttribute('aria-label', scene.spec.styleName + ' 3D 成型预览，可拖拽旋转、滚轮缩放')
     rendererRef.current = renderer
 
     const threeScene = new THREE.Scene()
     sceneRef.current = threeScene
     const center = new THREE.Vector3(bounds.center[0], bounds.center[1], bounds.center[2])
     const radius = Math.max(10, bounds.radius)
-    boundsRef.current = { center, radius }
+    boundsRef.current = { center, radius, current: bounds }
     const camera = new THREE.PerspectiveCamera(34, 1, Math.max(0.1, radius / 200), radius * 30)
     cameraRef.current = camera
 
@@ -239,6 +285,7 @@ export function Viewer3D({ scene, onUnavailable }) {
     ground.name = 'ground'
     threeScene.add(ground)
     const grid = new THREE.GridHelper(radius * 4.2, 18, 0xcbd6e2, 0xe4eaf1)
+    grid.name = 'grid'
     grid.position.y = groundY - 0.03
     grid.material.opacity = 0.26
     grid.material.transparent = true
@@ -246,6 +293,11 @@ export function Viewer3D({ scene, onUnavailable }) {
 
     setView(DEFAULT_VIEW)
     return () => {
+      threeScene.traverse((object) => {
+        object.geometry?.dispose()
+        object.material?.dispose()
+      })
+      key.shadow.dispose()
       renderer.dispose()
       if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement)
       rendererRef.current = null
@@ -258,7 +310,7 @@ export function Viewer3D({ scene, onUnavailable }) {
   // 几何只构建一次（progress 变化只更新矩阵）。
   useEffect(() => {
     const group = meshRef.current
-    if (!group || !model || !bounds) return
+    if (!group || !bounds) return
     while (group.children.length > 0) {
       const child = group.children.pop()
       child.traverse?.((item) => {
@@ -266,7 +318,15 @@ export function Viewer3D({ scene, onUnavailable }) {
         if (item.material) item.material.dispose()
       })
     }
-    const thickness = Number(scene.box.dimensions && scene.box.dimensions.boardThicknessMm) || 0.42
+    if (pouch || meshMode) {
+      const mesh = pouch ? buildPouchMesh(scene.spec, 1) : scene.box.mesh
+      const surface = createFilm(mesh)
+      updateFilm(surface, mesh)
+      group.add(surface)
+      return
+    }
+    if (!model && !pouch) return
+    const thickness = Number(scene.box.dimensions?.boardThicknessMm || scene.spec.boardThicknessMm) || 0.42
     for (const node of model.nodes) {
       const geometry = makePanelGeometry(node.polygon, thickness)
       if (!geometry) continue
@@ -290,7 +350,7 @@ export function Viewer3D({ scene, onUnavailable }) {
       group.add(panel)
     }
     setRenderError('')
-  }, [model, bounds, scene.box.dimensions])
+  }, [model, bounds, pouch, meshMode, scene])
 
   // 尺寸变化。
   useEffect(() => {
@@ -302,7 +362,7 @@ export function Viewer3D({ scene, onUnavailable }) {
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
-  }, [size])
+  }, [size, bounds])
 
   // 每帧：更新相机、矩阵并渲染。
   useEffect(() => {
@@ -331,8 +391,14 @@ export function Viewer3D({ scene, onUnavailable }) {
         const t = progressRef.current
         if (t !== previousProgress) {
           previousProgress = t
-          if (model) {
+          previousView = null
+          if (pouch) {
+            const mesh = buildPouchMesh(scene.spec, t)
+            updateFilm(group.children[0], mesh)
+            info.current = mesh.bbox
+          } else if (model) {
             const matrices = computeNodeMatrices(model, t)
+            info.current = boundsAtProgress(model, matrices)
             for (let index = 0; index < model.nodes.length; index += 1) {
               const panel = group.children[index]
               if (!panel) continue
@@ -346,21 +412,35 @@ export function Viewer3D({ scene, onUnavailable }) {
           previousView = currentView
           const dp = currentView.pitch
           const dy = currentView.yaw
-          const folded = scene.box.fold && scene.box.fold.foldedBBox && Array.isArray(scene.box.fold.foldedBBox.size) ? scene.box.fold.foldedBBox.size : bounds.size
-          const maxDim = Math.max(10, folded[0] || 1, folded[1] || 1, folded[2] || 1)
-          const distance = Math.max(info.radius * 0.9, (maxDim * 0.95) / (2 * Math.tan((34 * Math.PI / 180) / 2))) / clamp(currentView.zoom, 0.5, 4)
+          const { min, max } = info.current
+          info.center.set(...min.map((v, i) => (max[i] + v) / 2))
+          const baseY = min[1] - Math.max(scene.spec.boardThicknessMm, info.radius * 0.002)
+          threeScene.getObjectByName('ground').position.set(info.center.x, baseY, info.center.z)
+          threeScene.getObjectByName('grid').position.y = baseY - 0.03
+          // 按当帧八个包围盒角点反算取景距离，避免展开、转动、窄窗时裁掉长边。
           const direction = new THREE.Vector3(Math.sin(dy) * Math.cos(dp), Math.sin(dp), Math.cos(dy) * Math.cos(dp))
+          const right = new THREE.Vector3(Math.cos(dy), 0, -Math.sin(dy))
+          const up = new THREE.Vector3().crossVectors(direction, right)
+          const slope = Math.tan(camera.fov * Math.PI / 360) * 0.79
+          let distance = 1
+          for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) {
+            const offset = new THREE.Vector3(x, y, z).sub(info.center)
+            const extent = Math.max(Math.abs(offset.dot(right)) / camera.aspect, Math.abs(offset.dot(up)))
+            distance = Math.max(distance, offset.dot(direction) + extent / slope)
+          }
+          distance /= clamp(currentView.zoom, 0.5, 4)
+          camera.far = Math.max(distance + info.radius * 5, 30 * info.radius)
           camera.position.copy(info.center).addScaledVector(direction, distance)
           camera.lookAt(info.center)
           camera.updateProjectionMatrix()
+          renderer.render(threeScene, camera)
         }
-        renderer.render(threeScene, camera)
       }
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [model])
+  }, [model, scene, pouch, size])
 
   const onPointerDown = useCallback((event) => {
     if (event.button !== 0 && event.pointerType === 'mouse') return
@@ -404,7 +484,7 @@ export function Viewer3D({ scene, onUnavailable }) {
     }
     playingRef.current = true
     setPlaying(true)
-  }, [model])
+  }, [model, pouch])
 
   const jumpStage = useCallback((stageId) => {
     if (!model) return
@@ -438,8 +518,9 @@ export function Viewer3D({ scene, onUnavailable }) {
   const states = model ? stageStates(model, progress) : { rows: [], activeIndex: -1 }
   const activeRow = states.activeIndex >= 0 ? states.rows[states.activeIndex] : null
   const nextRow = activeRow || states.rows.find((row) => row.state === 'pending') || null
+  const motion = pouch ? '成型' : '折叠'
   const stepDescription = progress >= 0.999
-    ? '全部折叠阶段已完成，盒体处于完全折合状态。'
+    ? pouch ? '已成袋。充填外形为几何估算，封口质量须试机验证。' : '全部折叠阶段已完成，盒体处于完全折合状态。'
     : nextRow ? (nextRow.description || '沿压痕把' + nextRow.label + '折到目标角度。') : '拖动进度查看折叠过程。'
   const foldedSize = fold && fold.foldedBBox && Array.isArray(fold.foldedBBox.size) ? fold.foldedBBox.size : null
   const flatSize = scene.box.flat.widthMm > 0 ? [scene.box.flat.widthMm, scene.box.flat.heightMm] : null
@@ -448,20 +529,20 @@ export function Viewer3D({ scene, onUnavailable }) {
     <div className="fpack-viewer">
       <div className="fpack-viewer-stage">
         <div className="fpack-viewer-toolbar">
-          <button type="button" className="fpack-btn is-primary" onClick={togglePlay} aria-label={playing ? '暂停折叠动画' : '播放折叠动画'} disabled={!model}>
+          <button type="button" className="fpack-btn is-primary" onClick={togglePlay} aria-label={(playing ? '暂停' : '播放') + motion + '动画'} disabled={!model && !pouch}>
             <Icon name={playing ? 'pause' : 'play'} size={12} /><span>{playing ? '暂停' : '播放'}</span>
           </button>
-          <button type="button" className="fpack-btn" onClick={() => { playingRef.current = false; setPlaying(false); progressRef.current = 0; setProgress(0) }} disabled={!model}>
+          <button type="button" className="fpack-btn" onClick={() => { playingRef.current = false; setPlaying(false); progressRef.current = 0; setProgress(0) }} disabled={!model && !pouch}>
             <Icon name="unfold" size={12} /><span>展开</span>
           </button>
-          <button type="button" className="fpack-btn" onClick={() => { playingRef.current = false; setPlaying(false); progressRef.current = 1; setProgress(1) }} disabled={!model}>
-            <Icon name="fold" size={12} /><span>折合</span>
+          <button type="button" className="fpack-btn" onClick={() => { playingRef.current = false; setPlaying(false); progressRef.current = 1; setProgress(1) }} disabled={!model && !pouch}>
+            <Icon name="fold" size={12} /><span>{pouch ? '成袋' : '折合'}</span>
           </button>
           <label className="fpack-field fpack-progress-field">
-            <span className="fpack-field-label">折叠进度</span>
+            <span className="fpack-field-label">{motion}进度</span>
             <input className="fpack-slider" type="range" min="0" max="1000" step="1" value={Math.round(progress * 1000)}
               onChange={(event) => { const next = Number(event.target.value) / 1000; playingRef.current = false; setPlaying(false); progressRef.current = next; setProgress(next) }}
-              aria-label="折叠进度" disabled={!model} />
+              aria-label={motion + '进度'} disabled={!model && !pouch} />
             <span className="fpack-field-value">{formatPercent(progress * 100, 0)}</span>
           </label>
           <span className="fpack-toolbar-spacer" />
@@ -474,8 +555,8 @@ export function Viewer3D({ scene, onUnavailable }) {
           onPointerLeave={(event) => { if (dragRef.current && !event.buttons) endDrag(event) }}
           onDoubleClick={resetView}>
           <div className="fpack-canvas-overlay">
-            <span className="fpack-canvas-chip"><Icon name="cube" size={11} />{meshMode ? '静态折合网格' : '真实板厚 · ' + model.nodes.length + ' 面板'}</span>
-            {!meshMode ? <span className={'fpack-canvas-chip ' + (activeRow ? 'is-accent' : '')}>{activeRow ? activeRow.label : progress >= 0.999 ? '已折合' : '平面展开'}</span> : null}
+            <span className="fpack-canvas-chip"><Icon name="cube" size={11} />{pouch ? scene.spec.styleName : meshMode ? '静态折合网格' : '标称板厚 · ' + model.nodes.length + ' 面板'}</span>
+            {!meshMode ? <span className={'fpack-canvas-chip ' + (activeRow ? 'is-accent' : '')}>{activeRow ? activeRow.label : progress >= 0.999 ? '已成型' : '平面展开'}</span> : null}
             {foldedSize ? <span className="fpack-canvas-chip">{formatDimensions(foldedSize[0], foldedSize[1], foldedSize[2])}</span> : null}
           </div>
           {renderError ? <div className="fpack-canvas-fallback" role="alert"><div className="fpack-empty-title">3D 视图不可用</div><div className="fpack-empty-desc">{renderError}。可切到「2D 刀模」查看结构图。</div></div> : null}
@@ -484,13 +565,13 @@ export function Viewer3D({ scene, onUnavailable }) {
       </div>
       <aside className="fpack-steps">
         <div className="fpack-steps-head">
-          <span className="fpack-steps-title">折叠步骤</span>
+          <span className="fpack-steps-title">{motion}步骤</span>
           {model ? <span className="fpack-steps-count">{states.rows.filter((row) => row.state === 'done').length}/{states.rows.length}</span> : <span className="fpack-tag">静态</span>}
         </div>
         {model ? (
           <div className="fpack-step-list">
             {states.rows.map((row, index) => (
-              <button type="button" key={row.id} className={'fpack-step is-' + row.state} onClick={() => jumpStage(row.id)} aria-label={'跳到折叠阶段：' + row.label} title={row.description || row.label}>
+              <button type="button" key={row.id} className={'fpack-step is-' + row.state} onClick={() => jumpStage(row.id)} aria-label={'跳到' + row.label} title={row.description || row.label}>
                 <span className="fpack-step-index">{index + 1}</span>
                 <span className="fpack-step-main"><span className="fpack-step-name">{row.label}</span><span className="fpack-step-bar"><span className="fpack-step-fill" style={{ width: Math.round(row.progress * 100) + '%' }} /></span></span>
                 <span className="fpack-step-pct">{Math.round(row.progress * 100)}%</span>
@@ -501,7 +582,7 @@ export function Viewer3D({ scene, onUnavailable }) {
         <div className="fpack-step-desc"><Icon name="alert" size={12} /><span>{stepDescription}</span></div>
         <div className="fpack-steps-meta">
           {flatSize ? <span>展开 {formatMm(flatSize[0], 0)} × {formatMm(flatSize[1], 0)}</span> : null}
-          <span>真实板厚 · 刚体运动学</span>
+          <span>{pouch ? '膜面几何估算' : '标称板厚 · 刚体运动学'}</span>
           {reducedMotion ? <span className="fpack-tag">已减少动效</span> : null}
         </div>
       </aside>

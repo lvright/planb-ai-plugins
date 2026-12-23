@@ -25,7 +25,9 @@ import {
   supplementWorkOrderMaterials,
   workOrderOperationTemplate,
 } from '../services/production.js'
-import { compareBomVersions, listBomVersions, recordBomSaveSnapshot, rollbackBomVersion } from '../services/boms.js'
+import {
+  attachBomWorkOrderRefs, compareBomVersions, listBomVersions, recordBomSaveSnapshot, rollbackBomVersion,
+} from '../services/boms.js'
 import { getWorkOrderCost, listWorkOrderCosts } from '../services/work-order-cost.js'
 import { getInspectionReport } from '../services/quality-report.js'
 import { analyzeShortage, listShortageSources } from '../services/shortage.js'
@@ -75,7 +77,12 @@ function recordBomVersionAfterSave(api, bomId, input) {
 
 export const routes = [
   // asOf 为可选基准日（YYYY-MM-DD），缺省按今天计算生效状态；行上带 effective_status / effective_label
-  ['GET', '/production/boms', (api) => listBoms(api.store, queryOf(api, ['q', 'status', 'page', 'pageSize', 'asOf']))],
+  ['GET', '/production/boms', (api) => {
+    const result = listBoms(api.store, queryOf(api, ['q', 'status', 'page', 'pageSize', 'asOf']))
+    // 列表行补生产工单引用数，页面据此隐藏被引用 BOM 的删除按钮；只追加字段，不改既有分页与生效字段
+    attachBomWorkOrderRefs(api.db, result.rows)
+    return result
+  }],
   ['POST', '/production/boms', (api) => {
     const body = api.body && typeof api.body === 'object' ? api.body : {}
     let before = null
@@ -104,7 +111,12 @@ export const routes = [
     api.store, api.params.id, api.params.versionId, { actor: api.store.currentUser() },
   )],
 
-  ['GET', '/production/boms/:id', (api) => getBom(api.store, api.params.id, queryOf(api, ['asOf']))],
+  ['GET', '/production/boms/:id', (api) => {
+    const result = getBom(api.store, api.params.id, queryOf(api, ['asOf']))
+    // 详情行同样回工单引用数，与列表删除可见性保持同一口径
+    if (result && result.row) attachBomWorkOrderRefs(api.db, [result.row])
+    return result
+  }],
   ['DELETE', '/production/boms/:id', (api) => {
     const result = deleteBom(api.store, api.params.id)
     api.audit('production.bom.delete', 'bom', String(result.id), '')

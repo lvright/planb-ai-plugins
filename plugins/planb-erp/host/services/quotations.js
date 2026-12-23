@@ -35,6 +35,12 @@ function documentDate(body) {
   return date
 }
 
+/** 审批中的单据不允许改单、删除或确认，必须先撤销审批再操作。 */
+function assertNoPendingApproval(db, docType, docId, label) {
+  const pending = get(db, "SELECT number FROM approval_requests WHERE doc_type = ? AND doc_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [docType, int(docId)])
+  if (pending) throw new Error(label + '正在审批中，请先撤销审批再操作。')
+}
+
 function lineInputs(value, label) {
   const list = Array.isArray(value) ? value : []
   if (!list.length) throw new Error(label + '至少需要一行明细。')
@@ -123,6 +129,7 @@ export function getSalesQuotation(db, id) {
 function saveQuotation(db, body, existingId) {
   const date = documentDate(body)
   const period = periodOfDate(date)
+  assertPeriodOpen(db, period)
   const customer = mustRow(db, 'customers', body.customer_id, '客户')
   const warehouseId = int(body.warehouse_id) ? Number(mustRow(db, 'warehouses', body.warehouse_id, '仓库').id) : null
   const inputs = lineInputs(body.lines, '销售报价单')
@@ -192,6 +199,7 @@ export function updateSalesQuotation(db, id, body = {}) {
   const current = mustRow(db, 'sales_quotations', id, '销售报价单')
   if (current.status === 'converted') throw new Error('报价单已转销售订单，不能修改。')
   if (current.status !== 'draft') throw new Error('只有草稿状态的销售报价单可以修改。')
+  assertNoPendingApproval(db, 'sales_quotation', current.id, '销售报价单')
   return saveQuotation(db, { ...body, id: current.id }, Number(current.id))
 }
 
@@ -200,6 +208,8 @@ export function confirmSalesQuotation(db, id) {
   if (quotation.status === 'confirmed') throw new Error('销售报价单已确认。')
   if (quotation.status !== 'draft') throw new Error('只有草稿状态的销售报价单可以确认。')
   if (!linesOf(db, quotation.id).length) throw new Error('销售报价单没有明细，不能确认。')
+  assertPeriodOpen(db, quotation.period)
+  assertNoPendingApproval(db, 'sales_quotation', quotation.id, '销售报价单')
   // 与审批流配置对齐：启用并要求审核时，报价单必须审批通过后才能确认
   assertDocApprovalBefore(db, 'sales_quotation', quotation, '确认报价')
   run(db, 'UPDATE sales_quotations SET status = ?, confirmed_at = ?, updated_at = ? WHERE id = ?',
@@ -212,6 +222,7 @@ export function cancelSalesQuotation(db, id) {
   // 审批中的报价先撤销审批再作废，避免审批结论回写到已作废单据
   const pending = get(db, "SELECT id FROM approval_requests WHERE doc_type = 'sales_quotation' AND doc_id = ? AND status = 'pending'", [Number(quotation.id)])
   if (pending) throw new Error('销售报价单正在审批中，请先撤销审批再作废。')
+  assertPeriodOpen(db, quotation.period)
   if (quotation.status === 'converted') throw new Error('报价单已转销售订单，不能作废。')
   if (quotation.status === 'cancelled') throw new Error('销售报价单已作废。')
   run(db, 'UPDATE sales_quotations SET status = ?, cancelled_at = ?, updated_at = ? WHERE id = ?',
@@ -223,6 +234,8 @@ export function deleteSalesQuotation(db, id) {
   const quotation = mustRow(db, 'sales_quotations', id, '销售报价单')
   if (quotation.status === 'converted') throw new Error('报价单已转销售订单，不能删除。')
   if (quotation.status !== 'draft') throw new Error('只有草稿状态的销售报价单可以删除。')
+  assertPeriodOpen(db, quotation.period)
+  assertNoPendingApproval(db, 'sales_quotation', quotation.id, '销售报价单')
   transaction(db, () => {
     run(db, 'DELETE FROM sales_quotation_lines WHERE quotation_id = ?', [quotation.id])
     run(db, 'DELETE FROM sales_quotations WHERE id = ?', [quotation.id])

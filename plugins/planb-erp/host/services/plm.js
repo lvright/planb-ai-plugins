@@ -228,7 +228,16 @@ function attachmentFieldsOf(body) {
 const DOCUMENT_COLUMNS = `d.id, d.code, d.name, d.material_id, d.bom_id, d.doc_type, d.version, d.status,
   d.file_name, d.file_path, d.file_type, d.file_size, d.owner, d.effective_date, d.remark,
   d.created_at, d.updated_at,
-  CASE WHEN d.file_data <> '' THEN 1 ELSE 0 END AS has_file`
+  CASE WHEN d.file_data <> '' THEN 1 ELSE 0 END AS has_file,
+  (SELECT COUNT(*) FROM engineering_change_items i
+    JOIN engineering_changes c ON c.id = i.change_id
+    WHERE i.item_type = 'document' AND i.item_id = d.id
+      AND c.status NOT IN ('cancelled', 'rejected')) AS change_ref_count,
+  (SELECT c.number FROM engineering_change_items i
+    JOIN engineering_changes c ON c.id = i.change_id
+    WHERE i.item_type = 'document' AND i.item_id = d.id
+      AND c.status NOT IN ('cancelled', 'rejected')
+    ORDER BY c.id LIMIT 1) AS change_ref_number`
 
 /** 图文档编号 WB-YYYYMM-0001：按期间独立流水，并对齐种子与历史已写入的编号。 */
 function nextPlmCode(db) {
@@ -272,6 +281,10 @@ function documentView(row) {
     bom_version: text(row.bom_version),
     file_size: int(row.file_size),
     has_file: int(row.has_file) === 1,
+    // 被未取消 / 未驳回的工程变更引用时不能删除，页面据此隐藏删除按钮并给出只读说明
+    change_ref_count: int(row.change_ref_count),
+    change_ref_number: text(row.change_ref_number),
+    referenced: int(row.change_ref_count) > 0,
     doc_type_label: labelOf(DOC_TYPE_LABELS, row.doc_type),
     status_label: labelOf(DOC_STATUS_LABELS, row.status),
   }

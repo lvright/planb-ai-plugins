@@ -225,9 +225,9 @@ def main(argv=None):
     record("openfoam-template", len(openfoam_files) >= 4, str(len(openfoam_files)))
     run_script = ready_sim["deck"]["runScriptPath"]
     record("run-script", os.path.isfile(run_script) and os.access(run_script, os.X_OK), "可执行脚本")
-    readme = os.path.join(output_dir, "README.md")
+    readme = os.path.join(output_dir, "成形仿真说明.md")
     readme_text = open(readme, "r", encoding="utf-8").read() if os.path.isfile(readme) else ""
-    record("readme", "不是 FEA" in readme_text and "run-ccx.sh" in readme_text, "包含运行步骤与边界说明")
+    record("readme", os.path.isfile(readme) and "边界" in readme_text and "未完成求解" in readme_text, "包含计算状态、结果与边界说明")
     simulation_json = os.path.join(output_dir, "simulation.json")
     simulation_payload = json.load(open(simulation_json, "r", encoding="utf-8")) if os.path.isfile(simulation_json) else {}
     record("simulation-json", simulation_payload.get("schema") == "planb-hardware-mold/simulation/v1" and simulation_payload.get("status") in ("ready", "solver-missing"), "schema=" + str(simulation_payload.get("schema")))

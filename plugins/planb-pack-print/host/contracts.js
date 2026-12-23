@@ -7,7 +7,7 @@
  */
 
 export const PLUGIN_ID = 'planb-pack-print'
-export const PLUGIN_VERSION = '0.1.0'
+export const PLUGIN_VERSION = '0.4.0'
 export const FILE_EXTENSION = 'pack'
 export const DEFAULT_SUBDIR = 'pack'
 export const SCENE_SCHEMA = 'planb-pack/scene/v1'
@@ -81,7 +81,7 @@ export const STAGE = {
  * @property {string} style
  * @property {string} styleName
  * @property {string} styleCode
- * @property {'folding-carton'|'corrugated'} family
+ * @property {'folding-carton'|'corrugated'|'flexible'|'commercial'|'label'} family
  * @property {{lengthMm:number,widthMm:number,depthMm:number,boardThicknessMm:number,innerLengthMm:number,innerWidthMm:number,innerDepthMm:number}} dimensions
  * @property {object} board
  * @property {FlatSheet} flat
@@ -172,6 +172,7 @@ export const STAGE = {
 /**
  * @typedef {object} PackScene
  * @property {string} schema
+ * @property {{status:'blocked'|'review',label:string,checks:Array<{code:string,level:string,title:string,detail:string}>}} [preflight]
  * @property {string} version
  * @property {string} id
  * @property {string} name

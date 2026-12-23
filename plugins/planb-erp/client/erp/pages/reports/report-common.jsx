@@ -5,8 +5,11 @@
  * 保证「已结账期间只读」在所有页面上的判断一致；纸面组件只负责版式，
  * 不带任何数据请求。
  */
-import React from 'react'
+import React, { useContext } from 'react'
 import { Icon } from '../../icons.jsx'
+import { ErpContext } from '../../hooks.js'
+import { buildPrintBrand, PrintBrandHeader, PrintFooterNote, brandHasContent } from '../../print-brand.jsx'
+import { isolatePrintArea } from '../../doc-print.jsx'
 
 export function pad2(value) {
   return String(value).padStart(2, '0')
@@ -102,8 +105,37 @@ export function downloadCsv(filename, headers, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 800)
 }
 
+/**
+ * 报表纸面打印：只输出 .erp-report-paper，自动隐藏宿主外壳、页头、工具条与筛选区；
+ * 没有纸面组件的页面（如综合报表仪表盘）退回普通页面打印。
+ */
 export function printReport() {
-  window.print()
+  if (typeof window === 'undefined' || typeof window.print !== 'function') return
+  const paper = document.querySelector('.erp-report-paper')
+  if (!paper) {
+    window.print()
+    return
+  }
+  const restore = isolatePrintArea(paper)
+  let restored = false
+  let timer = null
+  const finish = () => {
+    if (restored) return
+    restored = true
+    if (timer) clearTimeout(timer)
+    window.removeEventListener('afterprint', finish)
+    window.removeEventListener('focus', onFocus)
+    restore()
+  }
+  const onFocus = () => { setTimeout(finish, 1200) }
+  timer = setTimeout(finish, 60000)
+  window.addEventListener('afterprint', finish)
+  window.addEventListener('focus', onFocus)
+  try {
+    window.print()
+  } catch (error) {
+    finish()
+  }
 }
 
 export function todayText() {
@@ -114,14 +146,20 @@ export function todayText() {
 /** 报表纸面：标题 + 公司/期间/制表信息 + 内容，打印时由宿主 CSS 去掉边框。 */
 export function ReportPaper(props) {
   const { title, company, meta = [], children } = props || {}
+  const erp = useContext(ErpContext) || {}
+  const bootstrap = erp.bootstrap || {}
+  const brand = buildPrintBrand(bootstrap.company || {}, bootstrap.printSettings, { fallbackName: company || '' })
   return (
     <div className="erp-report-paper">
+      {brandHasContent(brand) ? <PrintBrandHeader brand={brand} variant="report" /> : null}
       {title ? <div className="erp-report-title">{title}</div> : null}
-      <div className="erp-report-meta">
-        <span>{company || '—'}</span>
-        {meta.map((item, index) => <span key={index}>{item}</span>)}
-      </div>
+      {meta.length ? (
+        <div className="erp-report-meta">
+          {meta.map((item, index) => <span key={index}>{item}</span>)}
+        </div>
+      ) : null}
       {children}
+      <PrintFooterNote brand={brand} />
     </div>
   )
 }

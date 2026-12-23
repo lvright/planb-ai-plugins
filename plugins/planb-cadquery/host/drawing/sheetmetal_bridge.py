@@ -99,7 +99,7 @@ def normalize(recon, out_dir):
                 break
     if not files.get('overlay'):
         for name in sorted(os.listdir(out_dir)):
-            if name.startswith('overlay') and name.endswith('.png'):
+            if name.startswith('重投影对比') and name.endswith('.png'):
                 files['overlay'] = os.path.join(out_dir, name)
                 break
 
@@ -175,7 +175,7 @@ def main(argv=None):
     args, _unknown = parser.parse_known_args(argv)
 
     if not os.path.isfile(CORE_SCRIPT):
-        emit({'ok': False, 'error': '插件缺少 sheetmetal_core/reconstruct_sheetmetal.py'})
+        emit({'ok': False, 'error': '插件组件不完整，无法处理折弯钣金图纸；请重新安装插件后重试。'})
         return 1
     out_dir = os.path.abspath(args.outdir)
     os.makedirs(out_dir, exist_ok=True)
@@ -192,23 +192,23 @@ def main(argv=None):
     try:
         run = subprocess.run(command, capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
-        emit({'ok': False, 'error': '折弯钣金重建超时（300 秒）'})
+        emit({'ok': False, 'error': '折弯钣金重建超时（300 秒），请简化图纸后重试。'})
         return 1
     finally:
         if temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
     recon_path = os.path.join(out_dir, 'recon.json')
     if not os.path.isfile(recon_path):
-        emit({'ok': False, 'error': '折弯钣金重建没有产出 recon.json：' + tail(run.stdout) + ' ' + tail(run.stderr)})
+        emit({'ok': False, 'error': '折弯钣金重建没有返回结果，请确认图纸可正常解析后重试。'})
         return 1
     try:
         recon = load_json(recon_path)
     except (OSError, ValueError) as exc:
-        emit({'ok': False, 'error': '折弯钣金 recon.json 不可读：' + str(exc)})
+        emit({'ok': False, 'error': '折弯钣金重建结果无法读取，请重试。'})
         return 1
     normalized = normalize(recon, out_dir)
     if not normalized['files'].get('step'):
-        emit({'ok': False, 'error': '折弯钣金重建没有产出台 STEP（%s）' % (recon.get('error') or '未知原因')})
+        emit({'ok': False, 'error': '折弯钣金重建没有生成三维模型，请检查图纸后重试。'})
         return 1
     save_json(recon_path, normalized)
     emit({
@@ -231,5 +231,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except Exception:
-        emit({'ok': False, 'error': '折弯钣金桥异常：' + traceback.format_exc(limit=4)[:1200]})
+        emit({'ok': False, 'error': '折弯钣金重建未完成，请检查图纸是否完整可读后重试。'})
         sys.exit(1)

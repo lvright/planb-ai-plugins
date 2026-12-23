@@ -11,6 +11,7 @@
  */
 import React, { useMemo, useState } from 'react'
 import { setEntityFocus, useFocusDetail } from '../../focus.js'
+import { useActionGate } from '../../action-visibility.js'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
 import {
@@ -85,6 +86,8 @@ function emptyForm(period, warehouses) {
 export default function SalesOrdersPage() {
   const { currentPeriod, toast, confirm, navigate, refreshBootstrap, currentUser } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) })
+  const approvalPendingOf = (row) => String((row && row.approval_status) || '') === 'pending'
   const lookups = useLookups({ customers: true, materials: true, warehouses: true, employees: true })
 
   const [keyword, setKeyword] = useState('')
@@ -312,37 +315,38 @@ export default function SalesOrdersPage() {
         const closed = guard.isClosed(row.period)
         const items = [
           { key: 'view', icon: 'eye', label: '查看详情', onClick: () => setDetailId(row.id) },
-          { key: 'flow', icon: 'link', label: '下推', onClick: () => setFlowId(row.id) },
           { key: 'print', icon: 'printer', label: '打印', onClick: () => setPrintId(row.id) },
         ]
-        // 未提交审核 / 已驳回 / 已撤销可再次提交审核
-        if (canLaunchApproval(row.approval_status)) {
+        // 下推只在已确认、未关闭、期间开放、有可下推动作且有写权限时出现；其余状态只保留只读查看链路
+        const pushable = canWrite && allow({ statuses: ['confirmed'], when: (doc) => Number(doc.push_available_count) > 0 }, row)
+        if (pushable) {
+          items.push({ key: 'flow', icon: 'link', label: '下推', onClick: () => setFlowId(row.id) })
+        } else if (row.status === 'confirmed' || row.status === 'closed') {
+          items.push({ key: 'flow-view', icon: 'link', label: '查看链路', onClick: () => setFlowId(row.id) })
+        }
+        // 未提交审核 / 已驳回 / 已撤销且仍为草稿时可提交审核
+        if (canWrite && allow({ statuses: ['draft'], approval: 'launchable' }, row)) {
           items.push({ key: 'approval-launch', icon: 'send', label: '提交审核', onClick: () => setApprovalRow(row) })
         }
-        // 「查看审批」仅待审批申请显示；已通过 / 已驳回 / 已撤销只保留审批状态徽标，不再提供审批动作
+        // 「查看审批」仅待审批申请显示（只读）
         if (row.approval_status === 'pending') {
           items.push({ key: 'approval-view', icon: 'check-circle', label: '查看审批', shortLabel: '审批', onClick: () => openApprovalFor(row) })
         }
         if (row.status === 'draft') {
-          const approvalBlocked = confirmBlockedByApproval(row)
-          items.push({
-            key: 'confirm', icon: 'check-circle',
-            label: closed ? row.period + ' 期间已结账，不能确认订单' : (approvalBlocked ? '需审批通过后确认' : '确认订单'),
-            disabled: closed || approvalBlocked,
-            onClick: () => runAction(row.id, 'confirm', { title: '确认销售订单', description: '确认后订单可用于出库与开票，且不能再修改明细。', confirmText: '确认订单' }),
-          })
-          items.push({
-            key: 'delete', icon: 'trash', danger: true,
-            label: closed ? row.period + ' 期间已结账，不能删除订单' : '删除草稿',
-            disabled: closed,
-            onClick: () => removeOrder(row),
-          })
+          // 审批未通过或期间结账时不显示确认；待审批 / 已审批通过均冻结编辑与删除（先撤销审批或确认）
+          if (allow({ statuses: ['draft'], approval: 'passed', approvalRequired: confirmRequiresApproval }, row)) {
+            items.push({
+              key: 'confirm', icon: 'check-circle', label: '确认订单',
+              onClick: () => runAction(row.id, 'confirm', { title: '确认销售订单', description: '确认后订单可用于出库与开票，且不能再修改明细。', confirmText: '确认订单' }),
+            })
+          }
+          if (allow({ statuses: ['draft'], approval: 'not_pending' }, row)) {
+            items.push({ key: 'delete', icon: 'trash', danger: true, label: '删除草稿', onClick: () => removeOrder(row) })
+          }
         }
-        if (row.status === 'confirmed') {
+        if (row.status === 'confirmed' && allow({ statuses: ['confirmed'] }, row)) {
           items.push({
-            key: 'close', icon: 'lock',
-            label: closed ? row.period + ' 期间已结账，不能关闭订单' : '关闭订单',
-            disabled: closed,
+            key: 'close', icon: 'lock', label: '关闭订单',
             onClick: () => runAction(row.id, 'close', { title: '关闭销售订单', description: '关闭后订单不能再出库或开票，仅用于归档。', confirmText: '关闭订单' }),
           })
         }
@@ -409,7 +413,18 @@ export default function SalesOrdersPage() {
       toast('选中的订单中没有可下推的已确认订单', 'warning')
       return
     }
-    setBatchPush({ open: true, step: '', rows: rowsToPush, running: false, results: null })
+    // 批量目标取所选订单可下推动作交集，避免展示当前必然失败的步骤
+    let steps = null
+    for (const row of rowsToPush) {
+      const available = Array.isArray(row.push_available_steps) ? row.push_available_steps : []
+      steps = steps === null ? new Set(available) : new Set(available.filter((step) => steps.has(step)))
+    }
+    const options = PUSH_TARGET_OPTIONS.filter((item) => !steps || steps.has(item.value))
+    if (!options.length) {
+      toast('选中的订单当前没有共同可下推的目标', 'warning')
+      return
+    }
+    setBatchPush({ open: true, step: '', rows: rowsToPush, steps: options.map((item) => item.value), running: false, results: null })
   }
 
   const closeBatchPush = () => {
@@ -451,12 +466,12 @@ export default function SalesOrdersPage() {
 
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    if (!list.length) return []
-    const launchers = list.filter((row) => canLaunchApproval(row.approval_status))
-    const drafts = list.filter((row) => row.status === 'draft' && !guard.isClosed(row.period))
-    const confirmed = list.filter((row) => row.status === 'confirmed' && !guard.isClosed(row.period))
-    const pushable = list.filter((row) => row.status === 'confirmed' && !guard.isClosed(row.period))
-    const confirmable = drafts.filter((row) => !confirmBlockedByApproval(row))
+    if (!list.length || !canWrite) return []
+    const launchers = list.filter((row) => allow({ statuses: ['draft'], approval: 'launchable' }, row))
+    const drafts = list.filter((row) => allow({ statuses: ['draft'], approval: 'not_pending' }, row))
+    const confirmed = list.filter((row) => allow({ statuses: ['confirmed'] }, row))
+    const pushable = list.filter((row) => allow({ statuses: ['confirmed'], when: (doc) => Number(doc.push_available_count) > 0 }, row))
+    const confirmable = list.filter((row) => allow({ statuses: ['draft'], approval: 'passed', approvalRequired: confirmRequiresApproval }, row))
     const items = []
     if (launchers.length) items.push({ key: 'approval-launch', label: '批量提交审核', onClick: async () => { await runApprovalBatch(launchers, helpers) } })
     if (pushable.length) items.push({ key: 'batch-push', label: '批量下推 (' + pushable.length + ')', onClick: async () => { openBatchPush(pushable) } })
@@ -479,8 +494,7 @@ export default function SalesOrdersPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新增销售订单' : '新增销售订单'}>新增销售订单</Button>
+            {canWrite && !guard.currentClosed ? <Button icon="plus" variant="primary" onClick={openCreate}>新增销售订单</Button> : null}
           </>
         )}
       />
@@ -529,7 +543,7 @@ export default function SalesOrdersPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的销售订单"
           emptyDescription="调整筛选条件，或新建一张销售订单作为出货与开票依据。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增销售订单</Button>}
+          emptyAction={!canWrite || guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增销售订单</Button>}
         />
       )}
 
@@ -565,7 +579,7 @@ export default function SalesOrdersPage() {
               <Select
                 value={batchPush.step}
                 onChange={(event) => setBatchPush({ ...batchPush, step: event.target.value })}
-                options={PUSH_TARGET_OPTIONS}
+                options={PUSH_TARGET_OPTIONS.filter((item) => !batchPush.steps || batchPush.steps.includes(item.value))}
                 placeholder="请选择要生成的下游单据"
                 disabled={batchPush.running || Boolean(batchPush.results)}
               />
@@ -680,10 +694,16 @@ export default function SalesOrdersPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            <Button icon="edit" onClick={() => navigate('order-changes')}>变更单</Button>
-            <Button icon="link" onClick={() => setFlowId(detailRow.id)}>上查/下推</Button>
             <Button icon="printer" onClick={() => setPrintId(detailRow.id)}>打印</Button>
-            {canLaunchApproval(detailRow.approval_status) ? (
+            {canWrite && detailRow.status === 'confirmed' && allow({ approval: 'not_pending' }, detailRow) ? (
+              <Button icon="edit" onClick={() => navigate('order-changes')}>变更单</Button>
+            ) : null}
+            {canWrite && detailRow.status === 'confirmed' && !detailClosed && Number(detailRow.push_available_count) > 0 ? (
+              <Button icon="link" onClick={() => setFlowId(detailRow.id)}>上查/下推</Button>
+            ) : (detailRow.status === 'confirmed' || detailRow.status === 'closed' ? (
+              <Button icon="link" onClick={() => setFlowId(detailRow.id)}>查看链路</Button>
+            ) : null)}
+            {canWrite && detailRow.status === 'draft' && allow({ statuses: ['draft'], approval: 'launchable' }, detailRow) ? (
               <Button icon="send" onClick={() => { setDetailId(0); setApprovalRow(detailRow) }}>提交审核</Button>
             ) : null}
             {detailRow.approval_status === 'pending' ? (
@@ -691,16 +711,21 @@ export default function SalesOrdersPage() {
             ) : null}
             {detailRow.status === 'draft' && !detailClosed ? (
               <>
-                <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
-                <Button icon="trash" variant="outline" onClick={() => removeOrder(detailRow)}>删除</Button>
-                <Button icon="check-circle" variant="primary" disabled={confirmBlockedByApproval(detailRow)}
-                  title={confirmBlockedByApproval(detailRow) ? '需审批通过后才能确认订单' : '确认销售订单'}
-                  onClick={() => runAction(detailRow.id, 'confirm', { title: '确认销售订单', description: '确认后订单可用于出库与开票，且不能再修改明细。', confirmText: '确认订单' })}>
-                  {confirmBlockedByApproval(detailRow) ? '需审批通过后确认' : '确认订单'}
-                </Button>
+                {allow({ statuses: ['draft'], approval: 'not_pending' }, detailRow) ? (
+                  <>
+                    <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
+                    <Button icon="trash" variant="outline" onClick={() => removeOrder(detailRow)}>删除</Button>
+                  </>
+                ) : null}
+                {allow({ statuses: ['draft'], approval: 'passed', approvalRequired: confirmRequiresApproval }, detailRow) ? (
+                  <Button icon="check-circle" variant="primary"
+                    onClick={() => runAction(detailRow.id, 'confirm', { title: '确认销售订单', description: '确认后订单可用于出库与开票，且不能再修改明细。', confirmText: '确认订单' })}>
+                    确认订单
+                  </Button>
+                ) : null}
               </>
             ) : null}
-            {detailRow.status === 'confirmed' && !detailClosed ? (
+            {detailRow.status === 'confirmed' && !detailClosed && allow({ statuses: ['confirmed'] }, detailRow) ? (
               <Button icon="lock" variant="warning" onClick={() => runAction(detailRow.id, 'close', { title: '关闭销售订单', description: '关闭后订单不能再出库或开票，仅用于归档。', confirmText: '关闭订单' })}>关闭订单</Button>
             ) : null}
           </>

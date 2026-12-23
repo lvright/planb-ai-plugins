@@ -14,6 +14,29 @@ export const BOM_VERSION_BACKFILL_KEY = 'bom_version_backfill'
 
 const STATUS_LABELS = { active: '启用', inactive: '停用' }
 
+/**
+ * 给 BOM 列表 / 详情行补生产工单引用数，供页面隐藏「删除」并给出只读说明。
+ *
+ * 宿主 deleteBom 按 work_orders.bom_id 拒绝删除被引用 BOM，页面据此保持同一口径；
+ * 只追加 work_order_ref_count / referenced 字段，不改变既有字段与删除校验。
+ */
+export function attachBomWorkOrderRefs(db, rows) {
+  const list = Array.isArray(rows) ? rows : []
+  const ids = list.map((row) => int(row && row.id)).filter((id) => id > 0)
+  const counts = new Map()
+  if (ids.length) {
+    const placeholders = ids.map(() => '?').join(', ')
+    const found = all(db, 'SELECT bom_id, COUNT(*) AS n FROM work_orders WHERE bom_id IN (' + placeholders + ') GROUP BY bom_id', ids)
+    for (const item of found) counts.set(int(item.bom_id), int(item.n))
+  }
+  for (const row of list) {
+    const count = counts.get(int(row && row.id)) || 0
+    row.work_order_ref_count = count
+    row.referenced = count > 0
+  }
+  return list
+}
+
 /** 头字段对比标签与格式：顺序即对比弹窗的字段顺序，格式由客户端按同名规则渲染。 */
 const HEADER_FIELDS = [
   ['code', 'BOM 编码', 'text'],

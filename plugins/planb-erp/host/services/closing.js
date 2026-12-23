@@ -88,6 +88,12 @@ export function closingChecks(db, periodInput) {
   const period = normalizePeriod(periodInput)
   const row = periodRow(db, period)
   if (!row) throw new Error('会计期间不存在：' + period + '。')
+  const previousPeriod = addPeriod(period, -1)
+  const previousRow = periodOfPeriod(db, previousPeriod)
+  const previousClosed = !previousRow || previousRow.status === 'closed'
+  const nextPeriod = addPeriod(period, 1)
+  const nextRow = periodOfPeriod(db, nextPeriod)
+  const nextClosed = Boolean(nextRow && nextRow.status === 'closed')
   const stats = voucherStatsOf(db, period)
   const closingVoucher = closingVoucherOf(db, period)
   const pl = profitLossOfPeriod(db, period)
@@ -130,9 +136,34 @@ export function closingChecks(db, periodInput) {
     profitLoss: pl,
     trial,
     checks,
-    canClose: checks.every((check) => check.ok),
-    canReopen: row.status === 'closed',
+    // 检查项保持原有四项口径；上一期已结账作为结账前置资格单独参与 canClose
+    canClose: previousClosed && checks.every((check) => check.ok),
+    canReopen: row.status === 'closed' && !nextClosed,
+    previousPeriod,
+    nextPeriod,
+    previousClosed,
+    nextClosed,
   }
+}
+
+/** 单个期间的结账 / 反结账资格，供期间列表逐行判断动作可见性。 */
+export function periodEligibility(db, row) {
+  if (!row) return { previousClosed: false, nextClosed: false, canClose: false, canReopen: false }
+  const period = String(row.year) + '-' + String(row.month).padStart(2, '0')
+  const previousRow = periodOfPeriod(db, addPeriod(period, -1))
+  const nextRow = periodOfPeriod(db, addPeriod(period, 1))
+  const previousClosed = !previousRow || previousRow.status === 'closed'
+  const nextClosed = Boolean(nextRow && nextRow.status === 'closed')
+  if (String(row.status) !== 'open') {
+    return { previousClosed, nextClosed, canClose: false, canReopen: row.status === 'closed' && !nextClosed }
+  }
+  let canClose = false
+  try {
+    canClose = closingChecks(db, period).canClose
+  } catch {
+    canClose = false
+  }
+  return { previousClosed, nextClosed, canClose, canReopen: false }
 }
 
 /** 结转损益预览：列出将要生成的结转分录与结账检查。 */
@@ -148,6 +179,11 @@ export function closingPreview(db, periodInput) {
     entries: closing.entries,
     checks: result.checks,
     canClose: result.canClose,
+    canReopen: result.canReopen,
+    previousPeriod: result.previousPeriod,
+    nextPeriod: result.nextPeriod,
+    previousClosed: result.previousClosed,
+    nextClosed: result.nextClosed,
     profitLossRows: result.profitLoss.rows,
     closingVoucher: result.closingVoucher,
     stats: result.stats,

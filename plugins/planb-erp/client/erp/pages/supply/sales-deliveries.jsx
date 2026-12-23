@@ -14,6 +14,7 @@ import {
   Modal, PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { date, dateTime, money, periodLabel, qty } from '../../format.js'
 import {
   ClosedPeriodNotice, LinesTable, LinesTotal, defaultDateOf, downloadCsv, labelOptions,
@@ -128,7 +129,11 @@ function emptyForm(currentPeriod) {
 export default function SalesDeliveriesPage() {
   const { currentPeriod, toast, confirm, refreshBootstrap, navigate } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed })
   const lookups = useLookups({ customers: true, warehouses: true })
+  const canCreate = canWrite && !guard.currentClosed
+  // 源销售订单关闭后不能再编辑草稿或发货，草稿仍可作废
+  const orderActive = (row) => Boolean(row) && (row.order_status === undefined || row.order_status === 'confirmed')
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -406,14 +411,16 @@ export default function SalesDeliveriesPage() {
     {
       key: 'actions', title: '操作', width: 160, align: 'center',
       render: (row) => {
-        const closed = guard.isClosed(row.period)
         const items = [{ key: 'view', label: '查看详情', shortLabel: '详情', onClick: () => setDetailId(row.id) }]
-        if (row.status === 'draft') {
-          items.push({ key: 'edit', label: closed ? '该期间已结账，不能编辑' : '编辑草稿', shortLabel: '编辑', disabled: closed, onClick: () => openEdit(row) })
-          items.push({ key: 'ship', label: closed ? '该期间已结账，不能发货' : '发货并生成销售出库草稿', shortLabel: '发货', disabled: closed, onClick: () => shipRow(row) })
-          items.push({ key: 'cancel', label: closed ? '该期间已结账，不能作废' : '作废', shortLabel: '作废', danger: true, disabled: closed, onClick: () => cancelRow(row) })
+        if (allow({ statuses: ['draft'], when: orderActive }, row)) {
+          items.push({ key: 'edit', label: '编辑草稿', shortLabel: '编辑', onClick: () => openEdit(row) })
+          items.push({ key: 'ship', label: '发货并生成销售出库草稿', shortLabel: '发货', onClick: () => shipRow(row) })
         }
-        if (row.status === 'shipped') {
+        if (allow({ statuses: ['draft'] }, row)) {
+          items.push({ key: 'cancel', label: '作废', shortLabel: '作废', danger: true, onClick: () => cancelRow(row) })
+        }
+        // 物流信息只在发货后维护，宿主不校验期间，因此仅按状态与写权限显示
+        if (allow({ statuses: ['shipped'], period: false }, row)) {
           items.push({ key: 'logistics', label: '编辑物流信息', shortLabel: '物流', onClick: () => openLogistics(row) })
         }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
@@ -441,8 +448,7 @@ export default function SalesDeliveriesPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新增发货通知' : '新增发货通知'}>新增发货通知</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate} title="新增发货通知">新增发货通知</Button> : null}
           </>
         )}
       />
@@ -479,7 +485,7 @@ export default function SalesDeliveriesPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的发货通知单"
           emptyDescription="从已确认的销售订单选择待发明细，保存草稿后再执行发货。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增发货通知</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增发货通知</Button> : undefined}
         />
       )}
 
@@ -550,13 +556,13 @@ export default function SalesDeliveriesPage() {
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
             {detailRow.outbound_id ? <Button icon="truck" onClick={() => navigate('sales-outbounds')}>查看销售出库</Button> : null}
-            {detailRow.status === 'draft' && !detailClosed ? (
-              <>
-                <Button icon="x" variant="outline" onClick={() => cancelRow(detailRow)}>作废</Button>
-                <Button icon="check-circle" variant="primary" onClick={() => shipRow(detailRow)}>发货</Button>
-              </>
+            {allow({ statuses: ['draft'] }, detailRow) ? (
+              <Button icon="x" variant="outline" onClick={() => cancelRow(detailRow)}>作废</Button>
             ) : null}
-            {detailRow.status === 'shipped' ? (
+            {allow({ statuses: ['draft'], when: orderActive }, detailRow) ? (
+              <Button icon="check-circle" variant="primary" onClick={() => shipRow(detailRow)}>发货</Button>
+            ) : null}
+            {allow({ statuses: ['shipped'], period: false }, detailRow) ? (
               <Button icon="truck" variant="primary" onClick={() => openLogistics(detailRow)}>编辑物流</Button>
             ) : null}
           </>

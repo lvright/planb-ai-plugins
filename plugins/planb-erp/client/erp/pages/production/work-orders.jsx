@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useFocusDetail } from '../../focus.js'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, Input, Kpi,
   Modal, PageHeader, Pagination, Progress, RowActions, SearchInput, Select, StatusBadge, Tabs, Toolbar,
@@ -220,6 +221,11 @@ function activeRoutesOf(routes, materialId) {
 export default function WorkOrdersPage() {
   const { currentPeriod, toast, confirm, navigate, currentUser } = useErp()
   const guard = usePeriodGuard()
+  // 写操作统一按状态 + 权限 + 期间 + 剩余量判断：不满足条件的按钮直接不渲染
+  const { allow } = useActionGate({
+    closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed,
+  })
+  const canCreate = allow({}, null)
   const lookups = useLookups({ materials: true, warehouses: true })
 
   const [keyword, setKeyword] = useState('')
@@ -438,6 +444,8 @@ export default function WorkOrdersPage() {
   }
 
   const formClosed = Boolean(form && form.date) && guard.isClosed(form.date.slice(0, 7))
+  // 表单保存与新建同口径：无写权限、当前期间或单据日期所在期间已结账时不显示保存按钮
+  const canSaveForm = Boolean(form && allow({}, { period: String(form.date || '').slice(0, 7) }))
 
   const save = async () => {
     if (!form.material_id) { setFormError('请选择工单成品。'); return }
@@ -859,16 +867,20 @@ export default function WorkOrdersPage() {
     return true
   }
 
-  // 已结账期间与已关闭的工单不进入批量队列，剩余数量为零的工单不参与批量完工。
+  // 批量动作与行动作同口径：按每行状态、权限、期间、待领量与未完工数量过滤，不满足条件的行不进入批量队列。
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const open = list.filter((row) => row.status !== 'closed' && !guard.isClosed(row.period) && !guard.currentClosed)
-    const planned = open.filter((row) => row.status === 'planned')
-    const issueable = open.filter((row) => row.status === 'released' || row.status === 'in_progress')
-    const completable = open.filter((row) => (row.status === 'released' || row.status === 'in_progress' || row.status === 'completed') &&
-      Number(row.qty) - Number(row.completed_qty) > 0.004)
-    const closeable = open.filter((row) => row.status !== 'planned')
+    const planned = list.filter((row) => allow({ statuses: ['planned'] }, row))
+    const issueable = list.filter((row) => allow({
+      statuses: ['released', 'in_progress'],
+      when: (item) => pendingIssueOf(item) > 0.004,
+    }, row))
+    const completable = list.filter((row) => allow({
+      statuses: ['released', 'in_progress', 'completed'],
+      when: (item) => remainingCompleteOf(item) > 0.004,
+    }, row))
+    const closeable = list.filter((row) => allow({ statuses: ['released', 'in_progress', 'completed'] }, row))
     const items = []
     if (planned.length) items.push({ key: 'release', label: '批量下达 (' + planned.length + ')', onClick: async () => { if (await batchAction('release', planned, '下达')) helpers.clear() } })
     if (issueable.length) items.push({ key: 'issue', label: '批量领料 (' + issueable.length + ')', onClick: async () => { if (await batchAction('issue', issueable, '领料')) helpers.clear() } })
@@ -904,6 +916,10 @@ export default function WorkOrdersPage() {
     toast('已导出 ' + rows.length + ' 张生产订单', 'success')
   }
 
+  // 列表行待领 / 待倒冲用料数量与未完工数量：与宿主领料、倒冲、完工校验同口径
+  const pendingIssueOf = (row) => Number(row && row.pending_issue_qty) || 0
+  const remainingCompleteOf = (row) => Math.max(0, Number(row && row.qty) - Number(row && row.completed_qty))
+
   const columns = [
     { key: 'number', title: '工单号', width: 138, render: (row) => <span className="erp-strong">{row.number}</span> },
     { key: 'date', title: '下单日期', width: 96, render: (row) => date(row.date) },
@@ -926,20 +942,24 @@ export default function WorkOrdersPage() {
     {
       key: 'actions', title: '操作', width: 168, align: 'center',
       render: (row) => {
-        const closed = guard.isClosed(row.period) || guard.currentClosed
         const items = [
           { key: 'view', icon: 'eye', label: '查看详情', onClick: () => setDetailId(row.id) },
           { key: 'print', icon: 'printer', label: '打印', onClick: () => setPrintId(row.id) },
         ]
-        if (!closed && row.status === 'planned') {
+        if (allow({ statuses: ['planned'] }, row)) {
           items.push({ key: 'release', icon: 'send', label: '下达工单', onClick: () => runAction(row, 'release') })
         }
-        if (!closed && (row.status === 'released' || row.status === 'in_progress')) {
+        if (allow({ statuses: ['released', 'in_progress'], when: (item) => pendingIssueOf(item) > 0.004 }, row)) {
           items.push({ key: 'issue', icon: 'package', label: '生产领料', onClick: () => runAction(row, 'issue') })
           items.push({ key: 'backflush', icon: 'rotate-ccw', label: '倒冲领料', onClick: () => openBackflush(row) })
+        }
+        if (allow({
+          statuses: ['released', 'in_progress', 'completed'],
+          when: (item) => remainingCompleteOf(item) > 0.004,
+        }, row)) {
           items.push({ key: 'complete', icon: 'check-circle', label: '完工入库', onClick: () => openComplete(row) })
         }
-        if (!closed && row.status !== 'closed' && row.status !== 'planned') {
+        if (allow({ statuses: ['released', 'in_progress', 'completed'] }, row)) {
           items.push({ key: 'close', icon: 'lock', label: '关闭工单', onClick: () => runAction(row, 'close') })
         }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
@@ -952,17 +972,29 @@ export default function WorkOrdersPage() {
   const detailMaterials = detail && Array.isArray(detail.materials) ? detail.materials : []
   const detailOperations = detail && Array.isArray(detail.operations) ? detail.operations : []
   const detailClosed = detailRow ? guard.isClosed(detailRow.period) : false
-  const actionsDisabled = guard.currentClosed || detailClosed
-  const canRelease = detailRow && detailRow.status === 'planned' && !actionsDisabled
-  const canIssue = detailRow && (detailRow.status === 'released' || detailRow.status === 'in_progress') && !actionsDisabled
-  const canReturn = Boolean(canIssue && detailMaterials.some((row) => Number(row.issued_qty) > 0.004))
-  const canBackflush = Boolean(canIssue && detailMaterials.some((row) => round2(Number(row.required_qty) - Number(row.issued_qty)) > 0.004))
   // 报工/过站把工序全部做完时工单可能已变为 completed，但成品尚未入库；
   // 与宿主 completeWorkOrder 的 operationsFinished 规则对齐，仍允许继续完工入库。
-  const canComplete = Boolean(detailRow && !actionsDisabled &&
-    (detailRow.status === 'released' || detailRow.status === 'in_progress' ||
-      (detailRow.status === 'completed' && Number(detailRow.qty) - Number(detailRow.completed_qty) > 0.004)))
-  const canClose = detailRow && detailRow.status !== 'closed' && detailRow.status !== 'planned' && !actionsDisabled
+  const completedPendingReceipt = Boolean(detailRow && detailRow.status === 'completed' &&
+    Number(detailRow.qty) - Number(detailRow.completed_qty) > 0.004)
+  const canRelease = Boolean(detailRow && allow({ statuses: ['planned'] }, detailRow))
+  const canIssue = Boolean(detailRow && allow({
+    statuses: ['released', 'in_progress'],
+    when: () => detailMaterials.some((line) => round2(Number(line.required_qty) - Number(line.issued_qty)) > 0.004),
+  }, detailRow))
+  const canBackflush = canIssue
+  const canReturn = Boolean(detailRow && allow({ statuses: ['released', 'in_progress'] }, detailRow) &&
+    detailMaterials.some((row) => Number(row.issued_qty) > 0.004))
+  const canSupplement = Boolean(detailRow && allow({ statuses: ['released', 'in_progress'] }, detailRow))
+  const canComplete = Boolean(detailRow && (allow({
+    statuses: ['released', 'in_progress'],
+    when: (row) => Number(row.qty) - Number(row.completed_qty) > 0.004,
+  }, detailRow) || (completedPendingReceipt && allow({ statuses: ['completed'], when: () => completedPendingReceipt }, detailRow))))
+  const canClose = Boolean(detailRow && allow({ statuses: ['released', 'in_progress', 'completed'] }, detailRow))
+  // 成品报检只在生效生产阶段（已下达 / 生产中 / 已完工）且未报检待检、未结账、有写权限时显示
+  const canReportInspection = Boolean(detailRow && allow({
+    statuses: ['released', 'in_progress', 'completed'],
+    when: (row) => String(row.inspection_status || 'none') !== 'pending',
+  }, detailRow))
   const remainingQty = detailRow ? Math.max(0, Number(detailRow.qty) - Number(detailRow.completed_qty)) : 0
   const issuedAmount = detailMaterials.reduce((sum, row) => sum + Number(row.issued_qty || 0) * Number(row.unit_cost || 0), 0)
   const returnClosed = Boolean(returnForm && returnForm.date) && guard.isClosed(returnForm.date.slice(0, 7))
@@ -1085,8 +1117,7 @@ export default function WorkOrdersPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新建生产订单' : '新建生产订单'}>新建生产订单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate}>新建生产订单</Button> : null}
           </>
         )}
       />
@@ -1135,7 +1166,7 @@ export default function WorkOrdersPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的生产订单"
           emptyDescription="选择成品与启用的 BOM 下达生产订单，系统会按标准用量展开领料计划。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建生产订单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建生产订单</Button> : undefined}
         />
       )}
 
@@ -1148,7 +1179,7 @@ export default function WorkOrdersPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy} disabled={formClosed}>保存工单</Button>
+            {canSaveForm ? <Button variant="primary" onClick={save} busy={busy}>保存工单</Button> : null}
           </>
         )}
       >
@@ -1291,15 +1322,12 @@ export default function WorkOrdersPage() {
             <Button icon="printer" onClick={() => setPrintId(detailRow.id)}>套打打印</Button>
             <Button icon="printer" onClick={() => setPrintData(detail)}>打印工单</Button>
             <Button icon="calculator" onClick={() => openCostCard(detailRow)}>成本卡</Button>
-            {(detailRow.inspection_status || 'none') !== 'pending' ? (
-              <Button icon="shield" onClick={() => reportFinishedInspection(detailRow)} disabled={guard.currentClosed}
-                title={guard.currentClosed ? '当前期间已结账，不能报检' : '按工单成品生成成品检验单'}>成品报检</Button>
-            ) : null}
+            {canReportInspection ? <Button icon="shield" onClick={() => reportFinishedInspection(detailRow)} title="按工单成品生成成品检验单">成品报检</Button> : null}
             {canIssue ? <Button icon="package" onClick={() => runAction(detailRow, 'issue')}>领料</Button> : null}
             {canBackflush ? <Button icon="rotate-ccw" onClick={() => openBackflush(detailRow)} title="打开倒冲明细：默认全选未领数量，可修改本次数量或按工序筛选">倒冲领料</Button> : null}
             {canBackflush ? <Button icon="rotate-ccw" variant="ghost" onClick={() => runAction(detailRow, 'backflush')} title="一键按全部未领数量倒冲领料（不打开明细）">一键全量倒冲</Button> : null}
             {canReturn ? <Button icon="download" onClick={openReturn}>退料</Button> : null}
-            {canIssue ? <Button icon="plus" onClick={openSupplement}>补料</Button> : null}
+            {canSupplement ? <Button icon="plus" onClick={openSupplement}>补料</Button> : null}
             {canComplete ? <Button icon="check-circle" variant="soft" onClick={() => openComplete(detailRow)}>完工入库</Button> : null}
             <Button icon="edit" onClick={() => navigate('order-changes')}>变更单</Button>
             {canRelease ? <Button icon="play" variant="primary" onClick={() => runAction(detailRow, 'release')}>下达工单</Button> : null}

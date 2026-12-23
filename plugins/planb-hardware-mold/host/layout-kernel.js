@@ -540,8 +540,48 @@ export function createLayoutKernel(options = {}) {
     return moves
   }
 
+  // 两种示意图使用相反的纵轴方向，求解前统一换到纸面坐标。
+  function placeSheetLabels(sheet, yUp = false) {
+    const toY = (y) => yUp ? sheet.heightMm - y : y
+    const occupancy = new Occupancy({ left: 25, right: sheet.widthMm - 10, top: 10, bottom: sheet.heightMm - 10 })
+    const labels = []
+    for (const item of sheet.entities) {
+      if (item.type === 'text') {
+        const entry = { ...item, baseline: toY(item.y) }
+        if (item.movable || item.leaderEnd) labels.push({ item, entry })
+        else occupancy.addBox(boxOf(item.text, item.x, entry.baseline, item.size, item.anchor))
+      } else if (item.type === 'line') {
+        occupancy.addSegment([item.x1, toY(item.y1), item.x2, toY(item.y2)], item.layer)
+      } else if (item.type === 'polyline') {
+        const points = item.points
+        for (let i = item.closed ? 0 : 1; i < points.length; i += 1) {
+          const [x1, y1] = points[(i + points.length - 1) % points.length]
+          occupancy.addSegment([x1, toY(y1), points[i][0], toY(points[i][1])], item.layer)
+        }
+      } else if (item.type === 'circle' || item.type === 'arc') {
+        let prev = [item.cx + item.r, toY(item.cy)]
+        for (let i = 1; i <= 16; i += 1) {
+          const angle = i * Math.PI / 8
+          const end = [item.cx + item.r * Math.cos(angle), toY(item.cy) + item.r * Math.sin(angle)]
+          occupancy.addSegment([...prev, ...end], item.layer)
+          prev = end
+        }
+      }
+    }
+    for (const { item, entry } of labels) {
+      resolveLabels([entry], occupancy, { maxShift: item.leaderEnd ? 10 : 6, step: 1.5 })
+      if (item.leaderEnd) {
+        item.leaderEnd.x2 += entry.x - item.x
+        item.leaderEnd.y2 += toY(entry.baseline) - item.y
+      }
+      item.x = entry.x
+      item.y = toY(entry.baseline)
+    }
+  }
+
   return {
     measure,
+    placeSheetLabels,
     boxOf,
     rectLines,
     clipText,

@@ -289,7 +289,7 @@ async function main() {
   const { tools, runCtx } = generated
   const folder = path.join(workspace, 'mold', 'p2-verify')
   const reportFile = path.join(folder, 'report.json')
-  const sceneFile = path.join(folder, 'p2-verify.mold')
+  const sceneFile = path.join(folder, '模具方案.mold')
   const caeDir = path.join(folder, 'cae')
   const caeReportFile = path.join(caeDir, 'cae-report.json')
   const productStep = path.join(folder, 'input', 'product.step')
@@ -311,7 +311,7 @@ async function main() {
     return names.join('、')
   })
 
-  await check('2 · 示意级方案含产品 STEP 与 .mold', () => {
+  await check('2 · 示意级方案含产品模型与方案文件', () => {
     assert.ok(fs.existsSync(reportFile), 'report.json 缺失')
     assert.ok(fs.existsSync(sceneFile), '.mold 缺失')
     assert.ok(fs.existsSync(productStep), 'input/product.step 缺失（CAE 网格需要真实产品 STEP）')
@@ -325,7 +325,7 @@ async function main() {
 
   // run=false：只导出，不编造数值
   const exportOnly = await tools.mold_cae.run({
-    scheme: 'mold/p2-verify/report.json',
+    scheme: 'mold/p2-verify/模具方案.mold',
     solver: 'calculix',
     run: false,
     meshSizeMm: 6,
@@ -342,7 +342,7 @@ async function main() {
     assert.equal(cae.calculix.results.source, 'none')
     assert.equal(cae.calculix.results.maxDisplacementMm, null)
     assert.equal(cae.calculix.results.maxVonMisesMPa, null)
-    assert.ok(fs.existsSync(path.join(caeDir, 'calculix', 'product.inp')), 'deck product.inp 缺失')
+    assert.ok(fs.existsSync(path.join(caeDir, '热弹性分析', '热弹性分析.inp')), '热弹性分析输入模型缺失')
     const scene = readJson(sceneFile)
     assert.ok(scene.manufacturing && scene.manufacturing.cae, '.mold 未写入 CAE 摘要')
     assert.equal(scene.manufacturing.cae.runExecuted, false)
@@ -352,7 +352,7 @@ async function main() {
 
   // run=true：真实 ccx 求解 + OpenFOAM case 导出
   const realRun = await tools.mold_cae.run({
-    scheme: 'mold/p2-verify/report.json',
+    scheme: 'mold/p2-verify/模具方案.mold',
     solver: 'both',
     run: true,
     meshSizeMm: 6,
@@ -381,7 +381,7 @@ async function main() {
 
   await check('5 · CalculiX deck 字段与网格（C3D4/ELSET=EALL/SOLID SECTION/温度场）', () => {
     assert.ok(caeReport, 'cae-report.json 缺失')
-    const deckPath = path.join(caeDir, 'calculix', 'product.inp')
+    const deckPath = path.join(caeDir, '热弹性分析', '热弹性分析.inp')
     const deck = readTextIfExists(deckPath)
     assert.ok(deck.length > 2000, 'deck 内容过短：' + deck.length)
     const markers = ['*NODE', '*ELEMENT', 'TYPE=C3D4', 'ELSET=EALL', '*NSET', 'NALL', '*SOLID SECTION', '*MATERIAL', '*ELASTIC', '*EXPANSION', '*DENSITY', '*INITIAL CONDITIONS', 'TYPE=TEMPERATURE', '*STEP', '*STATIC', '*TEMPERATURE', '*NODE PRINT', '*EL PRINT', '*NODE FILE', '*EL FILE', '*BOUNDARY', '*END STEP']
@@ -409,11 +409,11 @@ async function main() {
 
   await check('6 · DAT/FRD 结果文件与独立 DAT 交叉核对', () => {
     assert.ok(caeReport, 'cae-report.json 缺失')
-    const datPath = path.join(caeDir, 'calculix', 'product.dat')
-    const frdPath = path.join(caeDir, 'calculix', 'product.frd')
+    const datPath = path.join(caeDir, '热弹性分析', '热弹性分析.dat')
+    const frdPath = path.join(caeDir, '热弹性分析', '热弹性分析.frd')
     assertFileSize(datPath, 10000, 'CalculiX DAT')
     assertFileSize(frdPath, 10000, 'CalculiX FRD')
-    const logText = readTextIfExists(path.join(caeDir, 'calculix', 'product.ccx.log'))
+    const logText = readTextIfExists(path.join(caeDir, '热弹性分析', '热弹性分析.log'))
     assert.match(logText, /Job finished/, 'ccx 日志缺少 Job finished')
     const independent = parseCalculixDat(fs.readFileSync(datPath, 'utf8'))
     assert.ok(independent.displacementCount > 100, 'DAT 位移行 ' + independent.displacementCount)
@@ -437,17 +437,17 @@ async function main() {
       'system/blockMeshDict',
       'system/snappyHexMeshDict',
       'constant/thermophysicalProperties',
-      'constant/triSurface/product.stl',
+      'constant/triSurface/产品模型.stl',
       '0/T',
       '0/U',
       '0/p',
       '0/alpha.water',
-      'process.json',
+      '工艺参数.json',
     ]
     for (const relative of required) assertFileSize(caeCaseFile(caseDir, relative), 1, 'case 文件 ' + relative)
-    // README 与运行脚本在 cae/openfoam/ 下（case 同级），不在 case/ 内。
-    const runScriptPath = String(openfoam.runScriptPath || path.join(path.dirname(caseDir), 'run-openfoam.sh'))
-    const readmePath = String(openfoam.readmePath || path.join(path.dirname(caseDir), 'README.md'))
+    // README 与运行脚本在 cae/注塑流动分析/ 下（case 同级），不在 case/ 内。
+    const runScriptPath = String(openfoam.runScriptPath || path.join(path.dirname(caseDir), '运行填充分析.sh'))
+    const readmePath = String(openfoam.readmePath || path.join(path.dirname(caseDir), '使用说明.md'))
     assertFileSize(runScriptPath, 20, 'openfoam 运行脚本')
     assertFileSize(readmePath, 20, 'openfoam README')
     const controlDict = readTextIfExists(caeCaseFile(caseDir, 'system/controlDict'))
@@ -456,25 +456,25 @@ async function main() {
     const blockMesh = readTextIfExists(caeCaseFile(caseDir, 'system/blockMeshDict'))
     assert.match(blockMesh, /hex\s+\(/, 'blockMeshDict 缺少 hex 块定义')
     const snappy = readTextIfExists(caeCaseFile(caseDir, 'system/snappyHexMeshDict'))
-    assert.match(snappy, /product\.stl/, 'snappyHexMeshDict 未引用 product.stl')
+    assert.match(snappy, /产品模型\.stl/, 'snappyHexMeshDict 未引用产品模型')
     assert.match(snappy, /nSurfaceLayers\s+2/, 'snappyHexMeshDict 边界层不是 2 层')
     const thermo = readTextIfExists(caeCaseFile(caseDir, 'constant/thermophysicalProperties'))
     assert.match(thermo, /Cross|cross-?WLF|crossWlf/i, 'thermophysicalProperties 缺少 Cross-WLF 参考段')
     assert.ok(/rho|density|密度/i.test(thermo), 'thermophysicalProperties 缺少密度参数')
     assert.ok(/Cp|specific.?heat|比热/i.test(thermo), 'thermophysicalProperties 缺少比热参数')
-    const process = readJson(caeCaseFile(caseDir, 'process.json'))
+    const process = readJson(caeCaseFile(caseDir, '工艺参数.json'))
     for (const key of ['meltTempC', 'moldTempC', 'injectionTimeS', 'packingPressureMPa', 'coolingTimeS', 'shotWeightG']) {
-      assert.ok(Number.isFinite(Number(process[key])), 'process.json 缺少 ' + key)
+      assert.ok(Number.isFinite(Number(process[key])), '工艺参数缺少 ' + key)
     }
     assert.ok(Number(process.meltTempC) > Number(process.moldTempC), 'process 熔温未高于模温')
     const readme = readTextIfExists(readmePath)
-    assert.ok(readme.includes('openInjMoldSim') || readme.includes('OpenFOAM'), 'case README 缺少 OpenFOAM/openInjMoldSim 运行说明')
+    assert.ok(readme.includes('注塑流动分析') && readme.includes('研究级'), '注塑流动分析使用说明缺少必要内容')
     const runScript = readTextIfExists(runScriptPath)
-    assert.match(runScript, /blockMesh/, 'run-openfoam.sh 缺少 blockMesh 步骤')
-    assert.match(runScript, /snappyHexMesh/, 'run-openfoam.sh 缺少 snappyHexMesh 步骤')
+    assert.match(runScript, /blockMesh/, '运行填充分析.sh 缺少 blockMesh 步骤')
+    assert.match(runScript, /snappyHexMesh/, '运行填充分析.sh 缺少 snappyHexMesh 步骤')
     if (openfoam.solver && openfoam.solver.found !== true) {
       assert.equal(openfoam.status, 'solver-missing', '无求解器时 openfoam.status 应为 solver-missing')
-      assert.ok(Array.isArray(caeReport.warnings) && caeReport.warnings.some((item) => /openInjMoldSim|OpenFOAM/.test(String(item))), '缺少 OpenFOAM solver-missing 警告')
+      assert.ok(Array.isArray(caeReport.warnings) && caeReport.warnings.some((item) => /注塑流动分析/.test(String(item))), '缺少注塑流动分析求解器缺失提示')
     }
     assert.ok(Array.isArray(openfoam.files) && openfoam.files.length >= required.length, 'openfoam.files 清单 ' + ((openfoam.files || []).length) + ' < ' + required.length)
     metrics.caseDir = caseDir
@@ -521,24 +521,24 @@ async function main() {
     assert.ok(Number(report.cae.calculix.results.maxDisplacementMm) > 0)
     const artifacts = Array.isArray(report.artifacts) ? report.artifacts : []
     const paths = artifacts.map((item) => String(item.path || ''))
-    for (const suffix of ['cae/cae-report.json', 'cae/calculix/product.inp', 'cae/calculix/product.dat', 'cae/calculix/product.frd']) {
+    for (const suffix of ['cae/CAE使用说明.md', 'cae/热弹性分析/热弹性分析.inp', 'cae/热弹性分析/热弹性分析.dat', 'cae/热弹性分析/热弹性分析.frd', 'cae/热弹性分析/运行热弹性分析.sh']) {
       assert.ok(paths.some((item) => item.endsWith(suffix)), 'report.artifacts 缺少 ' + suffix)
     }
-    assert.ok(paths.some((item) => item.includes('cae/openfoam') && item.endsWith('run-openfoam.sh')), 'report.artifacts 缺少 openfoam 运行脚本')
-    assert.ok((report.warnings || []).some((item) => /CAE|CalculiX|openInjMoldSim|OpenFOAM/.test(String(item))), 'report.warnings 缺少 CAE 警告')
+    assert.ok(paths.some((item) => item.includes('cae/注塑流动分析') && item.endsWith('运行填充分析.sh')), 'report.artifacts 缺少 openfoam 运行脚本')
+    assert.ok((report.warnings || []).some((item) => /热弹性|注塑流动|CAE/.test(String(item))), 'report.warnings 缺少 CAE 警告')
     return 'cae 已写入 report.json · artifacts ' + artifacts.length + ' 项'
   })
 
   await check('10 · 报告与 .mold 的 CAE 章节/摘要（含研究级边界）', () => {
-    const markdown = readTextIfExists(path.join(folder, 'scheme.md'))
-    const html = readTextIfExists(path.join(folder, 'report.html'))
-    for (const marker of ['CAE 分析（研究级）', '研究级', 'CalculiX', 'openInjMoldSim']) {
-      assert.ok(markdown.includes(marker), 'scheme.md 缺少 ' + marker)
+    const markdown = readTextIfExists(path.join(folder, '方案说明书.md'))
+    const html = readTextIfExists(path.join(folder, '方案报告.html'))
+    for (const marker of ['CAE 分析（研究级）', '研究级', '热弹性分析', '注塑流动分析']) {
+      assert.ok(markdown.includes(marker), '方案说明书.md 缺少 ' + marker)
     }
     for (const marker of ['CAE 分析（研究级）', '研究级', '非产线签核']) {
-      assert.ok(html.includes(marker), 'report.html 缺少 ' + marker)
+      assert.ok(html.includes(marker), '方案报告.html 缺少 ' + marker)
     }
-    assert.ok(/最大位移/.test(markdown) && /最大 von Mises/.test(markdown), 'scheme.md 未写入 CAE 结果字段')
+    assert.ok(/最大位移/.test(markdown) && /最大 von Mises/.test(markdown), '方案说明书.md 未写入 CAE 结果字段')
     const scene = readJson(sceneFile)
     const sceneCae = scene.manufacturing && scene.manufacturing.cae
     assert.ok(sceneCae && typeof sceneCae === 'object', '.mold scene.manufacturing.cae 缺失')
@@ -551,17 +551,19 @@ async function main() {
     assert.equal(Number(sceneCae.elementCount), metrics.elements)
     assert.equal(sceneCae.elementType, 'C3D4')
     assert.equal(sceneCae.runExecuted, true)
-    assert.ok(Array.isArray(sceneCae.files) && sceneCae.files.some((item) => String(item).endsWith('cae/cae-report.json')), '.mold CAE files 缺少 cae-report.json')
+    assert.ok(Array.isArray(sceneCae.files) && sceneCae.files.some((item) => String(item).endsWith('cae/CAE使用说明.md')), '.mold CAE files 缺少 CAE 使用说明')
+    assert.ok(Array.isArray(sceneCae.files) && sceneCae.files.some((item) => String(item).endsWith('cae/热弹性分析/热弹性分析.inp')), '.mold CAE files 缺少热弹性分析输入模型')
+    assert.ok(!sceneCae.files.some((item) => String(item).endsWith('cae-report.json')), '.mold CAE files 不应包含内部报告文件')
     assert.ok(!JSON.stringify(sceneCae).includes('/tmp/planb-injection-mold-p2-verify'), '.mold CAE 摘要泄露绝对路径')
     assert.ok(fs.statSync(sceneFile).size < 2 * 1024 * 1024, '.mold 超 2 MB')
     metrics.sceneBytes = fs.statSync(sceneFile).size
-    return 'scheme.md/report.html 含 CAE 章节 · .mold CAE 摘要 ' + formatBytes(metrics.sceneBytes)
+    return '方案说明书.md/方案报告.html 含 CAE 章节 · .mold CAE 摘要 ' + formatBytes(metrics.sceneBytes)
   })
 
   await check('11 · CAE 确定性（同参数复跑结果一致）', async () => {
     const firstCae = readJson(caeReportFile)
     const repeat = await tools.mold_cae.run({
-      scheme: 'mold/p2-verify/p2-verify.mold',
+      scheme: 'mold/p2-verify/模具方案.mold',
       solver: 'both',
       run: true,
       meshSizeMm: 6,
@@ -579,14 +581,14 @@ async function main() {
   })
 
   await check('12 · 重算报价保留 CAE 章节（旧工具回归）', async () => {
-    const quote = await tools.mold_quote.run({ scheme: 'mold/p2-verify/report.json', quantity: 200000, region: 'suzhou' }, runCtx)
+    const quote = await tools.mold_quote.run({ scheme: 'mold/p2-verify/模具方案.mold', quantity: 200000, region: 'suzhou' }, runCtx)
     assert.equal(quote.ok, true, quote.error)
     const report = readJson(reportFile)
     assert.ok(report.cae && report.cae.schema === 'planb-mold/cae/v1', '重算报价后 report.cae 丢失')
-    const markdown = readTextIfExists(path.join(folder, 'scheme.md'))
-    assert.ok(markdown.includes('CAE 分析（研究级）'), '重算报价后 scheme.md 丢失 CAE 章节')
-    const html = readTextIfExists(path.join(folder, 'report.html'))
-    assert.ok(html.includes('CAE 分析（研究级）'), '重算报价后 report.html 丢失 CAE 章节')
+    const markdown = readTextIfExists(path.join(folder, '方案说明书.md'))
+    assert.ok(markdown.includes('CAE 分析（研究级）'), '重算报价后 方案说明书.md 丢失 CAE 章节')
+    const html = readTextIfExists(path.join(folder, '方案报告.html'))
+    assert.ok(html.includes('CAE 分析（研究级）'), '重算报价后 方案报告.html 丢失 CAE 章节')
     const scene = readJson(sceneFile)
     assert.ok(scene.manufacturing && scene.manufacturing.cae, '重算报价后 .mold CAE 摘要丢失')
     return '报价 ¥' + Math.round(Number(report.cost.totalCny)) + ' · CAE 章节与 .mold 摘要保留'
@@ -596,20 +598,20 @@ async function main() {
     const reference = await tools.mold_reference.run({ section: 'cae' }, runCtx)
     assert.equal(reference.ok, true, reference.error)
     const text = String(reference.output || '')
-    for (const marker of ['## 9. CAE（研究级，mold_cae）', 'solver-missing', 'C3D4', 'openInjMoldSim', '研究/筛选级']) {
+    for (const marker of ['## 9. CAE（研究级）', '热弹性分析', '注塑流动分析', '研究/筛选级']) {
       assert.ok(text.includes(marker), 'mold_reference CAE 章节缺失 ' + marker)
     }
     return '参考章节 ' + text.length + ' 字'
   })
 
-  await check('14 · 客户端 bundle 含 CAE 卡（data-cae / 研究级 / solver-missing）', () => {
+  await check('14 · 客户端 bundle 含 CAE 卡（data-cae / 研究级 / 注塑流动分析）', () => {
     const bundle = path.join(pluginRoot, 'client', 'index.js')
     assert.ok(fs.existsSync(bundle), 'client/index.js 缺失（先运行构建脚本）')
     const text = fs.readFileSync(bundle, 'utf8')
-    for (const marker of ['data-cae', 'CAE 分析（研究级）', '研究级', 'solver-missing']) {
+    for (const marker of ['data-cae', 'CAE 分析（研究级）', '研究级', '注塑流动分析']) {
       assert.ok(text.includes(marker), '客户端 bundle 缺少 ' + marker)
     }
-    assert.ok(text.includes('openInjMoldSim'), '客户端 bundle 缺少 openInjMoldSim 提示')
+    assert.ok(text.includes('注塑流动分析计算包'), '客户端 bundle 缺少注塑流动分析提示')
     return formatBytes(fs.statSync(bundle).size)
   })
 

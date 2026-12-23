@@ -17,26 +17,26 @@ iuniva 主机侧插件：把 **CADQuery（OCCT / OpenCascade）** 接入 Agent �
 
 ```json
 {
-  "name": "mounting-plate",
+  "name": "安装板",
   "summary": "120×80 安装板，四角 M4，中央凸台",
   "formats": ["step", "stl", "dxf", "svg"],
   "script": "result = cq.Workplane(\"XY\").box(120, 80, 8).faces(\">Z\").workplane().rect(90, 50, forConstruction=True).vertices().hole(4.5).edges(\"|Z\").fillet(3)"
 }
 ```
 
-4. 插件执行脚本 → 导出文件 → 返回文件列表、体积、包围盒**与脚本自身的 stdout**（自检 print 不再丢失），并注册交付物卡片。
+4. 插件执行脚本 → 导出文件 → 返回文件列表、体积、外形尺寸**与关键结果**（自检信息不再丢失）并注册交付物卡片。
 
 ## 工具
 
 | 工具 | 用途 |
 | --- | --- |
-| `cadquery_generate` | 执行 CADQuery 脚本并导出 STEP/STL/DXF/SVG + PNG 预览；返回体积/包围盒/脚本输出 |
+| `cadquery_generate` | 执行建模脚本并导出三维模型、二维图纸与预览图；返回体积、外形尺寸等关键结果；输出文件默认中文命名 |
 | `cadquery_reference` | 返回 CADQuery/OCCT 速查与示例（建模、孔、圆角、截面、装配） |
 | `cadquery_local` | 不用 LLM 的本地参数化模板（plate / bracket / flange / shaft / hinge） |
 | `cad_step_inspect` | STEP 特征识别与质量统计（孔/槽/台阶/通道/倒角/圆角） |
 | `cad_step_heal` | STEP 修复（缝合/清理）后重新导出 |
 | `cad_dxf_clean` | DXF 几何清理（重复线/零长线/细缝） |
-| `drawing_compare` | 单件 3D→2D 重投影叠图（IoU / 边线覆盖率 / overlay） |
+| `drawing_compare` | 单件重投影对比图（轮廓重合度、边线覆盖率、重投影对比.png） |
 
 ## 图纸 → 3D 确定性重建（drawing_reconstruct）
 
@@ -46,7 +46,7 @@ iuniva 主机侧插件：把 **CADQuery（OCCT / OpenCascade）** 接入 Agent �
 
 | 工具 | 用途 |
 | --- | --- |
-| `drawing_reconstruct` | 图纸文件/目录 → 逐件 STEP/STL/PNG + 重投影 overlay + `recon.json`（bbox/体积/孔/IoU/假设/needsReview）+ `recon-report.md` |
+| `drawing_reconstruct` | 图纸文件/目录 → 逐件三维模型/网格/预览图（零件.step / 零件.stl / 零件预览.png）+ 重投影对比图 + 中文《重建报告.md》；重建过程数据另存内部使用 |
 | `drawing_dxf_extract` / `drawing_dxf_audit` | DWG/DXF 读取与几何/标注/图层审计 |
 | `drawing_profile_extract` | 单视图轮廓提取，供 `cad_2d_to_3d` 拉伸 |
 | `cad_2d_to_3d`（cad-convert） | 仅适合**单个闭合轮廓**拉伸；多视图/图框图纸会被拆图检测拦下并提示改用 `drawing_reconstruct` |
@@ -66,7 +66,7 @@ iuniva 主机侧插件：把 **CADQuery（OCCT / OpenCascade）** 接入 Agent �
 | `drawing_assembly_build` | 通用装配计划（零件/STEP/位移/阵列 + 配合求解 + 干涉） |
 | `drawing_sheet_census` | 图纸张次/缺页审计：解析标题栏「共N张 第M张」，按产品代号汇总主套/借用件子套覆盖率，缺页转为 assumptions |
 | `drawing_compare` | 单件 3D→2D 重投影叠图 |
-| `drawing_deliver` | 交付包（DELIVERY.md + zip）；默认输出到 `~/Downloads/Planb/<name>/`，也可传 `outDir`（绝对路径，必须在会话工作区外）；禁止在项目/工作区内创建 `deliverables/` |
+| `drawing_deliver` | 交付包（《交付说明.md》+ 压缩包）；默认名称「图纸三维交付」，默认输出到 `~/Downloads/Planb/<name>/`，也可传 `outDir`（绝对路径，必须在会话工作区外）；禁止在项目/工作区内创建 `deliverables/` |
 
 脚本约定：
 
@@ -77,8 +77,9 @@ iuniva 主机侧插件：把 **CADQuery（OCCT / OpenCascade）** 接入 Agent �
 
 ## 2D 工程图
 
-本插件不再内置 2D 出图引擎；需要 STEP/IGES/STL → SVG/DXF/PNG/PDF/DWG 工程图时，调用同仓库的
-`planb-cad-convert` 工具 `cad_3d_to_2d`。CadQuery 脚本链路只负责 3D 几何与基础预览。
+脚本返回平面线框时可导出草图。实体 DXF 输出 1∶1 的俯视可见轮廓，保留多实体工作平面。STEP 导出后比较实体数、六个边界与单体体积，并返回校核数据。需要图框、正投影、尺寸和隐藏线时使用 `planb-cad-convert` 的 `cad_3d_to_2d`。参见[制图与实体质量校核](../../../docs/CAD/制图与实体质量校核.md)。
+
+图纸清理、钣金、通用提取及确定性重建共用 `host/drawing/drawing_units.py`。DXF 未声明单位时核对实际尺寸。重建的内部数据给出模型回读和沉孔深度来源，未确认孔深仅作区间中点预览。样条板的定位使用曲面极值，避免控制点外包范围引入整体平移。
 
 ## 安装与配置
 

@@ -37,6 +37,8 @@ const ORDER_SELECT = 'SELECT o.*, s.code AS supplier_code, s.name AS supplier_na
   ' m.code AS material_code, m.name AS material_name, m.spec AS material_spec, m.unit AS material_unit,' +
   ' b.code AS bom_code, w.name AS warehouse_name,' +
   ' (SELECT COALESCE(SUM(sm.amount), 0) FROM subcontract_materials sm WHERE sm.order_id = o.id) AS material_cost,' +
+  ' (SELECT COALESCE(SUM(CASE WHEN sm.required_qty - sm.issued_qty > 0.004 THEN sm.required_qty - sm.issued_qty ELSE 0 END), 0)' +
+  '   FROM subcontract_materials sm WHERE sm.order_id = o.id) AS pending_issue_qty,' +
   ' (SELECT COUNT(*) FROM subcontract_materials sm WHERE sm.order_id = o.id) AS material_count' +
   ' FROM subcontract_orders o'
 
@@ -122,6 +124,8 @@ function withCosts(row) {
     material_cost: materialCost,
     total_cost: round2(materialCost + Number(row.amount || 0)),
     pending_qty: round2(qty - received),
+    // 待发料数量合计：与发料接口按 BOM 未发数量出库的口径一致
+    pending_issue_qty: round2(row.pending_issue_qty),
     progress: qty > 0 ? round2(received / qty * 100) : 0,
   }
 }

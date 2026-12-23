@@ -24,9 +24,10 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PLUGIN_DIR = os.path.join(ROOT, "plugins", "native", "planb-cadquery", "host")
+ROOT = Path(__file__).resolve().parents[5]
+PLUGIN_DIR = str(Path(__file__).resolve().parents[2] / "host" / "drawing")
 OUT_DIR = os.path.join(ROOT, "build", "badcases")
 MARKER = "PLANB_BADCASES_RESULT "
 if PLUGIN_DIR not in sys.path:
@@ -479,25 +480,141 @@ def case_bulge_polyline(workdir):
     }
 
 
-def case_dwg_plate(workdir):
-    """
-    DWG 入口：转换通过质量门禁时才校验轮廓，否则跳过（不伪装成功）
-    """
-    source = os.path.join(ROOT, "plugins", "builtin", "planb-cad-convert", "samples", "sample-plate.dwg")
-    if not os.path.isfile(source):
-        return {"skipped": "缺少 sample-plate.dwg", "defectsBefore": None, "defectsAfter": None, "payload": {}, "failures": []}
-
+def curve_views(doc, workdir, name):
     import drawing_dxf
 
-    try:
-        payload = drawing_dxf.extract(source, workdir, render_preview=False)
-    except Exception as exc:
-        message = str(exc)
-        if "DWG" in message or "转换" in message:
-            return {"skipped": "DWG 转换不可用：" + message[:120], "defectsBefore": None, "defectsAfter": None, "payload": {}, "failures": []}
-        raise
+    recon = os.path.join(PLUGIN_DIR, "recon_core")
+    if recon not in sys.path:
+        sys.path.insert(0, recon)
+    import ir_from_dxf
+
+    path = write(doc, os.path.join(workdir, name + ".dxf"))
+    result = drawing_dxf.extract(path, workdir, render_preview=False)
+    raw = ir_from_dxf.extract_dxf(path, workdir, render_ir_preview=False)
+    return result, raw[0] if isinstance(raw, tuple) else raw
+
+
+def case_curve_units(workdir):
+    import math
+
+    failures = []
+    expected = {"lw": 30, "poly": 30, "spline": 43, "arc": 70, "ellipse": 50}
+    areas = {}
+    for units, mm in ((4, 1), (1, 25.4), (6, 1000)):
+        for kind, height in expected.items():
+            doc, msp = new_doc(units)
+            points = [(0, 0), (80/mm, 0), (80/mm, 30/mm), (0, 30/mm)]
+            if kind == "lw":
+                msp.add_lwpolyline([(x, y, -0.45 if i == 2 else 0)
+                                    for i, (x, y) in enumerate(points)], format="xyb", close=True)
+            elif kind == "poly":
+                polyline = msp.add_polyline2d(points, close=True)
+                polyline.vertices[2].dxf.bulge = -0.45
+            else:
+                msp.add_lwpolyline(points[3:] + points[:3])
+                if kind == "spline":
+                    msp.add_spline([(80/mm, 30/mm), (40/mm, 43/mm), (0, 30/mm)])
+                elif kind == "arc":
+                    msp.add_arc((40/mm, 30/mm), 40/mm, 0, 180)
+                else:
+                    msp.add_ellipse((40/mm, 30/mm), major_axis=(40/mm, 0), ratio=0.5, end_param=math.pi)
+            msp.add_circle((-15/mm, 8/mm), 3/mm, dxfattribs={"extrusion": (0, 0, -1)})
+            name = "curve-%d-%s" % (units, kind)
+            profile, ir = curve_views(doc, workdir, name)
+            view, rebuilt = profile["views"][0], ir["views"][0]
+            if ([view["widthMm"], view["heightMm"]] != [80, height] or not view["profileClosed"]
+                    or len(view["holes"]) != 1 or rebuilt["bboxMm"] != [0, 0, 80, height]
+                    or len(rebuilt["loops"]) != 2):
+                failures.append("%s 的尺寸、闭合或孔数不符" % name)
+                continue
+            outer, hole = rebuilt["loops"]
+            if abs(outer["areaMm2"] - areas.setdefault(kind, outer["areaMm2"])) > 0.02:
+                failures.append("%s 外形面积随单位变化" % name)
+            if (abs(hole["areaMm2"] - 9 * math.pi) > 0.001 or
+                    hole.get("circle") != {"cx": 15, "cy": 8, "r": 3}):
+                failures.append("%s 反向坐标系孔位或面积错误" % name)
+    if abs(areas.get("arc", 0) - (2400 + math.pi * 800)) > 1:
+        failures.append("半圆弧外形面积偏差超过 1 mm²")
+    doc, msp = new_doc()
+    msp.add_lwpolyline([(0, 0, 0), (80, 0, 0), (80, 30, -1), (0, 30, 0)], format="xyb", close=True)
+    import drawing_dxf
+
+    path = write(doc, os.path.join(workdir, "self-crossing-arc.dxf"))
+    if drawing_dxf.extract(path, workdir, render_preview=False)["views"][0]["profileClosed"]:
+        failures.append("自交凹弧被误报为有效闭环")
+    return {"defectsBefore": 0, "defectsAfter": len(failures), "payload": areas, "failures": failures}
+
+
+def case_dimension_scale(workdir):
+    failures = []
+    samples = ((1, 25.4, (1,), 1), (1, 25.4, (25.4,), 1), (4, 1, (2, 2), 2),
+               (4, 1, (1, 2), 1), (6, 1000, (1,), 1), (4, 1, (), 1))
+    for index, (units, mm, ratios, expected) in enumerate(samples):
+        doc, msp = new_doc(units)
+        msp.add_lwpolyline([(0, 0), (40/mm, 0), (40/mm, 30/mm), (0, 30/mm)], close=True)
+        for offset, ratio in enumerate(ratios):
+            dim = msp.add_linear_dim(base=(0, (12 + 6 * offset)/mm), p1=(0, 0),
+                                     p2=(40/mm, 30/mm), override={"dimlfac": ratio})
+            dim.render()
+        name = "dimension-scale-%d" % index
+        profile, ir = curve_views(doc, workdir, name)
+        view, rebuilt = profile["views"][0], ir["views"][0]
+        if (view["widthMm"] != 40 * expected or rebuilt["bboxMm"][2] != 40 * expected
+                or abs(rebuilt["loops"][0]["areaMm2"] - 1200 * expected**2) > 0.01):
+            failures.append("%s 投影长度、单位或面积错误" % name)
+        if len(set(ratios)) > 1:
+            if any(not data["calibration"].get("requiresReview") for data in (profile, ir)):
+                failures.append("混合比例未提示复核")
+        elif ratios and (not view["dimensions"] or view["dimensions"][0]["value"] != 40 * expected):
+            failures.append("%s 标注值未换算到毫米" % name)
+    for units, title, review, width in ((4, "1:1", False, 40), (4, "比例 1∶2", True, 80),
+                                         (0, "1:1", True, 40), (4, "SCALE 2:1", True, 20)):
+        doc, msp = new_doc(units)
+        msp.add_lwpolyline([(0, 0), (40, 0), (40, 30), (0, 30)], close=True)
+        msp.add_text(title, height=2, dxfattribs={"insert": (4, -10)})
+        profile, ir = curve_views(doc, workdir, "title-%d-%d" % (units, width))
+        if (any(data["calibration"]["requiresReview"] != review for data in (profile, ir))
+                or profile["views"][0]["widthMm"] != width or ir["views"][0]["bboxMm"][2] != width):
+            failures.append("图纸比例 %s 与单位 %d 标定或复核状态错误" % (title, units))
+    return {"defectsBefore": 0, "defectsAfter": len(failures), "payload": {}, "failures": failures}
+
+
+def case_dwg_plate(workdir):
+    """
+    无图块的多孔板可核对二维几何，但不可绕过三维结构检查
+    """
+    import shutil
+    import tempfile
+    import drawing_dxf
+    import dwg_convert
+
+    converter = shutil.which("dwgadd")
+    if not converter or not shutil.which("dwg2dxf"):
+        return {"skipped": "缺少 dwgadd 或 dwg2dxf", "defectsBefore": None,
+                "defectsAfter": None, "payload": {}, "failures": []}
+    grid = [(x, y, 1) for x in range(5, 100, 5) for y in range(30, 56, 5)]
+    holes = [(28, 17, 5)] + grid
+    lines = ["HEADER.EXTMIN = (0 0 0)", "HEADER.EXTMAX = (100 60 0)", "HEADER.INSUNITS = 4",
+             "line (0 0 0) (100 0 0)", "line (100 0 0) (100 60 0)",
+             "line (100 60 0) (0 60 0)", "line (0 60 0) (0 0 0)"]
+    lines.extend("circle (%d %d 0) %d" % hole for hole in holes)
+    with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+        source = Path(tmp) / "plate.add"
+        source.write_text("\n".join(lines) + "\n", encoding="ascii")
+        target = os.path.join(tmp, "sample-plate.dwg")
+        subprocess.run([converter, "--as", "r2000", "-o", target, str(source)],
+                       capture_output=True, timeout=30, check=True)
+        result = dwg_convert.convert(target, tmp, converter="libredwg")
+        payload = drawing_dxf.extract(result["dxf"], tmp, render_preview=False)
     view = (payload.get("views") or [{}])[0]
     failures = []
+    if result["ok"] or not result["validation"]["errors"]:
+        failures.append("无块结构的 DWG 未报告三维重建阻断原因")
+    if (view.get("widthMm"), view.get("heightMm")) != (100, 60):
+        failures.append("DWG 外形尺寸与 100 × 60 mm 不符")
+    actual = sorted((item["x"], 60 - item["y"], item["radius"]) for item in view.get("holes", []))
+    if actual != sorted(holes):
+        failures.append("DWG 多孔板丢孔或孔径、孔位错误")
     if payload.get("viewCount", 0) < 1:
         failures.append("DWG 未产出视图")
     if not view.get("profilePointsMm"):
@@ -646,6 +763,8 @@ CASES = [
     ("dxf-centerline-profile", case_centerline_profile, "profile"),
     ("dxf-closure-primitives", case_closure_primitives, "unit"),
     ("dxf-bulge-polyline", case_bulge_polyline, "bulge"),
+    ("dxf-curve-units", case_curve_units, "profile"),
+    ("dxf-dimension-scale", case_dimension_scale, "compat"),
     ("dxf-dwg-plate", case_dwg_plate, "integration"),
     ("dxf-overshoot-profile", case_overshoot_profile, "profile"),
     ("dxf-hatch-section", case_hatch_section, "hatch"),

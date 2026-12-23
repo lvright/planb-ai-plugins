@@ -51,17 +51,17 @@ function normalizeEntry(raw, baseDir, index) {
   if (step) {
     const absolute = path.resolve(baseDir, step)
     if (absolute !== baseDir && !absolute.startsWith(baseDir + path.sep)) {
-      throw new Error('目录条目 ' + normalized.code + ' 的 STEP 路径越出目录：' + step)
+      throw new Error('目录条目 ' + normalized.code + ' 的三维模型路径越出目录：' + step)
     }
     if (!/\.(step|stp)$/i.test(absolute)) {
-      throw new Error('目录条目 ' + normalized.code + ' 的 STEP 不是 .step/.stp：' + step)
+      throw new Error('目录条目 ' + normalized.code + ' 的三维模型文件类型不支持：' + step)
     }
     if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
-      throw new Error('目录条目 ' + normalized.code + ' 的 STEP 不存在：' + step)
+      throw new Error('目录条目 ' + normalized.code + ' 的三维模型不存在：' + step)
     }
     const bytes = fs.statSync(absolute).size
     if (bytes > MAX_STEP_BYTES) {
-      throw new Error('目录条目 ' + normalized.code + ' 的 STEP 超过 80 MB：' + step)
+      throw new Error('目录条目 ' + normalized.code + ' 的三维模型超过 80 MB：' + step)
     }
     normalized.stepPath = absolute
     normalized.stepBytes = bytes
@@ -76,11 +76,11 @@ export function loadVendorCatalog(indexPath, options = {}) {
   }
   const indexFile = path.resolve(configured)
   if (!fs.existsSync(indexFile) || !fs.statSync(indexFile).isFile()) {
-    return { schema: SCHEMA, loaded: false, entries: [], warnings: ['供应商目录索引不存在：' + indexFile] }
+    return { schema: SCHEMA, loaded: false, entries: [], warnings: ['供应商目录索引不存在，请检查设置中的目录索引路径'] }
   }
   const raw = JSON.parse(fs.readFileSync(indexFile, 'utf8'))
   if (text(raw.schema) !== SCHEMA) {
-    throw new Error('供应商目录 schema 不匹配，期望 ' + SCHEMA + '，实际 ' + text(raw.schema, '空'))
+    throw new Error('供应商目录版本不匹配，请检查目录索引文件')
   }
   const baseDir = path.dirname(indexFile)
   const entries = []

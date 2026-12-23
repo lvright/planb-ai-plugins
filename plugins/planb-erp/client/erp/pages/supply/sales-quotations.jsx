@@ -10,15 +10,17 @@
 import React, { useMemo, useState } from 'react'
 import { api } from '../../api.js'
 import { useDebounced, useErp, useQuery } from '../../hooks.js'
+import { useFocusDetail } from '../../focus.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, Input, Kpi,
   PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { ApprovalWorkflowDrawer } from '../../approval-flow.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { date, money, periodLabel, qty, statusLabel } from '../../format.js'
 import {
-  ApprovalLaunchModal, ApprovalStatusBadge, approvalStatusMeta, canLaunchApproval,
+  ApprovalLaunchModal, ApprovalStatusBadge, approvalStatusMeta,
   requireBusinessApproval, submitApprovalBatch,
 } from './approval-launch.jsx'
 import {
@@ -101,6 +103,7 @@ function emptyForm(period, warehouses) {
 export default function SalesQuotationsPage() {
   const { toast, confirm, currentUser, refreshBootstrap } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed })
   const lookups = useLookups({ customers: true, materials: true, warehouses: true, employees: true })
 
   const [keyword, setKeyword] = useState('')
@@ -122,6 +125,7 @@ export default function SalesQuotationsPage() {
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
   const [detailId, setDetailId] = useState(0)
+  useFocusDetail('sales-quotations', setDetailId)
   const [approvalRow, setApprovalRow] = useState(null)
   // 就地审批目标：只记单据类型与主键，抽屉自己按 /approvals/latest 查申请
   const [approvalTarget, setApprovalTarget] = useState(null)
@@ -145,7 +149,17 @@ export default function SalesQuotationsPage() {
   }, [latestQuery.data])
   const latestOf = (row) => (row ? latestMap.get(String(row.id)) || null : null)
   const confirmRequiresApproval = Boolean(quotationFlow && quotationFlow.enabled && quotationFlow.require_approval)
-  const confirmBlockedByApproval = (row) => confirmRequiresApproval && String((row && row.approval_status) || 'none') !== 'approved'
+  // 审批流程要求审核时，确认报价与下推销售订单都必须先审批通过；待审批一律视为未通过
+  const approvalAllowed = (row) => !confirmRequiresApproval || String((row && row.approval_status) || 'none') === 'approved'
+  const hasApprovalRecord = (row) => Boolean(row) && (Boolean(latestOf(row)) || String(row.approval_status || 'none') !== 'none')
+  const canLaunch = (row) => allow({ statuses: ['draft'], approval: 'launchable' }, row)
+  const canEditDraft = (row) => allow({ statuses: ['draft'], approval: 'not_pending' }, row)
+  const canDeleteDraft = (row) => allow({ statuses: ['draft'], approval: 'not_pending' }, row)
+  const canCancel = (row) => allow({ statuses: ['draft', 'confirmed'], approval: 'not_pending' }, row)
+  const canConfirm = (row) => allow({ statuses: ['draft'], approval: 'not_pending', when: (item) => approvalAllowed(item) }, row)
+  // 宿主转单只校验「已确认 + 未转单/未作废 + 期间开放」；确认时已把过审批关，历史已确认报价保留转单能力
+  const canConvert = (row) => allow({ statuses: ['confirmed'], approval: 'not_pending' }, row)
+  const canCreate = canWrite && !guard.currentClosed
   const reloadApprovals = () => { latestQuery.reload() }
   /** 就地打开当前报价单的审批流抽屉，不再跳审批中心总列表。 */
   const openApprovalFor = (row) => {
@@ -382,26 +396,27 @@ export default function SalesQuotationsPage() {
       render: (row) => {
         const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
         // 未提交审核 / 已驳回 / 已撤销可再次提交审核
-        if (canLaunchApproval(row.approval_status)) {
+        if (canLaunch(row)) {
           items.push({ key: 'approval-launch', icon: 'send', label: '提交审核', onClick: () => setApprovalRow(row) })
         }
-        // 「查看审批」仅待审批申请显示；已通过 / 已驳回 / 已撤销只保留审批状态徽标，不再提供审批动作
-        if (row.approval_status === 'pending') {
+        // 「查看审批」是只读动作，存在审批记录即可查看
+        if (hasApprovalRecord(row)) {
           items.push({ key: 'approval-view', icon: 'check-circle', label: '查看审批', shortLabel: '审批', onClick: () => openApprovalFor(row) })
         }
-        const approvalPending = row.approval_status === 'pending'
-        if (row.status === 'draft') {
+        if (canEditDraft(row)) {
           items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEditRow(row) })
-          items.push({
-            key: 'confirm', label: confirmBlockedByApproval(row) ? '需审批通过后确认' : '确认报价',
-            disabled: confirmBlockedByApproval(row), onClick: () => confirmQuotation(row),
-          })
-          if (!approvalPending) items.push({ key: 'cancel', label: '作废报价', danger: true, onClick: () => cancelQuotation(row) })
+        }
+        if (canConfirm(row)) {
+          items.push({ key: 'confirm', label: '确认报价', onClick: () => confirmQuotation(row) })
+        }
+        if (canCancel(row)) {
+          items.push({ key: 'cancel', label: '作废报价', danger: true, onClick: () => cancelQuotation(row) })
+        }
+        if (canDeleteDraft(row)) {
           items.push({ key: 'delete', label: '删除草稿', danger: true, onClick: () => removeQuotation(row) })
         }
-        if (row.status === 'confirmed') {
+        if (canConvert(row)) {
           items.push({ key: 'convert', label: '下推销售订单', shortLabel: '下推', onClick: () => convertQuotation(row) })
-          if (!approvalPending) items.push({ key: 'cancel', label: '作废报价', danger: true, onClick: () => cancelQuotation(row) })
         }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
       },
@@ -452,15 +467,13 @@ export default function SalesQuotationsPage() {
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const launchers = list.filter((row) => canLaunchApproval(row.approval_status))
-    const drafts = list.filter((row) => row.status === 'draft')
+    const launchers = list.filter((row) => canLaunch(row))
+    const confirmable = list.filter((row) => canConfirm(row))
+    const deletable = list.filter((row) => canDeleteDraft(row))
     const items = []
     if (launchers.length) items.push({ key: 'approval-launch', label: '批量提交审核', onClick: async () => { await runApprovalBatch(launchers, helpers) } })
-    if (drafts.length) {
-      const confirmable = drafts.filter((row) => !confirmBlockedByApproval(row))
-      if (confirmable.length) items.push({ key: 'confirm', label: '批量确认 (' + confirmable.length + ')', onClick: async () => { await batchAction('confirm', confirmable, '确认'); helpers.clear() } })
-      items.push({ key: 'delete', label: '批量删除 (' + drafts.length + ')', danger: true, onClick: async () => { await batchAction('delete', drafts, '删除'); helpers.clear() } })
-    }
+    if (confirmable.length) items.push({ key: 'confirm', label: '批量确认 (' + confirmable.length + ')', onClick: async () => { await batchAction('confirm', confirmable, '确认'); helpers.clear() } })
+    if (deletable.length) items.push({ key: 'delete', label: '批量删除 (' + deletable.length + ')', danger: true, onClick: async () => { await batchAction('delete', deletable, '删除'); helpers.clear() } })
     return items
   }
 
@@ -476,7 +489,7 @@ export default function SalesQuotationsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} title="新增销售报价单">新增报价单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate} title="新增销售报价单">新增报价单</Button> : null}
           </>
         )}
       />
@@ -523,7 +536,7 @@ export default function SalesQuotationsPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的销售报价单"
           emptyDescription="调整筛选条件，或新建一张报价单作为客户选型与下推销售订单的依据。"
-          emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增报价单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增报价单</Button> : undefined}
         />
       )}
 
@@ -592,28 +605,17 @@ export default function SalesQuotationsPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            {canLaunchApproval(detailRow.approval_status) ? (
+            {canLaunch(detailRow) ? (
               <Button icon="send" onClick={() => setApprovalRow(detailRow)}>提交审核</Button>
             ) : null}
-            {detailRow.approval_status === 'pending' ? (
+            {hasApprovalRecord(detailRow) ? (
               <Button icon="check-circle" onClick={() => openApprovalFor(detailRow)}>查看审批</Button>
             ) : null}
-            {detailRow.status === 'draft' ? (
-              <>
-                <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
-                <Button icon="trash" variant="outline" onClick={() => removeQuotation(detailRow)}>删除</Button>
-                {detailRow.approval_status === 'pending' ? null : <Button icon="x-circle" variant="outline" onClick={() => cancelQuotation(detailRow)}>作废报价</Button>}
-                <Button icon="check-circle" variant="primary" disabled={confirmBlockedByApproval(detailRow)}
-                  title={confirmBlockedByApproval(detailRow) ? '需审批通过后才能确认报价' : '确认报价'}
-                  onClick={() => confirmQuotation(detailRow)}>{confirmBlockedByApproval(detailRow) ? '需审批通过后确认' : '确认报价'}</Button>
-              </>
-            ) : null}
-            {detailRow.status === 'confirmed' ? (
-              <>
-                {detailRow.approval_status === 'pending' ? null : <Button icon="x-circle" variant="outline" onClick={() => cancelQuotation(detailRow)}>作废报价</Button>}
-                <Button icon="shopping-cart" variant="primary" onClick={() => convertQuotation(detailRow)}>下推销售订单…</Button>
-              </>
-            ) : null}
+            {canEditDraft(detailRow) ? <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button> : null}
+            {canDeleteDraft(detailRow) ? <Button icon="trash" variant="outline" onClick={() => removeQuotation(detailRow)}>删除</Button> : null}
+            {canCancel(detailRow) ? <Button icon="x-circle" variant="outline" onClick={() => cancelQuotation(detailRow)}>作废报价</Button> : null}
+            {canConfirm(detailRow) ? <Button icon="check-circle" variant="primary" onClick={() => confirmQuotation(detailRow)}>确认报价</Button> : null}
+            {canConvert(detailRow) ? <Button icon="shopping-cart" variant="primary" onClick={() => convertQuotation(detailRow)}>下推销售订单…</Button> : null}
             {detailRow.status === 'converted' ? (
               <span className="erp-small erp-muted" style={{ marginLeft: 'auto' }}>已生成销售订单：{detailRow.order_number || '—'}</span>
             ) : null}

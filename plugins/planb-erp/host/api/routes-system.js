@@ -5,6 +5,7 @@ import path from 'node:path'
 import { all, get, nowStamp, run, text, today } from '../services/common.js'
 import { buildDashboard } from '../services/dashboard.js'
 import { authPayloadOf } from '../services/auth.js'
+import { DEFAULT_PRINT_SETTINGS, readPrintSettings, savePrintSettings } from '../services/print-settings.js'
 import { paginationOf, queryText, requireText } from './helpers.js'
 
 function periodsOf(db) {
@@ -35,6 +36,7 @@ export function buildBootstrap(store) {
     plugin: 'planb-erp',
     today: today(),
     company,
+    printSettings: readPrintSettings(store),
     periods,
     currentPeriod: current,
     currentPeriodStatus: currentRow ? currentRow.status : 'open',
@@ -75,6 +77,7 @@ export const routes = [
     try { organizations = api.store.organizationSummary() } catch (error) { api.store.logger.warn('组织信息读取失败：' + String(error)) }
     return {
       company: companyOf(api.store),
+      printSettings: readPrintSettings(api.store),
       periods: periodsOf(api.store.requireDb()),
       storage: api.store.info(),
       seededAt: api.store.meta('seeded_at'),
@@ -101,6 +104,23 @@ export const routes = [
     try { api.store.refreshOrganizationFromCompany() } catch (error) { api.store.logger.warn('组织公司档案同步失败：' + String(error)) }
     api.audit('company.update', 'company', '1', '')
     return { company: companyOf(api.store) }
+  }],
+  ['GET', '/print-settings', (api) => ({
+    settings: readPrintSettings(api.store),
+    company: companyOf(api.store),
+    defaults: DEFAULT_PRINT_SETTINGS,
+  })],
+  ['PUT', '/print-settings', (api) => {
+    let actor = ''
+    try {
+      const user = api.store.currentUser()
+      actor = user ? (user.display_name || user.username || '') : ''
+    } catch (error) {
+      actor = ''
+    }
+    const settings = savePrintSettings(api.store, api.body || {}, actor)
+    api.audit('print-settings.update', 'print-settings', '1', JSON.stringify({ show_logo: settings.show_logo, show_company: settings.show_company, has_logo: Boolean(settings.logo) }))
+    return { settings }
   }],
   ['GET', '/audit-logs', (api) => {
     const db = api.store.requireDb()

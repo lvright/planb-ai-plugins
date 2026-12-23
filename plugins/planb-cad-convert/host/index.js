@@ -39,6 +39,49 @@ const DEFAULT_TIMEOUT_SECONDS = 180
 const MAX_TIMEOUT_SECONDS = 600
 const DEFAULT_OUTPUT_SUBDIR = 'cad-convert'
 
+const FORMAT_LABELS = {
+  svg: '矢量图纸',
+  dxf: '二维图纸',
+  png: '预览图',
+  pdf: '图纸文件',
+  dwg: '图纸文件',
+  step: '三维模型',
+  stl: '三维模型',
+  json: '装配信息',
+}
+const SOURCE_LABELS = {
+  step: '三维模型',
+  stp: '三维模型',
+  iges: '三维模型',
+  igs: '三维模型',
+  stl: '三维模型',
+  dxf: '二维图纸',
+  dwg: '二维图纸',
+  svg: '矢量图纸',
+  pdf: '图纸文件',
+  image: '图片',
+}
+const VIEW_LABELS = {
+  front: '主视图',
+  top: '俯视图',
+  right: '右视图',
+  left: '左视图',
+  back: '后视图',
+  bottom: '仰视图',
+  iso: '轴测图',
+}
+const ORIENTATION_LABELS = { landscape: '横向', portrait: '纵向' }
+const STEM_WORDS = {
+  drawing: '图纸', drawings: '图纸', part: '零件', parts: '零件', assembly: '装配',
+  assemblies: '装配', bracket: '支架', plate: '板件', sheet: '图纸', sheets: '图纸',
+  model: '模型', models: '模型', box: '方盒', cylinder: '圆柱', solid: '实体',
+  sketch: '草图', profile: '轮廓', outline: '轮廓', housing: '外壳', cover: '盖板',
+  base: '底座', shaft: '轴', flange: '法兰', gear: '齿轮', fixture: '夹具',
+  sample: '样例', test: '测试', scheme: '方案', report: '报告', quote: '报价单',
+  template: '模板', product: '产品', design: '设计', mount: '安装件', core: '核心',
+  total: '总成', conveyor: '输送线', isometric: '轴测图', selection: '选区',
+}
+
 const PYTHON_CANDIDATES = [
   process.env.PLANB_CAD_CONVERT_PYTHON,
   '/opt/anaconda3/bin/python3',
@@ -109,11 +152,69 @@ function isInside(root, target) {
 
 function safeName(input, fallback) {
   const base = typeof input === 'string' && input.trim() !== '' ? input.trim() : fallback
-  const cleaned = String(base || 'convert')
+  const cleaned = String(base || '图纸')
     .replace(/[^\w\u4e00-\u9fa5.-]+/g, '_')
     .replace(/^[._]+/, '')
     .slice(0, 64)
-  return cleaned === '' ? 'convert' : cleaned
+  return cleaned === '' ? '图纸' : cleaned
+}
+
+function hasChinese(value) {
+  return /[\u3400-\u9fff]/.test(String(value || ''))
+}
+
+function formatLabel(format) {
+  return FORMAT_LABELS[String(format || '').toLowerCase()] || '文件'
+}
+
+function sourceLabel(format) {
+  return SOURCE_LABELS[String(format || '').toLowerCase()] || '图纸'
+}
+
+function viewLabel(name) {
+  return VIEW_LABELS[String(name || '').toLowerCase()] || '视图'
+}
+
+function translateStem(stem) {
+  const raw = String(stem || '').trim()
+  if (raw === '') return ''
+  if (hasChinese(raw)) return raw
+  const tokens = raw.toLowerCase().split(/[-_\s.]+/).filter(Boolean)
+  if (tokens.length === 0) return ''
+  const mapped = []
+  for (const token of tokens) {
+    if (/^\d+$/.test(token)) {
+      mapped.push(token)
+      continue
+    }
+    const word = STEM_WORDS[token]
+    if (!word) return ''
+    mapped.push(word)
+  }
+  return mapped.join('')
+}
+
+function defaultNameFor3d(inputPath, options) {
+  const stem = path.basename(inputPath, path.extname(inputPath))
+  const translated = translateStem(stem)
+  if (translated !== '') return translated
+  if (options.sheet === 'six' || options.views.length >= 6) return '六视图'
+  if (options.sheet === 'parts') return '零件图'
+  if (options.sheet === 'combined') return '装配图'
+  if (options.views.length === 3 && ['front', 'top', 'right'].every((item) => options.views.includes(item))) {
+    return '三视图'
+  }
+  if (options.views.length === 1) return viewLabel(options.views[0])
+  return '工程图'
+}
+
+function defaultNameFor2d(inputPath, options) {
+  const stem = path.basename(inputPath, path.extname(inputPath))
+  const translated = translateStem(stem)
+  if (translated !== '') return translated
+  if (options.assembly) return '装配模型'
+  if (options.formats.length === 1 && options.formats[0] === 'png') return '三维预览图'
+  return '三维实体'
 }
 
 function safeSubdir(input) {
@@ -156,7 +257,7 @@ function bboxLine(bbox) {
   const y = Number(bbox.y)
   const z = Number(bbox.z)
   if (![x, y, z].every((value) => Number.isFinite(value))) return null
-  return '包围盒：' + Math.round(x * 100) / 100 + ' × ' + Math.round(y * 100) / 100 + ' × ' + Math.round(z * 100) / 100 + ' mm'
+  return '外形尺寸：' + Math.round(x * 100) / 100 + ' × ' + Math.round(y * 100) / 100 + ' × ' + Math.round(z * 100) / 100 + ' 毫米'
 }
 
 /**
@@ -168,7 +269,7 @@ function bboxLine(bbox) {
  */
 function resolveInput(raw, workspacePath, allowedExtensions) {
   const source = typeof raw === 'string' ? raw.trim() : ''
-  if (source === '') throw new Error('缺少参数：path（工作区相对路径或可读绝对路径）')
+  if (source === '') throw new Error('缺少输入文件路径：请提供工作区相对路径或可读的绝对路径')
   const absolute = path.isAbsolute(source)
   let workspaceRoot = ''
   if (!absolute) {
@@ -187,7 +288,7 @@ function resolveInput(raw, workspacePath, allowedExtensions) {
     throw new Error('输入文件不存在或不可读：' + source)
   }
   if (!absolute && !isInside(workspaceRoot, realPath)) {
-    throw new Error('相对路径不能超出当前工作区：' + source + '。外部文件（例如 Composer 上传的附件）请直接使用其绝对路径。')
+    throw new Error('相对路径不能超出当前工作区：' + source + '。工作区外的文件请直接填写其绝对路径。')
   }
   let stat
   try {
@@ -202,7 +303,7 @@ function resolveInput(raw, workspacePath, allowedExtensions) {
   }
   const ext = path.extname(realPath).toLowerCase()
   if (!allowedExtensions.has(ext)) {
-    throw new Error('不支持的文件类型 ' + ext + '；支持：' + [...allowedExtensions].join(' / ') + '（' + source + '）')
+    throw new Error('不支持的文件类型 ' + ext + '；请输入受支持的图纸或三维模型文件（' + source + '）')
   }
   return { path: realPath, mode: absolute ? 'absolute' : 'workspace', bytes: stat.size, ext, source }
 }
@@ -291,7 +392,7 @@ function normalizeFormats3d(input, fallbackInput) {
   for (const item of requested) {
     const value = String(item).trim().toLowerCase().replace(/^\./, '')
     if (!FORMATS_3D_TO_2D.has(value)) {
-      throw new Error('format 无效：' + item + '；cad_3d_to_2d 支持 ' + [...FORMATS_3D_TO_2D].join(' / '))
+      throw new Error('输出格式无效：' + item + '；支持矢量图纸、二维图纸、预览图、PDF 和 DWG 图纸')
     }
     if (!formats.includes(value)) formats.push(value)
   }
@@ -310,7 +411,7 @@ function normalizeFormats2d(input, fallbackInput) {
     if (FORMATS_2D_TO_3D.has(value) && !formats.includes(value)) formats.push(value)
   }
   if (Array.isArray(requested) && requested.length > 0 && formats.length === 0) {
-    throw new Error('formats 无效；cad_2d_to_3d 支持 step / stl / png')
+    throw new Error('输出格式无效；支持三维模型（STEP、STL）和预览图')
   }
   return formats.length > 0 ? formats : ['step', 'stl', 'png']
 }
@@ -341,9 +442,9 @@ function buildDeliverable(file, name, summary, tool) {
   const id = 'cad-convert-' + crypto.createHash('sha1').update(relative + ':' + file.bytes).digest('hex').slice(0, 12)
   let defaultDescription
   if (tool === TOOL_3D_TO_2D) {
-    defaultDescription = name + ' · 正式工程图（' + file.format.toUpperCase() + '）'
+    defaultDescription = name + ' · ' + (file.format === 'png' ? '图纸预览图' : '工程图纸')
   } else {
-    defaultDescription = name + ' · 3D 实体（' + file.format.toUpperCase() + '）'
+    defaultDescription = name + ' · ' + (file.format === 'png' ? '三维预览图' : '三维模型')
   }
   return {
     id,
@@ -382,7 +483,7 @@ function validateOutputFiles(payload, workspacePath, outDir) {
 function filesLines(workspacePath, files) {
   return files.map((file) => {
     const relative = path.relative(workspacePath, file.path).split(path.sep).join('/')
-    return '· ' + relative + ' (' + file.format.toUpperCase() + ', ' + formatBytes(file.bytes) + ')'
+    return '· ' + relative + '（' + formatLabel(file.format) + '，' + formatBytes(file.bytes) + '）'
   })
 }
 
@@ -395,15 +496,15 @@ function payloadError(payload, fallback) {
 }
 
 function missingPythonError() {
-  return '未找到可用的 CAD 转换 Python 环境（需要 cadquery / OCP / ezdxf / Pillow）。'
-    + '默认使用 /opt/anaconda3/bin/python3，也可在插件设置里填写 Python 解释器路径，'
-    + '或设置环境变量 PLANB_CAD_CONVERT_PYTHON。'
+  return '当前环境缺少 CAD 转换所需的组件，暂时无法转换。'
+    + '请在插件设置中检查 CAD 转换环境配置，或联系管理员确认相关组件已安装后重试。'
 }
 
 function optionalArgs(args) {
   const keys = [
     'sheet', 'paper', 'orientation', 'drawingScale', 'title', 'drawingNumber', 'revision',
     'date', 'projection', 'includeHidden', 'includeDimensions', 'includeBalloons', 'includeParts', 'maxParts', 'partViews',
+    'dimensions', 'callouts', 'gdt', 'datums',
     'template', 'company', 'material', 'processFlow', 'preparedBy', 'verifiedBy', 'approvedBy',
     'subtitle', 'weight', 'designer', 'checker', 'approver', 'process', 'standardizer', 'stage',
     'page', 'dpi', 'pixelSize', 'rasterMode', 'threshold', 'pdfMode', 'pdfScale',
@@ -425,7 +526,7 @@ function optionalArgs(args) {
  */
 async function runViewDetect(python, pluginDir, inputPath) {
   const scriptPath = path.join(pluginDir, 'host', 'view_detect.py')
-  if (!fs.existsSync(scriptPath)) return { ok: false, reason: '插件缺少 host/view_detect.py' }
+  if (!fs.existsSync(scriptPath)) return { ok: false, reason: '拆图检测组件缺失' }
   const run = await runProcess(python, [scriptPath, JSON.stringify({ path: inputPath })], {
     timeoutMs: 120000,
     maxBuffer: 16 * 1024 * 1024,
@@ -434,12 +535,12 @@ async function runViewDetect(python, pluginDir, inputPath) {
   const stdout = String(run.stdout || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_VIEW_DETECT_RESULT '))
   if (!line) {
-    return { ok: false, reason: '拆图检测没有返回结果' + (run.stderr ? '：' + tail(run.stderr, 300) : '') }
+    return { ok: false, reason: '拆图检测没有返回结果' }
   }
   try {
     return JSON.parse(line.slice('PLANB_VIEW_DETECT_RESULT '.length))
-  } catch (error) {
-    return { ok: false, reason: '拆图检测结果无法解析：' + String(error) }
+  } catch {
+    return { ok: false, reason: '拆图检测结果无法识别' }
   }
 }
 
@@ -468,17 +569,17 @@ function conversionSuggestion(errorText) {
   const text = String(errorText || '')
   const tips = []
   if (/EPERM|EACCES|Permission|permission|TCC/i.test(text)) {
-    tips.push('输出/临时目录被系统拒绝写入（macOS TCC 或沙箱权限）：换一个可写工作区，或授权后重试。')
+    tips.push('输出目录无法写入：请换一个可写的工作区，或在系统隐私设置中授权后重试。')
   }
-  if (/DWG|dwg/i.test(text)) tips.push('DWG 需要 ODA File Converter 或 LibreDWG（dwg2dxf）；装好后重试，或让用户先导出 DXF。')
-  if (/PDF|fitz|PyMuPDF/i.test(text)) tips.push('PDF 输入需要 PyMuPDF（python3 -m pip install pymupdf）；扫描件请走图片链路。')
+  if (/DWG|dwg/i.test(text)) tips.push('DWG 图纸需要本机具备转换能力；请先另存为 DXF 图纸后再转换。')
+  if (/PDF|fitz|PyMuPDF/i.test(text)) tips.push('PDF 输入需要本机支持 PDF 图纸读取；扫描件或图片请改用图片格式输入。')
   if (/没有可用的输出文件|输出文件|FileNotFound|ENOENT/i.test(text)) {
-    tips.push('转换完成但没有可用文件：检查输出目录可写性、磁盘空间；先用 drawing_dxf_extract 验证单文件可解析。')
+    tips.push('转换完成但没有可用文件：请检查输出目录是否可写、磁盘空间是否充足后重试。')
   }
   if (/没有返回结果|stderr|退出码|崩溃|超时|timeout/i.test(text)) {
-    tips.push('runner 没有正常返回通常是 Python 崩溃或超时：先单独跑 drawing_dxf_extract 看提取是否正常，再重试本工具。')
+    tips.push('转换过程没有正常完成：请确认输入文件可以正常打开，稍后重试；仍失败请联系管理员检查转换环境。')
   }
-  tips.push('整套 2D 图纸 → 3D 请改用 drawing_reconstruct（确定性重建，带 needsReview 与重投影校验）；本工具只负责单个闭合轮廓拉伸。')
+  tips.push('整套多视图二维图纸请改用图纸还原功能重建三维模型；本工具只适合单个闭合轮廓的拉伸。')
   return tips
 }
 
@@ -498,7 +599,7 @@ async function convert3dTo2d(args, runCtx, config, runnerPath, logger) {
     return { ok: false, output: '', error: '当前权限模式为只读，无法写入转换结果；请切换到工作区写入模式', durationMs: Date.now() - startedAt }
   }
   try {
-    if (!fs.existsSync(runnerPath)) return { ok: false, output: '', error: '插件缺少 runner.py，无法执行转换', durationMs: Date.now() - startedAt }
+    if (!fs.existsSync(runnerPath)) return { ok: false, output: '', error: '转换组件不完整，暂时无法执行转换，请重新安装插件', durationMs: Date.now() - startedAt }
     const input = resolveInput(args.path, workspacePath, INPUT_3D_EXTENSIONS)
     const formats = normalizeFormats3d(args.formats, args.format)
     const views = normalizeViews(args.views)
@@ -509,7 +610,7 @@ async function convert3dTo2d(args, runCtx, config, runnerPath, logger) {
     const paper = typeof args.paper === 'string' && PAPERS.has(args.paper.toUpperCase()) ? args.paper.toUpperCase() : 'auto'
     const orientation = typeof args.orientation === 'string' && ORIENTATIONS.has(args.orientation.toLowerCase())
       ? args.orientation.toLowerCase() : 'landscape'
-    const name = safeName(args.name, path.basename(input.path, path.extname(input.path)))
+    const name = safeName(args.name, defaultNameFor3d(input.path, { sheet, views }))
     const summary = typeof args.summary === 'string' && args.summary.trim() !== '' ? args.summary.trim() : ''
     const outDir = resolveOutputDir(workspacePath, config)
     const timeoutMs = clampTimeout(config, args) * 1000
@@ -526,42 +627,55 @@ async function convert3dTo2d(args, runCtx, config, runnerPath, logger) {
       timeoutMs,
       signal: runCtx && runCtx.signal,
     })
-    if (result.timedOut) return { ok: false, output: '', error: 'CAD 转换超过 ' + Math.round(timeoutMs / 1000) + ' 秒，已终止', durationMs: Date.now() - startedAt }
+    if (result.timedOut) return { ok: false, output: '', error: '图纸转换超过 ' + Math.round(timeoutMs / 1000) + ' 秒，已终止。请减少视图或输出格式后重试。', durationMs: Date.now() - startedAt }
     const payload = readResultLine(result.stdout)
     if (payload === null) {
       return {
-        ok: false,
-        output: tail(result.stdout, 1200),
-        error: 'CAD 转换 runner 没有返回结果。\nSTDERR:\n' + tail(result.stderr, 2500),
+        ok: false, output: '',
+        error: '图纸转换没有正常完成，可能是转换组件异常或超时。请确认输入文件能正常打开后重试；仍失败请联系管理员检查转换环境。',
         durationMs: Date.now() - startedAt,
       }
     }
     if (payload.ok !== true) {
-      return { ok: false, output: '', error: payloadError(payload, 'CAD 3D→2D 转换失败'), durationMs: Date.now() - startedAt }
+      return { ok: false, output: '', error: payloadError(payload, '三维转二维图纸失败'), durationMs: Date.now() - startedAt }
     }
     const files = validateOutputFiles(payload, workspacePath, outDir)
     if (files.length === 0) {
-      return { ok: false, output: '', error: '转换完成但没有可用的输出文件（' + payloadError(payload, '未知原因') + '）', durationMs: Date.now() - startedAt }
+      return { ok: false, output: '', error: '转换完成但没有可用的输出文件：' + payloadError(payload, '原因未知，请检查输出目录是否可写后重试'), durationMs: Date.now() - startedAt }
     }
     const meta = payload.meta && typeof payload.meta === 'object' ? payload.meta : {}
     const viewsMeta = Array.isArray(meta.views) ? meta.views : []
     const viewText = viewsMeta.map((item) => {
-      const label = String(item.view || '').toUpperCase()
-      return label + ' 可见 ' + Number(item.visible_edges || 0) + ' / 隐藏 ' + Number(item.hidden_edges || 0)
+      const label = viewLabel(item.view)
+      return label + ' 可见边 ' + Number(item.visible_edges || 0) + ' 条 / 隐藏边 ' + Number(item.hidden_edges || 0) + ' 条'
     }).join('；')
     const warnings = Array.isArray(payload.warnings) ? payload.warnings.filter((item) => typeof item === 'string' && item !== '') : []
+    const pages = Number(meta.pages || 1)
+    const complete = formats.filter((format) => {
+      const group = files.filter((item) => item.format === format)
+      return format === 'pdf' ? group.length === 1 && group[0].pages === pages
+        : group.length === pages && group.every((item, index) => item.page === index + 1)
+    })
+    const missing = formats.filter((format) => !complete.includes(format))
+    if (missing.length) warnings.push('以下输出未完整生成或未通过检查，请复核：' + missing.map((item) => formatLabel(item)).join('、'))
     const lines = [
-      '已将「' + name + '」转换为正式 2D 工程图纸（' + formats.map((item) => item.toUpperCase()).join(' / ') + '，OCP HLR 真隐藏线）',
+      '「' + name + '」工程图纸' + (missing.length ? '部分生成' : '已生成') + '：'
+        + (Array.from(new Set(complete.map((item) => formatLabel(item)))).join('、') || '没有完整图纸')
+        + '；投影法：' + (meta.projection?.startsWith('FIRST') ? '第一角法' : '第三角法')
+        + '。请复核尺寸与公差。',
       ...filesLines(workspacePath, files),
       '',
-      '来源：' + String(meta.source_format || '').toUpperCase() + ' · 单位 mm · 比例 ' + scale
+      '来源：' + sourceLabel(meta.source_format) + ' · 单位：毫米 · 输出比例 ' + scale
         + (meta.drawing_scale ? ' · 图纸比例 ' + meta.drawing_scale : ''),
     ]
     if (Number.isFinite(Number(meta.precision_mm))) {
-      lines.push('精度：HLR 曲线自适应离散，最大弦高偏差 ' + Number(meta.precision_mm) + ' mm（可用 precisionMm 调整）')
+      lines.push('曲线细化精度：最大弦高偏差 ' + Number(meta.precision_mm) + ' 毫米')
+    }
+    if (meta.hole_count) {
+      lines.push('孔系：图纸标注 ' + meta.hole_groups_drawn + ' 组，共记录 ' + meta.hole_count + ' 处轴向孔。盲孔深度从开口端面量至平底，螺纹和相贯处须复核。')
     }
     if (meta.paper) {
-      lines.push('图幅：' + meta.paper + ' ' + String(meta.orientation || 'landscape')
+      lines.push('图幅：' + meta.paper + ' ' + (ORIENTATION_LABELS[meta.orientation] || '横向')
         + ' · 共 ' + Number(meta.pages || 1) + ' 页'
         + (Number(meta.solid_count || 0) > 1 ? ' · ' + Number(meta.solid_count) + ' 个实体/零件分图' : ''))
     }
@@ -577,13 +691,16 @@ async function convert3dTo2d(args, runCtx, config, runnerPath, logger) {
     }
     if (warnings.length > 0) lines.push('', '提示：', ...warnings.map((item) => '· ' + item))
     if (input.mode === 'absolute') lines.push('', '输入使用绝对路径（只读），输出已写入当前会话工作区。')
-    lines.push('', '图纸含图框、标题栏（来源/单位/比例/日期/图号/页码）与视图标签；'
-      + (formats.includes('pdf') ? 'PDF 为矢量正式图纸。' : 'SVG/PNG 可直接在右侧预览中打开。'))
-    const deliverable = buildDeliverable(pickDeliverable(files, TOOL_3D_TO_2D), name, summary, TOOL_3D_TO_2D)
-    logger.info('CAD 3D→2D 转换完成', { name, formats, views, sheet, inputMode: input.mode, workspace: workspacePath })
-    return { ok: true, output: lines.join('\n'), durationMs: Date.now() - startedAt, deliverable }
+    lines.push('', '核对图框、标题栏、视图标签及孔位表。尺寸与公差需经工程审签。')
+    if (complete.includes('pdf')) lines.push(meta.pdf_mode === 'vector' ? 'PDF 为矢量图纸。' : '请复核 PDF 清晰度与打印比例。')
+    const deliverables = files.map((file) => buildDeliverable(file, name, summary, TOOL_3D_TO_2D))
+    const deliverable = deliverables[files.indexOf(pickDeliverable(files, TOOL_3D_TO_2D))]
+    logger.info('CAD 三维转二维完成', { name, formats, views, sheet, inputMode: input.mode, workspace: workspacePath })
+    return { ok: complete.length > 0, output: lines.join('\n'), durationMs: Date.now() - startedAt, deliverable, deliverables,
+      error: complete.length ? undefined : '没有完整通过检查的出图格式。',
+      payload: { status: missing.length ? 'partial' : 'ready', meta, files, warnings, missing } }
   } catch (error) {
-    return { ok: false, output: '', error: 'CAD 3D→2D 转换失败：' + (error instanceof Error ? error.message : String(error)), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '三维转二维图纸失败：' + (error instanceof Error ? error.message : String(error)), durationMs: Date.now() - startedAt }
   }
 }
 
@@ -595,13 +712,13 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
     return { ok: false, output: '', error: '当前权限模式为只读，无法写入转换结果；请切换到工作区写入模式', durationMs: Date.now() - startedAt }
   }
   try {
-    if (!fs.existsSync(runnerPath)) return { ok: false, output: '', error: '插件缺少 runner.py，无法执行转换', durationMs: Date.now() - startedAt }
+    if (!fs.existsSync(runnerPath)) return { ok: false, output: '', error: '转换组件不完整，暂时无法执行转换，请重新安装插件', durationMs: Date.now() - startedAt }
     const input = resolveInput(args.path, workspacePath, INPUT_2D_EXTENSIONS)
     let thickness = Number(args.thickness)
     if (!Number.isFinite(thickness) || thickness <= 0) thickness = 3
     thickness = Math.min(10000, Math.max(0.01, thickness))
     const formats = normalizeFormats2d(args.formats, args.format)
-    const name = safeName(args.name, path.basename(input.path, path.extname(input.path)))
+    const name = safeName(args.name, defaultNameFor2d(input.path, { formats, assembly: args.assembly === true }))
     const summary = typeof args.summary === 'string' && args.summary.trim() !== '' ? args.summary.trim() : ''
     const outDir = resolveOutputDir(workspacePath, config)
     const timeoutMs = clampTimeout(config, args) * 1000
@@ -610,11 +727,11 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
     // 写盘预检：输出目录不可写时直接给出可执行建议，而不是让 runner 在深路径里抛 EPERM。
     try {
       fs.accessSync(outDir, fs.constants.W_OK)
-    } catch (error) {
+    } catch {
       return {
         ok: false, output: '',
-        error: '输出目录不可写（' + String(error && error.message || error) + '）：' + outDir
-          + '\n下一步：换一个可写工作区，或在 macOS「系统设置 → 隐私与安全性」中允许 iuniva 访问该目录后重试。',
+        error: '输出目录不可写：' + outDir
+          + '\n下一步：换一个可写工作区，或在系统「隐私与安全性」中允许 iuniva 访问该目录后重试。',
         durationMs: Date.now() - startedAt,
       }
     }
@@ -633,22 +750,22 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
           if (selection.mode === 'invalid') {
             return {
               ok: false, output: '', durationMs: Date.now() - startedAt,
-              error: 'view 参数无效：' + String(selection.raw) + '。可传数字（第 N 个视图）、"auto" 或 "all"。\n检测到的视图：'
-                + describeDetectedViews(detection) + '\n推荐：整套图纸 → 3D 请用 drawing_reconstruct；只取一个视图可传 view=2 或 region=[x0,y0,x1,y1]。',
+              error: '选择视图的方式无效：' + String(selection.raw) + '。请说明使用第几个视图、自动选择主视图或转换整张图纸。\n检测到的视图：'
+                + describeDetectedViews(detection) + '\n下一步：整套多视图图纸请改用图纸还原功能；只取一个视图时可指定视图序号或框选区域。',
             }
           }
           if (selection.mode === 'all') {
             effectiveRegion = null
-            guardNotes.push('已按 view=all 显式要求整图拉伸：图纸含 ' + detection.viewCount + ' 个视图' + (hasFrame ? '与图框/标题栏' : '') + '，结果可能不适用于零件级 3D。')
+            guardNotes.push('已按你的要求整图拉伸：图纸含 ' + detection.viewCount + ' 个视图' + (hasFrame ? '与图框/标题栏' : '') + '，结果可能不适用于零件级三维模型。')
           } else if (effectiveRegion !== null) {
-            guardNotes.push('已按显式 region 裁切：图纸含 ' + detection.viewCount + ' 个视图' + (hasFrame ? '与图框/标题栏' : '') + '，只转换选区。')
+            guardNotes.push('已按指定区域裁切：图纸含 ' + detection.viewCount + ' 个视图' + (hasFrame ? '与图框/标题栏' : '') + '，只转换选区。')
           } else if (input.ext === '.pdf') {
             return {
               ok: false, output: '', durationMs: Date.now() - startedAt,
-              error: '检测到整页 PDF 图纸（' + detection.viewCount + ' 个视图' + (hasFrame ? '，含图框/标题栏' : '') + '），已拒绝整页拉伸。\n检测到的视图：'
+              error: '检测到整页图纸（' + detection.viewCount + ' 个视图' + (hasFrame ? '，含图框/标题栏' : '') + '），无法直接整页拉伸。\n检测到的视图：'
                 + describeDetectedViews(detection)
-                + '\n下一步：① 整套图纸 → 3D 用 drawing_reconstruct（确定性重建，输出 STEP/STL + 重投影校验）；'
-                + '② 只取某个视图时传 region=[x0,y0,x1,y1]（PDF 图纸坐标）；③ 确认要整页轮廓时显式传 view="all"。',
+                + '\n下一步：① 整套多视图图纸请改用图纸还原功能重建三维模型；'
+                + '② 只取某个视图时请框选该视图范围（按图纸坐标）；③ 确认要转换整页轮廓时请明确选择整张图纸。',
             }
           } else {
             const views = Array.isArray(detection.views) ? detection.views : []
@@ -658,23 +775,23 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
             if (!selected) {
               return {
                 ok: false, output: '', durationMs: Date.now() - startedAt,
-                error: 'view=' + String(args.view) + ' 超出检测到的视图数量（共 ' + views.length + ' 个）。\n检测到的视图：'
-                  + describeDetectedViews(detection) + '\n推荐用 drawing_reconstruct 做整套图纸重建。',
+                error: '指定的第 ' + String(args.view) + ' 个视图不存在（共检测到 ' + views.length + ' 个视图）。\n检测到的视图：'
+                  + describeDetectedViews(detection) + '\n整套多视图图纸请改用图纸还原功能重建三维模型。',
               }
             }
             effectiveRegion = selected.bbox
             guardNotes.push(
               '检测到整页图纸（' + detection.viewCount + ' 个视图' + (hasFrame ? '，含图框/标题栏' : '') + '）：默认只拉伸'
               + (selected.roleHint === 'front' ? '推荐主视图' : '最大视图') + '（第 ' + selected.index + ' 个，'
-              + selected.widthMm + ' × ' + selected.heightMm + ' mm）；整页拉伸会混入图框/其它视图，已自动裁切。'
-              + '整套图纸 → 3D 请优先用 drawing_reconstruct；要整页轮廓请显式传 view="all"。'
+              + selected.widthMm + ' × ' + selected.heightMm + ' 毫米）；整页拉伸会混入图框/其它视图，已自动裁切。'
+              + '整套图纸还原三维模型请优先使用图纸还原功能；要整页轮廓请明确选择整张图纸。'
             )
           }
         } else {
           guardNotes.push('拆图检测：只有 1 个视图且无图框，按单轮廓拉伸处理。')
         }
       } else {
-        guardNotes.push('拆图检测不可用（' + String(detection.reason || '未知原因') + '）：按原有整图路径处理；整套图纸建议改用 drawing_reconstruct。')
+        guardNotes.push('拆图检测暂不可用（' + String(detection.reason || '原因未知') + '）：按整张图纸处理；整套图纸建议改用图纸还原功能。')
       }
     }
     const request = {
@@ -694,23 +811,19 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
     if (result.timedOut) {
       return {
         ok: false, output: '',
-        error: 'CAD 转换超过 ' + Math.round(timeoutMs / 1000) + ' 秒被终止。\n'
+        error: '图纸转换超过 ' + Math.round(timeoutMs / 1000) + ' 秒被终止。\n'
           + conversionSuggestion('timeout').map((tip) => '· ' + tip).join('\n'),
         durationMs: Date.now() - startedAt,
       }
     }
     const payload = readResultLine(result.stdout)
     if (payload === null) {
-      const stderrSummary = tail(result.stderr, 1200) || '（空）'
-      const stdoutSummary = tail(result.stdout, 600) || '（空）'
-      const errorText = 'CAD 转换 runner 没有返回结果（退出码 ' + String(result.code) + (result.signal ? '，信号 ' + result.signal : '') + '）。'
-        + '\nSTDERR 摘要：\n' + stderrSummary
-        + '\nSTDOUT 摘要：\n' + stdoutSummary
-        + '\n下一步：\n' + conversionSuggestion(stderrSummary + ' ' + stdoutSummary).map((tip) => '· ' + tip).join('\n')
+      const errorText = '图纸转换没有正常完成，可能是转换组件异常或超时。'
+        + '\n下一步：\n' + conversionSuggestion('timeout').map((tip) => '· ' + tip).join('\n')
       return { ok: false, output: '', error: errorText, durationMs: Date.now() - startedAt }
     }
     if (payload.ok !== true) {
-      const message = payloadError(payload, 'CAD 2D→3D 转换失败')
+      const message = payloadError(payload, '二维转三维转换失败')
       return {
         ok: false, output: '',
         error: message + '\n下一步：\n' + conversionSuggestion(message).map((tip) => '· ' + tip).join('\n'),
@@ -723,7 +836,7 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
       const existing = outputDirPreview(outDir)
       return {
         ok: false, output: '',
-        error: '转换完成但没有可用的输出文件（runner 报告 ' + reported + ' 个文件，校验后为 0 个：越界/为空/超大或未真正写盘）。\n'
+        error: '转换完成但没有可用的输出文件（准备了 ' + reported + ' 个文件，检查后没有有效结果：可能未真正写入、为空或超出大小限制）。\n'
           + '输出目录现有文件：' + (existing.length ? existing.join('、') : '（空）') + '\n'
           + payloadError(payload, '') + '\n下一步：\n'
           + conversionSuggestion('没有可用的输出文件').map((tip) => '· ' + tip).join('\n'),
@@ -739,13 +852,13 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
     const holes = Number(stats.hole_contours || 0)
     const skipped = Number(stats.skipped_entities || 0)
     const lines = [
-      '已根据「' + name + '」的 2D 轮廓生成 3D 实体（厚度 ' + thickness + ' mm）',
+      '已根据「' + name + '」的二维轮廓生成三维实体（厚度 ' + thickness + ' 毫米）',
       ...filesLines(workspacePath, files),
       '',
-      '来源：' + String(meta.source_format || '').toUpperCase() + ' · 单位 mm',
+      '来源：' + sourceLabel(meta.source_format) + ' · 单位：毫米',
     ]
     if (Number.isFinite(Number(meta.precision_mm))) {
-      lines.push('精度：轮廓曲线展平/栅格简化容差 ' + Number(meta.precision_mm) + ' mm（可用 precisionMm 调整）')
+      lines.push('轮廓细化精度：最大偏差 ' + Number(meta.precision_mm) + ' 毫米')
     }
     const bbox = bboxLine(meta.bbox)
     if (bbox) lines.push(bbox)
@@ -756,126 +869,134 @@ async function convert2dTo3d(args, runCtx, config, runnerPath, logger) {
     if (Number(stats.gap_tolerance_mm || 0) > 0) lines.push('端点吸附容差：' + Number(stats.gap_tolerance_mm) + ' mm')
     const assembly = meta.assembly && typeof meta.assembly === 'object' ? meta.assembly : null
     if (assembly) {
-      lines.push('装配树：' + Number(assembly.instances || 0) + ' 个实例 / ' + Number(assembly.groups || 0) + ' 组（按 ' + String(assembly.clearanceMode || 'stack') + ' 回写间隙 ' + Number(assembly.clearanceMm || 0) + ' mm）')
-      lines.push('平面重叠：' + Number(assembly.planarOverlaps || 0) + ' 对；装配树与每件间隙已写入 *-assembly.json')
+      const stacked = String(assembly.clearanceMode || 'stack') === 'stack'
+      lines.push('装配：' + Number(assembly.instances || 0) + ' 个零件实例 / ' + Number(assembly.groups || 0) + ' 组，'
+        + (stacked ? '按层叠方式预留 ' + Number(assembly.clearanceMm || 0) + ' 毫米间隙' : '保持在同一平面，未预留间隙'))
+      lines.push('平面重叠：' + Number(assembly.planarOverlaps || 0) + ' 对' + (Number(assembly.planarOverlaps || 0) > 0 ? '，请复核零件排布。' : '。'))
     }
     const filterParts = []
-    if (Array.isArray(meta.region) && meta.region.length === 4) filterParts.push('region ' + JSON.stringify(meta.region))
-    if (Array.isArray(meta.layers) && meta.layers.length > 0) filterParts.push('layers ' + meta.layers.join(' / '))
-    if (Array.isArray(meta.blocks) && meta.blocks.length > 0) filterParts.push('blocks ' + meta.blocks.join(' / '))
+    if (Array.isArray(meta.region) && meta.region.length === 4) {
+      filterParts.push('范围 ' + meta.region.map((value) => Math.round(Number(value) * 100) / 100).join(' × '))
+    }
+    if (Array.isArray(meta.layers) && meta.layers.length > 0) filterParts.push('图层 ' + meta.layers.join('、'))
+    if (Array.isArray(meta.blocks) && meta.blocks.length > 0) filterParts.push('块参照 ' + meta.blocks.join('、'))
     if (filterParts.length > 0) lines.push('选区：' + filterParts.join('；'))
     if (Array.isArray(meta.drawing_bbox) && meta.drawing_bbox.length === 4) {
-      lines.push('图纸范围：[' + meta.drawing_bbox.map((value) => Math.round(Number(value) * 100) / 100).join(', ') + ']')
+      lines.push('图纸范围：' + meta.drawing_bbox.map((value) => Math.round(Number(value) * 100) / 100).join(' × ') + ' 毫米')
     }
     if (typeof meta.unit_note === 'string' && meta.unit_note !== '') lines.push(meta.unit_note)
     if (warnings.length > 0) lines.push('', '提示：', ...warnings.map((item) => '· ' + item))
     if (input.mode === 'absolute') lines.push('', '输入使用绝对路径（只读），输出已写入当前会话工作区。')
-    const hasSelectionPreview = files.some((file) => /-selection\.png$/i.test(file.path))
+    const hasSelectionPreview = files.some((file) => /-(选区)\.png$/.test(file.path))
     lines.push('', files.some((file) => file.format === 'png')
       ? (hasSelectionPreview
-        ? 'PNG 包含等轴测预览与 2D 选区预览；STEP/STL 可用于下游 CAD/CAM。'
-        : 'PNG 为等轴测预览；STEP/STL 可用于下游 CAD/CAM。')
-      : 'STEP/STL 已写入工作区，可在右侧预览或 CAD 软件中打开。')
-    const deliverable = buildDeliverable(pickDeliverable(files, TOOL_2D_TO_3D), name, summary, TOOL_2D_TO_3D)
-    logger.info('CAD 2D→3D 转换完成', { name, thickness, closed, open, formats, inputMode: input.mode, workspace: workspacePath })
-    return { ok: true, output: lines.join('\n'), durationMs: Date.now() - startedAt, deliverable }
+        ? '已生成三维预览图与二维选区图；三维模型文件可用于后续设计、加工。'
+        : '已生成三维预览图；三维模型文件可用于后续设计、加工。')
+      : '三维模型文件已写入工作区，可在右侧预览或导入三维软件查看。')
+    const deliverables = files.map((file) => buildDeliverable(file, name, summary, TOOL_2D_TO_3D))
+    const deliverable = deliverables[files.indexOf(pickDeliverable(files, TOOL_2D_TO_3D))]
+    logger.info('CAD 二维转三维完成', { name, thickness, closed, open, formats, inputMode: input.mode, workspace: workspacePath })
+    return { ok: true, output: lines.join('\n'), durationMs: Date.now() - startedAt, deliverable, deliverables,
+      payload: { meta, files, warnings } }
   } catch (error) {
-    return { ok: false, output: '', error: 'CAD 2D→3D 转换失败：' + (error instanceof Error ? error.message : String(error)), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '二维转三维转换失败：' + (error instanceof Error ? error.message : String(error)), durationMs: Date.now() - startedAt }
   }
 }
 
 const REFERENCE = [
-  'CAD 转换（planb-cad-convert）速查',
+  'CAD 图纸转换速查',
   '',
-  '两个转换工具：',
-  '1) cad_3d_to_2d：STEP / STP / IGES / IGS / STL → 正式 2D 工程图纸（SVG / DXF / PNG / PDF / DWG）。',
-  '   - 图纸含图框、分区标记、标题栏（来源/单位/比例/日期/图号/版本/页码）、视图标签和中英文注释。',
-  '   - format（单个）或 formats（多个）：svg / dxf / png / pdf / dwg；默认 svg。PDF 为矢量正式图纸。',
-  '   - sheet：views（默认，按 views 出图）/ combined（总体三视图 + 总体六视图 + 多实体时每零件分图）/ six（六视图）/ parts（零件分图）/ auto。',
-  '   - views：front / top / right / left / back / bottom / iso 任意组合，默认 [front, top, right]。',
-  '   - paper：auto / A4 / A3 / A2 / A1 / A0；orientation：landscape / portrait。auto 优先 A4，放不下用 A3。',
-  '   - scale：0.05–20 输出缩放倍数；drawingScale：指定图纸比例（如 "1:2" / 2）。放不下时自动降级并提示。',
-  '   - precisionMm：HLR 曲线离散最大弦高偏差 mm（默认 0.01）；圆弧/样条越精细采样点越多，直线始终取精确端点。',
-  '   - title / drawingNumber / revision / date / projection（third/first）/ includeHidden / includeParts / maxParts / partViews 可覆盖标题栏。',
-  '   - 多实体 STEP 通过 XCAF/实体拆分识别零件；combined 模式为每个零件输出独立分图页。',
-  '   - 隐藏线来自 OCCT HLR（HLRBRep_Algo + HLRBRep_HLRToShape），真实可见/隐藏线分离。',
-  '   - DWG 输出为最佳努力：需要 dxf2dwg / libredwg / ODA；缺少转换器时给出明确提示并可改用 DXF/PDF。',
-  '2) cad_2d_to_3d：DXF / DWG / PDF / SVG / PNG / JPG 闭合轮廓 → 拉伸实体（STEP / STL / PNG 预览）。',
-  '   - thickness：拉伸厚度 mm（默认 3）；闭合轮廓识别为外轮廓/孔（支持嵌套与多外轮廓布尔合并）。',
-  '   - DXF 支持 LWPOLYLINE / POLYLINE / CIRCLE / SPLINE / 闭合路径；DWG 优先用 ODA File Converter 转 DXF（带质量门禁），LibreDWG 仅在产物可读时使用。',
-  '   - 总装图请用 region=[x0,y0,x1,y1]（图纸坐标）/ layers / blocks 只选一个视图或零件；整图超过 maxEntities（默认 20000 实体）会直接拒绝。',
-  '   - preview=true 额外输出 <name>-selection.png（选中轮廓 + region 框）；maxContours（默认 3000）限制过滤后的闭合轮廓数。',
-  '   - assembly=true：按块实例生成装配树（block/layer 分组），每件单独拉伸；clearanceMode=stack 用 Z 偏移回写间隙并输出 *-assembly.json。',
-  '   - PDF 读取矢量路径（1 pt = 0.3528 mm），无矢量路径时按指定 DPI 栅格回退；page 可选页码。',
-  '   - precisionMm：曲线展平/栅格化简最大偏差 mm（矢量默认 0.005，栅格默认 0.05）；pdfScale 按图纸比例放大（1:2 图纸传 2）。',
-  '   - PNG/JPG 支持线稿（封闭区域）与轮廓/剪影两种模式，rasterMode：auto / lineart / silhouette；dpi 或 pixelSize 指定比例。',
-  '   - 开放轮廓会计数并在结果里提示忽略；没有闭合轮廓时返回明确错误。',
+  '可用能力：',
+  '1) 三维转二维工程图：输入常见三维模型（STEP、IGES、STL 等），输出带图框、分区、标题栏、视图标签和技术要求的工程图纸，支持矢量图、图纸交换格式、图片、PDF 与 DWG。',
+  '   - 默认输出主视图、俯视图、右视图三视图；可改为六视图、多零件分图、总装分图或自定义视图组合。',
+  '   - 图幅支持自动、A4 至 A0，可指定横向/纵向与绘图比例；比例放不下时会自动调整并提示。',
+  '   - 可按第一角法或第三角法出图；可显示隐藏线、尺寸标注、引线、形位公差与基准。',
+  '   - 支持工序指导书版式（右侧工序栏、物料表、底部标题带）；不选模板时使用标准标题栏。',
+  '   - 未指定输出名称时默认使用中文名（如三视图、六视图、零件图、装配图）；请优先提供中文名称，例如「支架总装图」。',
+  '   - 未指定标题时默认使用输出名称，图号自动生成，版本默认 A，日期默认当天。',
+  '2) 二维转三维模型：输入二维图纸、矢量图或清晰图片，识别闭合轮廓并拉伸为三维实体，可同时生成预览图。',
+  '   - 拉伸厚度默认 3 毫米，可自行指定；轮廓按包含关系识别外轮廓与孔。',
+  '   - 输入支持 DXF、DWG、PDF、矢量图以及 PNG、JPG、BMP、TIFF、WebP 图片；PDF 可选页码和图纸比例。',
+  '   - 多视图整页图纸默认自动裁到推荐主视图；也可按视图序号选择、按图纸范围框选、按图层或块参照筛选。',
+  '   - 可生成选区预览图与装配模型；装配可按块或图层分组并预留间隙。',
+  '   - 没有闭合轮廓、轮廓自交或尺寸异常时会给出明确原因和下一步。',
+  '   - 未指定输出名称时默认使用中文名（如三维模型、装配模型、三维预览图）；请优先提供中文名称。',
   '',
   '输入路径：',
-  '- 工作区相对路径（如 drawings/part.dxf）或绝对只读路径（如 Composer 上传附件 PlanbHome/uploads/<timestamp>-name.step）。',
-  '- 三维 .step/.stp/.iges/.igs/.stl（≤200MB）；二维 .dxf/.dwg/.pdf/.svg/.png/.jpg/.jpeg/.bmp/.tif/.tiff/.webp（≤200MB）。',
-  '- 输出只能写当前会话工作区 cad-convert/；输入不会被复制或修改。',
+  '- 可使用工作区相对路径，也可使用工作区外的只读绝对路径（例如上传附件）；单个文件不超过 200MB。',
+  '- 三维模型支持 .step / .stp / .iges / .igs / .stl；二维图纸和图片支持 .dxf / .dwg / .pdf / .svg / .png / .jpg / .jpeg / .bmp / .tif / .tiff / .webp。',
+  '- 输出只写入当前会话工作区的「cad-convert」目录，不会复制或修改输入文件。',
   '',
   '推荐流程：',
-  '1) 用户上传 STEP/STL/IGES：cad_3d_to_2d 用 formats ["pdf","svg","dxf","png"] 一次出正式图纸和可编辑图纸；',
-  '2) 装配体用 sheet "combined" 同时得到总体三视图、六视图和零件分图；',
-  '3) 用户给 DXF/DWG/PDF/PNG 轮廓：cad_2d_to_3d 指定 thickness 生成 STEP/STL + PNG 预览；',
-  '4) 交付物卡片自动指向 PNG/PDF/SVG（image/pdf）或 STEP/DXF/DWG（drawing）。',
+  '1) 三维模型出图：优先同时选择 PDF 与矢量图，必要时再加二维图纸与图片；',
+  '2) 多零件总装：选择总装分图模式，一次得到总体三视图、六视图和每个零件的分图；',
+  '3) 单轮廓图纸转三维：指定拉伸厚度并生成三维模型与预览图；',
+  '4) 整套多视图图纸还原三维模型时，请改用图纸还原功能。',
   '',
   '限制与注意：',
-  '- HLR 曲线按 precisionMm 弦高容差自适应离散（默认 0.01 mm）；STL 出图前合并共面三角面；隐藏线数量为 0 时可能是该视角下与可见线重合。',
-  '- DWG 输入/输出为最佳努力，依赖本机转换器（dwg2dxf/dxf2dwg/ODA）；失败会返回清晰错误，不静默产出空文件。',
-  '- PDF/栅格输入为 best effort：PDF 需矢量闭合路径或清晰线稿；栅格图需封闭、对比清晰的轮廓。',
-  '- 2D→3D 假定轮廓闭合且不自交；复杂图纸建议先清理为纯轮廓 DXF/PDF。',
-  '- DXF 按 $INSUNITS 换算为 mm；PDF 按 1 pt = 0.3528 mm（pdfScale 调整绘图比例）；SVG 按 width/height 与 viewBox、元素/分组 transform 换算；栅格按 DPI/pixelSize 并做圆拟合。',
-  '- 需要 /opt/anaconda3/bin/python3（cadquery/OCP/ezdxf/Pillow）；PDF 输入需 PyMuPDF，栅格需 OpenCV，PDF 输出可选 reportlab。',
+  '- 精度默认按 0.01 毫米控制曲线偏差，可按需调细，但采样点会增多；隐藏线为 0 时可能是该视角下与可见线重合。',
+  '- DWG 输入输出依赖本机转换能力，复杂图纸可能出现兼容性差异；需要严格兼容时建议提供或改用 DXF 与 PDF。',
+  '- PDF 与图片输入需要轮廓闭合、对比清晰；扫描件或带阴影的照片可能识别不准。',
+  '- 二维转三维只做单层拉伸，不支持多厚度、抽壳和倒角；假定轮廓闭合且不自交。',
+  '- 尺寸与公差需由设计方给定，最终图纸须经工程审签。',
 ].join('\n')
 
 function toolDefinitions() {
   return {
     threeD: {
       name: TOOL_3D_TO_2D,
-      description: 'Convert a 3D CAD file (STEP/STP/IGES/IGS/STL) into a formal 2D engineering drawing sheet with frame, title block (source, units, scale, date, drawing number, sheet index) and labelled views. Uses OCCT HLR for true visible/hidden line separation; curves are adaptively discretised to a chord tolerance (precisionMm, default 0.01 mm) and STL coplanar triangles are unified before projection. Outputs SVG, DXF, PNG, PDF and best-effort DWG; sheet modes: views, combined (overall 3-view + 6-view + per-part sheets for multi-solid assemblies), six, parts. Input may be workspace-relative or an absolute read-only path; outputs are written to the session workspace cad-convert/.',
+      description: '把三维模型（STEP / IGES / STL 等）转成正式二维工程图纸：自动生成图框、分区、标题栏、视图标签与技术要求，可见线与隐藏线分离，曲线按精度容差细化。可输出矢量图、二维图纸、预览图、PDF 与 DWG；图纸版式支持三视图、六视图、多零件分图、总装分图与自定义视图。默认输出名称和标题使用中文（如三视图、六视图、零件图、装配图），请优先用中文名命名；输入支持工作区相对路径或工作区外只读绝对路径，结果写入当前会话工作区的 cad-convert 目录。',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Input file: workspace-relative or absolute read-only path. Extensions: .step/.stp/.iges/.igs/.stl.' },
-          views: { type: 'array', items: { type: 'string', enum: ['front', 'top', 'right', 'left', 'back', 'bottom', 'iso'] }, description: 'Views to project (default front/top/right).' },
-          format: { type: 'string', enum: ['svg', 'dxf', 'png', 'pdf', 'dwg'], description: 'Single output format (default svg). Prefer formats for multiple outputs.' },
-          formats: { type: 'array', items: { type: 'string', enum: ['svg', 'dxf', 'png', 'pdf', 'dwg'] }, description: 'Multiple output formats (e.g. ["pdf","svg","dxf"]).' },
-          sheet: { type: 'string', enum: ['views', 'combined', 'six', 'parts', 'auto'], description: 'Drawing sheet mode. combined = overall 3-view + 6-view + per-part sheets when multiple solids are present.' },
-          paper: { type: 'string', enum: ['auto', 'A4', 'A3', 'A2', 'A1', 'A0'], description: 'Paper size (default auto: A4 if it fits, otherwise A3).' },
-          orientation: { type: 'string', enum: ['landscape', 'portrait'], description: 'Paper orientation (default landscape).' },
-          scale: { type: 'number', description: 'Output scale multiplier 0.05-20 (default 1). Title block shows the effective drawing scale.' },
-          precisionMm: { type: 'number', description: 'HLR curve discretisation chord tolerance in mm (default 0.01, range 0.0005-2). Smaller keeps arcs/splines closer to true geometry with more sampled points.' },
-          drawingScale: { type: 'string', description: 'Optional fixed drawing scale such as "1:2" or "2:1"; auto-shinks with a warning if it does not fit.' },
-          title: { type: 'string', description: 'Drawing title shown in the title block (default: output name).' },
-          drawingNumber: { type: 'string', description: 'Drawing number for the title block (default: auto).' },
-          revision: { type: 'string', description: 'Revision code (default A).' },
-          date: { type: 'string', description: 'Title block date (default: today, YYYY-MM-DD).' },
-          projection: { type: 'string', enum: ['third', 'first'], description: 'Projection convention note (default third).' },
-          includeHidden: { type: 'boolean', description: 'Draw HLR hidden lines (default true).' },
-          includeParts: { type: 'boolean', description: 'Emit per-part sheets in combined mode (default true when multiple solids).' },
-          maxParts: { type: 'number', description: 'Maximum number of per-part sheets (default 16).' },
-          partViews: { type: 'array', items: { type: 'string', enum: ['front', 'top', 'right', 'left', 'back', 'bottom', 'iso'] }, description: 'Views used on per-part sheets (default front/top/right/iso).' },
-          template: { type: 'string', enum: ['default', 'process'], description: 'Drawing template: default = GB title block; process = 工序指导书 style with right process sidebar, BOM table and bottom title band.' },
-          company: { type: 'string', description: 'Company name shown in the title block (default iuniva).' },
-          material: { type: 'string', description: 'Material shown in the title block / BOM.' },
-          processFlow: { type: 'array', items: { type: 'string' }, description: 'Process steps for the right sidebar, e.g. ["来料检验 (000)","冲压 (010)","包装 (020)"].' },
-          preparedBy: { type: 'string', description: 'Prepared-by value in the process template.' },
-          verifiedBy: { type: 'string', description: 'Verified-by value in the process template.' },
-          approvedBy: { type: 'string', description: 'Approved-by value in the process template.' },
-          subtitle: { type: 'string', description: 'Optional subtitle shown below the title.' },
-          weight: { type: 'string', description: 'Part weight shown in the title block.' },
-          designer: { type: 'string', description: 'Designer shown in the title block.' },
-          checker: { type: 'string', description: 'Checker shown in the title block.' },
-          approver: { type: 'string', description: 'Approver shown in the title block.' },
-          process: { type: 'string', description: 'Process name shown in the title block.' },
-          standardizer: { type: 'string', description: 'Standardizer shown in the title block.' },
-          stage: { type: 'string', description: 'Stage mark shown in the title block.' },
-          name: { type: 'string', description: 'Output base name without extension (default: input file name).' },
-          summary: { type: 'string', description: 'One-line description shown on the deliverable card.' },
-          timeoutSeconds: { type: 'number', description: 'Optional timeout override in seconds (10-600).' },
+          path: { type: 'string', description: '输入文件路径：工作区相对路径或工作区外只读绝对路径；支持 .step / .stp / .iges / .igs / .stl。' },
+          views: { type: 'array', items: { type: 'string', enum: ['front', 'top', 'right', 'left', 'back', 'bottom', 'iso'] }, description: '要投影的视图，默认主视图、俯视图、右视图。' },
+          format: { type: 'string', enum: ['svg', 'dxf', 'png', 'pdf', 'dwg'], description: '单个输出格式，默认矢量图；需要多种结果时请使用 formats。' },
+          formats: { type: 'array', items: { type: 'string', enum: ['svg', 'dxf', 'png', 'pdf', 'dwg'] }, description: '多个输出格式，可同时生成图纸、预览图和 PDF 等。' },
+          sheet: { type: 'string', enum: ['views', 'combined', 'six', 'parts', 'auto'], description: '图纸版式：按视图出图（默认）、总装分图（总体三视图 + 六视图 + 多实体时每零件分图）、六视图、零件分图或自动。' },
+          paper: { type: 'string', enum: ['auto', 'A4', 'A3', 'A2', 'A1', 'A0'], description: '图幅，默认自动（优先 A4，放不下用 A3）。' },
+          orientation: { type: 'string', enum: ['landscape', 'portrait'], description: '图幅方向，默认横向。' },
+          scale: { type: 'number', description: '输出缩放倍数 0.05–20，默认 1；标题栏会显示实际图纸比例。' },
+          precisionMm: { type: 'number', description: '曲线细化最大偏差（毫米），默认 0.01，范围 0.0005–2；越小越贴近真实形状，采样点也越多。' },
+          drawingScale: { type: 'string', description: '指定图纸比例，如 "1:2" 或 "2:1"；放不下时会自动调整并提示。' },
+          title: { type: 'string', description: '标题栏中的图纸标题，默认使用输出名称。' },
+          drawingNumber: { type: 'string', description: '标题栏中的图号，默认自动生成。' },
+          revision: { type: 'string', description: '版本号，默认 A。' },
+          date: { type: 'string', description: '标题栏日期，默认当天（YYYY-MM-DD）。' },
+          projection: { type: 'string', enum: ['third', 'first'], description: '实际投影布局。first 为第一角法，third 为第三角法（默认）。' },
+          includeDimensions: { type: 'boolean', description: '绘制总尺寸和指定的尺寸、公差与引线，默认开启。' },
+          includeBalloons: { type: 'boolean', description: '在装配视图中显示序号气泡。' },
+          dimensions: { type: 'array', items: { type: 'object', required: ['view', 'type', 'from', 'to'],
+            properties: { view: { type: 'string' }, type: { type: 'string', enum: ['horizontal', 'vertical'] },
+              from: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
+              to: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
+              text: { type: 'string' }, offset: { type: 'number' }, part: { type: 'string' } } },
+            description: '视图投影平面的毫米坐标，U 向右、V 向上。省略 text 时按端点自动测量。' },
+          callouts: { type: 'array', items: { type: 'object' }, description: '引线条目包含 view、at、text，可选 to 和 part。坐标为投影平面 [u,v] mm。' },
+          gdt: { type: 'array', items: { type: 'object' }, description: '几何公差条目包含 view、at、frame。frame 包含 type、value 及可选 datums，由设计方提供。' },
+          datums: { type: 'array', items: { type: 'object' }, description: '基准条目包含 view、at 和 label，可选 part。' },
+          includeHidden: { type: 'boolean', description: '是否绘制隐藏线，默认开启。' },
+          includeParts: { type: 'boolean', description: '总装分图时是否输出每个零件的分图，多实体时默认开启。' },
+          maxParts: { type: 'number', description: '最多输出多少张零件分图，默认 16。' },
+          partViews: { type: 'array', items: { type: 'string', enum: ['front', 'top', 'right', 'left', 'back', 'bottom', 'iso'] }, description: '零件分图使用的视图，默认主视图、俯视图、右视图、轴测图。' },
+          template: { type: 'string', enum: ['default', 'process'], description: '图纸模板：默认使用标准标题栏；工序指导书版式带右侧工序栏、物料表与底部标题带。' },
+          company: { type: 'string', description: '标题栏中的单位名称，默认 iuniva。' },
+          material: { type: 'string', description: '标题栏与物料表中的材料。' },
+          processFlow: { type: 'array', items: { type: 'string' }, description: '右侧工序栏的工序步骤，例如"来料检验 (000)"、"冲压 (010)"、"包装 (020)"。' },
+          preparedBy: { type: 'string', description: '工序指导书中的编制人。' },
+          verifiedBy: { type: 'string', description: '工序指导书中的审核人。' },
+          approvedBy: { type: 'string', description: '工序指导书中的批准人。' },
+          subtitle: { type: 'string', description: '标题下方的副标题（可选）。' },
+          weight: { type: 'string', description: '标题栏中的零件重量。' },
+          designer: { type: 'string', description: '标题栏中的设计人。' },
+          checker: { type: 'string', description: '标题栏中的校对人。' },
+          approver: { type: 'string', description: '标题栏中的批准人。' },
+          process: { type: 'string', description: '标题栏中的工艺名称。' },
+          standardizer: { type: 'string', description: '标题栏中的标准化人。' },
+          stage: { type: 'string', description: '标题栏中的阶段标记。' },
+          name: { type: 'string', description: '输出文件名（不含扩展名）。请使用中文主文件名，例如"支架总装图"；未提供时自动使用中文默认名（三视图、六视图、零件图、装配图等）。' },
+          summary: { type: 'string', description: '交付物卡片上的一句话说明（可选）。' },
+          timeoutSeconds: { type: 'number', description: '单次转换超时时间（秒，10–600）。' },
         },
         required: ['path'],
         additionalProperties: false,
@@ -883,49 +1004,49 @@ function toolDefinitions() {
     },
     twoD: {
       name: TOOL_2D_TO_3D,
-      description: 'Extrude 2D profiles into 3D solids. Inputs: DXF (preferred), DWG (via ODA File Converter with LibreDWG fallback), PDF (vector paths with adaptive Bezier flattening, raster fallback), SVG (width/height + viewBox units, element/group transforms and use references honoured), and PNG/JPG/BMP/TIFF/WebP raster (line-art or silhouette with least-squares circle fitting). Closed contours become outer profiles/holes by containment; contours nested inside a hole (islands) become separate solids; LINE/ARC/SPLINE chains, INSERT blocks and HATCH boundaries are reconstructed. Curve flattening/simplification tolerance is controlled by precisionMm (default 0.005 mm vector, 0.05 mm raster); unitScale overrides a missing/wrong DXF unit and pdfScale rescales scaled PDF sheets. Outputs STEP, STL and an isometric PNG preview; thickness is the extrusion height in mm. For assembly drawings use region / layers / blocks to select one view or part; whole drawings above 20000 modelspace entities are rejected unless allowLarge=true. Input may be workspace-relative or an absolute read-only path; outputs are written to the session workspace cad-convert/.',
+      description: '把二维图纸、矢量图或图片中的闭合轮廓拉伸为三维实体。支持 DXF、DWG、PDF、矢量图与 PNG/JPG/BMP/TIFF/WebP 图片；闭合轮廓按包含关系识别为外轮廓与孔，嵌套在孔中的轮廓会单独成体，开放线段首尾相连可组成闭合轮廓。可输出三维模型与预览图，默认输出名称使用中文（如三维实体、装配模型、三维预览图），请优先用中文名命名。多视图整页图纸默认自动裁到推荐主视图；总装图可用图纸范围、图层或块参照筛选；单个文件不超过 200MB，结果写入当前会话工作区的 cad-convert 目录。',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Input 2D file: workspace-relative or absolute read-only path. Extensions: .dxf/.dwg/.pdf/.svg/.png/.jpg/.jpeg/.bmp/.tif/.tiff/.webp. Multi-view sheets (DXF/DWG) are auto-cropped to the recommended main view; multi-view PDFs are rejected unless view="all" or region is given.' },
-          view: { type: ['number', 'string'], description: 'View selection for multi-view drawings: a 1-based view index from the auto-detected view list, "auto"/"largest" (recommended main view, default), or "all" (force whole-sheet extrusion, may include the frame/title block and other views).' },
-          thickness: { type: 'number', description: 'Extrusion thickness in mm (default 3).' },
-          formats: { type: 'array', items: { type: 'string', enum: ['step', 'stl', 'png'] }, description: 'Output formats (default step/stl/png).' },
-          page: { type: 'number', description: 'PDF page number to read (default 1).' },
-          dpi: { type: 'number', description: 'Raster/PDF-fallback resolution in DPI (default from image metadata or 96; PDF fallback 300).' },
-          pixelSize: { type: 'number', description: 'Raster millimetres per pixel override (takes precedence over dpi).' },
-          precisionMm: { type: 'number', description: 'Maximum flattening/simplification deviation in mm for 2D contours (default 0.005 for DXF/PDF/SVG, 0.05 for raster, range 0.0005-2). Smaller is more precise with more points.' },
-          pdfScale: { type: 'number', description: 'PDF drawing scale factor (default 1, 1 pt = 0.3528 mm as printed). For a 1:2 scaled PDF pass 2 so the solid uses real length.' },
-          rasterMode: { type: 'string', enum: ['auto', 'lineart', 'silhouette'], description: 'Raster extraction mode (default auto).' },
-          threshold: { type: 'number', description: 'Raster foreground threshold 0-255 (default Otsu).' },
-          pdfMode: { type: 'string', enum: ['auto', 'vector', 'raster'], description: 'PDF extraction mode (default auto: vector then raster fallback).' },
-          unitScale: { type: 'number', description: 'Optional extra scale multiplier applied to parsed geometry (e.g. 25.4 for an inch DXF whose $INSUNITS is missing). SVG is now converted by width/height and viewBox, so normally leave this unset.' },
+          path: { type: 'string', description: '输入二维图纸或图片路径：工作区相对路径或工作区外只读绝对路径；支持 .dxf / .dwg / .pdf / .svg / .png / .jpg / .jpeg / .bmp / .tif / .tiff / .webp。多视图整页图纸默认自动裁到推荐主视图，多视图 PDF 需要先选择视图或框选范围。' },
+          view: { type: ['number', 'string'], description: '多视图图纸的视图选择：第几个视图、自动选择主视图（默认）或整张图纸；整图拉伸可能混入图框与其他视图。' },
+          thickness: { type: 'number', description: '拉伸厚度（毫米），默认 3。' },
+          formats: { type: 'array', items: { type: 'string', enum: ['step', 'stl', 'png'] }, description: '输出格式，默认三维模型与预览图。' },
+          page: { type: 'number', description: 'PDF 页码，默认第 1 页。' },
+          dpi: { type: 'number', description: '图片或 PDF 转图片时的分辨率，默认按图片信息或 96，PDF 回退默认 300。' },
+          pixelSize: { type: 'number', description: '图片每像素对应的毫米数，填写后优先于 dpi。' },
+          precisionMm: { type: 'number', description: '二维轮廓简化与曲线细化的最大偏差（毫米），矢量默认 0.005，图片默认 0.05，范围 0.0005–2；越小越精确，顶点也越多。' },
+          pdfScale: { type: 'number', description: 'PDF 图纸比例换算系数，默认 1（按 1 点 = 0.3528 毫米读取）；1:2 图纸请填 2，按实际尺寸生成模型。' },
+          rasterMode: { type: 'string', enum: ['auto', 'lineart', 'silhouette'], description: '图片提取方式：自动、线稿封闭区域或轮廓剪影。' },
+          threshold: { type: 'number', description: '图片前景识别阈值 0–255，默认自动选取。' },
+          pdfMode: { type: 'string', enum: ['auto', 'vector', 'raster'], description: 'PDF 提取方式：自动优先矢量，无法提取时再按图片处理。' },
+          unitScale: { type: 'number', description: '几何尺寸的额外换算系数，例如缺少单位信息的英寸图纸填 25.4；一般无需填写。' },
           region: {
             type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4,
-            description: 'DXF/DWG selection box [x0, y0, x1, y1] in drawing coordinates. Required for assembly drawings: only contours whose centre is inside the box are extruded.',
+            description: '图纸坐标系中的范围框 [x0, y0, x1, y1]；只转换中心点落在范围框内的闭合轮廓，适合从总装图中只取一个视图或零件。',
           },
           layers: {
             type: 'array', items: { type: 'string' },
-            description: 'DXF/DWG layer whitelist; only entities on these layers are extruded (block content on layer 0 is kept).',
+            description: '只转换指定图层上的图形；块内位于 0 图层的内容会一并保留。',
           },
           blocks: {
             type: 'array', items: { type: 'string' },
-            description: 'DXF/DWG block reference whitelist; only these INSERTs (and their content) are extruded, loose modelspace geometry is ignored.',
+            description: '只转换指定块参照及其内部图形，忽略散落的模型空间图形。',
           },
-          preview: { type: 'boolean', description: 'Also write <name>-selection.png showing the selected 2D contours and the region box.' },
-          allowLarge: { type: 'boolean', description: 'Bypass the large-drawing guard (default false). Whole-assembly extrusion usually produces unusable geometry.' },
-          maxEntities: { type: 'number', description: 'Modelspace entity guard threshold (default 20000). Only applies when no region/layers/blocks filter is given.' },
-          maxContours: { type: 'number', description: 'Closed contour cap after filtering (default 3000).' },
-          gapToleranceMm: { type: 'number', description: 'Optional endpoint snap tolerance in mm for open LINE/ARC/SPLINE chains (default adaptive by selection size, capped at 1 mm).' },
-          maxChains: { type: 'number', description: 'Open-chain cap before stitching (default 6000); lower it if a huge selection is too slow.' },
-          assembly: { type: 'boolean', description: 'Build a block-instance assembly tree instead of one merged solid. Each INSERT is extruded separately, grouped by block/layer, and written to <name>-assembly.json.' },
-          clearanceMm: { type: 'number', description: 'Assembly clearance in mm (default 0.5). With clearanceMode=stack each instance gets its own Z band to guarantee clearance.' },
-          clearanceMode: { type: 'string', enum: ['stack', 'none'], description: 'stack (default): keep XY and offset instances along Z with clearance; none: keep all at Z=0 and report planar overlaps.' },
-          groupBy: { type: 'string', enum: ['block', 'layer'], description: 'Assembly tree grouping key (default block).' },
-          maxInstances: { type: 'number', description: 'Maximum block instances to include in an assembly (default 100).' },
-          name: { type: 'string', description: 'Output base name without extension (default: input file name).' },
-          summary: { type: 'string', description: 'One-line description shown on the deliverable card.' },
-          timeoutSeconds: { type: 'number', description: 'Optional timeout override in seconds (10-600).' },
+          preview: { type: 'boolean', description: '同时输出选区预览图，显示选中的二维轮廓与范围框。' },
+          allowLarge: { type: 'boolean', description: '跳过整图过大保护，默认关闭；整张总装图直接拉伸通常得不到可用模型。' },
+          maxEntities: { type: 'number', description: '未指定范围、图层或块筛选时的整图图元数量上限，默认 20000。' },
+          maxContours: { type: 'number', description: '筛选后允许的闭合轮廓数量上限，默认 3000。' },
+          gapToleranceMm: { type: 'number', description: '开放线段端点自动吸附容差（毫米），默认按选区大小自适应，最多 1 毫米。' },
+          maxChains: { type: 'number', description: '参与拼接的开放线段数量上限，默认 6000；选区很大且速度慢时调低。' },
+          assembly: { type: 'boolean', description: '按块实例生成装配模型而不是合并为一个实体；每件单独拉伸，可按块或图层分组。' },
+          clearanceMm: { type: 'number', description: '装配间隙（毫米），默认 0.5；层叠排布时每件按该间隙逐层错开。' },
+          clearanceMode: { type: 'string', enum: ['stack', 'none'], description: '层叠排布（默认，按高度错开保证间隙）或保持在同一平面并报告平面重叠。' },
+          groupBy: { type: 'string', enum: ['block', 'layer'], description: '装配分组方式：按块或按图层，默认按块。' },
+          maxInstances: { type: 'number', description: '装配最多包含的块实例数量，默认 100。' },
+          name: { type: 'string', description: '输出文件名（不含扩展名）。请使用中文主文件名，例如"支架三维模型"；未提供时自动使用中文默认名（三维实体、装配模型、三维预览图等）。' },
+          summary: { type: 'string', description: '交付物卡片上的一句话说明（可选）。' },
+          timeoutSeconds: { type: 'number', description: '单次转换超时时间（秒，10–600）。' },
         },
         required: ['path'],
         additionalProperties: false,
@@ -933,7 +1054,7 @@ function toolDefinitions() {
     },
     reference: {
       name: TOOL_REFERENCE,
-      description: 'Return a concise cheat sheet for the CAD conversion tools: supported formats, sheet modes, view names, input path rules, deliverables and known limitations. Call before a non-trivial conversion.',
+      description: '返回 CAD 图纸转换的简要使用说明：支持的文件类型、图纸版式、视图、输入路径规则、中文交付文件名约定与已知限制。复杂转换前可先调用。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
     },
   }

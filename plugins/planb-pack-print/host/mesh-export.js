@@ -40,8 +40,8 @@ export function meshToObj(mesh, name) {
   const vertices = Array.isArray(mesh && mesh.vertices) ? mesh.vertices : []
   const faces = Array.isArray(mesh && mesh.faces) ? mesh.faces : []
   const lines = [
-    '# planb-pack-print 盒型 3D 模型',
-    '# 单位：mm；折合状态；三角网格，不是 STEP/B-Rep',
+    '# 折合状态包装盒三维模型',
+    '# 单位：毫米；折合状态；外观网格模型',
     '# ' + String(name || 'box'),
     'o ' + String(name || 'box').replace(/\s+/g, '_'),
   ]

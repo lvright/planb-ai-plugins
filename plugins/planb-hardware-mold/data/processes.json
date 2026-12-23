@@ -124,7 +124,7 @@
     {
       "id": "design-structure",
       "stage": "设计",
-      "name": "模具结构 3D 设计（模架/排样/凸凹模）",
+      "name": "模具结构三维设计（模架/排样/凸凹模）",
       "equipment": "工作站 / 三维 CAD",
       "workshop": "工程部",
       "setupHours": 0,
@@ -148,7 +148,7 @@
     {
       "id": "design-drafting",
       "stage": "设计",
-      "name": "2D 图纸与 BOM 输出",
+      "name": "二维图纸与 BOM 输出",
       "equipment": "工作站 / CAD 出图",
       "workshop": "工程部",
       "setupHours": 0,

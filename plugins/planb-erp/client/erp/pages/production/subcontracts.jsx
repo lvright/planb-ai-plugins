@@ -11,6 +11,7 @@ import React, { useMemo, useState } from 'react'
 import { useFocusDetail } from '../../focus.js'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, Input,
   PageHeader, Pagination, Progress, RowActions, SearchInput, Select, Tabs, Textarea, Toolbar,
@@ -84,10 +85,14 @@ function stopClick(event) {
 }
 
 export default function SubcontractsPage() {
-  const { currentPeriod, toast, confirm, can, currentUser, refreshBootstrap } = useErp()
+  const { currentPeriod, toast, confirm, currentUser, refreshBootstrap } = useErp()
   const guard = usePeriodGuard()
   const lookups = useLookups({ suppliers: true, materials: true, warehouses: true })
-  const canWrite = can('business.write')
+  // 写操作统一按状态 + 权限 + 期间 + 审批判断：不满足条件的按钮直接不渲染
+  const { allow } = useActionGate({
+    closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed,
+  })
+  const canCreate = allow({}, null)
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -210,16 +215,38 @@ export default function SubcontractsPage() {
   const detailMaterials = detail && Array.isArray(detail.materials) ? detail.materials : []
   const detailTimeline = detail && Array.isArray(detail.timeline) ? detail.timeline : []
   const detailClosed = detailRow ? guard.isClosed(detailRow.period) : false
-  const actionsDisabled = guard.currentClosed || detailClosed || !canWrite
   const releaseRequiresApproval = Boolean(subcontractFlow && subcontractFlow.enabled && subcontractFlow.require_approval)
   const releaseBlockedByApproval = (row) => releaseRequiresApproval && String((row && row.approval_status) || 'none') !== 'approved'
-  const canRelease = detailRow && detailRow.status === 'draft' && !actionsDisabled
-  const canIssue = detailRow && (detailRow.status === 'released' || detailRow.status === 'in_progress') && !actionsDisabled
-  const canReceive = detailRow && (detailRow.status === 'released' || detailRow.status === 'in_progress') && !actionsDisabled
-  const canClose = detailRow && detailRow.status === 'completed' && !actionsDisabled
-  const canCancel = detailRow && (detailRow.status === 'draft' || detailRow.status === 'released') &&
-    Number(detailRow.received_qty) < 0.004 && !actionsDisabled
-  const canEdit = detailRow && detailRow.status === 'draft' && !actionsDisabled
+  // 提交审核：仅草稿、可写、未结账且审批可再次发起
+  const canLaunchRow = (row) => allow({
+    statuses: ['draft'],
+    when: (item) => canLaunchApproval(item && item.approval_status),
+  }, row)
+  // 下达：草稿 + 写权限 + 期间未结账 + 流程要求审核时审批必须已通过（未通过直接隐藏）
+  const canReleaseRow = (row) => allow({
+    statuses: ['draft'],
+    approval: 'passed',
+    when: (item) => !releaseBlockedByApproval(item),
+  }, row, { approvalRequired: releaseRequiresApproval })
+  // 发料：需存在待发料余量；收货、关闭、作废、编辑按状态与期间约束
+  const canIssueRow = (row) => allow({
+    statuses: ['released', 'in_progress'],
+    when: (item) => Number(item && item.pending_issue_qty) > 0.004,
+  }, row)
+  const canReceiveRow = (row) => allow({ statuses: ['released', 'in_progress'] }, row)
+  const canCloseRow = (row) => allow({ statuses: ['completed'] }, row)
+  const canCancelRow = (row) => allow({
+    statuses: ['draft', 'released'],
+    when: (item) => Number(item && item.received_qty) < 0.004 && Number(item && item.material_cost) < 0.004,
+  }, row)
+  const canEditRow = (row) => allow({ statuses: ['draft'] }, row)
+  const canSubmitApproval = Boolean(detailRow && canLaunchRow(detailRow))
+  const canRelease = Boolean(detailRow && canReleaseRow(detailRow))
+  const canIssue = Boolean(detailRow && canIssueRow(detailRow))
+  const canReceive = Boolean(detailRow && canReceiveRow(detailRow))
+  const canClose = Boolean(detailRow && canCloseRow(detailRow))
+  const canCancel = Boolean(detailRow && canCancelRow(detailRow))
+  const canEdit = Boolean(detailRow && canEditRow(detailRow))
 
   const changeFilter = (setter) => (value) => { setter(value); setPage(1) }
 
@@ -257,6 +284,8 @@ export default function SubcontractsPage() {
   }
 
   const formClosed = Boolean(form && form.date) && guard.isClosed(String(form.date).slice(0, 7))
+  // 表单保存与新建 / 编辑同口径：无写权限或期间已结账时不显示保存按钮
+  const canSaveForm = Boolean(form && allow({}, { period: String(form.date || '').slice(0, 7) }))
 
   const save = async () => {
     if (!form.supplier_id) { setFormError('请选择委外供应商。'); return }
@@ -442,32 +471,20 @@ export default function SubcontractsPage() {
   }
 
   const rowActions = (row) => {
-    const closedPeriod = guard.isClosed(row.period) || guard.currentClosed || !canWrite
     const items = []
-    // 未提交审核 / 已驳回 / 已撤销可再次提交审核
-    if (canLaunchApproval(row.approval_status)) {
-      items.push({ key: 'approval-launch', label: '提交审核', onClick: () => setApprovalRow(row) })
-    }
+    // 未提交审核 / 已驳回 / 已撤销可再次提交审核（仅草稿、可写、未结账）
+    if (canLaunchRow(row)) items.push({ key: 'approval-launch', label: '提交审核', onClick: () => setApprovalRow(row) })
     // 「查看审批」仅待审批申请显示；已通过 / 已驳回 / 已撤销只保留审批状态徽标，不再提供审批动作
     if (row.approval_status === 'pending') {
       items.push({ key: 'approval-view', label: '查看审批', onClick: () => openApprovalFor(row) })
     }
-    if (row.status === 'draft') {
-      if (!closedPeriod) {
-        items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEdit(row) })
-        items.push({
-          key: 'release', label: releaseBlockedByApproval(row) ? '需审批通过后下达' : '下达',
-          disabled: releaseBlockedByApproval(row), onClick: () => runAction(row, 'release'),
-        })
-      }
-      items.push({ key: 'delete', label: '删除草稿', danger: true, disabled: closedPeriod, onClick: () => runDelete(row) })
-    } else if (row.status === 'released' || row.status === 'in_progress') {
-      items.push({ key: 'issue', label: '发料', onClick: () => openIssue(row), disabled: closedPeriod })
-      items.push({ key: 'receive', label: '收货', onClick: () => openReceive(row), disabled: closedPeriod })
-      if (row.status === 'released') items.push({ key: 'cancel', label: '作废', danger: true, disabled: closedPeriod, onClick: () => runAction(row, 'cancel') })
-    } else if (row.status === 'completed') {
-      items.push({ key: 'close', label: '关闭', onClick: () => runAction(row, 'close'), disabled: closedPeriod })
-    }
+    if (canEditRow(row)) items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEdit(row) })
+    if (canReleaseRow(row)) items.push({ key: 'release', label: '下达', onClick: () => runAction(row, 'release') })
+    if (canIssueRow(row)) items.push({ key: 'issue', label: '发料', onClick: () => openIssue(row) })
+    if (canReceiveRow(row)) items.push({ key: 'receive', label: '收货', onClick: () => openReceive(row) })
+    if (canCloseRow(row)) items.push({ key: 'close', label: '关闭', onClick: () => runAction(row, 'close') })
+    if (canCancelRow(row)) items.push({ key: 'cancel', label: '作废', danger: true, onClick: () => runAction(row, 'cancel') })
+    if (canEditRow(row)) items.push({ key: 'delete', label: '删除草稿', danger: true, onClick: () => runDelete(row) })
     return items
   }
 
@@ -491,7 +508,7 @@ export default function SubcontractsPage() {
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const launchers = list.filter((row) => canLaunchApproval(row.approval_status))
+    const launchers = list.filter((row) => canLaunchRow(row))
     if (!launchers.length) return []
     return [{ key: 'approval-launch', label: '批量提交审核', onClick: async () => { await runApprovalBatch(launchers, helpers) } }]
   }
@@ -532,8 +549,7 @@ export default function SubcontractsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed || !canWrite}
-              title={!canWrite ? '当前操作员没有业务单据写权限' : (guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新建委外订单' : '新建委外订单')}>新建委外订单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate}>新建委外订单</Button> : null}
           </>
         )}
       />
@@ -577,7 +593,7 @@ export default function SubcontractsPage() {
             onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的委外订单"
           emptyDescription="选择供应商、成品与启用的 BOM 新建委外订单，系统按 BOM 展开用料并跟踪发料与收货。"
-          emptyAction={(!guard.currentClosed && canWrite) ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建委外订单</Button> : undefined}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建委外订单</Button> : undefined}
         />
       )}
 
@@ -590,7 +606,7 @@ export default function SubcontractsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy} disabled={formClosed}>{form && form.id ? '保存修改' : '保存草稿'}</Button>
+            {canSaveForm ? <Button variant="primary" onClick={save} busy={busy}>{form && form.id ? '保存修改' : '保存草稿'}</Button> : null}
           </>
         )}
       >
@@ -648,20 +664,14 @@ export default function SubcontractsPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            {canLaunchApproval(detailRow.approval_status) ? (
+            {canSubmitApproval ? (
               <Button icon="send" onClick={() => setApprovalRow(detailRow)}>提交审核</Button>
             ) : null}
             {detailRow.approval_status === 'pending' ? (
               <Button icon="check-circle" onClick={() => openApprovalFor(detailRow)}>查看审批</Button>
             ) : null}
             {canEdit ? <Button icon="edit" onClick={() => openEdit(detailRow)}>编辑草稿</Button> : null}
-            {canRelease ? (
-              <Button icon="play" variant="primary" disabled={releaseBlockedByApproval(detailRow)}
-                title={releaseBlockedByApproval(detailRow) ? '需审批通过后才能下达委外订单' : '下达委外订单'}
-                onClick={() => runAction(detailRow, 'release')}>
-                {releaseBlockedByApproval(detailRow) ? '需审批通过后下达' : '下达'}
-              </Button>
-            ) : null}
+            {canRelease ? <Button icon="play" variant="primary" onClick={() => runAction(detailRow, 'release')}>下达</Button> : null}
             {canIssue ? <Button icon="package" onClick={() => openIssue(detailRow)}>发料</Button> : null}
             {canReceive ? <Button icon="check-circle" variant="soft" onClick={() => openReceive(detailRow)}>收货</Button> : null}
             {canClose ? <Button icon="lock" onClick={() => runAction(detailRow, 'close')}>关闭</Button> : null}

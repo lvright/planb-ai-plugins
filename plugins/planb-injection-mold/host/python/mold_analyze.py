@@ -162,7 +162,7 @@ def import_step_modules():
         import step_heal
         import step_inspect
     except ImportError as exc:
-        raise DependencyError("无法导入 planb-cadquery 的 STEP 模块：" + str(exc))
+        raise DependencyError("三维模型读取组件不可用，请检查插件安装是否完整") from exc
     return step_heal, step_inspect
 
 
@@ -172,7 +172,7 @@ def import_drawing_modules():
         import drawing_dxf
         import drawing_views
     except ImportError as exc:
-        raise DependencyError("无法导入 planb-cadquery 的图纸解析模块：" + str(exc))
+        raise DependencyError("二维图纸解析组件不可用，请检查插件安装是否完整") from exc
     return drawing_dxf, drawing_views
 
 
@@ -189,7 +189,7 @@ def import_numpy():
     try:
         import numpy
     except ImportError as exc:
-        raise DependencyError("需要 numpy 才能解析 STL：" + str(exc))
+        raise DependencyError("缺少网格解析组件，无法读取网格模型，请检查计算环境配置")
     return numpy
 
 
@@ -317,6 +317,15 @@ def tessellate_shape(shape, tolerance=0.25, angular_tolerance=0.35):
 
 
 def write_product_mesh(workdir, vertices, indices, source, warnings):
+    if len(indices) > 3 * MAX_PRODUCT_TRIANGLES:
+        if CAD_DRAWING_DIR not in sys.path:
+            sys.path.insert(0, CAD_DRAWING_DIR)
+        from solid_check import reduce_preview
+        points = [vertices[i:i + 3] for i in range(0, len(vertices), 3)]
+        points, indices = reduce_preview(points, indices, MAX_PRODUCT_TRIANGLES, warnings)
+        if not indices:
+            return None
+        vertices = [value for point in points for value in point]
     path = os.path.join(workdir, "product-mesh.json")
     write_json(path, {
         "schema": SCHEMA_MESH,
@@ -324,8 +333,6 @@ def write_product_mesh(workdir, vertices, indices, source, warnings):
         "indices": indices,
         "source": source,
     })
-    if len(indices) / 3 > MAX_PRODUCT_TRIANGLES:
-        warnings.append("预览网格按上限截断")
     return os.path.abspath(path)
 
 
@@ -567,7 +574,7 @@ def detect_undercuts(holes, metrics, features=None):
             note = "侧向孔（特征识别 Φ" + str(round_number(size, 2)) + " mm）需滑块或斜顶成型"
         else:
             kind = "side-opening"
-            note = "侧向口袋/通道（特征 " + name + "，尺寸约 " + str(round_number(size, 2)) + " mm）构成倒扣，需要滑块或斜顶"
+            note = "侧向口袋或通道（尺寸约 " + str(round_number(size, 2)) + " mm）构成倒扣，需要滑块或斜顶"
         undercuts.append({
             "id": "U" + str(len(undercuts) + 1),
             "kind": kind,
@@ -691,7 +698,7 @@ def copy_solid_to_product(source_path, ext, workdir):
         workplane = import_solid_workplane(cq, source_path)
         cq.exporters.export(workplane, target)
     except Exception as exc:
-        raise AnalysisError("IGES 转 STEP 失败：" + str(exc)[:240])
+        raise AnalysisError("三维模型转换失败，请先用建模软件另存为通用三维格式后再试")
     return os.path.abspath(target)
 
 
@@ -708,11 +715,11 @@ def import_solid_workplane(cq, source_path):
         reader = IGESControl_Reader()
         status = reader.ReadFile(source_path)
         if status != 1:
-            raise AnalysisError("IGES 读取失败（状态码 " + str(status) + "），请先用 CAD 转成 STEP 再试")
+            raise AnalysisError("三维模型读取失败，请先用建模软件转换为受支持的三维格式后再试")
         reader.TransferRoots()
         shape = reader.OneShape()
         if shape is None or shape.IsNull():
-            raise AnalysisError("IGES 文件没有可用的实体几何，请先转成 STEP")
+            raise AnalysisError("三维模型没有可用的实体几何，请先转换成通用三维格式")
         return cq.Workplane(obj=cq.Shape.cast(shape))
     raise AnalysisError("不是可导入的实体格式：" + extension)
 
@@ -798,16 +805,16 @@ def analyze_solid_product(source_path, ext, workdir, options):
             "productStepPath": step_path,
             "risks": [],
             "notes": [
-                "STEP/IGES 几何经 ShapeFix 清理后分析，体积与面积来自 OCP 实体度量",
+                "三维模型经几何清理后分析，体积与面积按实体几何计算",
                 "投影面积为全部顶点 XY 凸包面积，凹口不计入",
-                "壁厚按平面面心法向射线采样，方法字段为 " + thickness["method"],
+                "壁厚按平面面心法向射线采样估算",
                 "孔由圆柱面几何识别，同轴同径面合并；侧向孔、横向凸台与侧向口袋按倒扣输出",
-                "拔模角对平面直接取法向、对 B 样条侧面按 UV 法向采样，水平面不计入",
+                "拔模角按平面与曲面法向采样估算，水平面不计入",
             ],
         },
         "files": [
             {"path": mesh_path, "label": "产品预览网格"},
-            {"path": step_path, "label": "产品实体 STEP"},
+            {"path": step_path, "label": "产品模型"},
         ],
         "warnings": warnings,
     }
@@ -983,7 +990,7 @@ def select_drawing_holes(view):
     for circle in circles:
         for group in groups:
             distance = math.hypot(circle["xMm"] - group[0]["xMm"], circle["yMm"] - group[0]["yMm"])
-            if distance <= max(0.3, span * 0.02):
+            if distance <= 0.02:
                 group.append(circle)
                 break
         else:
@@ -997,8 +1004,6 @@ def select_drawing_holes(view):
             "diameterMm": round_number(smallest["diameterMm"], 3),
         })
     selected.sort(key=lambda item: (item["diameterMm"], item["xMm"], item["yMm"]))
-    if len(selected) > 80:
-        selected = selected[:80]
     return selected
 
 
@@ -1027,64 +1032,22 @@ def collect_drawing_texts(dxf_path, view, payload, extra_texts=None):
     return texts[:200]
 
 
-def drill_holes(cq, workplane, holes, center_x, center_y):
-    groups = {}
-    for hole in holes:
-        key = round(float(hole["diameterMm"]), 3)
-        groups.setdefault(key, []).append((float(hole["xMm"]) - center_x, float(hole["yMm"]) - center_y))
-    result = workplane
-    for diameter, points in sorted(groups.items()):
-        result = result.faces(">Z").workplane().pushPoints(points).hole(diameter)
-    return result
+def build_extruded_product(workdir, outline, holes, windows, thickness):
+    from solid_check import extrude_plate
 
-
-def cut_holes_with_cylinders(cq, workplane, holes, center_x, center_y, thickness):
-    tools = []
-    for hole in holes:
-        cylinder = (
-            cq.Workplane("XY")
-            .center(float(hole["xMm"]) - center_x, float(hole["yMm"]) - center_y)
-            .circle(float(hole["diameterMm"]) / 2.0)
-            .extrude(thickness + 2.0)
-            .translate((0, 0, -1.0))
-        )
-        tools.append(cylinder)
-    cutter = tools[0]
-    for extra in tools[1:]:
-        cutter = cutter.union(extra)
-    return workplane.cut(cutter)
-
-
-def build_extruded_product(cq, workdir, outline, holes, thickness, warnings):
-    """
-    2D 主视图外轮廓 + 圆孔拉伸成产品实体，输出 input/product.step
-    """
-    xs = [float(point[0]) for point in outline]
-    ys = [float(point[1]) for point in outline]
-    center_x = (min(xs) + max(xs)) / 2.0
-    center_y = (min(ys) + max(ys)) / 2.0
-    local = [(round(float(point[0]) - center_x, 4), round(float(point[1]) - center_y, 4)) for point in outline]
-    solid = None
+    xs, ys = zip(*outline)
+    cx = (min(xs) + max(xs)) / 2
+    cy = (min(ys) + max(ys)) / 2
+    local = [(x - cx, y - cy) for x, y in outline]
+    openings = [dict(hole, xMm=hole["xMm"] - cx, yMm=hole["yMm"] - cy) for hole in holes]
+    for window in windows:
+        openings.append({"id": window["id"], "pointsMm": [(x - cx, y - cy) for x, y in window["pointsMm"]]})
+    step_path = os.path.abspath(os.path.join(workdir, "product.step"))
     try:
-        workplane = cq.Workplane("XY").polyline(local).close().extrude(thickness)
-        if holes:
-            try:
-                workplane = drill_holes(cq, workplane, holes, center_x, center_y)
-            except Exception as exc:
-                warnings.append("通孔钻孔失败，改用圆柱布尔切除：" + str(exc)[:120])
-                workplane = cut_holes_with_cylinders(cq, workplane, holes, center_x, center_y, thickness)
-        solid = workplane.val()
+        solid, report = extrude_plate(step_path, local, openings, thickness)
     except Exception as exc:
-        width = max(0.5, max(xs) - min(xs))
-        height = max(0.5, max(ys) - min(ys))
-        warnings.append("主视图外轮廓无法拉伸，按包围盒盒体近似：" + str(exc)[:160])
-        solid = cq.Workplane("XY").box(width, height, thickness, centered=(True, True, True)).val()
-    solid = solid.translate(cq.Vector(0, 0, -thickness / 2.0))
-    step_path = os.path.join(workdir, "product.step")
-    cq.exporters.export(cq.Workplane(obj=solid), step_path)
-    if not os.path.isfile(step_path) or os.path.getsize(step_path) < 200:
-        raise AnalysisError("拉伸实体导出 STEP 失败：文件为空")
-    return solid, os.path.abspath(step_path)
+        raise AnalysisError("产品板件实体生成失败，" + str(exc)[:240]) from exc
+    return solid, step_path, report
 
 
 def analyze_drawing_product(source_path, ext, workdir, options):
@@ -1122,7 +1085,11 @@ def analyze_drawing_product(source_path, ext, workdir, options):
             warnings.extend(payload.get("warnings") or [])
             view = choose_drawing_view(payload.get("views") or [])
             if view is None:
-                raise AnalysisError("图纸中没有找到闭合的产品主视图；请确认图纸包含零件外形轮廓，或提供 DXF")
+                raise AnalysisError("图纸中没有找到闭合的产品主视图；请确认图纸包含零件外形轮廓，或提供带闭合轮廓的二维图纸")
+            if view.get("profileClosed") is False:
+                raise AnalysisError("主视图轮廓未闭合或存在自交，请修复缺口、交叉边后重新导入。")
+            if (payload.get("calibration") or {}).get("source") == "mixed":
+                raise AnalysisError("图纸混用多个比例，请单独导出等比例产品主视图后重新导入。")
             texts = collect_drawing_texts(dxf_path, view, payload)
             title_raw = payload.get("title") or {}
             title_value = clean_text(title_raw.get("name")) or clean_text(title_raw.get("number")) or os.path.splitext(
@@ -1133,9 +1100,10 @@ def analyze_drawing_product(source_path, ext, workdir, options):
                 scale_value = round_number(calibration.get("scaleRatio") or 1.0, 3)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    view = drawing_dxf.model_profile(view)
     outline = [(round_number(point[0], 3), round_number(point[1], 3)) for point in (view.get("profilePointsMm") or [])]
     if len(outline) < 3:
-        raise AnalysisError("主视图外轮廓点数不足，无法拉伸成产品实体；请提供带闭合轮廓的 DXF/DWG/PDF")
+        raise AnalysisError("主视图外轮廓点数不足，无法拉伸成产品实体；请提供带闭合轮廓的二维图纸")
     holes = select_drawing_holes(view)
     requested_thickness = clamp_number(options.get("thicknessMm"), 0.0, 60.0, 0.0)
     parsed_thickness = parse_thickness_texts(texts)
@@ -1148,17 +1116,20 @@ def analyze_drawing_product(source_path, ext, workdir, options):
     else:
         thickness = DEFAULT_THICKNESS_MM
         thickness_source = "假设"
-        warnings.append("厚度未从图纸解析，按 " + str(DEFAULT_THICKNESS_MM) + " mm 假设；可在参数 thicknessMm 里指定")
+        warnings.append("厚度未从图纸解析，按 " + str(DEFAULT_THICKNESS_MM) + " mm 假设；可在生成时指定板厚")
     material = normalize_material(options.get("material")) or parse_material_texts(texts)
-    solid, step_path = build_extruded_product(cq, workdir, outline, holes, thickness, warnings)
+    windows = [{"id": "W" + str(index), "pointsMm": item["pointsMm"], "throughAssumed": True}
+               for index, item in enumerate(view.get("pockets") or [], start=1)
+               if len(item.get("pointsMm") or []) >= 3]
+    if windows:
+        warnings.append("主视图有 %d 个非圆内轮廓，已按贯通开口建模。请结合剖视图复核深度、台阶和岛形。" % len(windows))
+    solid, step_path, verification = build_extruded_product(workdir, outline, holes, windows, thickness)
     box = solid.BoundingBox()
     bbox = [box.xlen, box.ylen, box.zlen]
     volume = float(solid.Volume())
     surface_area = float(solid.Area())
     face_count = len(solid.Faces())
-    projected = polygon_area([(point[0] - (min(p[0] for p in outline) + max(p[0] for p in outline)) / 2.0,
-                               point[1] - (min(p[1] for p in outline) + max(p[1] for p in outline)) / 2.0)
-                              for point in outline])
+    projected = abs(polygon_area(outline))
     try:
         vertices, indices, mesh_warning = tessellate_shape(solid, 0.3, 0.4)
     except Exception as exc:
@@ -1182,7 +1153,7 @@ def analyze_drawing_product(source_path, ext, workdir, options):
             "mode": "z",
         })
     if not holes:
-        warnings.append("主视图未识别到圆孔，产品按无孔板件处理")
+        warnings.append("主视图未识别到圆孔，请核对异形开口和侧向特征")
     drawing_width = max(float(point[0]) for point in outline) - min(float(point[0]) for point in outline)
     drawing_height = max(float(point[1]) for point in outline) - min(float(point[1]) for point in outline)
     source_warnings = list(warnings)
@@ -1205,7 +1176,7 @@ def analyze_drawing_product(source_path, ext, workdir, options):
                 "projectedAreaMm2": round_number(projected, 1),
                 "solidCount": 1,
                 "faceCount": face_count,
-                "wallThicknessMm": {"min": thickness, "mean": thickness, "method": "2v/s"},
+                "wallThicknessMm": {"min": thickness, "mean": thickness, "method": "extrusion"},
                 "draftDeg": {"min": 0.0, "mean": 0.0, "weightedMean": 0.0},
                 "holes": product_holes,
                 "undercuts": [],
@@ -1228,6 +1199,10 @@ def analyze_drawing_product(source_path, ext, workdir, options):
                 },
                 "outline": [[point[0], point[1]] for point in outline],
                 "holes": drawing_holes,
+                "openings": windows,
+                "stepVerification": verification,
+                "calibration": (payload or {}).get("calibration"),
+                "coordinates": "model-lower-left-y-up",
                 "thicknessMm": thickness,
                 "title": title_value,
                 "texts": texts[:60],
@@ -1236,7 +1211,7 @@ def analyze_drawing_product(source_path, ext, workdir, options):
             "productStepPath": step_path,
             "risks": [],
             "notes": [
-                "2D 图纸按主视图外轮廓 + 圆孔拉伸成实体，厚度来源：" + thickness_source,
+                "2D 图纸按主视图外轮廓、圆孔与闭合内轮廓拉伸成实体，厚度来源为" + thickness_source,
                 "台阶、凸台、侧面特征与拔模信息不在 2D 主视图内，拉伸模型为板件近似",
                 "投影面积按外轮廓多边形面积计算，孔面积不扣除",
                 "孔按主视图圆孔识别，同心圆只保留最小直径（通常是通孔）",
@@ -1244,7 +1219,7 @@ def analyze_drawing_product(source_path, ext, workdir, options):
         },
         "files": [
             {"path": mesh_path, "label": "产品预览网格"},
-            {"path": step_path, "label": "产品实体 STEP"},
+            {"path": step_path, "label": "产品模型"},
         ],
         "warnings": source_warnings,
     }
@@ -1270,11 +1245,11 @@ def read_stl_triangles(source_path, numpy):
     matches = re.findall(
         r"vertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)", text)
     if not matches:
-        raise AnalysisError("STL 中没有可读的三角面片，文件可能损坏")
+        raise AnalysisError("网格模型中没有可读的三角面片，文件可能损坏")
     coordinates = numpy.array(matches, dtype=numpy.float64)
     if len(coordinates) % 3 != 0:
         coordinates = coordinates[:len(coordinates) - len(coordinates) % 3]
-        warnings.append("ASCII STL 顶点数不是 3 的倍数，末尾残缺面片已忽略")
+        warnings.append("网格模型顶点数不是 3 的倍数，末尾残缺面片已忽略")
     triangles = coordinates.reshape((-1, 3, 3))
     return triangles, warnings
 
@@ -1286,7 +1261,7 @@ def analyze_stl_product(source_path, ext, workdir, options):
     numpy = import_numpy()
     triangles, warnings = read_stl_triangles(source_path, numpy)
     if len(triangles) == 0:
-        raise AnalysisError("STL 中没有可读的三角面片")
+        raise AnalysisError("网格模型中没有可读的三角面片")
     points = triangles.reshape((-1, 3))
     minimum = points.min(axis=0)
     maximum = points.max(axis=0)
@@ -1325,17 +1300,12 @@ def analyze_stl_product(source_path, ext, workdir, options):
     else:
         draft = {"min": 0.0, "mean": 0.0, "weightedMean": 0.0}
     thickness = summarize_wall_thickness([], volume, surface_area)
-    warnings.append("STL 为三角网格：无法识别孔、倒扣与真实拔模方向，模具 3D 装配按盒形凹腔降级")
+    warnings.append("网格模型无法识别孔、倒扣与真实拔模方向，三维装配按盒形凹腔降级")
     if volume <= 0:
-        warnings.append("STL 体积计算为 0，网格可能不封闭或法向不一致")
+        warnings.append("网格模型体积计算为 0，网格可能不封闭或法向不一致")
     material = normalize_material(options.get("material"))
     density = DENSITY_FALLBACK.get(material, 1.0) if material else 1.0
-    if len(triangles) > MAX_PRODUCT_TRIANGLES:
-        step = int(math.ceil(len(triangles) / MAX_PRODUCT_TRIANGLES))
-        selected = triangles[::step]
-        warnings.append("STL 三角面片 " + str(len(triangles)) + " 个，预览网格按每 " + str(step) + " 片抽稀")
-    else:
-        selected = triangles
+    selected = triangles
     vertices = []
     for triangle in selected:
         for corner in triangle:
@@ -1377,10 +1347,10 @@ def analyze_stl_product(source_path, ext, workdir, options):
             "productStepPath": None,
             "risks": [],
             "notes": [
-                "STL 无实体拓扑，体积用散度定理计算，表面积按三角面片累加",
-                "投影面积按三角面片顶点 XY 凸包计算",
+                "网格模型按三角面片计算体积与表面积",
+                "投影面积按平面轮廓凸包估算",
                 "拔模角按近竖直面片法向面积加权估算，方向仅作参考",
-                "没有实体产品 STEP，3D 装配将对镶件做盒形凹腔降级",
+                "没有实体产品模型，三维装配将对镶件做盒形凹腔降级",
             ],
         },
         "files": [{"path": mesh_path, "label": "产品预览网格"}],
@@ -1530,8 +1500,7 @@ def extract_pdf_drawing(source_path, workdir, drawing_views, drawing_dxf):
     try:
         document = fitz.open(source_path)
     except Exception as exc:
-        raise AnalysisError("PDF 打开失败：" + str(exc)[:240] + "；请确认文件是有效的 PDF 图纸，"
-                            "或改用 DXF/DWG 输入")
+        raise AnalysisError("图纸文件打不开，请确认文件未损坏且为有效二维图纸，或改用其他二维图纸格式")
     views = []
     warnings = []
     try:
@@ -1568,7 +1537,7 @@ def extract_pdf_drawing(source_path, workdir, drawing_views, drawing_dxf):
         document.close()
     best = choose_pdf_view(views)
     if best is None:
-        raise AnalysisError("PDF 中没有找到可用的矢量零件视图；请提供配套 DWG/DXF，或确认 PDF 是矢量图纸")
+        raise AnalysisError("图纸中没有找到可用的零件视图；请提供配套二维图纸，或确认图纸包含可编辑的矢量线条")
     refined_dir = os.path.join(workdir, "pdf-refined")
     ensure_directory(refined_dir)
     candidate_dxf = os.path.join(workdir, "pdf-view.dxf")
@@ -1584,7 +1553,7 @@ def extract_pdf_drawing(source_path, workdir, drawing_views, drawing_dxf):
     if view is None:
         segments = scan_pdf_page_segments(source_path, best)
         if not segments:
-            raise AnalysisError("PDF 视图线段无法组装成闭合外轮廓；请提供 DWG/DXF 图纸")
+            raise AnalysisError("图纸视图线条无法组装成闭合外轮廓；请提供带闭合轮廓的二维图纸")
         scan_dir = os.path.join(workdir, "pdf-scan")
         ensure_directory(scan_dir)
         scan_dxf = os.path.join(workdir, "pdf-scan.dxf")
@@ -1594,13 +1563,13 @@ def extract_pdf_drawing(source_path, workdir, drawing_views, drawing_dxf):
             warnings.extend(scanned.get("warnings") or [])
             view = choose_drawing_view(scanned.get("views") or [])
         except Exception as exc:
-            raise AnalysisError("PDF 视图无法组装成闭合外轮廓：" + str(exc)[:200] + "；请提供 DWG/DXF 图纸")
+            raise AnalysisError("图纸视图无法组装成闭合外轮廓；请提供带闭合轮廓的二维图纸")
     if view is None:
-        raise AnalysisError("PDF 中没有找到闭合的产品主视图；请提供配套 DWG/DXF 图纸，或确认 PDF 是矢量图纸")
+        raise AnalysisError("图纸中没有找到闭合的产品主视图；请提供配套二维图纸，或确认图纸包含可编辑的矢量线条")
     texts = list(best.get("pageTexts") or [])
     for item in view.get("texts") or []:
         texts.append(item.get("text"))
-    warnings.append("PDF 视图按导出线段自动提取，尺寸来自标题栏比例/尺寸线校准，正式开模前必须人工复核")
+    warnings.append("图纸视图按自动提取的线条还原，尺寸来自标题栏比例与尺寸线校准，正式开模前必须人工复核")
     return view, texts, warnings
 
 
@@ -1624,7 +1593,7 @@ def parse_arguments(argv):
 
 def run_analysis(request):
     if not isinstance(request, dict):
-        raise AnalysisError("Python 请求不是 JSON 对象")
+        raise AnalysisError("分析请求内容异常，请重试")
     source_path = os.path.abspath(str(request.get("path") or ""))
     extension = str(request.get("ext") or os.path.splitext(source_path)[1]).lower().lstrip(".")
     workdir = os.path.abspath(str(request.get("workDir") or ""))
@@ -1641,13 +1610,13 @@ def run_analysis(request):
     elif extension in DRAWING_FORMATS:
         result = analyze_drawing_product(source_path, extension, workdir, options)
     else:
-        raise AnalysisError("不支持的输入格式：" + extension + "；支持 STEP/IGES/STL/DXF/DWG/PDF")
+        raise AnalysisError("不支持的输入格式：" + extension + "；支持三维模型（STEP/IGES/STL）与二维图纸（DXF/DWG/PDF）")
     analysis = result["analysis"]
     files = list(result.get("files") or [])
     warnings = list(result.get("warnings") or [])
     analysis_path = os.path.join(workdir, "analysis.json")
     write_json(analysis_path, analysis)
-    files.insert(0, {"path": os.path.abspath(analysis_path), "label": "产品分析 JSON"})
+    files.insert(0, {"path": os.path.abspath(analysis_path), "label": "产品分析记录"})
     return {"ok": True, "analysis": analysis, "files": files, "warnings": warnings}
 
 

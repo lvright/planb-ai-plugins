@@ -1,6 +1,6 @@
 {
   "name": "planb-cadquery",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "自然语言生成 2D/3D CAD：CADQuery（OCCT）脚本链路 + 图纸/图片重建，输出 STEP/STL/DXF/SVG 与预览图。",
   "type": "module",

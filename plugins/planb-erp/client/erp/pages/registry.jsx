@@ -126,6 +126,7 @@ import OperationsAnalysisPage from './reports/operations-analysis.jsx'
 import OrganizationsPage from './system/organizations.jsx'
 import CodeRulesPage from './system/code-rules.jsx'
 import CompanyPage from './system/company.jsx'
+import PrintSettingsPage from './system/print-settings.jsx'
 import PeriodsPage from './system/periods.jsx'
 import SystemUsersPage from './system/users.jsx'
 import StoragePage from './system/storage.jsx'
@@ -270,6 +271,7 @@ export const PAGE_COMPONENTS = {
 
   organizations: OrganizationsPage,
   company: CompanyPage,
+  'print-settings': PrintSettingsPage,
   periods: PeriodsPage,
   'code-rules': CodeRulesPage,
   'system-users': SystemUsersPage,

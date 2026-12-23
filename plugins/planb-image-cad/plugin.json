@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-image-cad",
   "name": "图片转 3D/2D",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "图片 → 结构化参数 → 完整六视图/零件图 → 参数化 3D → 反向校核；独立于普通 CAD 转换插件。",
   "author": "iuniva",
   "icon": "scan-eye",

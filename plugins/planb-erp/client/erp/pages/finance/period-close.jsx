@@ -3,6 +3,8 @@
  *
  * 结账前从结转预览接口取检查项（凭证是否全部过账、损益是否结转、试算是否平衡），
  * 全部通过才能结账；结账后公司当前期间自动推进到下一期，反结账按从后往前的顺序。
+ * 结账要求本期间开放、上一期已结账且检查项通过；反结账要求本期间已结账且下一期未结账，
+ * 不满足条件的写操作直接隐藏，仅保留查看检查项。
  */
 import React, { useEffect, useState } from 'react'
 import { api } from '../../api.js'
@@ -10,6 +12,7 @@ import { useErp, useQuery } from '../../hooks.js'
 import { Badge, Button, DataTable, ErrorBlock, LoadingBlock, PageHeader, RowActions, Section, StatusBadge, Toolbar } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, money, periodLabel } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 function nextPeriodOf(period) {
   const year = Number(period.slice(0, 4))
@@ -20,6 +23,8 @@ function nextPeriodOf(period) {
 
 export default function PeriodClosePage() {
   const { navigate, toast, confirm, refreshBootstrap } = useErp()
+  const { allow, canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.accounting })
+  const canWrite = canPermission(ACTION_PERMISSIONS.accounting)
   const periodsQuery = useQuery('/accounting/periods')
   const periods = periodsQuery.data && Array.isArray(periodsQuery.data.rows) ? periodsQuery.data.rows : []
   const currentPeriod = periodsQuery.data ? periodsQuery.data.currentPeriod : ''
@@ -43,6 +48,17 @@ export default function PeriodClosePage() {
   const checks = preview && Array.isArray(preview.checks) ? preview.checks : []
   const passCount = checks.filter((check) => check.ok).length
   const closed = Boolean(row && row.status === 'closed')
+  // 行级资格来自 /accounting/periods 附带的 canClose / canReopen，逐行过滤再组装动作
+  const canCloseRow = (item) => allow({
+    statuses: ['open'],
+    when: (target) => target.canClose === true && target.previousClosed !== false,
+  }, item)
+  const canReopenRow = (item) => allow({
+    statuses: ['closed'],
+    when: (target) => target.canReopen === true,
+  }, item)
+  const canCloseSelected = canWrite && Boolean(row) && !closed && Boolean(preview && preview.canClose) && row.previousClosed !== false
+  const canReopenSelected = canWrite && closed && Boolean(preview && (preview.canReopen !== undefined ? preview.canReopen : row.canReopen))
 
   const reloadAll = () => {
     periodsQuery.reload()
@@ -140,9 +156,10 @@ export default function PeriodClosePage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
+    if (!canWrite) return []
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    const openPeriods = list.filter((item) => item.status !== 'closed')
-    const closedPeriods = list.filter((item) => item.status === 'closed')
+    const openPeriods = list.filter((item) => canCloseRow(item))
+    const closedPeriods = list.filter((item) => canReopenRow(item))
     const busyNow = Boolean(busy)
     const items = []
     if (openPeriods.length) items.push({ key: 'close', label: '批量结账 (' + openPeriods.length + ')', disabled: busyNow, onClick: async () => { await runPeriodBatch('close', openPeriods); helpers.clear() } })
@@ -158,16 +175,20 @@ export default function PeriodClosePage() {
     { key: 'closed_at', title: '结账时间', width: 160, render: (item) => item.closed_at || <span className="erp-dim">—</span> },
     {
       key: '__actions', title: '操作', width: 80, align: 'center',
-      render: (item) => (
-        <div onClick={(event) => event.stopPropagation()}>
-          <RowActions items={[
-            { key: 'inspect', icon: 'eye', label: '查看结账检查项', onClick: () => setSelected(item.period) },
-            item.status === 'closed'
-              ? { key: 'reopen', icon: 'unlock', label: '反结账 ' + item.period, onClick: () => { setSelected(item.period); reopenPeriod(item) } }
-              : { key: 'close', icon: 'lock', label: '结账 ' + item.period, onClick: () => { setSelected(item.period); closePeriod(item) } },
-          ]} />
-        </div>
-      ),
+      render: (item) => {
+        const items = [{ key: 'inspect', icon: 'eye', label: '查看结账检查项', onClick: () => setSelected(item.period) }]
+        if (canCloseRow(item)) {
+          items.push({ key: 'close', icon: 'lock', label: '结账 ' + item.period, onClick: () => { setSelected(item.period); closePeriod(item) } })
+        }
+        if (canReopenRow(item)) {
+          items.push({ key: 'reopen', icon: 'unlock', label: '反结账 ' + item.period, onClick: () => { setSelected(item.period); reopenPeriod(item) } })
+        }
+        return (
+          <div onClick={(event) => event.stopPropagation()}>
+            <RowActions items={items} />
+          </div>
+        )
+      },
     },
   ]
 
@@ -214,7 +235,7 @@ export default function PeriodClosePage() {
         )}
         right={(
           <span className="erp-small erp-muted">
-            {closed ? '所选期间已结账' : '所选期间可结账'} · {periodLabel(selected)}
+            {closed ? '所选期间已结账' : (canCloseSelected ? '所选期间可结账' : '所选期间暂不可结账')} · {periodLabel(selected)}
           </span>
         )}
       />
@@ -247,7 +268,7 @@ export default function PeriodClosePage() {
         </Section>
 
         <div className="erp-stack">
-          <Section title={'结账检查 · ' + (selected ? periodLabel(selected) : '—')} icon="check-circle" extra={<Badge tone={preview && preview.canClose ? 'success' : 'amber'}>{preview && preview.canClose ? '全部通过' : passCount + ' / ' + checks.length + ' 通过'}</Badge>}>
+          <Section title={'结账检查 · ' + (selected ? periodLabel(selected) : '—')} icon="check-circle" extra={<Badge tone={preview && preview.canClose ? 'success' : 'amber'}>{preview && preview.canClose ? '全部通过' : (preview && preview.previousClosed === false ? '上一期未结账' : passCount + ' / ' + checks.length + ' 通过')}</Badge>}>
             {previewQuery.error ? <ErrorBlock error={previewQuery.error} onRetry={() => previewQuery.reload()} /> : null}
             {!preview && !previewQuery.error ? <LoadingBlock label="正在检查…" rows={4} /> : null}
             {preview ? (
@@ -269,21 +290,43 @@ export default function PeriodClosePage() {
                   <span className="erp-small erp-muted">本期损益：收入 {money(preview.income)} · 费用 {money(preview.expense)} · 利润 {money(preview.profit)}</span>
                 </div>
                 <div className="erp-row" style={{ justifyContent: 'flex-end' }}>
-                  <Button
-                    icon={closed ? 'unlock' : 'lock'}
-                    variant={closed ? 'outline' : 'primary'}
-                    busy={busy === (closed ? 'reopen' : 'close')}
-                    onClick={closed ? () => reopenPeriod(row) : () => closePeriod(row)}
-                    disabled={!closed && !preview.canClose}
-                    title={!closed && !preview.canClose ? '请先处理未通过的检查项' : ''}
-                  >
-                    {closed ? '反结账 ' + selected : '结账 ' + selected}
-                  </Button>
+                  {canReopenSelected ? (
+                    <Button
+                      icon="unlock"
+                      variant="outline"
+                      busy={busy === 'reopen'}
+                      onClick={() => reopenPeriod(row)}
+                    >
+                      反结账 {selected}
+                    </Button>
+                  ) : null}
+                  {canCloseSelected ? (
+                    <Button
+                      icon="lock"
+                      variant="primary"
+                      busy={busy === 'close'}
+                      onClick={() => closePeriod(row)}
+                    >
+                      结账 {selected}
+                    </Button>
+                  ) : null}
                 </div>
+                {!canWrite ? (
+                  <div className="erp-warning-box is-info" style={{ marginTop: 10 }}>
+                    <Icon name="lock" size={14} />
+                    <span>当前账号无结账权限，结账与反结账操作已隐藏，仅可查看检查项。</span>
+                  </div>
+                ) : null}
                 {!closed && !preview.canClose ? (
                   <div className="erp-warning-box is-warn" style={{ marginTop: 10 }}>
                     <Icon name="alert-triangle" size={14} />
-                    <span>结账前需要先审核并过账本期全部凭证、执行结转损益，并保证试算平衡。</span>
+                    <span>{preview.previousClosed === false ? '上一期间尚未结账，请先按顺序结账上一期；' : ''}结账前需要先审核并过账本期全部凭证、执行结转损益，并保证试算平衡。</span>
+                  </div>
+                ) : null}
+                {closed && !canReopenSelected && canWrite ? (
+                  <div className="erp-warning-box is-warn" style={{ marginTop: 10 }}>
+                    <Icon name="alert-triangle" size={14} />
+                    <span>下一期已结账，需先反结账下一期后才能反结账本期。</span>
                   </div>
                 ) : null}
               </>

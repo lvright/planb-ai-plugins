@@ -11,7 +11,7 @@ cad-ir/v1 -> 3D 重建（cad-recon/v1）+ HLR 重投影校验。
 厚度/长度来源优先级（写进 assumptions）：
 配对侧视/俯视的非共享尺寸 > 尺寸标注（t=/厚/板厚/THK/线性尺寸）> 标题栏材料 T1.0 > 默认 1.0（needsReview）
 
-孔：视图内轮廓圆/闭合槽 -> 沿该视图法向打穿；同心圆按「小孔通孔 + 大孔沉孔(0.45×局部深度)」处理，
+孔：视图内轮廓圆/闭合槽 -> 沿该视图法向打穿；同心圆按「小孔通孔 + 大孔沉孔」处理，
 并在 assumptions / needsReview 里说明。
 
 CLI:
@@ -24,15 +24,17 @@ import argparse
 import json
 import math
 import os
+import re
 import struct
 import sys
+import tempfile
 import traceback
 
 import numpy as np
 
 CORE_DIR = os.path.dirname(os.path.abspath(__file__))
 COMMON_DIR = os.path.normpath(os.path.join(CORE_DIR, '..', 'common'))
-for path in (CORE_DIR, COMMON_DIR):
+for path in (CORE_DIR, COMMON_DIR, os.path.dirname(CORE_DIR)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
@@ -47,6 +49,8 @@ except Exception:  # noqa: BLE001
         return U.load_json(path)
 
 DEFAULT_THICKNESS_MM = 1.0
+ROLE_LABELS = {'front': '主视', 'back': '后视', 'top': '俯视', 'bottom': '仰视',
+               'left': '左视', 'right': '右视', 'iso': '轴测'}
 
 
 # 几何内核 基础
@@ -816,37 +820,76 @@ def hole_candidates(view, diameters=None):
     return holes
 
 
-def hidden_depth_candidates(view):
+def counterbore_notes(ir):
     """
-    截面视图里近似竖直的虚线段 -> 距前表面的深度候选
+    只认带明确沉孔和深度符号的毫米标注，避免将数量、螺纹或沉头角读成孔深
+    """
+    notes = list(ir.get("texts") or [])
+    for view in ir.get("views") or []:
+        notes.extend(view.get("texts") or [])
+        notes.extend(view.get("dimensions") or [])
+    pattern = re.compile(
+        r'(?:平底沉孔|沉孔|锪孔|⌴|\bC[\s-]?BORE\b|\bCOUNTERBORE\b)\s*(?:Ø|Φ|φ|∅|⌀|%%c)?\s*'
+        r'(\d+(?:\.\d+)?)\s*(?:mm)?\s*[,，]?\s*(?:深度?|↧|DEPTH|DEEP)\s*[:：=]?\s*'
+        r'(\d+(?:\.\d+)?)(?![\d.])(?!\s*(?:°|in\b|英寸|"))', re.IGNORECASE)
+    result = set()
+    for item in notes:
+        text = item.get("text") if isinstance(item, dict) else item
+        for match in pattern.finditer(str(text or "")):
+            result.add(tuple(float(value) for value in match.groups()))
+    return sorted(result)
 
-    沉孔底面垂直于孔轴，在侧视里是一条竖直虚线；这是图纸里唯一能给出深度的几何
+
+def hidden_depth_candidates(section, cy, radius, span):
     """
-    depths = []
-    types = view.get('segmentTypes') or []
-    for index, segment in enumerate(view.get('segments') or []):
-        kind = types[index] if index < len(types) else 'contour'
-        if kind != 'hidden':
+    侧视图内仅取跨度同时匹配主视孔心和大径的孔底虚线
+    """
+    lines = {}
+    types = section.get("segmentTypes") or []
+    for kind, (x0, y0, x1, y1) in zip(types, section.get("segments") or []):
+        if kind != "hidden" or abs(x1 - x0) > 0.01 or not 0 < x0 < span:
             continue
-        width = abs(segment[2] - segment[0])
-        height = abs(segment[3] - segment[1])
-        # 虚线会被 HLR 离散成短段：近似竖直即可，不要求很长的单段
-        if width <= 0.5 and height >= 0.5:
-            depths.append(round(segment[0], 3))
-    return sorted(set(depths))
+        if min(y0, y1) < cy - radius - 0.05 or max(y0, y1) > cy + radius + 0.05:
+            continue
+        lines.setdefault(round(x0, 3), []).extend((y0, y1))
+    return {x for x, ys in lines.items()
+            if abs(min(ys) - (cy - radius)) <= 0.05 and abs(max(ys) - (cy + radius)) <= 0.05}
 
 
-def counterbore_assumption(punched, derived_depth=None):
-    """
-    沉孔深度来源写进 assumptions：虚线反解是确定值，经验值必须触发人工确认
-    """
-    if not any(item.get('kind') == 'counterbore' for item in punched):
-        return None
-    if derived_depth:
-        return ('同心圆按「小孔通孔 + 大孔沉孔」建：沉孔深度 %.2f mm 由图纸虚线反解'
-                % float(derived_depth))
-    return ('同心圆按「小孔通孔 + 大孔沉孔」建：沉孔深度取 0.45×局部厚度的经验值'
-            '（图纸无虚线），须人工确认')
+def counterbore_measurement(item, role, params, span, ambiguous):
+    diameter = item["group"][0] * 2
+    depths = {d for outer, d in params.get("counterboreNotes") or [] if abs(outer - diameter) <= 0.02}
+    section = params.get("section")
+    hidden = set()
+    if role == "front" and section and params.get("sectionRole") == "right":
+        hidden = hidden_depth_candidates(section, item["cy"], diameter / 2, span)
+    reason = ""
+    if depths and (ambiguous or role != "front" or len(depths) > 1):
+        reason = "同规格标注与孔位不能唯一对应"
+    elif depths and not 0 < min(depths) < span:
+        reason = "标注深度超出板厚范围"
+    elif depths and hidden and any(abs(d - min(depths)) > 0.02 for d in hidden):
+        reason = "标注深度与孔底虚线不符"
+    elif depths:
+        return min(depths), "annotation", ""
+    elif len(hidden) == 1:
+        return min(hidden), "hidden-line", ""
+    else:
+        reason = "缺少唯一可辨识的孔底虚线和深度标注"
+    # 没有证据时深度只能约束在开区间 (0, 板厚)。取区间中点作预览，禁止作为标注值。
+    return span / 2, "unverified", reason
+
+
+def counterbore_assumption(punched):
+    descriptions = []
+    for item in punched:
+        if item['kind'] != 'counterbore':
+            continue
+        origin = {"hidden-line": "由图纸虚线反解", "annotation": "由图纸标注读取",
+                  "unverified": "仅作预览，" + item.get("reason", "") + "，须人工确认"}
+        descriptions.append("沉孔 Ø%g 深 %g mm，%s" % (
+            item["diameterMm"], item["depthMm"], origin[item["depthSource"]]))
+    return "；".join(dict.fromkeys(descriptions))
 
 
 def punch_holes(shape, view, role, params, assumptions, warnings):
@@ -898,18 +941,19 @@ def punch_holes(shape, view, role, params, assumptions, warnings):
                                 'center': [round(value, 3) for value in place(item)],
                                 'through': True})
                 if len(group) > 1 and group[0] - group[-1] > 0.1:
-                    # 大孔沉孔：优先用虚线反解的深度，没有虚线才退回 0.45×局部厚度
-                    derived = params.get('counterboreDepthMm') if params else None
-                    counterbore_depth = (float(derived) if derived
-                                         else max(0.2, 0.45 * span))
+                    duplicates = sum(1 for other in holes if len(other.get("group") or []) > 1
+                                     and abs(other["r"] - group[0]) <= 0.01)
+                    depth_mm, source, reason = counterbore_measurement(item, role, params, span, duplicates > 1)
                     center2 = place(item)
-                    # 虚线反解出的深度是真实值，只留极小的布尔余量；经验值才留 0.2 容错
-                    margin = 0.02 if derived else 0.2
-                    tool2 = cylinder(center2, axis, group[0], counterbore_depth + margin)
+                    # 布尔余量放在入口外，孔底与报告深度严格一致。
+                    start = tuple(c - a * 0.1 for c, a in zip(center2, axis))
+                    tool2 = cylinder(start, axis, group[0], depth_mm + 0.1)
                     shape = cut(shape, tool2)
                     punched.append({'kind': 'counterbore', 'diameterMm': round(group[0] * 2, 3),
                                     'center': [round(value, 3) for value in center2],
-                                    'depthMm': round(counterbore_depth, 3), 'through': False})
+                                    'depthMm': round(depth_mm, 4), 'through': False,
+                                    'depthSource': source, 'reason': reason,
+                                    'depthRangeMm': [0, round(span, 4)] if reason else None})
             else:
                 # 槽/开口：内轮廓沿法向拉伸后布尔差
                 points = item['points']
@@ -948,6 +992,7 @@ def plan_profile_extrude(ir):
     return {
         'ok': True,
         'strategy': 'profile_extrude',
+        'counterboreNotes': counterbore_notes(ir),
         'diameters': annotated_diameters(ir),
         'view': front,
         'regions': regions,
@@ -974,10 +1019,13 @@ def build_profile_extrude(plan):
     shape = unify(shape)
     shape, punched = punch_holes(shape, plan['view'], plan['view'].get('role') or 'front',
                                   {'thickness': plan['thicknessMm'],
-                                   'diameters': plan.get('diameters')}, assumptions, warnings)
+                                   'diameters': plan.get('diameters'),
+                                   'counterboreNotes': plan.get('counterboreNotes')}, assumptions, warnings)
     if punched:
-        assumptions.append('主视图 %d 个圆/内轮廓按通孔处理（同心圆=小孔通孔+大孔沉孔 0.45×深度近似）'
-                           % len(punched))
+        assumptions.append('主视图按圆和内轮廓切除 %d 个特征' % len(punched))
+        note = counterbore_assumption(punched)
+        if note:
+            assumptions.append(note)
     return shape, {'punchedHoles': punched}, warnings, assumptions
 
 
@@ -1043,12 +1091,7 @@ def plan_section_sweep(ir):
     # 修剪视图：与扫掠长度同宽、轮廓点最多的正交视图。
     # 角色推断会把「60×40 的矩形俯视图」当成主视，把真正的 L 形轮廓判成 bottom，
     # 用矩形修剪等于不修剪（折弯件因此被做成 60×40×40 的实心块）
-    depth_candidates = hidden_depth_candidates(section)
-    counterbore_depth = None
-    for candidate in depth_candidates:
-        if 0.2 < candidate < section_w - 0.2:
-            counterbore_depth = candidate
-            break
+
     trimmed = richest_trim_view(ir, front, length)
     if trimmed is not front and trimmed is not None:
         front = trimmed
@@ -1068,7 +1111,7 @@ def plan_section_sweep(ir):
         'lengthMm': round(length, 4),
         'lengthAxis': length_axis,
         'frontView': front,
-        'counterboreDepthMm': counterbore_depth,
+        'counterboreNotes': counterbore_notes(ir),
         'depthMm': dims.get('depth'),
         'widthMm': dims.get('width'),
         'heightMm': dims.get('height'),
@@ -1132,14 +1175,15 @@ def build_section_sweep(plan):
         try:
             shape, extra = punch_holes(shape, view, role,
                                        {'diameters': plan.get('diameters'),
-                                        'counterboreDepthMm': plan.get('counterboreDepthMm')},
+                                        'counterboreNotes': plan.get('counterboreNotes'),
+                                        'section': plan.get('section'), 'sectionRole': plan.get('sectionRole')},
                                        assumptions, warnings)
             punched.extend(extra)
         except Exception as error:  # noqa: BLE001
             warnings.append('%s 视图打孔失败：%s' % (view.get('id'), str(error)[:160]))
     if punched:
         assumptions.append('孔按视图圆/内轮廓沿法向打穿（%d 个特征）' % len(punched))
-        note = counterbore_assumption(punched, plan.get('counterboreDepthMm'))
+        note = counterbore_assumption(punched)
         if note:
             assumptions.append(note)
     return shape, {'punchedHoles': punched}, warnings, assumptions
@@ -1315,6 +1359,7 @@ def plan_multi_view_boolean(ir):
     return {
         'ok': True,
         'strategy': 'multi_view_boolean',
+        'counterboreNotes': counterbore_notes(ir),
         'diameters': annotated_diameters(ir),
         'front': front,
         'top': top,
@@ -1386,14 +1431,15 @@ def build_multi_view_boolean(plan):
         try:
             shape, extra = punch_holes(shape, view, role,
                                        {'diameters': plan.get('diameters'),
-                                        'counterboreDepthMm': plan.get('counterboreDepthMm')},
+                                        'counterboreNotes': plan.get('counterboreNotes'),
+                                        'section': plan.get('section'), 'sectionRole': plan.get('sectionRole')},
                                        assumptions, warnings)
             punched.extend(extra)
         except Exception as error:  # noqa: BLE001
             warnings.append('%s 视图打孔失败：%s' % (view.get('id'), str(error)[:160]))
     if punched:
         assumptions.append('孔按视图圆/内轮廓沿法向打穿（%d 个特征）' % len(punched))
-        note = counterbore_assumption(punched, plan.get('counterboreDepthMm'))
+        note = counterbore_assumption(punched)
         if note:
             assumptions.append(note)
     return shape, {'punchedHoles': punched}, warnings, assumptions
@@ -2045,22 +2091,33 @@ def verify_holes(shape, ir):
 
 # 导出
 
-def export_files(shape, outdir, name='part'):
+def export_files(shape, outdir, name='零件'):
     import cadquery as cq
+    from solid_check import check_step, solid_facts
+    from solid_preview import render_solid
     os.makedirs(outdir, exist_ok=True)
     step_path = os.path.join(outdir, name + '.step')
     stl_path = os.path.join(outdir, name + '.stl')
-    png_path = os.path.join(outdir, name + '.png')
+    png_path = os.path.join(outdir, name + '预览.png')
     wrapped = cq.Shape.cast(shape)
-    cq.exporters.export(wrapped, step_path)
-    cq.exporters.export(wrapped, stl_path, tolerance=0.05, angularTolerance=0.2)
-    preview = None
-    try:
-        preview = render_png(stl_path, png_path)
-    except Exception as error:  # noqa: BLE001
-        preview = None
+    facts = solid_facts(wrapped)
+    with tempfile.TemporaryDirectory(dir=outdir) as stage:
+        step = os.path.join(stage, 'part.step')
+        stl = os.path.join(stage, 'part.stl')
+        png = os.path.join(stage, 'part.png')
+        cq.exporters.export(wrapped, step)
+        verification = check_step(step, facts)
+        if not wrapped.exportStl(stl, tolerance=0.02, angularTolerance=0.08, relative=False):
+            raise ValueError('STL 导出失败，请检查轮廓和模型有效性')
+        try:
+            render_solid(wrapped, png)
+        except Exception:
+            render_png(stl, png)
+        os.replace(step, step_path)
+        os.replace(stl, stl_path)
+        os.replace(png, png_path)
     return {'step': os.path.abspath(step_path), 'stl': os.path.abspath(stl_path),
-            'png': os.path.abspath(preview) if preview else None}
+            'png': os.path.abspath(png_path)}, verification
 
 
 def load_stl_triangles(path):
@@ -2152,8 +2209,7 @@ def reconstruct(ir_path, outdir, strategy_name='auto', truth_path=None, grid_sel
         payload = {
             'schema': 'cad-recon/v1', 'irPath': os.path.abspath(ir_path),
             'strategy': strategy_name, 'ok': False,
-            'error': '所有策略都不适用或失败：' + '；'.join(
-                '%s(%s)' % (item['name'], item['reason']) for item in candidates),
+            'error': '按当前图纸无法生成有效模型，请检查视图与轮廓是否完整后重试。',
             'candidates': candidates,
             'needsReview': True,
             'assumptions': [], 'verification': {},
@@ -2185,7 +2241,7 @@ def reconstruct(ir_path, outdir, strategy_name='auto', truth_path=None, grid_sel
     verification['iouContourMean'] = round(float(np.mean([
         metrics['iou'] for metrics in (verification.get('views') or {}).values() if metrics.get('ok')
     ] or [0.0])), 4)
-    files = export_files(shape, outdir)
+    files, step_verification = export_files(shape, outdir)
     truth = truth_compare(shape, truth_path)
     stats = U.shape_stats(shape)
     stats['faceCount'] = face_count(shape)
@@ -2193,9 +2249,14 @@ def reconstruct(ir_path, outdir, strategy_name='auto', truth_path=None, grid_sel
     bbox_checks = verify_bbox(ir, stats['bboxMm'], chosen.get('plan'))
     # needsReview
     review_reasons = []
+    calibration = ir.get("calibration") or {}
+    if calibration.get("requiresReview"):
+        source = calibration.get("source")
+        reason = {"mixed": "图纸混用多个比例", "title": "仅依据标题比例文字换算"}.get(source, "图纸单位缺失或未知")
+        review_reasons.append(reason + "，请按已知实长复核模型比例")
     if (verification.get('iouSilhouettePrimary') or 0.0) < 0.8:
-        review_reasons.append('主视图 %s 轮廓填充 IoU %.3f < 0.8（线稿 IoU %.3f）' % (
-            verification.get('primaryView'), verification.get('iouSilhouettePrimary') or 0.0,
+        review_reasons.append('主视轮廓重合度 %.3f 低于 0.8（线稿重合度 %.3f），请复核视图方向与轮廓' % (
+            verification.get('iouSilhouettePrimary') or 0.0,
             verification.get('iouPrimary') or 0.0))
     # 解析式边线覆盖率：IoU 对 0.2 mm 以下的偏差不敏感，但 7 mm 级别的错位必须拦下；
     # 折弯件曾出现体积偏 745%、needsReview 仍为 false 的情况
@@ -2215,26 +2276,26 @@ def reconstruct(ir_path, outdir, strategy_name='auto', truth_path=None, grid_sel
         edge_values.append(float(metrics.get('edgeP95Mm') or 0.0))
     edge_worst = max(edge_values) if edge_values else 0.0
     if edge_worst > 1.0:
-        review_reasons.append('边线偏差超限：P95 %.2f mm > 1.0 mm（模型与图纸轮廓不一致）' % edge_worst)
+        review_reasons.append('轮廓边线偏差过大：%.2f mm（超过 1.0 mm），模型与图纸轮廓不一致' % edge_worst)
     if not structure.get('ok'):
         for item in structure.get('views') or []:
             if not item['ok']:
-                review_reasons.append('结构面积偏差：%s 视图图纸 %.1f mm² vs 模型投影 %.1f mm²（%.1f%%）'
-                                      % (item['role'], item.get('drawingSilhouetteAreaMm2') or 0.0,
+                review_reasons.append('轮廓面积偏差：%s视图图纸 %.1f mm²，模型投影 %.1f mm²（%.1f%%）'
+                                      % (ROLE_LABELS.get(item['role'], '该'), item.get('drawingSilhouetteAreaMm2') or 0.0,
                                          item.get('modelSilhouetteAreaMm2') or 0.0,
                                          item['relativeError'] * 100))
     if holes.get('ok') is False:
         for item in holes.get('views') or []:
             if not item['ok']:
-                review_reasons.append('孔径核对不一致：%s 视图图纸 %s vs 模型 %s'
-                                      % (item['role'], item['drawingDiametersMm'], item['modelDiametersMm']))
+                review_reasons.append('孔径核对不一致：%s视图图纸 %s，模型 %s'
+                                      % (ROLE_LABELS.get(item['role'], '该'), item['drawingDiametersMm'], item['modelDiametersMm']))
     if not bbox_checks.get('ok'):
-        review_reasons.append('包围盒核对失败：' + '；'.join(
+        review_reasons.append('外形尺寸核对未通过：' + '；'.join(
             '%s 期望 %.2f 实测 %.2f' % (check['axis'], check['expectedMm'], check['modelMm'])
             for check in bbox_checks.get('checks') or [] if not check['ok']))
     for view in ir.get('views') or []:
         if view.get('profileDegraded'):
-            review_reasons.append('视图 %s 轮廓闭合降级（%s）' % (view.get('id'), view.get('source')))
+            review_reasons.append('视图 %s 轮廓闭合降级（%s）' % (view.get('id'), view.get('source') or '来源未注明'))
     for assumption in chosen.get('assumptions') or []:
         # 只要假设文本自己声明「需人工确认」，就必须进 needsReview；
         # 之前只匹配「必须人工确认」，导致沉孔深度这类经验猜测被当成确定结果
@@ -2244,7 +2305,7 @@ def reconstruct(ir_path, outdir, strategy_name='auto', truth_path=None, grid_sel
         review_reasons.append('尺寸对账失败 %d 项' % len(
             verification['dimensionSummary']['failed']))
     if truth is not None and not truth.get('ok', False):
-        review_reasons.append('与真值 STEP 不一致：bbox 最大误差 %.2f mm、体积误差 %+.1f%%'
+        review_reasons.append('与参考模型不一致：外形尺寸最大误差 %.2f mm、体积误差 %+.1f%%'
                               % (truth.get('bboxMaxErrorMm') or 0.0,
                                  (truth.get('volumeErrorRatio') or 0.0) * 100.0))
     needs_review = bool(review_reasons)
@@ -2252,14 +2313,18 @@ def reconstruct(ir_path, outdir, strategy_name='auto', truth_path=None, grid_sel
         'schema': 'cad-recon/v1',
         'irPath': os.path.abspath(ir_path),
         'strategy': chosen['name'],
+        'calibration': calibration,
         'strategyReason': chosen.get('reason'),
         'params': {
             'thicknessMm': (chosen.get('plan') or {}).get('thicknessMm'),
             'depthMm': (chosen.get('plan') or {}).get('depthMm'),
             'lengthMm': (chosen.get('plan') or {}).get('lengthMm'),
             'punchedHoles': len((chosen.get('params') or {}).get('punchedHoles') or []),
+            'counterbores': [item for item in (chosen.get('params') or {}).get('punchedHoles') or []
+                             if item.get('kind') == 'counterbore'],
         },
         'files': files,
+        'stepVerification': step_verification,
         'geometry': stats,
         'annotationSnaps': [
             {'view': item[0], 'radiusBeforeMm': item[1], 'radiusAfterMm': item[2],
@@ -2332,7 +2397,7 @@ def main(argv=None):
         return 0 if summary['ok'] else 1
     except Exception as error:  # noqa: BLE001
         print('CORE_RECON_RESULT ' + json.dumps(
-            {'ok': False, 'error': str(error)[:800], 'trace': traceback.format_exc(limit=5)},
+            {'ok': False, 'error': '模型重建未完成，请检查图纸是否完整可读后重试。'},
             ensure_ascii=False))
         return 1
 

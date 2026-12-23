@@ -29,6 +29,12 @@ function mustRow(db, table, id, label) {
   return row
 }
 
+/** 审批中的采购申请不允许改单、删除或手工审批，必须先撤销审批再操作。 */
+function assertNoPendingApproval(db, docId) {
+  const pending = get(db, "SELECT number FROM approval_requests WHERE doc_type = 'purchase_requisition' AND doc_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [int(docId)])
+  if (pending) throw new Error('采购申请单正在审批中，请先撤销审批再操作。')
+}
+
 function documentDate(body) {
   const date = text(body && body.date)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('单据日期必须为 YYYY-MM-DD 格式。')
@@ -130,6 +136,7 @@ export function getPurchaseRequisition(db, id) {
 function saveRequisition(db, body, existingId) {
   const date = documentDate(body)
   const period = periodOfDate(date)
+  assertPeriodOpen(db, period)
   const applicant = text(body.applicant, '系统')
   const departmentId = int(body.department_id) ? Number(mustRow(db, 'departments', body.department_id, '申请部门').id) : null
   const requiredDate = optionalDate(body.required_date, '需求日期')
@@ -201,6 +208,7 @@ export function updatePurchaseRequisition(db, id, body = {}) {
   const current = mustRow(db, 'purchase_requisitions', id, '采购申请单')
   if (current.status === 'converted') throw new Error('采购申请单已转采购订单，不能修改。')
   if (current.status !== 'draft') throw new Error('只有草稿状态的采购申请单可以修改。')
+  assertNoPendingApproval(db, current.id)
   return saveRequisition(db, { ...body, id: current.id }, Number(current.id))
 }
 
@@ -209,6 +217,8 @@ export function submitPurchaseRequisition(db, id) {
   if (requisition.status === 'submitted') throw new Error('采购申请单已提交。')
   if (requisition.status !== 'draft') throw new Error('只有草稿状态的采购申请单可以提交。')
   if (!linesOf(db, requisition.id).length) throw new Error('采购申请单没有明细，不能提交。')
+  assertPeriodOpen(db, requisition.period)
+  assertNoPendingApproval(db, requisition.id)
   run(db, 'UPDATE purchase_requisitions SET status = ?, submitted_at = ?, updated_at = ? WHERE id = ?',
     ['submitted', nowStamp(), nowStamp(), requisition.id])
   return { row: getPurchaseRequisition(db, requisition.id).row }
@@ -218,6 +228,8 @@ export function approvePurchaseRequisition(db, id, body = {}) {
   const requisition = mustRow(db, 'purchase_requisitions', id, '采购申请单')
   if (requisition.status === 'approved') throw new Error('采购申请单已审批通过。')
   if (requisition.status !== 'submitted') throw new Error('只有已提交的采购申请单可以审批。')
+  assertPeriodOpen(db, requisition.period)
+  assertNoPendingApproval(db, requisition.id)
   run(db, 'UPDATE purchase_requisitions SET status = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?',
     ['approved', text(body.approver, text(body.approved_by, '系统')), nowStamp(), nowStamp(), requisition.id])
   return { row: getPurchaseRequisition(db, requisition.id).row }
@@ -227,6 +239,8 @@ export function rejectPurchaseRequisition(db, id, body = {}) {
   const requisition = mustRow(db, 'purchase_requisitions', id, '采购申请单')
   if (requisition.status === 'rejected') throw new Error('采购申请单已驳回。')
   if (requisition.status !== 'submitted') throw new Error('只有已提交的采购申请单可以驳回。')
+  assertPeriodOpen(db, requisition.period)
+  assertNoPendingApproval(db, requisition.id)
   const reason = text(body.reason) || text(body.rejected_reason)
   if (!reason) throw new Error('请填写驳回原因。')
   run(db, 'UPDATE purchase_requisitions SET status = ?, rejected_reason = ?, approved_by = ?, updated_at = ? WHERE id = ?',
@@ -239,6 +253,7 @@ export function cancelPurchaseRequisition(db, id) {
   // 审批中的申请先撤销审批再作废，避免审批结论回写到已作废单据
   const pending = get(db, "SELECT id FROM approval_requests WHERE doc_type = 'purchase_requisition' AND doc_id = ? AND status = 'pending'", [Number(requisition.id)])
   if (pending) throw new Error('采购申请单正在审批中，请先撤销审批再作废。')
+  assertPeriodOpen(db, requisition.period)
   if (requisition.status === 'converted') throw new Error('采购申请单已转采购订单，不能作废。')
   if (requisition.status === 'cancelled') throw new Error('采购申请单已作废。')
   if (requisition.status === 'rejected') throw new Error('已驳回的采购申请单不能作废。')
@@ -251,6 +266,8 @@ export function deletePurchaseRequisition(db, id) {
   const requisition = mustRow(db, 'purchase_requisitions', id, '采购申请单')
   if (requisition.status === 'converted') throw new Error('采购申请单已转采购订单，不能删除。')
   if (requisition.status !== 'draft') throw new Error('只有草稿状态的采购申请单可以删除。')
+  assertPeriodOpen(db, requisition.period)
+  assertNoPendingApproval(db, requisition.id)
   transaction(db, () => {
     run(db, 'DELETE FROM purchase_requisition_lines WHERE requisition_id = ?', [requisition.id])
     run(db, 'DELETE FROM purchase_requisitions WHERE id = ?', [requisition.id])

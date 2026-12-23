@@ -256,7 +256,7 @@ function Head({ scene }) {
             <span className="fmold-status-dot" />{fitMeta.short}
           </span>
         ) : null}
-        <span className="fmold-status is-idle" title="方案 JSON 自带全部数据，不请求宿主服务">离线预览</span>
+        <span className="fmold-status is-idle" title="方案文件已包含全部数据，可离线查看">离线预览</span>
         <span className={'fmold-status ' + status.className}><span className="fmold-status-dot" />{status.text}</span>
       </div>
     </header>
@@ -298,7 +298,7 @@ function Tabs({ tab, onChange, scene }) {
           )
         })}
       </div>
-      <span className="fmold-tabs-note"><Icon name="info" size={11} />只读 .mold 方案 JSON</span>
+      <span className="fmold-tabs-note"><Icon name="info" size={11} />只读模具方案</span>
     </nav>
   )
 }
@@ -539,7 +539,7 @@ function ErrorShell({ title, meta, children }) {
 
 function SceneErrorCard({ error, filePath, onRetry }) {
   const isSchema = error.code === 'schema'
-  const title = isSchema ? '不是 planb-injection-mold 方案文件' : '方案文件无法解析'
+  const title = isSchema ? '方案文件版本不兼容' : '方案文件无法解析'
   const detail = isSchema ? error.hint || error.message : error.message
   const hint = isSchema ? '' : error.hint
   return (
@@ -552,7 +552,7 @@ function SceneErrorCard({ error, filePath, onRetry }) {
         <button type="button" className="fmold-btn is-primary" onClick={onRetry}>
           <Icon name="refresh" size={12} />重新解析
         </button>
-        <span className="fmold-muted" style={{ fontSize: 12 }}>若文件缺失，请在方案目录重新生成 .mold 方案。</span>
+        <span className="fmold-muted" style={{ fontSize: 12 }}>若文件缺失，请在方案目录重新生成模具方案。</span>
       </div>
     </div>
   )
@@ -563,7 +563,7 @@ function EmptyDocumentCard() {
     <div className="fmold-empty">
       <div className="fmold-empty-icon" aria-hidden="true"><Icon name="mold" size={18} /></div>
       <div className="fmold-empty-title">未读取到方案内容</div>
-      <div className="fmold-empty-desc">宿主没有返回 .mold 文本内容；文件可能已被移动、超出预览大小上限，或不是注塑模具方案。</div>
+      <div className="fmold-empty-desc">无法读取模具方案内容；文件可能已被移动、超出预览大小上限，或不是注塑模具方案。</div>
     </div>
   )
 }
@@ -580,7 +580,7 @@ export function MoldPreview({ document: doc, context }) {
     } catch (error) {
       const normalized = error instanceof MoldSceneError
         ? error
-        : new MoldSceneError(error instanceof Error ? error.message : String(error), '预览无法解析方案数据，请重新生成 .mold 文件。', 'invalid')
+        : new MoldSceneError(error instanceof Error ? error.message : String(error), '预览无法解析方案数据，请重新生成模具方案。', 'invalid')
       return { error: normalized }
     }
     // attempt 参与依赖，重新解析按钮会触发一次重新解码。

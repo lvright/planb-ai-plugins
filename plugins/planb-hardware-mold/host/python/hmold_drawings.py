@@ -58,6 +58,12 @@ if os.path.isdir(LAYOUT_PATH) and LAYOUT_PATH not in sys.path:
     sys.path.insert(0, LAYOUT_PATH)
 
 try:
+    from dxf_dimensions import verify_sheet_dimensions, write_sheet_dimensions
+    from engineering_fits import draw_linear_table, drawing_tolerances
+except ImportError as exc:
+    raise ImportError("缺少加工图尺寸与配合模块，请同步安装匹配版本的 planb-cadquery。 " + str(exc)) from exc
+
+try:
     from layout import notes_box_layout, table_layout, title_block_layout
     from layout.template import zone_count, zone_layout
     from layout.annotation import (place_dimension_text, place_free_label,
@@ -101,6 +107,12 @@ SHEET_DEFS = [
     {"id": "03-punch-die-plate", "title": "凸模固定板 / 凹模板", "sheetSize": "A2"},
     {"id": "04-parts-detail", "title": "零件明细与技术要求", "sheetSize": "A2"},
 ]
+SHEET_FILE_NAMES = {
+    "01-die-assembly": "01-模具总装图",
+    "02-strip-layout": "02-排样图",
+    "03-punch-die-plate": "03-凸模固定板与凹模板",
+    "04-parts-detail": "04-零件明细与技术要求",
+}
 LAYER_ORDER = ["FRAME", "TITLE", "OUTLINE", "HIDDEN", "CENTER", "DIM", "TEXT", "HATCH", "BOM", "PUNCH", "STRIP"]
 LAYERS = {
     "FRAME": {"aci": 7, "svg": "#111827", "width": 0.5, "linetype": "CONTINUOUS"},
@@ -134,8 +146,8 @@ TOLERANCE_BANDS = {
     "standard": {
         "label": "标准级（GB/T 1804-m）",
         "linear": "±0.10",
-        "hole": "H7（+0.015/0）",
-        "fit": "H7/h6",
+        "hole": "按孔表查极限偏差",
+        "fit": "见配合表",
         "flatness": "0.05",
         "parallelism": "0.05",
         "roughness": "Ra1.6",
@@ -144,8 +156,8 @@ TOLERANCE_BANDS = {
     "precision": {
         "label": "精密级（GB/T 1804-f）",
         "linear": "±0.05",
-        "hole": "H6（+0.010/0）",
-        "fit": "H6/h5",
+        "hole": "按孔表查极限偏差",
+        "fit": "见配合表",
         "flatness": "0.03",
         "parallelism": "0.03",
         "roughness": "Ra0.8",
@@ -163,7 +175,7 @@ TOLERANCE_BANDS = {
     },
 }
 BOUNDARIES = [
-    "本图纸由加工计划与逐件实体做 OCC HLR 真实投影生成，不是示意图线条",
+    "本图纸按加工实体棱线投影生成，不是示意图线条",
     "没有冲压仿真（材料流动、回弹、成形极限、模具应力/疲劳）与真实试模数据，刃口间隙与回弹补偿需试模修正",
     "未做 GD&T 公差分配、CAM 刀路与电极设计；图中公差带仅为工艺参考值",
     "加工前须与模架标准件实物、压力机装模高度与 T 型槽尺寸核对",
@@ -376,7 +388,7 @@ def make_axis(view):
     if view == "side":
         return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, 0.0, 0.0), gp_Dir(0.0, 1.0, 0.0))
     if view == "iso":
-        return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, -1.0, 1.0))
+        return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, -1.0, 1.0), gp_Dir(1.0, 1.0, 0.0))
     raise DrawingsError("未知投影视图：" + str(view))
 
 
@@ -887,6 +899,7 @@ class Sheet:
         return [first, second]
 
     def dim_h(self, x1, x2, base_y, ref_y, value, text=None, size=3.5, layer="DIM"):
+        first_line = len(self.entities)
         left = min(x1, x2)
         right = max(x1, x2)
         direction = 1.0 if base_y >= ref_y else -1.0
@@ -909,15 +922,17 @@ class Sheet:
                                anchor="middle", glyph=True)
         self.dim_text_records.append({"text_index": text_index, "text": label,
                                       "x": float(center), "y": float(base_y + direction * 1.8),
-                                      "size": finite(size, 3.5), "rotate": 0.0})
+                                      "size": finite(size, 3.5), "rotate": 0.0,
+                                      "line_indices": list(range(first_line, text_index))})
         self.stats["dims"] += 1
         self.dimensions.append({
             "layer": layer, "angle": 0.0, "p1": (left, ref_y), "p2": (right, ref_y),
             "base": ((left + right) / 2.0, base_y), "text": label,
-            "lfac": 1.0 / self.active_scale if self.active_scale > 0 else 1.0,
+            "value": value,
         })
 
     def dim_v(self, y1, y2, base_x, ref_x, value, text=None, size=3.5, layer="DIM"):
+        first_line = len(self.entities)
         bottom = min(y1, y2)
         top = max(y1, y2)
         direction = 1.0 if base_x >= ref_x else -1.0
@@ -940,12 +955,13 @@ class Sheet:
                                anchor="middle", rotate=90.0, glyph=True)
         self.dim_text_records.append({"text_index": text_index, "text": label,
                                       "x": float(base_x + direction * 2.4), "y": float(center),
-                                      "size": finite(size, 3.5), "rotate": 90.0})
+                                      "size": finite(size, 3.5), "rotate": 90.0,
+                                      "line_indices": list(range(first_line, text_index))})
         self.stats["dims"] += 1
         self.dimensions.append({
             "layer": layer, "angle": 90.0, "p1": (ref_x, bottom), "p2": (ref_x, top),
             "base": (base_x, (bottom + top) / 2.0), "text": label,
-            "lfac": 1.0 / self.active_scale if self.active_scale > 0 else 1.0,
+            "value": value,
         })
 
     def leader(self, from_point, elbow, to_point, label, size=2.3, layer="DIM"):
@@ -1079,11 +1095,12 @@ class Sheet:
 SCALE_CHOICES = [
     (1.0, "1:1"),
     (0.5, "1:2"),
-    (1.0 / 2.5, "1:2.5"),
     (0.4, "1:2.5"),
     (0.25, "1:4"),
     (0.2, "1:5"),
     (0.1, "1:10"),
+    (0.05, "1:20"),
+    (0.02, "1:50"),
 ]
 
 
@@ -1197,7 +1214,7 @@ def draw_hlr_in_box(sheet, shapes, view, box, label="", sub_label="", with_hidde
     sheet.add_view_box(box["x"], box["y"], box["w"], box["h"], label or view)
     if label:
         y = box["y"] - 2.0 if label_y is None else label_y
-        sheet.view_label(box["x"] + box["w"] / 2.0, y, label, sub_label)
+        sheet.view_label(box["x"] + box["w"] / 2.0, y, label + "  " + _label, sub_label)
     return mapper, result
 
 
@@ -1208,15 +1225,13 @@ def map_shape_points(mapper, points, rotate=False, feed_offset=0.0):
             continue
         x = finite(point[0], 0.0)
         y = finite(point[1], 0.0)
-        if rotate:
-            x, y = y, x
-        mapped.append(map_point(mapper, x + feed_offset, y))
+        mapped.append(map_feature_center(mapper, x, y, rotate, feed_offset))
     return mapped
 
 
 def map_feature_center(mapper, x, y, rotate=False, feed_offset=0.0):
     if rotate:
-        x, y = y, x
+        x, y = -y, x
     return map_point(mapper, x + feed_offset, y)
 
 
@@ -1245,6 +1260,13 @@ def draw_openings(sheet, mapper, openings, rotate=False, layer="PUNCH", label_le
     在视图上绘制全部开口：圆孔画圆、异形/长槽/矩形画闭合轮廓；可选引出标注前 N 个
     """
     drawn = 0
+    counts = {}
+    for opening in openings or []:
+        if opening.get("shape") == "circle":
+            diameter = finite(opening.get("diameterMm"))
+            counts[diameter] = counts.get(diameter, 0) + 1
+    labeled = set()
+    leaders = 0
     for opening in openings or []:
         points = opening.get("points") or []
         is_circle = str(opening.get("shape")) == "circle" or (not points and finite(opening.get("diameterMm")) > 0)
@@ -1253,16 +1275,21 @@ def draw_openings(sheet, mapper, openings, rotate=False, layer="PUNCH", label_le
                                         rotate, feed_offset)
             radius = max(min_radius, finite(opening.get("diameterMm")) / 2.0 * mapper["s"])
             sheet.circle(layer, center[0], center[1], radius)
-            if drawn < label_leaders:
+            diameter = finite(opening.get("diameterMm"))
+            if leaders < label_leaders and diameter not in labeled:
+                labeled.add(diameter)
+                leaders += 1
+                count = counts.get(diameter, 1)
                 sheet.leader((center[0] + radius * 0.7, center[1] + radius * 0.7),
                              (center[0] + 8.0, center[1] + 7.0),
                              (center[0] + 16.0, center[1] + 8.0),
-                             opening_label(opening), label_size, layer="DIM")
+                             (str(count) + "×" if count > 1 else "") + opening_label(opening), label_size, layer="DIM")
         else:
             mapped = map_shape_points(mapper, points, rotate, feed_offset)
             if len(mapped) >= 3:
                 sheet.polyline(layer, mapped, True)
-                if drawn < label_leaders:
+                if leaders < label_leaders:
+                    leaders += 1
                     center_x = sum(point[0] for point in mapped) / float(len(mapped))
                     center_y = sum(point[1] for point in mapped) / float(len(mapped))
                     sheet.leader((center_x, center_y),
@@ -1314,7 +1341,7 @@ class DrawingsContext:
         self.timings = {}
         timeout_ms = clamp(finite(self.request.get("timeoutMs"), DEFAULT_TIMEOUT_MS), 20000, DEFAULT_TIMEOUT_MS)
         self.deadline = time.time() + timeout_ms / 1000.0
-        self.name = str(self.request.get("name") or "hardware-mold")
+        self.name = str(self.request.get("name") or "五金模具方案")
         self.design = self.request.get("design") if isinstance(self.request.get("design"), dict) else {}
         self.analysis = self.request.get("analysis") if isinstance(self.request.get("analysis"), dict) else {}
         self.options = self.request.get("options") if isinstance(self.request.get("options"), dict) else {}
@@ -1330,7 +1357,7 @@ class DrawingsContext:
         self.assembly_step_path = resolve_existing_path(self.request.get("assemblyStepPath"), base_dirs) or ""
         self.plan = read_json(self.plan_path) if self.plan_path and os.path.isfile(self.plan_path) else {}
         if not self.plan:
-            self.warnings.append("没有读到 machining-plan.json，图纸几何按设计参数推导（孔位与镶块轮廓为近似）")
+            self.warnings.append("未取得加工计划，图纸几何按设计参数推导（孔位与镶块轮廓为近似）")
         self.part = self.design.get("part") if isinstance(self.design.get("part"), dict) else {}
         self.die_base = self.design.get("dieBase") if isinstance(self.design.get("dieBase"), dict) else {}
         self.plates = self.plan.get("plates") or self.build_plate_fallback()
@@ -1348,7 +1375,7 @@ class DrawingsContext:
         self.press = self.design.get("press") if isinstance(self.design.get("press"), dict) else {}
         precision = str(self.options.get("precision") or "standard")
         self.precision = precision if precision in TOLERANCE_BANDS else "standard"
-        self.tolerance = TOLERANCE_BANDS[self.precision]
+        self.tolerance = drawing_tolerances(self.precision, TOLERANCE_BANDS[self.precision])
         self.product = self.analysis.get("product") if isinstance(self.analysis.get("product"), dict) else {}
         self.product_holes = self.product.get("holes") if isinstance(self.product.get("holes"), list) else []
         self.material = str(self.part.get("materialName") or self.part.get("materialId")
@@ -1382,9 +1409,11 @@ class DrawingsContext:
         if stage_count <= 0:
             stage_count = 1 if self.strip_mode == "none" else 3
         self.strip_stage_count = int(clamp(stage_count, 1, 8))
-        # 细长件在连续模里常把长边横跨条宽，送料方向按短边步进；图纸必须与之一致
-        self.strip_rotate = (self.blank_length > self.strip_pitch * 0.98
-                             and self.strip_width >= self.blank_length * 0.98)
+        # 旧方案只有步距，去掉搭边后再比对两条边，避免长宽相近时误转。
+        feed = self.strip_pitch - finite(self.strip.get("bridgeMm"), 0.0)
+        angle = self.strip.get("rotationDeg")
+        self.strip_rotate = (angle == 90 if angle is not None else
+                             abs(feed - self.blank_width) < abs(feed - self.blank_length))
 
     def normalize_openings(self):
         """
@@ -1592,17 +1621,25 @@ class DrawingsContext:
                 shapes.append(shape)
         return shapes
 
-    def sheet_meta(self, title, material=None, weight=None):
+    def sheet_meta(self, sheet):
+        from solid_check import assembly_mass_label
+
+        material, weight = "见明细表", "—"
+        if sheet.id == "01-die-assembly":
+            weight = assembly_mass_label(self.parts_dir)
+        elif sheet.id == "02-strip-layout":
+            material = self.material
+            grams = finite(self.part.get("weightG"), 0.0)
+            if grams > 0:
+                weight = "单件 " + format_mm(grams / 1000.0, 3) + " kg"
         return {
-            "title": title,
-            "drawingNo": self.drawing_no + "-" + ("01" if "总装" in title else
-                                                 "02" if "排样" in title else
-                                                 "03" if "固定板" in title else "04"),
+            "title": sheet.title,
+            "drawingNo": sheet.drawing_no,
             "company": "iuniva 五金模具工程",
             "designer": "iuniva", "checker": "待审", "process": "待审", "standardizer": "—",
             "approver": "待批", "date": time.strftime("%Y-%m-%d"),
-            "material": material or self.material,
-            "weight": weight or format_mm(finite(self.part.get("weightG"), 0.0) / 1000.0, 3) + " kg",
+            "material": material,
+            "weight": weight,
             "scale": "见视图",
             "sheetTotal": len(SHEET_DEFS), "sheetIndex": 0, "stage": "设计", "revision": "A",
         }
@@ -1612,7 +1649,7 @@ class DrawingsContext:
                       self.drawing_no + "-" + str(sheet_index).zfill(2), sheet_index,
                       len(SHEET_DEFS), scale_label)
         sheet.draw_frame()
-        meta = self.sheet_meta(sheet_def["title"])
+        meta = self.sheet_meta(sheet)
         meta["sheetIndex"] = sheet_index
         meta["scale"] = scale_label
         sheet.draw_title_block(meta)
@@ -1633,63 +1670,42 @@ class DrawingsContext:
 
 def draw_plate_section(sheet, ctx, mapper, plates):
     """
-    主视图剖视：板件矩形 + 45° 剖面线 + 导向件/冲头/卸料弹簧中心线
+    从穿过冲孔凸模的 XZ 平面取真实断面，内环参与奇偶填充
     """
-    for plate in plates:
-        z0 = finite(plate.get("z0Mm"))
-        z1 = finite(plate.get("z1Mm"))
-        width = finite(plate.get("wMm"))
-        left = map_point(mapper, -width / 2.0, z0)
-        right = map_point(mapper, width / 2.0, z1)
-        sheet.rect("OUTLINE", left[0], left[1], right[0] - left[0], right[1] - left[1])
-        loop = [(left[0], left[1]), (right[0], left[1]), (right[0], right[1]), (left[0], right[1])]
-        sheet.hatch([loop], spacing=2.6 if plate.get("role") == "die-plate" else 3.2, angle=45.0)
-    stripper = ctx.plate_by_role("stripper")
-    retainer = ctx.plate_by_role("punch-retainer")
-    die_plate = ctx.plate_by_role("die-plate")
-    material_thickness = finite(ctx.layout.get("materialThicknessMm"), 1.5)
-    if die_plate:
-        strip_top = finite(die_plate.get("z1Mm")) + material_thickness
-        left = map_point(mapper, -finite(die_plate.get("wMm")) / 2.0, finite(die_plate.get("z1Mm")))
-        right = map_point(mapper, finite(die_plate.get("wMm")) / 2.0, strip_top)
-        sheet.rect("STRIP", left[0], left[1], right[0] - left[0], right[1] - left[1])
-        sheet.text("STRIP", right[0] + 2.0, right[1] + 1.0, "条料 t=" + format_mm(material_thickness, 2), 2.2)
-    for post in ctx.guides.get("posts") or []:
-        x = finite(post.get("xMm"))
-        left = map_point(mapper, x, finite(post.get("z0Mm")))
-        right = map_point(mapper, x, finite(post.get("z1Mm")))
-        sheet.line("CENTER", left[0], left[1], right[0], right[1])
-        sheet.text("CENTER", left[0] + 1.4, right[1] + 2.0, "导柱", 2.1, rotate=90.0)
-    for punch in ctx.punches:
-        z0 = finite(punch.get("z0Mm"))
-        z1 = finite(punch.get("z1Mm"))
-        if punch.get("kind") == "blank":
-            profile = punch.get("profile") or []
-            if profile:
-                bounds = (min(finite(point[0]) for point in profile),
-                          min(finite(point[1]) for point in profile),
-                          max(finite(point[0]) for point in profile),
-                          max(finite(point[1]) for point in profile))
-                left = map_point(mapper, bounds[0], z0)
-                right = map_point(mapper, bounds[2], z1)
-                sheet.rect("PUNCH", left[0], left[1], right[0] - left[0], right[1] - left[1])
-                sheet.text("PUNCH", (left[0] + right[0]) / 2.0, (left[1] + right[1]) / 2.0,
-                           "落料凸模", 2.2, anchor="middle")
-        else:
+    import cadquery as cq
+
+    features = ctx.hole_punches() or ctx.profile_punches()
+    plane_y = finite(features[0].get("yMm")) if features else 0.0
+    plane = cq.Face.makePlane(basePnt=(0, plane_y, 0), dir=(0, 1, 0))
+    ids = ["plate-" + str(plate["id"]) for plate in plates]
+    ids.append("die-insert")
+    ids.extend(str(punch["id"]) for punch in ctx.punches)
+    for index, part_id in enumerate(ids):
+        solid = ctx.plate_shape(part_id)
+        if solid is None:
+            raise DrawingsError("缺少剖切零件 " + part_id)
+        body = cq.Shape.cast(solid)
+        bounds = body.BoundingBox()
+        if not bounds.ymin < plane_y < bounds.ymax:
+            continue
+        faces = body.intersect(plane).Faces()
+        for face in faces:
+            loops = []
+            for wire in face.Wires():
+                points, _ = wire.sample(0.02)
+                loop = [map_point(mapper, point.x, point.z) for point in points]
+                if len(loop) >= 3:
+                    loops.append(loop)
+                    sheet.polyline("PUNCH" if part_id.startswith("punch-") else "OUTLINE", loop, True)
+            if loops:
+                sheet.hatch(loops, spacing=2.6 + 0.5 * (index % 3), angle=45 if index % 2 else -45)
+    for punch in features:
+        if abs(finite(punch.get("yMm")) - plane_y) < 1e-5:
             x = finite(punch.get("xMm"))
-            left = map_point(mapper, x, z0)
-            right = map_point(mapper, x, z1)
-            sheet.line("PUNCH", left[0], left[1], right[0], right[1])
-            sheet.line("PUNCH", right[0] - 1.0, right[1] - 6.0, right[0] + 1.0, right[1] - 6.0)
-    for spring in ctx.springs:
-        x = finite(spring.get("xMm"))
-        left = map_point(mapper, x - finite(spring.get("outerDiameterMm"), 30.0) / 2.0,
-                         finite(spring.get("z0Mm")))
-        right = map_point(mapper, x + finite(spring.get("outerDiameterMm"), 30.0) / 2.0,
-                          finite(spring.get("z1Mm")))
-        sheet.rect("HIDDEN", left[0], left[1], right[0] - left[0], right[1] - left[1])
-    sheet.line("CENTER", mapper["x"] + mapper["widthMm"] / 2.0, mapper["y"] - 6.0,
-               mapper["x"] + mapper["widthMm"] / 2.0, mapper["y"] + mapper["heightMm"] + 6.0)
+            lower = map_point(mapper, x, punch["z0Mm"])
+            upper = map_point(mapper, x, punch["z1Mm"])
+            sheet.line("CENTER", lower[0], lower[1] - 3, upper[0], upper[1] + 3)
+    return plane_y
 
 
 def draw_plate_top(sheet, ctx, mapper):
@@ -1797,7 +1813,7 @@ def draw_bom_table(sheet, ctx, x, y_top, max_rows=16):
                      "Φ" + format_mm(dowels[0].get("diameterMm"), 0), str(len(dowels)), "GCr15"])
     if len(rows) > max_rows:
         rows = rows[:max_rows]
-        ctx.warnings.append("总装图明细表只列前 " + str(max_rows) + " 项；完整清单见 04 零件明细图与 3d/parts-manifest.json")
+        ctx.warnings.append("总装图明细表只列前 " + str(max_rows) + " 项；完整清单见零件明细图与零件清单")
     columns = [
         {"title": "序号", "width": 10, "align": "middle"},
         {"title": "名称", "width": 38},
@@ -1814,21 +1830,22 @@ def build_sheet_assembly(ctx, sheet_index):
     layout = ctx.layout
     width = finite(layout.get("widthMm"))
     height = finite(layout.get("heightMm"))
-    box = {"x": 40.0, "y": 96.0, "w": 390.0, "h": 440.0}
-    scale, scale_label = fit_scale(width, height, box["w"] - 40.0, box["h"] - 40.0)
-    model_left = -width / 2.0 - 20.0
-    model_bottom = -30.0
-    offset_x = box["x"] + 20.0
-    offset_y = box["y"] + 30.0
-    mapper = make_mapper((model_left, model_bottom), (model_left + width + 40.0, model_bottom + height + 50.0),
-                         offset_x, offset_y, scale)
-    sheet.active_scale = scale
-    sheets_mapper = mapper
-    draw_plate_section(sheet, ctx, sheets_mapper, ctx.plates)
+    scale, scale_label = fit_scale(width, height, 327.0, 192.0)
+    mapper = make_mapper((-width / 2, 0), (width / 2, height),
+                         227 - width * scale / 2, 164 - height * scale / 2, scale)
+    sheet.add_view_box(mapper["x"], mapper["y"], mapper["widthMm"], mapper["heightMm"], "A-A")
+    iso_shapes = ctx.plate_shapes() + ctx.guide_shapes() + ctx.punch_shapes() + [ctx.insert_shape()]
+    iso_mapper, iso = draw_hlr_in_box(sheet, [shape for shape in iso_shapes if shape is not None],
+                                      "iso", {"x": 39, "y": 296, "w": 376, "h": 278},
+                                      "合模轴测图", "模板、导向及工作件，紧固件与弹簧省略", with_hidden=False)
+    if iso_mapper is None:
+        raise DrawingsError("无法投影合模轴测图")
+    sheet.stats["hlrMs"] += iso.get("ms", 0)
+    sheet.stats["views"] = 3
+    plane_y = draw_plate_section(sheet, ctx, mapper, ctx.plates)
     plates_by_role = {str(plate.get("role")): plate for plate in ctx.plates}
     lower = plates_by_role.get("lower-shoe")
     die_plate = plates_by_role.get("die-plate")
-    retainer = plates_by_role.get("punch-retainer")
     upper = plates_by_role.get("upper-shoe")
     base_left = map_point(mapper, -width / 2.0, 0.0)
     sheet.text("TEXT", base_left[0] - 8.0, base_left[1] - 6.0, "下模座底面 Z=0", 2.2, anchor="middle")
@@ -1836,22 +1853,21 @@ def build_sheet_assembly(ctx, sheet_index):
         total = map_point(mapper, width / 2.0, finite(upper.get("z1Mm")))
         sheet.dim_v(map_point(mapper, width / 2.0, 0.0)[1], total[1],
                     map_point(mapper, width / 2.0 + 26.0, 0.0)[0],
-                    map_point(mapper, width / 2.0, 0.0)[0], finite(upper.get("z1Mm")), text="闭合高度")
-    chain = 0.0
+                    map_point(mapper, width / 2.0, 0.0)[0], finite(upper.get("z1Mm")),
+                    text="闭合高度 " + format_mm(upper.get("z1Mm")))
     for plate in ctx.plates:
         thickness = finite(plate.get("thicknessMm"))
-        bottom = map_point(mapper, -width / 2.0, chain)
-        top = map_point(mapper, -width / 2.0, chain + thickness)
-        sheet.dim_v(bottom[1], top[1], bottom[0] - 16.0, bottom[0], thickness)
-        chain += thickness
-    if die_plate:
-        sheet.dim_h(map_point(mapper, -finite(die_plate.get("wMm")) / 2.0, 0.0)[0],
-                    map_point(mapper, finite(die_plate.get("wMm")) / 2.0, 0.0)[0],
+        bottom = map_point(mapper, -finite(plate.get("wMm")) / 2.0, plate["z0Mm"])
+        top = map_point(mapper, -finite(plate.get("wMm")) / 2.0, plate["z1Mm"])
+        sheet.dim_v(bottom[1], top[1], base_left[0] - 16.0, bottom[0], thickness, size=2.5)
+    if lower:
+        sheet.dim_h(map_point(mapper, -width / 2.0, 0.0)[0],
+                    map_point(mapper, width / 2.0, 0.0)[0],
                     map_point(mapper, 0.0, 0.0)[1] - 24.0,
-                    map_point(mapper, 0.0, 0.0)[1] - 6.0, finite(die_plate.get("wMm")),
-                    text="模架宽 " + format_mm(die_plate.get("wMm"), 1))
-    sheet.view_label(box["x"] + box["w"] / 2.0, box["y"] - 2.0, "A-A 剖视", "剖切位置：模具中心，向右看")
-    top_box = {"x": 452.0, "y": 362.0, "w": 228.0, "h": 176.0}
+                    map_point(mapper, 0.0, 0.0)[1], width, text="模架宽 " + format_mm(width, 1))
+    sheet.view_label(base_left[0] + width * scale / 2, 31.0, "A-A 断面  " + scale_label,
+                     "Y = " + format_mm(plane_y, 3) + " mm，沿 +Y 观察，仅示模板与工作件")
+    top_box = {"x": 422.0, "y": 346.0, "w": 248.0, "h": 214.0}
     top_mapper = None
     top_shapes = []
     if die_plate is not None:
@@ -1861,14 +1877,18 @@ def build_sheet_assembly(ctx, sheet_index):
     insert_shape_for_top = ctx.insert_shape()
     if insert_shape_for_top is not None:
         top_shapes.append(insert_shape_for_top)
+    for punch in ctx.hole_punches() + ctx.profile_punches():
+        shape = ctx.plate_shape(str(punch["id"]))
+        if shape is not None:
+            top_shapes.append(shape)
     if not top_shapes:
         top_shapes = ctx.plate_shapes()
     if top_shapes:
         try:
             top_mapper, result = draw_hlr_in_box(sheet, top_shapes, "top", top_box,
-                                                 "俯视图（凹模面 HLR 真实投影）",
-                                                 "镶件框/落料口/圆孔/异形开口（叠画全部开口）",
-                                                 with_hidden=False)
+                                                 "下模工作面俯视",
+                                                 "凹模板、凹模镶块、冲孔凸模",
+                                                 with_hidden=False, label_y=322.0)
             if top_mapper is not None:
                 ctx.hlr_used = True
                 sheet.stats["hlrMs"] += result.get("ms", 0.0)
@@ -1885,36 +1905,33 @@ def build_sheet_assembly(ctx, sheet_index):
                                  top_scale)
         draw_plate_top(sheet, ctx, top_mapper)
     if top_mapper is not None:
+        width = finite(die_plate.get("wMm"), width)
+        length_value = finite(die_plate.get("lMm"), finite(layout.get("lengthMm")))
         sheet.dim_h(map_point(top_mapper, -width / 2.0, 0.0)[0],
                     map_point(top_mapper, width / 2.0, 0.0)[0],
-                    map_point(top_mapper, 0.0, -finite(layout.get("lengthMm")) / 2.0)[1] - 12.0,
-                    map_point(top_mapper, 0.0, -finite(layout.get("lengthMm")) / 2.0)[1] - 3.0,
-                    width, text="模架宽 " + format_mm(width, 1))
-        length_value = finite(layout.get("lengthMm"))
+                    map_point(top_mapper, 0.0, length_value / 2.0)[1] + 10.0,
+                    map_point(top_mapper, 0.0, length_value / 2.0)[1],
+                    width, text="凹模板宽 " + format_mm(width, 1))
         sheet.dim_v(map_point(top_mapper, 0.0, -length_value / 2.0)[1],
                     map_point(top_mapper, 0.0, length_value / 2.0)[1],
                     map_point(top_mapper, width / 2.0, 0.0)[0] + 12.0,
                     map_point(top_mapper, width / 2.0, 0.0)[0], length_value,
-                    text="模架长 " + format_mm(length_value, 1))
+                    text="凹模板长 " + format_mm(length_value, 1))
         posts = ctx.guides.get("posts") or []
         if len(posts) >= 2:
             first = map_point(top_mapper, finite(posts[0].get("xMm")), finite(posts[0].get("yMm")))
             second = map_point(top_mapper, finite(posts[1].get("xMm")), finite(posts[1].get("yMm")))
-            sheet.dim_h(first[0], second[0], first[1] - 10.0, first[1],
+            sheet.dim_h(first[0], second[0], top_mapper["y"] - 10.0, first[1],
                         abs(finite(posts[1].get("xMm")) - finite(posts[0].get("xMm"))),
                         text="导柱距 " + format_mm(abs(finite(posts[1].get("xMm"))
                                                      - finite(posts[0].get("xMm"))), 1))
-    if top_mapper is not None:
-        # HLR 可见线只给出板件外轮廓；凹模镶块的 22 个开口需要按加工计划叠画，否则俯视图看不出端子口
-        insert_openings = ctx.insert_openings()
-        insert_holes = ctx.insert_holes()
-        if insert_openings or insert_holes:
-            drawn = draw_insert_openings(sheet, top_mapper, insert_openings, insert_holes,
-                                         label_leaders=2, label_size=1.8)
-            if drawn:
-                sheet.text("TEXT", top_box["x"] + 2.0, top_box["y"] - 12.0,
-                           "叠画凹模镶块开口 " + str(drawn) + " 处（落料口 + 圆孔 + 异形端子口）",
-                           2.1)
+        for sign in (-1, 1):
+            x, y = map_point(top_mapper, sign * width / 2, plane_y)
+            x += sign * 5.0
+            sheet.line("CENTER", x, y, x - sign * 11, y)
+            sheet.line("DIM", x, y - 8, x, y)
+            sheet.arrow_head(x, y, 0, 1, 2.0, "DIM")
+            sheet.text("TEXT", x, y + 2.5, "A", 3.5, anchor="middle")
     draw_bom_table(sheet, ctx, 694.0, 540.0, max_rows=20)
     force = ctx.force
     force_rows = [
@@ -1928,7 +1945,7 @@ def build_sheet_assembly(ctx, sheet_index):
     sheet.draw_table(694.0, 424.0, force_columns, force_rows, row_height=5.0, header_height=6.0,
                      heading="冲压力与设备", font_size=2.2)
     notes = [
-        "1. 未注公差按 " + ctx.tolerance["label"] + "，未注圆角 R0.5。",
+        "1. 未注线性尺寸公差按 " + ctx.tolerance["label"] + "，刃口圆角按批准的零件图。",
         "2. 工作件（凹模镶块/凸模）淬火 " + ctx.insert_hardness() + " HRC，刃口粗糙度 "
         + ctx.tolerance["workingRoughness"] + "。",
         "3. 上下模座、固定板、垫板配作销孔与螺纹孔，装配后导柱导套滑动无卡滞。",
@@ -1937,13 +1954,16 @@ def build_sheet_assembly(ctx, sheet_index):
         "5. 装配后总装高度 " + format_mm(finite(layout.get("heightMm")), 1) + " mm，压力机 "
         + str(ctx.press.get("model") or "") + "（" + format_mm(ctx.press.get("tonnageT"), 0) + " T）装模高度校核通过前不得试冲。",
         "6. 图中尺寸为参考尺寸，加工前须与工艺工程师复核。",
+        "7. 总装质量按钢材密度 7.85 g/cm³ 估算，不含工件和条料，吊装前须实测。",
     ]
-    sheet.draw_notes_box(452.0, 344.0, 228.0, 112.0, "技术要求", notes, base_size=2.1)
+    sheet.draw_notes_box(429.0, 185.0, 385.0, 90.0, "技术要求", notes, base_size=3.5)
+    draw_linear_table(sheet, ctx.tolerance, 694, 323)
     return sheet
 
 
 def build_sheet_strip(ctx, sheet_index):
     sheet = ctx.new_sheet(SHEET_DEFS[1], sheet_index)
+    sheet.stats["views"] = 1
     strip = ctx.strip or {}
     part = ctx.part
     blank_length = finite(part.get("blankLengthMm"), 180.0)
@@ -1959,9 +1979,12 @@ def build_sheet_strip(ctx, sheet_index):
     rotate = bool(ctx.strip_rotate)
     feed_size = blank_width if rotate else blank_length
     cross_size = blank_length if rotate else blank_width
+    spacing = positive(strip.get("rowSpacingMm"), cross_size + bridge)
+    centers = [-spacing / 2, spacing / 2] if rows == 2 else [0.0]
     utilization = finite(strip.get("utilizationPct"), 0.0)
     if utilization <= 0:
-        utilization = round_to(max(0.0, (blank_length * blank_width) / max(1.0, strip_width * pitch) * 100.0), 1)
+        area = positive(part.get("flatAreaMm2"), blank_length * blank_width)
+        utilization = round_to(max(0.0, rows * area / max(1.0, strip_width * pitch) * 100.0), 1)
     box = {"x": 50.0, "y": 118.0, "w": 330.0, "h": 118.0}
     strip_left_model = -pitch / 2.0
     strip_right_model = pitch * (stages - 1) + pitch / 2.0
@@ -1981,21 +2004,16 @@ def build_sheet_strip(ctx, sheet_index):
     product_outline = ctx.product_outline
     for stage in range(stages):
         center_x = stage * pitch
-        mapped = []
-        for point in product_outline:
-            x = finite(point[0])
-            y = finite(point[1])
-            if rotate:
-                x, y = y, x
-            mapped.append(map_point(mapper, center_x + x, y))
-        sheet.polyline("OUTLINE", mapped, True)
-        sheet.center_cross(*map_point(mapper, center_x, 0.0), max(4.0, cross_size * scale * 0.32))
-        # 每个站位都要画出全部开口（圆孔 + 矩形/长槽/异形），不能只画圆孔
-        draw_openings(sheet, mapper, ctx.openings, rotate=rotate, feed_offset=center_x,
-                      label_leaders=2 if stage == 0 else 0, label_size=1.8, min_radius=0.35)
+        for offset in centers:
+            row = dict(mapper, y=mapper["y"] + offset * scale)
+            sheet.polyline("OUTLINE", map_shape_points(row, product_outline, rotate, center_x), True)
+            sheet.center_cross(*map_point(row, center_x, 0.0), max(4.0, cross_size * scale * 0.32))
+            draw_openings(sheet, row, ctx.openings, rotate=rotate, feed_offset=center_x,
+                          label_leaders=2 if stage == 0 and offset == centers[0] else 0,
+                          label_size=1.8, min_radius=0.35)
         sheet.text("TEXT", map_point(mapper, center_x, strip_width / 2.0)[0],
                    map_point(mapper, center_x, strip_width / 2.0)[1] + 3.0,
-                   "工位 " + str(stage + 1), 2.1, anchor="middle", bold=True)
+                   "单件" if mode == "none" else "工位 " + str(stage + 1), 2.1, anchor="middle", bold=True)
     for stage in range(max(0, stages - 1)):
         x = pitch * (stage + 1) - pitch / 2.0
         line_x = map_point(mapper, x, -strip_width / 2.0)
@@ -2006,44 +2024,43 @@ def build_sheet_strip(ctx, sheet_index):
                    strip_corner[0] + (strip_right_model - strip_left_model) * scale,
                    strip_corner[1] + strip_width * scale / 2.0)
     strip_left_point = map_point(mapper, strip_left_model, 0.0)
-    sheet.dim_h(map_point(mapper, 0.0, 0.0)[0], map_point(mapper, pitch, 0.0)[0],
+    sheet.dim_h(map_point(mapper, strip_left_model, 0.0)[0], map_point(mapper, strip_left_model + pitch, 0.0)[0],
                 map_point(mapper, 0.0, -strip_width / 2.0)[1] - 14.0,
                 map_point(mapper, 0.0, -strip_width / 2.0)[1] - 3.0, pitch,
-                text="步距 " + format_mm(pitch, 1))
+                text=("备料长 " if mode == "none" else "步距 ") + format_mm(pitch, 1))
     sheet.dim_h(map_point(mapper, -feed_size / 2.0, 0.0)[0],
                 map_point(mapper, feed_size / 2.0, 0.0)[0],
                 map_point(mapper, 0.0, strip_width / 2.0)[1] + 10.0,
                 map_point(mapper, 0.0, strip_width / 2.0)[1] + 3.0, feed_size,
-                text="送料方向落料宽 " + format_mm(feed_size, 1))
-    sheet.dim_v(map_point(mapper, 0.0, -cross_size / 2.0)[1],
-                map_point(mapper, 0.0, cross_size / 2.0)[1],
-                map_point(mapper, strip_left_model, 0.0)[0] - 16.0,
+                text="毛坯 X " + format_mm(feed_size, 1))
+    sheet.dim_v(map_point(mapper, 0.0, centers[0] - cross_size / 2.0)[1],
+                map_point(mapper, 0.0, centers[0] + cross_size / 2.0)[1],
+                map_point(mapper, strip_left_model, 0.0)[0] - 6.0,
                 map_point(mapper, strip_left_model, 0.0)[0], cross_size,
-                text="落料长 " + format_mm(cross_size, 1))
+                text="毛坯 Y " + format_mm(cross_size, 1))
     sheet.dim_v(map_point(mapper, strip_left_model, -strip_width / 2.0)[1],
                 map_point(mapper, strip_left_model, strip_width / 2.0)[1],
                 strip_left_point[0] - 16.0, strip_left_point[0], strip_width,
-                text="条宽 " + format_mm(strip_width, 1))
+                text=("备料宽 " if mode == "none" else "条宽 ") + format_mm(strip_width, 1))
     sheet.dim_v(map_point(mapper, strip_left_model, -strip_width / 2.0)[1],
                 map_point(mapper, strip_left_model, -strip_width / 2.0 + edge)[1],
                 strip_left_point[0] - 30.0, strip_left_point[0], edge,
-                text="边距 " + format_mm(edge, 1))
+                text="边距 " + format_mm(edge, 2))
     sheet.text("TEXT", strip_left_point[0] - 44.0,
                map_point(mapper, 0.0, 0.0)[1], "排样", 2.4, anchor="middle", rotate=90.0)
     circle_count, profile_count = ctx.opening_counts()
     if ctx.openings:
         first_profile = next((item for item in ctx.openings if item["shape"] != "circle"), None)
         if first_profile is not None:
-            center = map_feature_center(mapper, finite(first_profile.get("xMm")),
+            center = map_feature_center(dict(mapper, y=mapper["y"] + centers[0] * scale), finite(first_profile.get("xMm")),
                                         finite(first_profile.get("yMm")), rotate)
             sheet.leader((center[0], center[1]), (center[0] + 14.0, center[1] + 12.0),
                          (center[0] + 28.0, center[1] + 13.0),
                          opening_label(first_profile), 1.9, layer="DIM")
-    sheet.view_label(box["x"] + box["w"] / 2.0, box["y"] - 2.0, "排样图",
-                     "条料 " + format_mm(strip_width, 1) + " × 步距 " + format_mm(pitch, 1)
-                     + " mm · " + ("双排" if rows == 2 else "单排") + " · " + str(stages)
-                     + " 工位 · 开口 " + str(circle_count) + " 圆 + " + str(profile_count) + " 异形"
-                     + (" · 长边横跨条宽" if rotate else ""))
+    arrangement = "单件备料估算" if mode == "none" else ("双排" if rows == 2 else "单排")
+    sheet.view_label(box["x"] + box["w"] / 2.0, box["y"] - 2.0, "排样图 " + scale_label,
+                     arrangement + " · " + str(stages) + " 工位 · 每件 " + str(circle_count) + " 圆孔 + "
+                     + str(profile_count) + " 异形开口" + (" · 逆时针 90°" if rotate else ""))
     columns = [
         {"title": "项目", "width": 68},
         {"title": "数值", "width": 62, "align": "middle"},
@@ -2052,12 +2069,13 @@ def build_sheet_strip(ctx, sheet_index):
     if per1000 <= 0:
         material_name = str(ctx.material).upper()
         density = 7.93 if "SUS" in material_name else (2.68 if "AL" in material_name else 7.85)
-        per1000 = strip_width * pitch * thickness * density / 1000.0
+        density = positive((ctx.design.get("material") or {}).get("densityGCm3"), density)
+        per1000 = strip_width * pitch * thickness * density / (1000.0 * rows)
     rows_data = [
-        ["排样方式", "双排" if rows == 2 else "单排"],
-        ["条料宽度", format_mm(strip_width, 1) + " mm"],
-        ["步距", format_mm(pitch, 1) + " mm"],
-        ["搭边 / 边距", format_mm(bridge, 1) + " / " + format_mm(edge, 1) + " mm"],
+        ["排样方式", arrangement],
+        ["备料宽度" if mode == "none" else "条料宽度", format_mm(strip_width, 1) + " mm"],
+        ["备料长度" if mode == "none" else "步距", format_mm(pitch, 1) + " mm"],
+        ["搭边 / 边距", format_mm(bridge, 2) + " / " + format_mm(edge, 2) + " mm"],
         ["材料利用率", format_mm(utilization, 1) + " %"],
         ["每千件条料重量", format_mm(per1000, 1) + " kg"],
         ["开口总数（圆 / 异形）", str(circle_count) + " / " + str(profile_count)
@@ -2069,15 +2087,13 @@ def build_sheet_strip(ctx, sheet_index):
     sheet.draw_table(48.0, 92.0, columns, rows_data, row_height=5.0, header_height=6.0,
                      heading="排样参数", font_size=2.4)
     notes = [
-        "1. 排样按规则排样生成，条宽取标准卷宽最近档；试模前须按材料宽度复核送料。",
+        ("1. 单件备料按毛坯外形加经验余量估算，实际备料尺寸按工艺卡确定。" if mode == "none"
+         else "1. 复核可用卷宽、轧制纹向和送料方向。图中各工位显示完整毛坯，仅供排布核对。"),
         "2. 搭边与边距按板厚 " + format_mm(part.get("thicknessMm"), 2) + " mm 与材料 "
         + str(part.get("materialId") or "SPCC") + " 取经验值。",
-        "3. 图中每个工位画出 product.openings 的全部开口：" + str(circle_count) + " 个圆孔 + "
-        + str(profile_count) + " 个异形/长槽/矩形开口，异形轮廓由冲孔凸模轮廓决定。",
-        "4. " + ("本件为细长展开毛坯，长边横跨条宽、短边沿送料方向步进。" if rotate
-                 else "毛坯长边沿送料方向布置。")
-        + "导正销孔与侧刃按连续模需要另设（本方案按 "
-        + ("连续模" if mode != "none" else "复合/单工序模") + "）。",
+        "3. 每件包含 " + str(circle_count) + " 个圆孔和 " + str(profile_count) + " 个异形开口，冲裁方向和毛刺面按零件图核对。",
+        ("4. 本图不指定连续模步距。试模前复核定位、送料和废料排出。" if mode == "none"
+         else "4. 导正销孔、侧刃及各工位冲裁顺序另行设计。"),
         "5. 材料利用率 " + format_mm(utilization, 1) + " % 为几何估算，不含头尾料与废料带。",
     ]
     sheet.draw_notes_box(50.0, 282.0, 330.0, 42.0, "排样说明", notes, base_size=2.0)
@@ -2086,118 +2102,55 @@ def build_sheet_strip(ctx, sheet_index):
 
 def build_sheet_punch_die_plate(ctx, sheet_index):
     """
-    03 图：凸模固定板 / 凹模板 / 凹模镶块顶面
-    凹模板视图叠画镶块外框与全部开口，并增加镶块 HLR 子视图，保证 22 个端子开口可见
+    板件和刃口分别按实际零件投影，零件图不叠画其他装配件
     """
     sheet = ctx.new_sheet(SHEET_DEFS[2], sheet_index)
-    retainer = ctx.plate_by_role("punch-retainer")
-    die_plate = ctx.plate_by_role("die-plate")
-    width = finite(ctx.layout.get("widthMm"), 315.0)
-    length = finite(ctx.layout.get("lengthMm"), 250.0)
-    insert_width = finite(ctx.insert.get("wMm"), width * 0.7)
-    insert_length = finite(ctx.insert.get("lMm"), length * 0.7)
+    sheet.stats["views"] = 4
+    retainer = ctx.plate_by_role("punch-retainer") or {}
+    die_plate = ctx.plate_by_role("die-plate") or {}
     circle_count, profile_count = ctx.opening_counts()
-    insert_openings = ctx.insert_openings()
-    insert_holes = ctx.insert_holes()
+    clearance = finite((ctx.plan.get("cuttingEdges") or {}).get("clearancePerSideMm"),
+                       finite((ctx.design.get("clearance") or {}).get("punchingMm")))
+    blank = ctx.blank_punch() or {}
+    profile = blank.get("profile") or []
+    blank_width = max((p[0] for p in profile), default=0) - min((p[0] for p in profile), default=0)
+    blank_length = max((p[1] for p in profile), default=0) - min((p[1] for p in profile), default=0)
 
-    def hlr_or_fallback(label, shape, view, box, sub_label, dims_callback, label_y=None):
-        mapper = None
-        if shape is not None:
-            try:
-                mapper, result = draw_hlr_in_box(sheet, [shape], view, box,
-                                                 label, sub_label, with_hidden=False, label_y=label_y)
-                if mapper is not None:
-                    ctx.hlr_used = True
-                    sheet.stats["hlrMs"] += result.get("ms", 0.0)
-            except Exception as exc:
-                ctx.warnings.append(label + " HLR 投影失败，改用参数化绘制：" + str(exc)[:160])
-        if mapper is None:
-            scale, _label = fit_scale(box.get("modelWidth", width), box.get("modelLength", length),
-                                      box["w"] - 20.0, box["h"] - 24.0)
-            mapper = make_mapper((-box.get("modelWidth", width) / 2.0, -box.get("modelLength", length) / 2.0),
-                                 (box.get("modelWidth", width) / 2.0, box.get("modelLength", length) / 2.0),
-                                 box["x"] + (box["w"] - box.get("modelWidth", width) * scale) / 2.0,
-                                 box["y"] + 8.0, scale)
-            sheet.rect("OUTLINE", map_point(mapper, -box.get("modelWidth", width) / 2.0,
-                                            -box.get("modelLength", length) / 2.0)[0],
-                       map_point(mapper, -box.get("modelWidth", width) / 2.0,
-                                 -box.get("modelLength", length) / 2.0)[1],
-                       box.get("modelWidth", width) * scale, box.get("modelLength", length) * scale)
-            dims_callback(mapper)
-        return mapper
+    def component_view(x, y, part_id, label, width, length, thickness, view="top"):
+        shape = ctx.plate_shape(part_id)
+        if shape is None:
+            raise DrawingsError(label + " 缺少逐件 STEP，无法校核板件外形")
+        result = hlr_of([shape], view, deflection=0.03, with_hidden=True)
+        bounds = shape_bounds_from_hlr(result["visible"], result["hidden"])
+        if not bounds:
+            raise DrawingsError(label + " 投影为空")
+        w, h = bounds[2] - bounds[0], bounds[3] - bounds[1]
+        if abs(w - width) > 0.05 or abs(h - length) > 0.05:
+            raise DrawingsError(f"{label} 投影 {w:g}×{h:g} 与计划 {width:g}×{length:g} mm 不一致")
+        scale, ratio = fit_scale(w, h, 202.0, 96.0)
+        left, bottom = x + 6.0 - w * scale / 2, y - h * scale / 2
+        mapper = make_mapper(bounds[:2], bounds[2:], left, bottom, scale)
+        draw_hlr(sheet, result, mapper, hidden=True)
+        ctx.hlr_used = True
+        sheet.stats["hlrMs"] += result.get("ms", 0.0)
+        sheet.dim_h(left, left + w * scale, bottom - 9, bottom, width,
+                    text=format_mm(width, 3), size=3.0)
+        sheet.dim_v(bottom, bottom + h * scale, left - 9, left, length,
+                    text=format_mm(length, 3), size=3.0)
+        sheet.text("TEXT", x, y + 55.0, label + "    " + ratio + "    厚 " + format_mm(thickness, 2),
+                   3.5, anchor="middle", bold=True)
+        for cx, cy, radius in result["visible"].get("circles") or []:
+            if radius * scale >= 1.2:
+                sheet.center_cross(*map_point(mapper, cx, cy), size=radius * 2 * scale + 2.0)
 
-    box_retainer = {"x": 40.0, "y": 300.0, "w": 240.0, "h": 100.0,
-                    "modelWidth": width, "modelLength": length}
-    box_die = {"x": 314.0, "y": 300.0, "w": 240.0, "h": 100.0,
-               "modelWidth": width, "modelLength": length}
-    box_insert = {"x": 40.0, "y": 180.0, "w": 240.0, "h": 112.0,
-                  "modelWidth": insert_width, "modelLength": insert_length}
+    for x, plate, title in ((158, retainer, "凸模固定板"), (436, die_plate, "凹模板")):
+        component_view(x, 345, "plate-" + str(plate.get("id")), title + " · 俯视",
+                       finite(plate.get("wMm")), finite(plate.get("lMm")), plate.get("thicknessMm"))
+    component_view(158, 211, "die-insert", "凹模镶块 · 落料刃口",
+                   finite(ctx.insert.get("wMm")), finite(ctx.insert.get("lMm")), ctx.insert.get("thicknessMm"))
+    component_view(158, 79, str(blank.get("id")), "凸凹模 · 冲孔凹刃口",
+                   blank_width, blank_length, blank.get("lengthMm"))
 
-    def plate_dims(mapper, plate_width, plate_length, prefix):
-        corner = map_point(mapper, -plate_width / 2.0, -plate_length / 2.0)
-        sheet.dim_h(corner[0], corner[0] + plate_width * mapper["s"],
-                    corner[1] - 10.0, corner[1] - 3.0, plate_width,
-                    text=prefix + "宽 " + format_mm(plate_width, 1))
-        sheet.dim_v(corner[1], corner[1] + plate_length * mapper["s"],
-                    corner[0] - 10.0, corner[0], plate_length,
-                    text=prefix + "长 " + format_mm(plate_length, 1))
-
-    def retainer_dims(mapper):
-        plate_dims(mapper, width, length, "板")
-
-    def die_dims(mapper):
-        plate_dims(mapper, width, length, "板")
-
-    def insert_dims(mapper):
-        plate_dims(mapper, insert_width, insert_length, "镶件")
-
-    retainer_shape = ctx.plate_shape("plate-" + str((retainer or {}).get("id") or "punch-retainer"))
-    die_shape = ctx.plate_shape("plate-" + str((die_plate or {}).get("id") or "die-plate"))
-    insert_shape = ctx.insert_shape()
-    retainer_mapper = hlr_or_fallback("凸模固定板（HLR 真实投影）", retainer_shape, "top", box_retainer,
-                                      "落料凸模型孔 / 冲孔凸模让位 / 导向孔",
-                                      retainer_dims, label_y=box_retainer["y"] - 12.0)
-    if retainer_mapper is not None:
-        retainer_dims(retainer_mapper)
-        blank_punch = ctx.blank_punch()
-        if blank_punch and blank_punch.get("profile"):
-            mapped = map_shape_points(retainer_mapper, blank_punch.get("profile"))
-            if len(mapped) >= 3:
-                sheet.polyline("PUNCH", mapped, True)
-        draw_openings(sheet, retainer_mapper, [item for item in ctx.openings if item["shape"] != "circle"],
-                      label_leaders=0, label_size=1.8)
-        if retainer:
-            sheet.text("TEXT", box_retainer["x"], box_retainer["y"] + box_retainer["h"] + 4.0,
-                       "凸模固定板 t=" + format_mm(retainer.get("thicknessMm"), 1) + " mm", 2.2)
-
-    die_mapper = hlr_or_fallback("凹模板（HLR 真实投影）", die_shape, "top", box_die,
-                                 "镶件框 / 落料口 / 圆孔 / 异形开口（叠画）", die_dims,
-                                 label_y=box_die["y"] - 12.0)
-    if die_mapper is not None:
-        die_dims(die_mapper)
-        insert_corner = map_point(die_mapper, -insert_width / 2.0, -insert_length / 2.0)
-        sheet.rect("OUTLINE", insert_corner[0], insert_corner[1],
-                   insert_width * die_mapper["s"], insert_length * die_mapper["s"])
-        drawn = draw_insert_openings(sheet, die_mapper, insert_openings, insert_holes,
-                                     label_leaders=1, label_size=1.8)
-        if die_plate:
-            sheet.text("TEXT", box_die["x"], box_die["y"] + box_die["h"] + 4.0,
-                       "凹模板 t=" + format_mm(die_plate.get("thicknessMm"), 1)
-                       + " mm · 镶块开口 " + str(drawn) + " 处", 2.2)
-
-    insert_mapper = hlr_or_fallback("凹模镶块（顶面 HLR 真实投影）", insert_shape, "top", box_insert,
-                                    "落料口 + " + str(profile_count) + " 异形 + " + str(circle_count) + " 圆孔",
-                                    insert_dims)
-    if insert_mapper is not None:
-        insert_dims(insert_mapper)
-        drawn = draw_insert_openings(sheet, insert_mapper, insert_openings, insert_holes,
-                                     label_leaders=3, label_size=1.8)
-        sheet.text("TEXT", box_insert["x"], box_insert["y"] + box_insert["h"] + 4.0,
-                   "凹模镶块 " + format_mm(insert_width, 1) + "×" + format_mm(insert_length, 1)
-                   + "×" + format_mm(ctx.insert.get("thicknessMm"), 1) + " mm · 开口 " + str(drawn) + " 处",
-                   2.2)
-
-    # 开口明细表：落料口 + 圆孔分组 + 全部异形开口
     opening_rows = [["—", "落料口", format_mm(ctx.blank_length, 1) + "×" + format_mm(ctx.blank_width, 1),
                      format_mm(finite(ctx.product.get("flatAreaMm2"), 0.0), 0), "1", "落料"]]
     hole_groups = {}
@@ -2225,20 +2178,25 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         {"title": "数量", "width": 16, "align": "middle"},
         {"title": "工序", "width": 33, "align": "middle"},
     ]
-    fit_columns = [{"title": "配合 / 项目", "width": 46},
-                   {"title": "规格", "width": 48},
-                   {"title": "公差 / 要求", "width": 54}]
-    fit_rows = [
-        ["导柱 / 导套", "Φ" + format_mm((ctx.guides.get("posts") or [{}])[0].get("diameterMm"), 1),
-         ctx.tolerance["fit"]],
-        ["销钉 / 销孔", "Φ" + format_mm((ctx.fasteners.get("upperDowels") or [{}])[0].get("diameterMm"), 1),
-         "H7/m6（压入）"],
-        ["落料间隙", "单边 " + format_mm(finite(ctx.design.get("clearance", {}).get("punchingMm"), 0.09), 3),
-         "试模修正"],
-        ["异形冲头 / 镶件", "单边 0.08–0.10", "配作"],
-        ["刃口粗糙度", "—", ctx.tolerance["workingRoughness"]],
-    ]
-    # P4 同源：板件 features[] 汇总表 + 注记，与 3D/BOM/报告共用同一份加工计划
+    fit_columns = [{"title": "配合（孔 / 轴）", "width": 50},
+                   {"title": "孔极限 mm", "width": 56},
+                   {"title": "轴极限 mm", "width": 56},
+                   {"title": "直径间隙 μm", "width": 45}]
+    fit_rows = []
+    for fit in ctx.plan.get("guideFits") or []:
+        for label, key in (("导柱与导套", "running"), ("导柱与座孔", "pinSeat"), ("导套与座孔", "seat")):
+            data = fit.get(key)
+            if not data:
+                continue
+            row = [label + " " + data["fit"],
+                   " ~ ".join(f"{v:.3f}" for v in data["holeMm"]),
+                   " ~ ".join(f"{v:.3f}" for v in data["shaftMm"]),
+                   " ~ ".join(str(v) for v in data["diametralClearanceUm"])]
+            if row not in fit_rows:
+                fit_rows.append(row)
+    if not fit_rows:
+        fit_rows.append(["缺少导向副极限数据", "待复核", "待复核", "待复核"])
+
     feature_total = 0
     feature_rows = []
     for plate in (ctx.plates or []):
@@ -2266,14 +2224,14 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         {"title": "数量", "width": 14, "align": "middle"},
         {"title": "配合 / 公差", "width": 64},
     ]
-    feature_heading = "板件加工特征（features[] 共 " + str(feature_total) + " 条）"
+    feature_heading = "板件加工特征（共 " + str(feature_total) + " 条）"
     feature_height = 5.5 + 5.5 + len(feature_rows) * 4.2 if feature_rows else 0.0
     fit_height_nominal = 6.0 + 6.0 + len(fit_rows) * 5.0
     gap = 8.0
     right_x = 314.0
-    bottom_limit = 72.0
-    cursor_top = 272.0
-    opening_heading = "镶块开口明细（共 " + str(len(opening_rows)) + " 行）"
+    bottom_limit = 115.0
+    cursor_top = 275.0
+    opening_heading = "制件冲裁尺寸（共 " + str(len(opening_rows)) + " 行）"
     opening_max = cursor_top - bottom_limit - fit_height_nominal - gap - (feature_height + gap if feature_rows else 0.0)
     opening_height = sheet.draw_table(right_x, cursor_top, opening_columns, opening_rows,
                                       row_height=4.8, header_height=6.0, heading=opening_heading,
@@ -2289,15 +2247,14 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
                          header_height=5.5, heading=feature_heading, font_size=1.9,
                          max_height=max(24.0, cursor_top - bottom_limit))
     notes = [
-        "1. 凹模板视图按加工计划叠画镶块全部开口；镶块子视图用 OCP HLR 真实投影，开口形状与冲头轮廓一致。",
-        "2. 本模共 " + str(len(ctx.openings)) + " 个端子开口：" + str(circle_count) + " 个圆孔 + "
-        + str(profile_count) + " 个异形/长槽/矩形开口，逐件轮廓见 3d/parts 下 punch-O*.step。",
-        "3. 凸模固定板、凹模板、垫板的异形让位轮廓按冲头轮廓外扩 0.2/0.3/0.5 mm 配作。",
-        "4. 板上孔位/开口坐标以模具中心为原点，X 向右、Y 向上（俯视）。",
-        "5. 加工前须与镶块实物、冲头轮廓和试模毛刺复核。",
-        "6. 本模加工特征 " + str(feature_total) + " 条（machining-plan.plates[].features），与 3D/BOM/报告同源；逐板孔系/沉孔/螺纹/销孔/开框/导向孔见加工计划。",
+        "1. 按对置复合冲裁结构核对。落料以凹模镶块定尺寸，冲孔以下模凸模定尺寸。",
+        "2. 单边冲裁间隙 " + format_mm(clearance, 3) + " mm。凸凹模外形内缩，冲孔刃口向外偏置。",
+        "3. 制件含圆孔 " + str(circle_count) + " 个，异形开口 " + str(profile_count) + " 个。"
+        "孔位以模具中心为原点，俯视向右为 +X，向上为 +Y。",
+        "4. 配合极限按 GB/T 1800.2、ISO 286-2 查表。负间隙为过盈，销孔 H7/m6 为过渡配合。",
+        "5. 试制前确认冲头固定与导向、卸料及排废路径，并按材料和毛刺要求试模。",
     ]
-    sheet.draw_notes_box(40.0, 172.0, 250.0, 60.0, "加工与配作要求", notes, base_size=2.0)
+    sheet.draw_notes_box(314.0, 112.0, 235.0, 43.0, "加工与配作要求", notes, base_size=2.3)
     return sheet
 
 
@@ -2388,119 +2345,65 @@ def build_sheet_parts_detail(ctx, sheet_index):
     ], display_rows, row_height=4.4, header_height=6.0,
         heading="冲头 / 标准件明细（共 " + str(len(detail_rows)) + " 行，显示前 "
                 + str(len(display_rows)) + " 行；异形冲头 " + str(len(profile_punches))
-                + " 件全部列入）", font_size=2.0)
+                + " 件）", font_size=2.0)
     if len(detail_rows) > max_detail_rows:
-        ctx.warnings.append("04 零件明细表只列前 " + str(max_detail_rows) + " 行；完整清单见 3d/parts-manifest.json")
+        ctx.warnings.append("零件明细表只列前 " + str(max_detail_rows) + " 行；完整清单见零件清单")
 
-    # 异形冲头 HLR 详图（正视 + 俯视轮廓）
-    detail_punch = profile_punches[0] if profile_punches else None
-    if detail_punch is not None:
-        shape = ctx.plate_shape(str(detail_punch.get("id")))
-        front_box = {"x": 300.0, "y": 276.0, "w": 130.0, "h": 86.0}
-        top_box = {"x": 440.0, "y": 276.0, "w": 130.0, "h": 86.0}
-        length = finite(detail_punch.get("lengthMm"), 60.0)
-        width_value = finite(detail_punch.get("widthMm"), 30.0)
-        height_value = finite(detail_punch.get("heightMm"), 12.0)
-        front_mapper = None
-        if shape is not None:
-            try:
-                front_mapper, result = draw_hlr_in_box(sheet, [shape], "front", front_box,
-                                                       "异形冲头（HLR 正视）", str(detail_punch.get("name") or ""),
-                                                       with_hidden=False)
-                if front_mapper is not None:
-                    ctx.hlr_used = True
-                    sheet.stats["hlrMs"] += result.get("ms", 0.0)
-            except Exception as exc:
-                ctx.warnings.append("异形冲头 HLR 投影失败：" + str(exc)[:160])
-        if front_mapper is None:
-            ctx.synthetic_detail += 1
-            scale, _label = fit_scale(width_value, length, front_box["w"] - 40, front_box["h"] - 30)
-            front_mapper = make_mapper((-width_value / 2.0, 0.0), (width_value / 2.0, length),
-                                       front_box["x"] + (front_box["w"] - width_value * scale) / 2.0,
-                                       front_box["y"] + 14.0, scale)
-            corner = map_point(front_mapper, -width_value / 2.0, 0.0)
-            sheet.rect("PUNCH", corner[0], corner[1], width_value * scale, length * scale)
-        if front_mapper is not None:
-            bottom = map_point(front_mapper, 0.0, 0.0)
-            top = map_point(front_mapper, 0.0, length)
-            sheet.dim_v(bottom[1], top[1], bottom[0] + 26.0, bottom[0] + 4.0, length,
-                        text="L" + format_mm(length, 1))
-            sheet.dim_h(map_point(front_mapper, -width_value / 2.0, 0.0)[0],
-                        map_point(front_mapper, width_value / 2.0, 0.0)[0],
-                        bottom[1] - 10.0, bottom[1] - 3.0, width_value,
-                        text="W" + format_mm(width_value, 1))
-        top_mapper = None
-        if shape is not None:
-            try:
-                top_mapper, result = draw_hlr_in_box(sheet, [shape], "top", top_box,
-                                                     "异形冲头（HLR 俯视轮廓）",
-                                                     str(detail_punch.get("shape") or ""), with_hidden=False)
-                if top_mapper is not None:
-                    ctx.hlr_used = True
-                    sheet.stats["hlrMs"] += result.get("ms", 0.0)
-            except Exception as exc:
-                ctx.warnings.append("异形冲头俯视 HLR 失败：" + str(exc)[:160])
-        if top_mapper is None:
-            ctx.synthetic_detail += 1
-            points = detail_punch.get("profile") or []
-            if len(points) >= 3:
-                scale, _label = fit_scale(width_value, height_value, top_box["w"] - 30, top_box["h"] - 30)
-                top_mapper = make_mapper((-width_value / 2.0, -height_value / 2.0),
-                                         (width_value / 2.0, height_value / 2.0),
-                                         top_box["x"] + (top_box["w"] - width_value * scale) / 2.0,
-                                         top_box["y"] + 14.0, scale)
-                sheet.polyline("PUNCH", map_shape_points(top_mapper, points), True)
-        if top_mapper is not None:
-            sheet.dim_h(map_point(top_mapper, -width_value / 2.0, 0.0)[0],
-                        map_point(top_mapper, width_value / 2.0, 0.0)[0],
-                        map_point(top_mapper, 0.0, -height_value / 2.0)[1] - 9.0,
-                        map_point(top_mapper, 0.0, -height_value / 2.0)[1] - 2.0, width_value,
-                        text="W" + format_mm(width_value, 1))
-            sheet.dim_v(map_point(top_mapper, 0.0, -height_value / 2.0)[1],
-                        map_point(top_mapper, 0.0, height_value / 2.0)[1],
-                        map_point(top_mapper, width_value / 2.0, 0.0)[0] + 10.0,
-                        map_point(top_mapper, width_value / 2.0, 0.0)[0], height_value,
-                        text="H" + format_mm(height_value, 1))
-    else:
-        # 无 profile 冲头时（纯圆孔件）仍给圆孔凸模详图与尺寸，保证 04 图有真实 DIMENSION
-        hole_punch = ctx.hole_punches()[0] if ctx.hole_punches() else (ctx.punches[0] if ctx.punches else None)
-        if hole_punch is not None:
-            diameter = positive(hole_punch.get("diameterMm"), 8.0)
-            head_diameter = positive(hole_punch.get("headDiameterMm"), diameter + 6.0)
-            length = positive(hole_punch.get("lengthMm"), 60.0)
-            head_height = positive(hole_punch.get("headHeightMm"), 6.0)
-            detail_box = {"x": 300.0, "y": 276.0, "w": 270.0, "h": 86.0}
-            scale, _label = fit_scale(head_diameter, length, detail_box["w"] - 40, detail_box["h"] - 30)
-            mapper = make_mapper((-head_diameter / 2.0, 0.0), (head_diameter / 2.0, length),
-                                 detail_box["x"] + (detail_box["w"] - head_diameter * scale) / 2.0,
-                                 detail_box["y"] + 14.0, scale)
-            shaft_left = map_point(mapper, -diameter / 2.0, 0.0)
-            shaft_top = map_point(mapper, diameter / 2.0, length - head_height)
-            sheet.rect("PUNCH", shaft_left[0], shaft_left[1], shaft_top[0] - shaft_left[0],
-                       shaft_top[1] - shaft_left[1])
-            head_left = map_point(mapper, -head_diameter / 2.0, length - head_height)
-            head_top = map_point(mapper, head_diameter / 2.0, length)
-            sheet.rect("PUNCH", head_left[0], head_left[1], head_top[0] - head_left[0],
-                       head_top[1] - head_left[1])
-            sheet.line("CENTER", shaft_left[0] - 4.0, shaft_left[1], shaft_left[0] - 4.0,
-                       head_top[1] + 4.0)
-            bottom = map_point(mapper, 0.0, 0.0)
-            top = map_point(mapper, 0.0, length)
-            sheet.dim_v(bottom[1], top[1], bottom[0] + 30.0, bottom[0] + 4.0, length,
-                        text="L" + format_mm(length, 1))
-            sheet.dim_h(map_point(mapper, -diameter / 2.0, 0.0)[0],
-                        map_point(mapper, diameter / 2.0, 0.0)[0],
-                        bottom[1] - 10.0, bottom[1] - 3.0, diameter,
-                        text="Φ" + format_mm(diameter, 1))
-            sheet.dim_h(map_point(mapper, -head_diameter / 2.0, length)[0],
-                        map_point(mapper, head_diameter / 2.0, length)[0],
-                        top[1] + 10.0, top[1] + 3.0, head_diameter,
-                        text="Φ" + format_mm(head_diameter, 1))
-            head_bottom_point = map_point(mapper, 0.0, length - head_height)
-            sheet.dim_v(head_bottom_point[1], top[1], top[0] + 22.0, top[0] + 4.0, head_height,
-                        text="h" + format_mm(head_height, 1))
-            sheet.text("TEXT", detail_box["x"] + detail_box["w"] / 2.0, detail_box["y"] - 4.0,
-                       "冲孔凸模（参数化详图）", 3.0, anchor="middle", bold=True)
+    piercing = ctx.hole_punches() + profile_punches
+    detail = (profile_punches or piercing or [ctx.blank_punch()])[0]
+    if not detail:
+        raise DrawingsError("加工计划缺少冲头")
+    shape = ctx.plate_shape(str(detail["id"]))
+    if shape is None:
+        raise DrawingsError("缺少冲头 STEP " + str(detail["id"]))
+    sheet.stats["views"] = 2
+    for view, cx, title in (("front", 354, "主视"), ("top", 495, "刃口端视图")):
+        result = hlr_of([shape], view, deflection=0.02, with_hidden=True)
+        bounds = shape_bounds_from_hlr(result["visible"], result["hidden"])
+        if not bounds:
+            raise DrawingsError("冲头投影为空")
+        w, h = bounds[2] - bounds[0], bounds[3] - bounds[1]
+        scale, ratio = next(((s, label) for s, label in [(5.0, "5:1"), (2.0, "2:1")] + SCALE_CHOICES
+                             if w * s <= 95 and h * s <= 89), SCALE_CHOICES[-1])
+        left, bottom = cx - w * scale / 2, 334 - h * scale / 2
+        right, top = left + w * scale, bottom + h * scale
+        mapper = make_mapper(bounds[:2], bounds[2:], left, bottom, scale)
+        draw_hlr(sheet, result, mapper, hidden=True)
+        sheet.stats["hlrMs"] += result.get("ms", 0)
+        ctx.hlr_used = True
+        sheet.text("TEXT", cx, 400, str(detail["id"]) + "  " + title + "  " + ratio,
+                   3.5, anchor="middle", bold=True)
+        if detail.get("kind") == "hole":
+            shaft = finite(detail["diameterMm"])
+            head = finite(detail["headHeightMm"])
+            if view == "front":
+                sheet.line("CENTER", cx, bottom - 4, cx, top + 4)
+                sheet.dim_v(bottom, top, right + 14, right, h, size=2.5)
+                sheet.dim_v(bottom, bottom + head * scale, left - 11, left, head, size=2.5)
+                sheet.dim_h(left, right, bottom - 10, bottom, w, text="Φ" + format_mm(w, 3), size=2.5)
+                sheet.dim_h(cx - shaft * scale / 2, cx + shaft * scale / 2, top + 10, top,
+                            shaft, text="Φ" + format_mm(shaft, 3), size=2.5)
+            else:
+                sheet.center_cross(cx, 334, size=w * scale + 8)
+        else:
+            sheet.dim_v(bottom, top, right + 9, right, h, text=format_mm(h, 3), size=2.5)
+            sheet.dim_h(left, right, bottom - 9, bottom, w, text=format_mm(w, 3), size=2.5)
+
+    clearance = finite((ctx.plan.get("cuttingEdges") or {}).get("clearancePerSideMm"))
+    rows = []
+    for punch in piercing:
+        diameter = finite(punch.get("diameterMm"))
+        dims = "Φ" + format_mm(diameter, 3) if diameter else ctx.opening_size_label(punch)
+        mate = ("Φ" + format_mm(diameter + 2 * clearance, 3) if diameter
+                else "外偏 " + format_mm(clearance, 3))
+        rows.append([punch["id"], format_mm(punch.get("xMm"), 3), format_mm(punch.get("yMm"), 3),
+                     dims, mate, format_mm(punch.get("z0Mm"), 3), format_mm(punch.get("z1Mm"), 3)])
+    if rows:
+        columns = [{"title": title, "width": width, "align": "middle"} for title, width in
+                   (("零件号", 44), ("X", 28), ("Y", 28), ("刃口", 42),
+                    ("配对凹口", 42), ("底面 Z", 29), ("顶面 Z", 29))]
+        sheet.draw_table(40, 174, columns, rows, row_height=6.0, header_height=7,
+                         heading="下模冲孔凸模坐标与配对尺寸（mm）", font_size=2.5, max_height=146)
 
     force = ctx.force
     sheet.draw_table(300.0, 262.0, [{"title": "项目", "width": 58},
@@ -2517,13 +2420,13 @@ def build_sheet_parts_detail(ctx, sheet_index):
         "2. 工作件（凸模、凹模镶块）淬火 " + ctx.insert_hardness() + " HRC；垫板 HRC28-32；上下模座正火。",
         "3. 本模共 " + str(len(ctx.openings)) + " 个开口：" + str(circle_count) + " 圆孔 + "
         + str(profile_count) + " 异形/长槽/矩形开口；异形冲头 " + str(len(profile_punches))
-        + " 件已全部列入上表并给 HLR 详图。",
+        + " 件。右上为代表冲头投影，完整尺寸见逐件 STEP。",
         "4. 装配后导柱导套滑动配合无卡滞，卸料板高出凹模面 " + format_mm(finite(ctx.layout.get("materialThicknessMm")), 2) + " mm。",
         "5. 试模 " + str(finite((ctx.options or {}).get("tryoutRuns"), 2))
-        + " 轮，首件检查毛刺、断面质量、开口尺寸与孔位；完整零件清单见 3d/parts-manifest.json。",
+        + " 轮，首件检查毛刺、断面质量、开口尺寸与孔位；完整零件清单见零件清单。",
         "6. 本图为参数化工程图，尺寸为参考尺寸，不是经审签的正式模具图纸；无冲压仿真、无 GD&T 公差分配与 CAM 刀路。",
     ]
-    sheet.draw_notes_box(40.0, 260.0, 240.0, 150.0, "技术要求与能力边界", notes, base_size=2.0)
+    sheet.draw_notes_box(40.0, 260.0, 240.0, 72.0, "技术要求与能力边界", notes, base_size=2.6)
     return sheet
 
 
@@ -2541,7 +2444,7 @@ def write_svg(sheet, path):
     )
     parts.append("<title>" + xml_escape(sheet.title + " " + sheet.drawing_no) + "</title>")
     parts.append("<desc>" + xml_escape("iuniva 五金模具加工图，图纸毫米坐标，图层：" + "/".join(LAYER_ORDER)
-                                       + "，OCC HLR 真实投影") + "</desc>")
+                                       + "，按实体棱线投影") + "</desc>")
     parts.append('<rect x="0" y="0" width="' + svg_number(width) + '" height="' + svg_number(height)
                  + '" fill="#ffffff"/>')
     for layer_name in LAYER_ORDER:
@@ -2709,10 +2612,10 @@ def build_dxf(sheet):
         "middle": TextEntityAlignment.MIDDLE_CENTER,
         "end": TextEntityAlignment.RIGHT,
     }
-    for entity in sheet.entities:
+    dimension_indices = write_sheet_dimensions(sheet, modelspace, "HMOLD")
+    for index, entity in enumerate(sheet.entities):
         entity_type = entity["type"]
-        # 尺寸/引线的 glyph 线继续跳过；glyph 文字保留，让 SVG/DXF 共用同一份文字位置
-        if entity.get("glyph") and entity_type != "text":
+        if index in dimension_indices:
             continue
         layer = entity["layer"]
         try:
@@ -2741,31 +2644,10 @@ def build_dxf(sheet):
         except Exception:
             continue
     failed_dims = 0
-    for dimension in sheet.dimensions:
-        try:
-            override = {}
-            scale_factor = finite(dimension.get("lfac"), 1.0)
-            if abs(scale_factor - 1.0) > 1e-6:
-                override["dimlfac"] = scale_factor
-            dim = modelspace.add_linear_dim(
-                base=dimension["base"],
-                p1=dimension["p1"],
-                p2=dimension["p2"],
-                angle=dimension["angle"],
-                dimstyle="HMOLD",
-                # DIMENSION 只保留几何与图层；文字由同一份 glyph TEXT 承载，避免 SVG/DXF 两套文字位置
-                text="",
-                override=override or None,
-                dxfattribs={"layer": dimension.get("layer", "DIM")},
-            )
-            dim.render()
-        except Exception:
-            failed_dims += 1
-            continue
     return doc, failed_dims
 
 
-def read_dxf_stats(path):
+def read_dxf_stats(path, dimensions):
     """
     用 ezdxf 读回 DXF 做自检，返回实体统计
     """
@@ -2786,6 +2668,7 @@ def read_dxf_stats(path):
     except Exception:
         audit_errors = -1
     return {
+        **verify_sheet_dimensions(modelspace, dimensions),
         "counts": counts,
         "layerNames": sorted(layers),
         "entityCount": sum(counts.values()),
@@ -2928,10 +2811,11 @@ def write_sheet_outputs(ctx, sheet, formats):
         message = "图纸 " + sheet.id + " 排版：" + warning
         if message not in ctx.warnings:
             ctx.warnings.append(message)
-    dxf_path = os.path.join(ctx.out_dir, sheet.id + ".dxf")
-    svg_path = os.path.join(ctx.out_dir, sheet.id + ".svg")
-    pdf_path = os.path.join(ctx.out_dir, sheet.id + ".pdf")
-    png_path = os.path.join(ctx.out_dir, sheet.id + ".png")
+    file_base = SHEET_FILE_NAMES.get(sheet.id, sheet.id)
+    dxf_path = os.path.join(ctx.out_dir, file_base + ".dxf")
+    svg_path = os.path.join(ctx.out_dir, file_base + ".svg")
+    pdf_path = os.path.join(ctx.out_dir, file_base + ".pdf")
+    png_path = os.path.join(ctx.out_dir, file_base + ".png")
     timings = {"dxfMs": 0.0, "svgMs": 0.0, "renderMs": 0.0}
     started = time.time()
     try:
@@ -2982,12 +2866,8 @@ def write_sheet_outputs(ctx, sheet, formats):
                 ctx.warnings.append("图纸 " + sheet.id + " 的 PNG 体积过小")
         elif "png" in formats:
             ctx.warnings.append("图纸 " + sheet.id + " 没有生成有效 PNG")
-    stats = {}
-    try:
-        stats = read_dxf_stats(dxf_path)
-    except Exception as exc:
-        ctx.warnings.append("图纸 " + sheet.id + " 的 DXF 回读失败：" + str(exc)[:160])
-    dim_count = stats.get("dimCount", len(sheet.dimensions))
+    stats = read_dxf_stats(dxf_path, sheet.dimensions)
+    dim_count = stats["dimCount"]
     if dim_count < 4:
         ctx.warnings.append("图纸 " + sheet.id + " 的真实 DIMENSION 实体只有 " + str(dim_count)
                             + " 个（要求 ≥ 4）")
@@ -3003,7 +2883,7 @@ def write_sheet_outputs(ctx, sheet, formats):
         ctx.warnings.append("图纸 " + sheet.id + " 的 SVG 含脚本，已标记为不合规")
     entry = {
         "id": sheet.id,
-        "fileBase": sheet.id,
+        "fileBase": file_base,
         "title": sheet.title,
         "sheetSize": sheet.sheet_size,
         "widthMm": round_to(sheet.width_mm, 1),
@@ -3014,6 +2894,8 @@ def write_sheet_outputs(ctx, sheet, formats):
         "png": os.path.abspath(png_path) if os.path.isfile(png_path) else None,
         "viewCount": int(sheet.stats["views"]),
         "dimCount": int(dim_count),
+        "verifiedDimensions": stats["verifiedDimensions"],
+        "maxDimensionErrorMm": stats["maxDimensionErrorMm"],
         "entityCount": int(stats.get("entityCount", len(sheet.entities))),
     }
     detail = {
@@ -3174,7 +3056,8 @@ def run_drawings(request):
         ctx.warnings.append("有 " + str(ctx.synthetic_detail) + " 个冲头没有匹配到逐件 STEP，明细图按参数化轮廓绘制")
     report = build_report(ctx, entries, details, timings, started_at)
     if len(entries) < len(builders):
-        report["warnings"].append("只生成了 " + str(len(entries)) + " / " + str(len(builders)) + " 张图纸")
+        missing = [name for name, _ in builders if name not in {entry["id"] for entry in entries}]
+        raise DrawingsError("加工图不完整，缺少 " + "、".join(missing) + "。" + "；".join(ctx.warnings[-4:]))
     return {
         "ok": True,
         "sheets": entries,

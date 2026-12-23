@@ -247,7 +247,7 @@ async function main() {
     scheme = generated.scheme
   }
   const reportFile = path.join(folder, 'report.json')
-  const sceneFile = path.join(folder, path.basename(folder) + '.mold')
+  const sceneFile = path.join(folder, '模具方案.mold')
   assert.ok(fs.existsSync(reportFile), '缺少 report.json：' + reportFile)
   const report = readJson(reportFile)
   const scene = fs.existsSync(sceneFile) ? readJson(sceneFile) : null
@@ -303,7 +303,7 @@ async function main() {
     return '滑块 ' + slider.strokeMm + ' mm / ' + slider.angleDeg + '° · 斜顶 ' + lifter.strokeMm + ' mm / ' + lifter.angleDeg + '°'
   })
 
-  await check('3 · 行程与角度校核（滑块 ≥ 倒扣+3，斜顶=顶出）', () => {
+  await check('3 · 行程与角度校核（倒扣初筛、侧孔抽芯、斜顶顶出）', () => {
     const sliderCheck = checkById(validation, 'slider-stroke')
     assert.equal(sliderCheck.status, 'pass', 'slider-stroke ' + sliderCheck.status + '：' + sliderCheck.detail)
     const lifterCheck = checkById(validation, 'lifter-stroke')
@@ -318,8 +318,31 @@ async function main() {
       assert.ok(Number(lifter.angleDeg) >= 3 && Number(lifter.angleDeg) <= 8, '斜顶角度超区间')
       if (ejectionStroke > 0) assert.ok(Number(lifter.strokeMm) >= ejectionStroke, '斜顶行程小于顶出行程')
     }
-    assert.equal(validation.summary.fail, 0, 'mechanismValidation fail=' + validation.summary.fail)
-    return '滑块行程 ' + metrics.sliderStroke + ' mm ≥ 倒扣+3 · 斜顶行程 ' + metrics.lifterStroke + ' mm'
+    const slider = plan.sliders[0]
+    assert.equal(slider.strokeMm, 15)
+    assert.equal(slider.insert.axisVerified, true)
+    assert.equal(slider.insert.engagementMm, 100.1158)
+    assert.equal(slider.insert.strokeInsufficient, true)
+    const engagement = checkById(validation, 'slider-engagement')
+    assert.equal(validation.summary.fail, 1)
+    assert.deepEqual(validation.checks.filter((item) => item.status === 'fail').map((item) => item.id), ['slider-engagement'])
+    assert.equal(engagement.value, slider.strokeMm)
+    assert.equal(engagement.limit, slider.insert.engagementMm)
+    assert.match(engagement.detail, /15 mm.*100\.1158 mm.*85\.1158 mm.*禁止按当前方案开模/)
+    for (const result of [assembly, report.manufacturing.assembly]) {
+      assert.equal(result.degraded, true)
+      assert.deepEqual(result.sideCoreReview, [slider.id])
+    }
+    assert.ok(report.manufacturing.review.includes(engagement.detail), '缺少侧型芯复核结论')
+    for (const file of ['方案说明书.md', '方案报告.html']) {
+      const text = fs.readFileSync(path.join(folder, file), 'utf8')
+      assert.ok(text.includes(engagement.detail), file + ' 未写入侧型芯复核结论')
+    }
+    if (scheme) assert.ok(scheme.output.includes(engagement.detail), '工具未明确禁止开模')
+    assert.equal(checkById(scene.manufacturing.mechanismValidation, 'slider-engagement').status, 'fail')
+    assert.equal(scene.manufacturing.interference.degraded, true)
+    metrics.engagementMm = slider.insert.engagementMm
+    return engagement.detail + ' · 斜顶行程 ' + metrics.lifterStroke + ' mm'
   })
 
   await check('4 · 滑块全行程最小间隙', () => {
@@ -461,6 +484,15 @@ async function main() {
     const interference = assembly.interference || {}
     const unexpected = Array.isArray(interference.unexpected) ? interference.unexpected.length : 0
     assert.equal(unexpected, 0, '非预期干涉 ' + unexpected)
+    assert.deepEqual(interference.needsReview, [], '装配存在未核实的静态干涉')
+    const sliding = interference.intendedPairs.find((p) => p.a === 'lifter-1-wear' && p.b === 'lifter-1-rod')
+    const seat = interference.expectedContacts.find((p) => p.a === 'lifter-1-wear' && p.b === 'plate-support-plate')
+    assert.equal(sliding?.minDistMm, plan.lifters[0].guideSlot.clearanceMm, '斜顶杆与耐磨板间隙应与设计一致')
+    assert.equal(seat?.minDistMm, 0, '斜顶耐磨板应贴合支承板槽壁')
+    assert.deepEqual(assembly.springSelectionReview, plan.springs.map((s) => s.id), '弹簧变径后必须重选')
+    assert.ok(plan.springs.every((s) => s.outerDiaMm - 2 * s.wireDiaMm >= plan.returnPins[0].diaMm + 0.5))
+    assert.deepEqual(plan.layout.plates.find((p) => p.role === 'spacer').features.map((f) => f.purpose),
+      ['顶出机构通窗'], '方铁通窗内不可重复列过孔')
     const expected = Array.isArray(interference.expectedContacts) ? interference.expectedContacts.length : 0
     assert.ok(expected >= 40, '预期接触 ' + expected)
     for (const pair of interference.expectedContacts || []) {
@@ -480,6 +512,9 @@ async function main() {
     const size = fs.statSync(sceneFile).size
     assert.ok(size < 2 * 1024 * 1024, '.mold ' + size + ' B >= 2 MB')
     assert.ok(Array.isArray(scene.parts) && scene.parts.length >= 50, 'scene 零件 ' + ((scene.parts || []).length))
+    assert.deepEqual(scene.parts.map((part) => part.id).sort(), manifestParts(folder).map((part) => part.id).sort(),
+      '机构预览与逐件 STEP 清单不一致')
+    assert.equal(scene.drawings.length, 5, '机构预览应保留全部图纸')
     assert.ok(scene.manufacturing, 'scene.manufacturing 缺失')
     assert.ok(scene.manufacturing.mechanismValidation, '.mold 未内联 mechanismValidation')
     const sceneMechanism = scene.manufacturing.mechanismValidation.mechanism || {}
@@ -517,8 +552,8 @@ async function main() {
     assert.equal(sheets.length, 5, 'DXF 张数 ' + sheets.length)
     const workspaceRoot = path.dirname(path.dirname(folder))
     const audits = analyseDxf(python, sheets.map((sheet) => ({ id: sheet.id, path: path.join(workspaceRoot, sheet.dxf) })))
-    const a1 = audits.files.find((file) => file.id === '01-mold-assembly')
-    const a3 = audits.files.find((file) => file.id === '05-cooling')
+    const a1 = audits.files.find((file) => file.id === '01-模具总装图')
+    const a3 = audits.files.find((file) => file.id === '05-冷却水路图')
     assert.ok(a1 && a3, '缺少 A1/A3 DXF 结果')
     for (const file of audits.files) assert.equal(file.auditErrors, 0, file.id + ' audit=' + file.auditErrors)
     for (const keyword of ['滑块', '斜顶', '热流道', '分流板', '行程', '斜导柱']) {
@@ -529,9 +564,12 @@ async function main() {
     }
     const totalDims = audits.files.reduce((sum, file) => sum + (file.counts.DIMENSION || 0), 0)
     assert.ok(totalDims >= 50, '全模 DIMENSION ' + totalDims + '（要求 ≥50）')
+    const geometry = path.resolve(pluginRoot, '../planb-cadquery/benchmark/scripts/verify_mold_geometry.py')
+    const readback = runPython(python, ['-B', geometry, folder])
+    assert.equal(readback.status, 0, readback.stderr || readback.stdout || String(readback.error))
     metrics.drawingDims = totalDims
     metrics.detailViews = Number(mechTotals.sliderCount) + Number(mechTotals.lifterCount) + 1
-    return 'A1/A3 机构视图通过 · DXF DIMENSION ' + totalDims + ' · audit 0'
+    return 'A1/A3 机构视图通过 · 热浇口套和定位圈剖面核对通过 · ' + readback.stdout.trim() + ' · audit 0'
   })
 
   await check('12 · UI 制造页机构卡（客户端 bundle）', async () => {
@@ -556,7 +594,7 @@ async function main() {
     assert.ok(manufacturing.assembly && manufacturing.drawings, 'manufacturing 摘要缺失')
     assert.equal(manufacturing.validation && manufacturing.validation.schema, 'planb-mold/assembly-validation/v1', 'manufacturing.validation 缺失')
     assert.ok(manufacturing.mechanismValidation && manufacturing.mechanismValidation.schema === 'planb-mold/mechanism-validation/v1', 'manufacturing.mechanismValidation 缺失')
-    const bomCsv = fs.readFileSync(path.join(folder, 'bom.csv'), 'utf8').trim().split('\n')
+    const bomCsv = fs.readFileSync(path.join(folder, '物料清单.csv'), 'utf8').trim().split('\n')
     assert.ok(bomCsv.length - 1 >= 15, 'BOM CSV 行 ' + (bomCsv.length - 1))
     return 'P0 结构校核 ' + assemblyValidation.summary.pass + ' pass/0 fail · 5 张图 · BOM ' + (bomCsv.length - 1) + ' 行'
   })
@@ -567,7 +605,17 @@ async function main() {
     assert.equal(empty.schema, 'planb-mold/mechanism-validation/v1')
     assert.equal(empty.summary.fail, 0, '空方案不应 fail')
     assert.ok(empty.summary.warn >= 2, '空方案应降级 warn（实际 ' + empty.summary.warn + '）')
-    assert.equal(empty.checks.length, 8, '机构检查项 ' + empty.checks.length)
+    assert.equal(empty.checks.length, 9, '机构检查项 ' + empty.checks.length)
+    assert.equal(checkById(empty, 'slider-engagement').status, 'pass')
+    const engagementStatus = (strokeMm, axisVerified, strokeInsufficient) => {
+      const insert = { axisVerified, engagementMm: 15, strokeInsufficient }
+      const result = mechModule.validateMechanism({ plan: { sliders: [{ id: 'SLD-Y', insert, strokeMm }] } })
+      return checkById(result, 'slider-engagement').status
+    }
+    assert.equal(engagementStatus(15, false, false), 'warn')
+    assert.equal(engagementStatus(15, true, false), 'pass')
+    assert.equal(engagementStatus(14.9999, true, false), 'fail')
+    assert.equal(engagementStatus(16, true, true), 'fail')
     const syntheticDesign = { product: { heightMm: 20 }, gating: { type: 'hot-runner' } }
     const syntheticPlan = {
       sliders: [{

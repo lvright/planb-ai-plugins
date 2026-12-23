@@ -3,7 +3,7 @@
  *
  * 期初余额来自 opening_balances 快照：启用期间可直接按明细科目录入并整批保存，
  * 宿主负责校验借贷平衡；启用期间结账或已有过账凭证后页面转为只读，后续期间的
- * 期初由快照加已过账凭证推导，只保留查看与打印。
+ * 期初由快照加已过账凭证推导。编辑与保存另需记账写权限，不满足时直接隐藏。
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -15,6 +15,7 @@ import {
 import { Icon } from '../../icons.jsx'
 import { money, periodLabel } from '../../format.js'
 import { FinanceReportActions } from '../../finance-report.jsx'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const CATEGORY_OPTIONS = ['资产', '负债', '权益', '成本', '收入', '费用'].map((value) => ({ value, label: value }))
 
@@ -52,6 +53,8 @@ function draftOf(drafts, code) {
 
 export default function OpeningBalancesPage() {
   const { bootstrap, currentPeriod, toast, confirm } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.accounting })
+  const canWrite = canPermission(ACTION_PERMISSIONS.accounting)
   const company = (bootstrap && bootstrap.company) || {}
   const startPeriod = String(company.start_period || '')
   const periods = useMemo(() => periodsOf(bootstrap, startPeriod), [bootstrap, startPeriod])
@@ -79,7 +82,7 @@ export default function OpeningBalancesPage() {
     setSaveError('')
   }, [period])
 
-  const canEdit = Boolean(data && data.editable)
+  const canEdit = Boolean(data && data.editable) && canWrite
   const filteredRows = useMemo(() => {
     const needle = keyword.trim().toLowerCase()
     return rows.filter((row) => {
@@ -142,7 +145,7 @@ export default function OpeningBalancesPage() {
   const dirty = editing && draftSignature !== serverSignature
 
   const beginEdit = () => {
-    if (!data || !data.editable) return
+    if (!data || !data.editable || !canWrite) return
     const next = {}
     for (const row of rows) {
       next[row.account_code] = {
@@ -181,7 +184,7 @@ export default function OpeningBalancesPage() {
   }
 
   const save = async () => {
-    if (!data || !data.editable || saving) return
+    if (!data || !data.editable || !canWrite || saving) return
     if (draftState.invalid > 0) {
       setSaveError('存在未通过校验的明细行，请先修正金额。')
       return
@@ -227,7 +230,7 @@ export default function OpeningBalancesPage() {
     <PageHeader
       title="期初余额"
       subtitle="新账套开账时按明细科目录入期初借贷余额；启用期间结账或出现已过账凭证后转为只读。"
-      actions={editing ? (
+      actions={editing && canEdit ? (
         <>
           <Button icon="x" onClick={cancelEdit} disabled={saving}>取消</Button>
           <Button
@@ -298,7 +301,7 @@ export default function OpeningBalancesPage() {
           </span>
         )}
       />
-      {editing ? (
+      {editing && canEdit ? (
         <div className="erp-warning-box is-info erp-no-print" style={{ marginBottom: 10 }}>
           <Icon name="info" size={14} />
           <span>编辑态：金额单位元，仅账套启用期间可录入；借方合计与贷方合计必须相等，保存后按期间整批替换期初快照，空白行按 0 处理。</span>
@@ -307,6 +310,11 @@ export default function OpeningBalancesPage() {
         <div className="erp-warning-box is-info erp-no-print" style={{ marginBottom: 10 }}>
           <Icon name="info" size={14} />
           <span>启用期间尚未结账且没有已过账凭证，可点击「编辑期初」录入或调整期初余额。</span>
+        </div>
+      ) : data && data.editable && !canWrite ? (
+        <div className="erp-warning-box is-warn erp-no-print" style={{ marginBottom: 10 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无记账权限，期初编辑操作已隐藏，仅可查看与打印。</span>
         </div>
       ) : data && data.editable_reason ? (
         <div className="erp-warning-box is-warn erp-no-print" style={{ marginBottom: 10 }}>
@@ -358,7 +366,7 @@ export default function OpeningBalancesPage() {
                 <Button size="sm" variant="primary" icon="edit" onClick={beginEdit}>编辑期初</Button>
               ) : null)}
             />
-          ) : editing ? (
+          ) : editing && canEdit ? (
             <Section
               title="期初余额录入"
               icon="edit"

@@ -37,6 +37,7 @@ export const STYLE = `
 .fpack-status{display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius: 8px;border:1px solid transparent;font-size: 12px;font-weight:600;white-space:nowrap}
 .fpack-status.is-ready,.fpack-status.is-ok{color:var(--success);background:var(--success-soft);border-color:color-mix(in srgb,var(--success) 28%,transparent)}
 .fpack-status.is-warn{color:var(--amber);background:var(--amber-soft);border-color:color-mix(in srgb,var(--amber) 28%,transparent)}
+.fpack-status.is-danger,.fpack-tag.is-danger{color:var(--destructive);background:var(--destructive-soft);border-color:color-mix(in srgb,var(--destructive) 28%,transparent)}
 .fpack-head-price{font-size: 14px;font-weight: 600;color:var(--accent-strong);font-variant-numeric:tabular-nums;white-space:nowrap}
 .fpack-head-price small{font-size: 12px;font-weight:500;color:var(--ink-4)}
 
@@ -198,7 +199,8 @@ export const STYLE = `
 
 /* 2D 刀模 */
 .fpack-drawing{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--fpack-panel)}
-.fpack-drawing-bar{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--fpack-line);background:var(--fpack-panel);flex:0 0 auto;min-height:40px}
+.fpack-drawing-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border-bottom:1px solid var(--fpack-line);background:var(--fpack-panel);flex:0 0 auto;min-height:40px}
+.fpack-drawing-bar .fpack-chips.is-wrap{order:1;flex-basis:100%}
 .fpack-drawing-title{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size: 12px;font-weight:600;color:var(--ink);white-space:nowrap}
 .fpack-drawing-title .fpack-muted{font-weight:400;font-size: 12px;overflow:hidden;text-overflow:ellipsis}
 .fpack-zoom{display:inline-flex;align-items:center;gap:4px;margin-left:auto;flex:0 0 auto}
@@ -214,15 +216,23 @@ export const STYLE = `
 .fpack-drawing-scroll{flex:1;min-width:0;overflow:auto;padding:12px;background:var(--fpack-canvas)}
 .fpack-drawing-canvas{min-width:320px;border:1px solid var(--fpack-line);border-radius: 10px;background:var(--fpack-panel);padding:6px}
 .fpack-svg{display:block;width:100%;height:auto;overflow:visible}
-.fpack-svg path{fill:none;vector-effect:non-scaling-stroke}
-.fpack-svg .is-cut{stroke:#c0392b;stroke-width:1.1}
-.fpack-svg .is-crease{stroke:#2f6fed;stroke-width:.9;stroke-dasharray:5 3}
-.fpack-svg .is-bleed{stroke:#9aa7b8;stroke-width:.7;stroke-dasharray:2 2 7 2}
-.fpack-svg .is-perf{stroke:#d97706;stroke-width:.9;stroke-dasharray:2 2}
-.fpack-svg .is-glue{stroke:#b8860b;stroke-width:.9;stroke-dasharray:6 2}
+.fpack-svg path{vector-effect:non-scaling-stroke}
+.fpack-svg path:not([fill]){fill:none}
+.fpack-svg .is-cut{stroke-width:1.1}
+.fpack-svg .is-crease{stroke-width:.9;stroke-dasharray:5 3}
+.fpack-svg .is-bleed{stroke-width:.8;stroke-dasharray:2 2 7 2}
+.fpack-svg .is-perf{stroke-width:.9;stroke-dasharray:2 2}
+.fpack-svg .is-glue{stroke-width:.9;stroke-dasharray:6 2}
+.fpack-svg .is-safe{stroke-width:.9;stroke-dasharray:3 3}
+.fpack-svg .is-seal{stroke-width:1;fill:color-mix(in srgb,var(--warning) 15%,transparent)!important}
+.fpack-svg .is-zipper{stroke-width:1.6}
+.fpack-svg .is-notch{stroke-width:1.8}
+.fpack-svg .is-kiss{stroke-width:1.25;stroke-dasharray:9 2 2 2}
+.fpack-svg .fpack-roll-cuts{stroke:var(--ink-2);stroke-width:1.1;stroke-dasharray:7 3}
+.fpack-svg.is-sheet path{stroke-width:.8}
 .fpack-svg-label{fill:var(--ink-2);font-family:var(--font-sans);paint-order:stroke;stroke:var(--surface);stroke-width:.7}
-.fpack-svg-dim path{stroke:#7b8a9c;stroke-width:.55}
-.fpack-svg-dim text{fill:#5f6f82;font-family:var(--font-sans);font-size: 2.8px;paint-order:stroke;stroke:var(--surface);stroke-width:.8}
+.fpack-svg-dim path{stroke:var(--ink-3);stroke-width:.6}
+.fpack-svg-dim text{fill:var(--ink-2);font-family:var(--font-sans);font-size: 2.8px;paint-order:stroke;stroke:var(--surface);stroke-width:.8}
 .fpack-drawing-side{width:236px;flex:0 0 auto;border-left:1px solid var(--fpack-line);padding:12px;overflow:auto;background:var(--fpack-panel)}
 .fpack-side-title{font-size: 12px;font-weight: 600;color:var(--ink);margin:10px 0 6px;padding-top:8px;border-top:1px solid var(--fpack-line)}
 .fpack-side-title:first-child{margin-top:0;padding-top:0;border-top:0}
@@ -253,7 +263,7 @@ export const STYLE = `
 .fpack-cut-dim{fill:var(--ink-4);font-family:var(--font-sans);font-size: 6px}
 
 /* 3D 查看器 */
-.fpack-viewer{display:flex;flex:1;min-height:0}
+.fpack-viewer{display:flex;flex:1;min-height:0;height:100%}
 .fpack-viewer-stage{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
 .fpack-viewer-toolbar{display:flex;align-items:center;gap:7px;padding:7px 11px;border-bottom:1px solid var(--fpack-line);background:var(--fpack-panel);flex:0 0 auto;min-height:40px;flex-wrap:wrap}
 .fpack-field{display:inline-flex;align-items:center;gap:6px;min-width:0}
@@ -285,7 +295,7 @@ export const STYLE = `
 .fpack-step-name{font-size: 12px;font-weight:500;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fpack-step.is-active .fpack-step-name{color:var(--ink);font-weight:600}
 .fpack-step-bar{display:block;height:3px;border-radius: 3px;background:var(--fpack-line);overflow:hidden}
-.fpack-step-fill{display:block;height:100%;border-radius: 3px;background:var(--accent);transition:width 140ms linear}
+.fpack-step-fill{display:block;height:100%;border-radius:3px;background:var(--accent)}
 .fpack-step-pct{font-size: 12px;color:var(--ink-4);min-width:26px;text-align:right;font-variant-numeric:tabular-nums;flex:0 0 auto}
 .fpack-step-desc{padding:8px 12px;border-top:1px solid var(--fpack-line);font-size: 12px;line-height:1.5;color:var(--ink-3);flex:0 0 auto;min-height:44px}
 .fpack-steps-meta{display:flex;align-items:center;gap:5px;padding:7px 12px;border-top:1px solid var(--fpack-line);flex-wrap:wrap;flex:0 0 auto}
@@ -302,15 +312,18 @@ export const STYLE = `
   .fpack-quote-hero{flex-direction:column}
   .fpack-quote-side{min-width:0;grid-template-columns:repeat(2,auto)}
 }
+@container (max-width: 680px) {
+  .fpack-drawing-body,.fpack-imposition-body{flex-direction:column}
+  .fpack-drawing-side,.fpack-imposition-side{width:100%;border-left:0;border-top:1px solid var(--fpack-line);max-height:35%}
+  .fpack-viewer{flex-direction:column}
+  .fpack-steps{width:100%;border-left:0;border-top:1px solid var(--fpack-line);max-height:34%}
+  .fpack-step-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+}
 @container (max-width: 560px) {
   .fpack-head{flex-wrap:wrap;gap:6px}
   .fpack-head-side{width:100%;justify-content:space-between}
   .fpack-meta{font-size: 12px;gap:6px}
   .fpack-meta-item:nth-child(n+4),.fpack-meta-sep:nth-child(n+4){display:none}
-  .fpack-drawing-body,.fpack-imposition-body{flex-direction:column}
-  .fpack-drawing-side,.fpack-imposition-side{width:100%;border-left:0;border-top:1px solid var(--fpack-line);max-height:42%}
-  .fpack-viewer{flex-direction:column}
-  .fpack-steps{width:100%;border-left:0;border-top:1px solid var(--fpack-line);max-height:44%}
   .fpack-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .fpack-risk-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
   .fpack-quote-total{font-size: 24px}

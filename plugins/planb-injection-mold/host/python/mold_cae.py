@@ -53,11 +53,11 @@ FOAM_LAYER_COUNT = 2
 PROCESS_TEMPLATE_VERSION = "1.0.0"
 
 CAE_LIMITS = [
-    "研究/筛选级：CalculiX 为线弹性热-应力趋势，材料为各向同性参考值，不含黏弹性、结晶、取向与真实模具接触",
+    "研究/筛选级：热弹性分析为线弹性应力趋势，材料为各向同性参考值，不含黏弹性、结晶、取向与真实模具接触",
     "三点约束只消除刚体位移，均匀温度场下不产生约束应力；厚度方向抛物线梯度才产生残余热应力，数值只作趋势参考",
-    "OpenFOAM/openInjMoldSim case 是研究级骨架：网格、入口/出口与边界层需专业 CAE 工程师按实际浇口与工艺复核后才能求解",
-    "不是 Moldflow/Moldex3D 等商业模流的替代，不能作为模具签核、量产放行或安全结论依据",
-    "未运行求解器时只提供 deck/case 与命令，不提供任何 FEA 数值",
+    "注塑流动分析计算包是研究级骨架：网格、入口/出口与边界层需专业 CAE 工程师按实际浇口与工艺复核后才能计算",
+    "不是商业模流或有限元签核的替代，不能作为模具签核、量产放行或安全结论依据",
+    "未实际运行求解时只提供计算输入，不提供任何有限元数值",
 ]
 
 FALLBACK_MATERIAL = {
@@ -412,7 +412,7 @@ def resolve_material(payload, options, warnings, catalogs):
     cae_entry = material_lookup(cae_items, material_id)
     process_entry = material_lookup(process_items, material_id)
     if cae_entry is None:
-        warnings.append("材料 " + material_id + " 不在 data/cae-materials.json 中，CAE 按 ABS 机械/热物性参考值计算")
+        warnings.append("材料 " + material_id + " 不在材料参考库中，CAE 按 ABS 机械与热物性参考值计算")
         cae_entry = FALLBACK_MATERIAL
         source = "builtin-fallback"
     else:
@@ -472,15 +472,15 @@ def resolve_thermal(material, options, warnings):
         drop_source = "material:meltTempC-moldTempC"
         if abs(requested_drop - drop_k) > 5.0:
             warnings.append(
-                "请求 temperatureDropK=" + str(round_number(requested_drop, 1))
-                + " K 与材料熔体-模温=" + str(round_number(drop_k, 1))
-                + " K 不一致；温场按材料值施加，temperatureDropK 只作缺参数兜底"
+                "请求温降 " + str(round_number(requested_drop, 1))
+                + " K 与材料熔体温度到模温差 " + str(round_number(drop_k, 1))
+                + " K 不一致；温场按材料值施加，温降参数只作缺参数兜底"
             )
     else:
         drop_k = requested_drop
         surface_c = max(0.0, melt_c - drop_k)
         drop_source = "options:temperatureDropK"
-        warnings.append("材料缺少熔体/模温，冷却幅度按 temperatureDropK=" + str(round_number(drop_k, 1)) + " K 兜底")
+        warnings.append("材料缺少熔体或模温，冷却幅度按 " + str(round_number(drop_k, 1)) + " K 兜底")
     center_c = surface_c + gradient_k
     return {
         "initialTempC": round_number(melt_c, 2),
@@ -529,7 +529,7 @@ def resolve_scheme(payload, warnings):
             if not report:
                 report = read_json_file(absolute)
         else:
-            warnings.append("scheme 路径不存在：" + str(scheme_path))
+            warnings.append("方案路径不存在或无法读取")
     if scheme_dir and not report:
         candidate = os.path.join(scheme_dir, "report.json")
         if os.path.isfile(candidate):
@@ -540,7 +540,7 @@ def resolve_scheme(payload, warnings):
         if os.path.isfile(candidate):
             report_path = candidate
     if report is None:
-        warnings.append("没有加载到 report.json；只按请求里的 design/analysis 生成 CAE 输入包")
+        warnings.append("没有加载到方案数据，材料与工艺按请求内容与默认值处理")
         report = {}
     design = payload.get("design") if isinstance(payload.get("design"), dict) else None
     if design is None and isinstance(report.get("design"), dict):
@@ -682,7 +682,7 @@ def resolve_process(report, design, analysis, material, options, warnings):
     total_time_s = round_number(injection_time_s + packing_time_s + cooling_time_s, 2)
 
     warnings.append(
-        "OpenFOAM 工艺参数为规则估算：注射时间 " + str(injection_time_s) + " s、保压 " + str(packing_pressure_mpa)
+        "注塑流动分析工艺参数为规则估算：注射时间 " + str(injection_time_s) + " s、保压 " + str(packing_pressure_mpa)
         + " MPa、冷却 " + str(cooling_time_s) + " s、射胶量 " + str(round_number(shot_weight_g, 2))
         + " g；以方案材料表与经验式推导，未经模流校核"
     )
@@ -729,7 +729,7 @@ def import_gmsh():
     try:
         import gmsh
     except Exception as exc:
-        raise DependencyError("缺少 gmsh Python 模块（pip install gmsh 或使用 /opt/anaconda3/bin/python3）：" + str(exc)[:200])
+        raise DependencyError("缺少网格生成组件，请检查计算环境配置后重试")
     return gmsh
 
 
@@ -754,7 +754,7 @@ def gmsh_extract(mesh_size_mm):
             raw_elements.append(corners)
             used.update(corners)
     if not raw_elements:
-        raise CaeError("gmsh 没有生成 C3D4 体单元，无法写 CalculiX deck")
+        raise CaeError("网格生成未产生有效单元，无法生成热弹性分析输入")
     ordered_tags = sorted(used)
     tag_to_id = {tag: position + 1 for position, tag in enumerate(ordered_tags)}
     nodes = []
@@ -818,7 +818,7 @@ def mesh_from_step(step_path, mesh_size_mm, warnings):
             gmsh.model.occ.synchronize()
             volumes = gmsh.model.getEntities(3)
             if not volumes:
-                raise CaeError("STEP 中没有实体：无法生成 C3D4 体网格")
+                raise CaeError("产品模型中没有可用实体，无法生成体网格")
             gmsh.model.mesh.generate(3)
             mesh = gmsh_extract(size)
         except CaeError:
@@ -834,12 +834,12 @@ def mesh_from_step(step_path, mesh_size_mm, warnings):
             mesh["source"] = "step"
             mesh["sourcePath"] = step_path
             return mesh
-        warnings.append("gmsh 网格节点 " + str(mesh["nodeCount"]) + " 超过目标 " + str(TARGET_MAX_NODES) + "，按比例粗化后重划")
+        warnings.append("网格节点 " + str(mesh["nodeCount"]) + " 超过目标 " + str(TARGET_MAX_NODES) + "，已按比例粗化后重新划分")
         ratio = (mesh["nodeCount"] / float(TARGET_MAX_NODES)) ** (1.0 / 3.0)
         size = clamp_number(size * ratio * 1.05, MIN_MESH_SIZE_MM, MAX_MESH_SIZE_MM, size)
     if last_error is not None:
-        raise CaeError("gmsh 体网格生成失败：" + str(last_error)[:300])
-    raise CaeError("gmsh 体网格生成失败：STEP 无有效实体")
+        raise CaeError("体网格生成失败，请检查产品模型是否有效")
+        raise CaeError("体网格生成失败：产品模型没有有效实体")
 
 
 def box_tet_mesh_with_gmsh(size_mm, mesh_size_mm, warnings):
@@ -873,7 +873,7 @@ def box_tet_mesh_with_gmsh(size_mm, mesh_size_mm, warnings):
         if mesh["nodeCount"] <= TARGET_MAX_NODES:
             mesh["source"] = "bbox"
             mesh["sourcePath"] = ""
-            warnings.append("产品 STEP 缺失，CalculiX 用 " + str(length) + " x " + str(width) + " x " + str(height)
+            warnings.append("产品模型缺失，热弹性分析用 " + str(length) + " x " + str(width) + " x " + str(height)
                             + " mm 包围盒代表实体（非真实产品几何），结果只作趋势参考")
             return mesh
         ratio = (mesh["nodeCount"] / float(TARGET_MAX_NODES)) ** (1.0 / 3.0)
@@ -903,7 +903,7 @@ def export_step_stl(step_path, stl_path, mesh_size_mm, warnings):
         gmsh.model.mesh.generate(2)
         gmsh.write(stl_path)
     except Exception as exc:
-        raise CaeError("product.stl 导出失败：" + str(exc)[:300])
+        raise CaeError("产品表面模型导出失败")
     finally:
         gmsh.finalize()
     bytes_count = 0
@@ -913,7 +913,7 @@ def export_step_stl(step_path, stl_path, mesh_size_mm, warnings):
         if bytes_count >= 84:
             triangles = int((bytes_count - 84) / 50) if bytes_count > 84 else 0
     else:
-        raise CaeError("product.stl 未写出：" + str(stl_path))
+        raise CaeError("产品表面模型未能写出")
     return {"path": stl_path, "bytes": bytes_count, "triangles": triangles, "meshSizeMm": round(size, 3), "source": "gmsh"}
 
 
@@ -965,7 +965,7 @@ def build_inp(mesh, material, thermal):
     bbox = mesh["bbox"]
     constraints = pick_constraint_nodes(nodes, bbox)
     lines = []
-    lines.append("** 注塑模具 P2 CalculiX 热-弹性 deck（planb-injection-mold / mold_cae.py）")
+    lines.append("** 注塑模具热弹性分析输入（研究级）")
     lines.append("** 单位：mm / N / MPa / t / s；温度 °C；网格：" + str(mesh["nodeCount"]) + " 节点 / "
                  + str(mesh["elementCount"]) + " C3D4 单元（" + str(mesh.get("source")) + "，meshSize "
                  + str(mesh.get("meshSizeMm")) + " mm）")
@@ -976,7 +976,7 @@ def build_inp(mesh, material, thermal):
     lines.append("** 温场：初始 " + str(thermal.get("initialTempC")) + " °C，终态表层 " + str(thermal.get("surfaceTempC"))
                  + " °C / 心部 " + str(thermal.get("centerTempC")) + " °C（Z 向抛物线梯度 " + str(thermal.get("gradientK")) + " K）")
     lines.append("** 约束：3-2-1 三点约束，node1 DOF1-3 / node2 DOF2-3 / node3 DOF3；只消除刚体位移")
-    lines.append("** 输出：.dat 节点位移与单元应力表、.frd 位移/应力；由 mold_cae.py 解析最大位移与最大 von Mises")
+    lines.append("** 输出：节点位移与单元应力结果，用于提取最大位移与最大 von Mises 应力")
     lines.append("*NODE")
     for node in nodes:
         lines.append("%d, %.6f, %.6f, %.6f" % node)
@@ -1048,7 +1048,7 @@ def build_ccx_run_script(deck_name, solver):
     solver_path = ((solver or {}).get("selected") or {}).get("path") or ""
     lines = [
         "#!/bin/sh",
-        "# 注塑模具 P2 CalculiX 运行脚本（研究级热-弹性 deck）",
+        "# 注塑模具热弹性分析运行脚本（研究级）",
         "set -e",
         'cd "$(dirname "$0")"',
         'if [ -n "$CCX_BIN" ]; then',
@@ -1062,7 +1062,7 @@ def build_ccx_run_script(deck_name, solver):
         '  exit 2',
         'fi',
         'echo "使用求解器：$CCX"',
-        '"$CCX" -i ' + deck_name + ' > ' + deck_name + '.ccx.log 2>&1',
+        '"$CCX" -i ' + deck_name + ' > ' + deck_name + '.log 2>&1',
         'echo "求解结束：$?"',
         'ls -l ' + deck_name + '.dat ' + deck_name + '.frd 2>/dev/null || true',
     ]
@@ -1475,7 +1475,7 @@ def build_snappy_hex_mesh_dict(domain, location_point):
     lines.append("")
     lines.append("geometry")
     lines.append("{")
-    lines.append("    product.stl")
+    lines.append("    产品模型.stl")
     lines.append("    {")
     lines.append("        type triSurfaceMesh;")
     lines.append("        name product;")
@@ -1912,83 +1912,61 @@ def build_process_json(process, material, thermal, cross_wlf):
         "estimates": process.get("estimates"),
         "notes": [
             "工艺时间为规则估算，不是模流计算结果",
-            "温度场单位：字段 0/T 用 K；process.json 用 °C",
-            "case 为研究级骨架，需专业 CAE 工程师复核网格、入口/出口与边界层",
+            "温度场：计算输入使用绝对温标，工艺参数与报告使用摄氏度",
+            "计算案例为研究级骨架，需专业 CAE 工程师复核网格、入口/出口与边界层",
         ],
     }
 
 
 def build_openfoam_readme(process, material, solver, stl_info):
     """
-    openfoam/README.md：编译与运行命令、gmshToFoam 说明、边界声明
+    注塑流动分析使用说明：状态、工艺参数与边界声明
     """
     lines = [
-        "# OpenFOAM / openInjMoldSim case（研究级骨架）",
+        "# 注塑流动分析使用说明（研究级）",
         "",
-        "本目录由注塑模具插件 P2 的 mold_cae.py 生成：case/ 内是填充-保压-冷却的 OpenFOAM 输入骨架，",
-        "process.json 是方案工艺参数与估算来源。**本机未安装 OpenFOAM 时只导出、不实跑，不提供任何数值结果。**",
+        "本目录包含注塑填充、保压与冷却分析的计算案例骨架，以及方案工艺参数与估算来源。",
+        "本机未安装对应求解器时只导出计算包，不实际运行，也不提供任何数值结果。",
         "",
         "## 求解器",
-        "- 检测结果：" + ("已找到 " + str((solver or {}).get("label") or "") if (solver or {}).get("found") else "未检测到 openInjMoldSim / openFoam"),
-        "- 可执行文件：" + str(((solver or {}).get("selected") or {}).get("path") or "未找到"),
+        "- 检测结果：" + ("已检测到 " + str((solver or {}).get("label") or "") if (solver or {}).get("found") else "未检测到注塑流动分析求解器"),
         "- 版本：" + str(((solver or {}).get("selected") or {}).get("version") or "未知"),
         "",
         "## 方案工艺参数",
         "- 材料：" + str(material.get("id")) + "（" + str(material.get("name")) + "）",
         "- 熔体温度：" + str(process.get("meltTempC")) + " °C；模温：" + str(process.get("moldTempC")) + " °C",
         "- 注射时间：" + str(process.get("injectionTimeS")) + " s；保压压力：" + str(process.get("packingPressureMPa")) + " MPa；保压时间：" + str(process.get("packingTimeS")) + " s",
-        "- 冷却时间：" + str(process.get("coolingTimeS")) + " s；总时间（controlDict endTime）：" + str(process.get("totalTimeS")) + " s",
+        "- 冷却时间：" + str(process.get("coolingTimeS")) + " s；总时间：" + str(process.get("totalTimeS")) + " s",
         "- 射胶量：" + str(process.get("shotWeightG")) + " g；腔数：" + str(process.get("cavityCount")),
-        "- 表面网格：" + str((stl_info or {}).get("triangles")) + " 三角形（product.stl）",
+        "- 产品表面模型：" + str((stl_info or {}).get("triangles")) + " 个三角面",
         "",
-        "## 编译 openInjMoldSim（OpenFOAM 7）",
-        "openInjMoldSim 是基于 OpenFOAM 7 interFoam 的注塑填充求解器，需按 README 自行编译：",
-        "",
-        "    git clone https://github.com/wilfried-3d/openInjMoldSim.git",
-        "    cd openInjMoldSim",
-        "    source /opt/openfoam7/etc/bashrc",
-        "    wmake",
-        "",
-        "## 运行",
-        "",
-        "    source /opt/openfoam7/etc/bashrc",
-        "    cd case",
-        "    blockMesh",
-        "    snappyHexMesh -overwrite",
-        "    openInjMoldSim > log.openInjMoldSim 2>&1",
-        "",
-        "或直接执行本目录的 run-openfoam.sh（会依次 blockMesh / snappyHexMesh / 求解器并写日志）。",
-        "",
-        "## 用 gmshToFoam 替代 snappyHexMesh",
-        "若已有产品体网格 .msh，可在 case 目录执行 gmshToFoam 导入后再用 createPatch 定义入口/出口：",
-        "",
-        "    gmsh -3 product.step -o product.msh",
-        "    gmshToFoam product.msh",
-        "    createPatch -overwrite",
-        "",
-        "本产物默认走 blockMesh + snappyHexMesh 路线，gmshToFoam 仅作为备选说明，未在本机验证。",
+        "## 使用说明",
+        "- 计算案例目录内包含网格设置、材料参数、边界条件与产品表面模型，需由专业 CAE 工程师在对应分析软件中复核后运行。",
+        "- 工艺参数文件用于追溯方案工艺取值；温度场以绝对温标写入计算输入，报告与工艺参数使用摄氏度。",
+        "- 运行脚本会依次完成网格生成与求解，并保留运行日志；本机未安装求解器时脚本会给出提示，不生成数值结果。",
+        "- 如需用产品体网格替代表面贴体网格，可先准备体网格再按所用软件要求导入；该路径未在本机验证。",
         "",
         "## 边界（必须阅读）",
-        "- case 是研究级骨架：blockMesh 为 20^3 背景网格，snappyHexMesh 贴 product.stl 并加 2 层边界层；",
-        "  入口/出口面为占位（blockMesh 的 inlet/outlet），实际浇口/排气位置需按模具方案重定义。",
-        "- 0/T 用 K，0/U 入口速度按填充体积/注射时间/浇口面积估算，0/alpha.water 以聚合物相为入口。",
-        "- constant/thermophysicalProperties 的 Cross-WLF 为占位参考，不是供应商流变数据。",
-        "- 本 case 不是 Moldflow/Moldex3D 模型，网格/边界/材料需专业 CAE 工程师复核后才能作为分析依据。",
+        "- 计算案例是研究级骨架：背景网格与表面贴体网格需按实际产品几何复核，边界层设置也需确认；",
+        "- 入口与出口位置为占位，实际浇口与排气位置需按模具方案重新定义。",
+        "- 材料流变参数为占位参考，需替换为供应商实测数据。",
+        "- 本计算包不是商业模流分析模型，网格、边界与材料需专业 CAE 工程师复核后才能作为分析依据。",
     ]
     return "\n".join(lines) + "\n"
 
 
+
 def build_foam_run_script():
     """
-    openfoam/run-openfoam.sh：检测 OpenFOAM 环境与求解器后依次运行
+    注塑流动分析运行脚本：检测环境与求解器后依次运行
     """
     lines = [
         "#!/bin/sh",
-        "# 注塑模具 P2 openInjMoldSim/OpenFOAM 运行脚本（研究级骨架）",
+        "# 注塑模具注塑流动分析运行脚本（研究级）",
         "set -e",
         'cd "$(dirname "$0")"',
         'if ! command -v blockMesh >/dev/null 2>&1; then',
-        '  echo "未找到 OpenFOAM blockMesh：请先 source $WM_PROJECT_DIR/etc/bashrc（OpenFOAM 7）" >&2',
+        '  echo "未找到 OpenFOAM 网格工具：请先配置 OpenFOAM 7 环境" >&2',
         '  exit 2',
         'fi',
         'if command -v openInjMoldSim >/dev/null 2>&1; then',
@@ -1998,10 +1976,10 @@ def build_foam_run_script():
         'elif command -v interFoam >/dev/null 2>&1; then',
         '  SOLVER=interFoam',
         'else',
-        '  echo "未找到 openInjMoldSim / foamRun / interFoam：请先编译 openInjMoldSim 并 source 环境" >&2',
+        '  echo "未找到注塑流动分析求解器：请先安装并配置运行环境" >&2',
         '  exit 2',
         'fi',
-        'cd case',
+        'cd 计算案例',
         'echo "使用求解器：$SOLVER"',
         'blockMesh > log.blockMesh 2>&1',
         'snappyHexMesh -overwrite > log.snappyHexMesh 2>&1',
@@ -2014,9 +1992,9 @@ def build_foam_run_script():
 
 def write_openfoam_case(foam_dir, process, material, thermal, cross_wlf, solver, stl_info, domain, location_point, warnings):
     """
-    写 openfoam/case 全部文件与说明脚本，返回 case 结构与文件清单
+    写注塑流动分析计算案例的全部文件与说明脚本，返回案例结构与文件清单
     """
-    case_dir = ensure_directory(os.path.join(foam_dir, "case"))
+    case_dir = ensure_directory(os.path.join(foam_dir, "计算案例"))
     written = []
     system_files = {
         os.path.join(case_dir, "system", "controlDict"): build_control_dict(process),
@@ -2034,27 +2012,27 @@ def write_openfoam_case(foam_dir, process, material, thermal, cross_wlf, solver,
         write_text_file(path, text)
         written.append(path)
     process_payload = build_process_json(process, material, thermal, cross_wlf)
-    process_path = os.path.join(case_dir, "process.json")
+    process_path = os.path.join(case_dir, "工艺参数.json")
     write_json_file(process_path, process_payload)
     written.append(process_path)
     files = relative_files(case_dir, written)
     if stl_info and stl_info.get("path"):
         try:
             source_path = os.path.abspath(stl_info["path"])
-            stl_target = os.path.join(case_dir, "constant", "triSurface", "product.stl")
+            stl_target = os.path.join(case_dir, "constant", "triSurface", "产品模型.stl")
             ensure_directory(os.path.dirname(stl_target))
             if os.path.abspath(stl_target) != source_path:
                 shutil.copyfile(source_path, stl_target)
-            files.append("constant/triSurface/product.stl")
+            files.append("constant/triSurface/产品模型.stl")
             stl_info = dict(stl_info)
             stl_info["exportPath"] = source_path
             stl_info["casePath"] = stl_target
             stl_info["path"] = stl_target
         except Exception as exc:
-            warnings.append("product.stl 复制到 case 失败：" + str(exc)[:200])
-    readme_path = os.path.join(foam_dir, "README.md")
+            warnings.append("产品表面模型复制到计算案例失败")
+    readme_path = os.path.join(foam_dir, "使用说明.md")
     write_text_file(readme_path, build_openfoam_readme(process, material, solver, stl_info))
-    run_script_path = os.path.join(foam_dir, "run-openfoam.sh")
+    run_script_path = os.path.join(foam_dir, "运行填充分析.sh")
     write_text_file(run_script_path, build_foam_run_script())
     ensure_executable(run_script_path)
     return {
@@ -2201,7 +2179,7 @@ def export_box_stl(size_mm, stl_path, mesh_size_mm):
         gmsh.model.mesh.generate(2)
         gmsh.write(stl_path)
     except Exception as exc:
-        raise CaeError("包围盒 STL 导出失败：" + str(exc)[:300])
+        raise CaeError("包围盒表面模型导出失败")
     finally:
         gmsh.finalize()
     bytes_count = os.path.getsize(stl_path) if os.path.isfile(stl_path) else 0
@@ -2211,52 +2189,56 @@ def export_box_stl(size_mm, stl_path, mesh_size_mm):
 
 def build_report_readme(cae):
     """
-    cae/README.md：状态、命令、结果、OpenFOAM 文件清单与边界声明
+    CAE 使用说明：状态、结果、材料与边界声明
     """
     calculix = cae.get("calculix") or {}
     results = calculix.get("results") or {}
-    deck = calculix.get("deck") or {}
     mesh = cae.get("mesh") or {}
     material = cae.get("material") or {}
     thermal = cae.get("thermal") or {}
     process = cae.get("process") or {}
     openfoam = cae.get("openfoam") or {}
+    status_labels = {
+        "completed": "已实际运行并解析结果",
+        "exported": "仅导出输入包（未实际运行）",
+        "solver-missing": "未安装求解器（仅导出输入包）",
+        "solver-failed": "求解失败（仅保留输入包）",
+        "skipped": "未请求该项分析",
+        "failed": "执行失败",
+    }
+    mesh_sources = {"step": "产品模型", "bbox": "包围盒近似"}
+    results_ok = str(results.get("source") or "") == "fea"
     lines = [
-        "# 注塑模具 P2 CAE 产物（研究级）",
+        "# 注塑模具 CAE 使用说明（研究级）",
         "",
         "- 方案：" + str(cae.get("name") or ""),
-        "- 状态：" + str(cae.get("status") or ""),
+        "- 总体状态：" + status_labels.get(str(cae.get("status") or ""), "状态未知"),
         "- 生成时间：" + str(cae.get("generatedAt") or ""),
-        "- 生成模块：planb-injection-mold / mold_cae.py",
+        "- 说明：本说明用于交接研究级分析结果与计算包，不能替代专业模流或有限元签核。",
         "",
-        "## CalculiX",
-        "- 状态：" + str(calculix.get("status") or ""),
-        "- 求解器：" + str((calculix.get("solver") or {}).get("path") or "未检测到 ccx"),
-        "- 网格：" + str(mesh.get("nodeCount")) + " 节点 / " + str(mesh.get("elementCount")) + " C3D4 单元（"
-        + str(mesh.get("elementType")) + "，meshSize " + str(mesh.get("meshSizeMm")) + " mm，来源 " + str(mesh.get("source")) + "）",
-        "- Deck：" + str(deck.get("path") or ""),
+        "## 热弹性分析",
+        "- 状态：" + status_labels.get(str(calculix.get("status") or ""), "状态未知"),
+        "- 求解器：" + ("已检测到" if (calculix.get("solver") or {}).get("found") else "未检测到"),
+        "- 网格：节点 " + str(mesh.get("nodeCount")) + " / 单元 " + str(mesh.get("elementCount"))
+        + "（四面体单元，网格尺寸 " + str(mesh.get("meshSizeMm")) + " mm，几何来源："
+        + mesh_sources.get(str(mesh.get("source") or ""), "产品模型") + "）",
         "- 最大位移：" + display_value(results.get("maxDisplacementMm")) + " mm",
-        "- 最大 von Mises：" + display_value(results.get("maxVonMisesMPa")) + " MPa",
-        "- 结果来源：" + str(results.get("source") or "none"),
+        "- 最大 von Mises 应力：" + display_value(results.get("maxVonMisesMPa")) + " MPa",
+        "- 结果状态：" + ("已解析实际求解结果" if results_ok else "没有可用的实际求解结果"),
         "",
-        "## 材料与温场",
+        "## 材料与温度场",
         "- 材料：" + str(material.get("id")) + "（" + str(material.get("name")) + "）",
-        "- E=" + str(material.get("youngMPa")) + " MPa，nu=" + str(material.get("poisson"))
-        + "，alpha=" + str(material.get("alphaPerK")) + " 1/K，rho=" + str(material.get("densityTPerMm3")) + " t/mm3",
+        "- 弹性模量 " + str(material.get("youngMPa")) + " MPa，泊松比 " + str(material.get("poisson"))
+        + "，热膨胀系数 " + str(material.get("alphaPerK")) + " /K，密度 " + str(material.get("densityTPerMm3")) + " t/mm³",
         "- 初始温度：" + str(thermal.get("initialTempC")) + " °C；表层 " + str(thermal.get("surfaceTempC"))
         + " °C；心部 " + str(thermal.get("centerTempC")) + " °C；梯度 " + str(thermal.get("gradientK")) + " K",
         "",
-        "## OpenFOAM / openInjMoldSim",
-        "- 状态：" + str(openfoam.get("status") or ""),
-        "- 求解器：" + str((openfoam.get("solver") or {}).get("path") or "未检测到 openInjMoldSim"),
-        "- case 目录：" + str(openfoam.get("caseDir") or ""),
+        "## 注塑流动分析",
+        "- 状态：" + status_labels.get(str(openfoam.get("status") or ""), "状态未知"),
+        "- 求解器：" + ("已检测到" if (openfoam.get("solver") or {}).get("found") else "未检测到"),
         "- 工艺参数：注射 " + str(process.get("injectionTimeS")) + " s / 保压 " + str(process.get("packingPressureMPa"))
         + " MPa / 冷却 " + str(process.get("coolingTimeS")) + " s / 总时间 " + str(process.get("totalTimeS")) + " s",
-        "- 运行说明：openfoam/README.md 与 openfoam/run-openfoam.sh",
-        "",
-        "## 命令",
-        "- CalculiX：" + str((cae.get("commands") or {}).get("calculix") or ""),
-        "- OpenFOAM：" + str((cae.get("commands") or {}).get("openfoam") or ""),
+        "- 使用说明：计算案例位于本目录的同级目录，包含《使用说明》与运行脚本。",
         "",
         "## 边界",
     ]
@@ -2268,6 +2250,7 @@ def build_report_readme(cae):
         for item in cae.get("warnings"):
             lines.append("- " + str(item))
     return "\n".join(lines) + "\n"
+
 
 
 def display_value(value):
@@ -2309,12 +2292,12 @@ def build_cae(payload):
             existing["warnings"] = list(existing.get("warnings") or []) + ["已存在 CAE 报告，options.overwrite=false 未重新生成"]
             return {"ok": True, "cae": existing, "files": existing.get("files") or [], "warnings": existing["warnings"], "error": None}
 
-    calculix_dir = os.path.join(out_dir, "calculix")
-    openfoam_dir = os.path.join(out_dir, "openfoam")
+    calculix_dir = os.path.join(out_dir, "热弹性分析")
+    openfoam_dir = os.path.join(out_dir, "注塑流动分析")
     remove_tree(calculix_dir)
     remove_tree(openfoam_dir)
     remove_tree(report_path)
-    remove_tree(os.path.join(out_dir, "README.md"))
+    remove_tree(os.path.join(out_dir, "CAE使用说明.md"))
 
     product_step = resolve_product_step(payload, context)
     product_size = product_size_mm(design, analysis)
@@ -2329,9 +2312,9 @@ def build_cae(payload):
     process = resolve_process(report, design, analysis, material, options, warnings)
 
     if not product_step:
-        warnings.append("未找到产品 STEP（input/product.step）：CalculiX 与 OpenFOAM 都按包围盒代表实体导出，结果只作流程演示")
+        warnings.append("未找到产品模型：热弹性分析与注塑流动分析都按包围盒近似，结果只作流程演示")
     if not context["reportPath"]:
-        warnings.append("未找到 report.json：方案字段可能缺失，材料/工艺按请求与兜底值处理")
+        warnings.append("未找到方案数据：材料与工艺按请求与默认值处理")
 
     calculix_solver = detect_calculix()
     openfoam_solver = detect_openfoam()
@@ -2358,7 +2341,7 @@ def build_cae(payload):
             "stressElementCount": 0,
             "stressSource": "none",
             "files": [],
-            "notes": ["未运行求解器；不提供任何 FEA 数值"],
+            "notes": ["未实际运行求解器；不提供任何有限元数值"],
         },
         "meshFile": None,
         "runScriptPath": "",
@@ -2377,7 +2360,7 @@ def build_cae(payload):
             raise
         except Exception as exc:
             calculix["status"] = "mesh-failed"
-            warnings.append("CalculiX 网格生成失败：" + str(exc)[:300])
+            warnings.append("热弹性分析网格生成失败")
             mesh = {}
         if mesh:
             calculix["mesh"] = {
@@ -2392,10 +2375,10 @@ def build_cae(payload):
             }
             deck = build_inp(mesh, material, thermal)
             ensure_directory(calculix_dir)
-            deck_name = "product"
+            deck_name = "热弹性分析"
             deck_path = os.path.join(calculix_dir, deck_name + ".inp")
             write_text_file(deck_path, deck["text"])
-            run_script_path = os.path.join(calculix_dir, "run-ccx.sh")
+            run_script_path = os.path.join(calculix_dir, "运行热弹性分析.sh")
             write_text_file(run_script_path, build_ccx_run_script(deck_name, calculix_solver))
             ensure_executable(run_script_path)
             calculix["deck"] = {
@@ -2415,7 +2398,7 @@ def build_cae(payload):
             calculix["runScriptPath"] = run_script_path
             calculix["meshFile"] = deck_path
             if calculix_solver["found"] and options["run"]:
-                log_path = os.path.join(calculix_dir, deck_name + ".ccx.log")
+                log_path = os.path.join(calculix_dir, deck_name + ".log")
                 run_record = run_ccx(calculix_solver, deck_path, deck_name, options["timeoutSeconds"], log_path)
                 calculix["run"] = run_record
                 calculix["logPath"] = run_record.get("logPath") or ""
@@ -2428,23 +2411,23 @@ def build_cae(payload):
                         calculix["status"] = "completed"
                     else:
                         calculix["status"] = "solver-failed"
-                        warnings.append("ccx 运行结束但未解析到有效 FRD/DAT 数值：" + "；".join(results.get("notes") or [])[:240])
+                        warnings.append("热弹性分析求解结束但未解析到有效结果")
                 else:
                     calculix["status"] = "solver-failed"
-                    warnings.append("ccx 运行失败：" + str(run_record.get("error") or ""))
+                    warnings.append("热弹性分析运行失败")
                 if os.path.isfile(dat_path):
                     calculix["datPath"] = dat_path
                 if os.path.isfile(frd_path):
                     calculix["frdPath"] = frd_path
             elif calculix_solver["found"]:
                 calculix["status"] = "exported"
-                warnings.append("run=false：只导出 CalculiX deck 与运行脚本，未实际求解，不提供 FEA 数值")
+                warnings.append("未请求实际运行：只导出热弹性分析输入与运行脚本，不提供计算结果")
             else:
                 calculix["status"] = "solver-missing"
-                warnings.append("未检测到 CalculiX ccx：只导出 deck 与运行脚本，status=solver-missing，未生成任何 FEA 数值")
+                warnings.append("未检测到热弹性分析求解器：只导出计算输入与运行脚本，不提供计算结果")
     else:
         calculix["status"] = "skipped"
-        warnings.append("options.solver 未包含 calculix：本次不生成 CalculiX deck")
+        warnings.append("本次未选择热弹性分析，不生成对应计算输入")
 
     openfoam = {
         "status": "skipped",
@@ -2462,17 +2445,17 @@ def build_cae(payload):
     }
     if requested in ("openfoam", "both"):
         stl_info = None
-        stl_path = os.path.join(openfoam_dir, "case", "constant", "triSurface", "product.stl")
+        stl_path = os.path.join(openfoam_dir, "计算案例", "constant", "triSurface", "产品模型.stl")
         try:
             if product_step:
                 stl_info = export_step_stl(product_step, stl_path, options["meshSizeMm"], warnings)
             else:
                 stl_info = export_box_stl(product_size, stl_path, options["meshSizeMm"])
-                warnings.append("OpenFOAM 的 product.stl 由包围盒生成（非真实产品几何），case 只作流程骨架")
+                warnings.append("注塑流动分析的产品表面模型由包围盒生成（非真实产品几何），计算案例只作流程骨架")
         except DependencyError:
             raise
         except Exception as exc:
-            warnings.append("OpenFOAM product.stl 导出失败：" + str(exc)[:300])
+            warnings.append("注塑流动分析产品表面模型导出失败")
             stl_info = None
         if mesh and mesh.get("bbox"):
             bbox = mesh["bbox"]
@@ -2506,10 +2489,10 @@ def build_cae(payload):
         openfoam["processPath"] = foam["processPath"]
         openfoam["locationInMeshM"] = list(location_point)
         openfoam["notes"] = [
-            "case 为研究级骨架：blockMesh 20^3 背景网格 + snappyHexMesh 贴合 product.stl（2 层边界层），网格与边界需专业 CAE 工程师复核",
+            "计算案例为研究级骨架：背景网格与表面贴体网格（2 层边界层）需专业 CAE 工程师复核",
             "0/ 中的 patch 名（inlet/outlet/walls/product）需与 blockMesh/snappyHexMesh 实际生成结果一致，浇口/排气位置需按模具方案用 createPatch 等重定义后才能求解",
             "constant/thermophysicalProperties 的 Cross-WLF 为占位参数，未参与任何计算，必须替换为供应商流变数据",
-            "本机未安装 openInjMoldSim/OpenFOAM 时只导出、不实跑，不提供填充/冷却数值",
+            "本机未安装求解器时只导出计算包、不实际运行，不提供填充与冷却数值",
         ]
         if openfoam_solver["found"] and options["run"]:
             run_record = run_openfoam(openfoam_solver, foam["caseDir"], options["timeoutSeconds"], os.path.join(openfoam_dir, "logs"))
@@ -2518,19 +2501,19 @@ def build_cae(payload):
                 openfoam["status"] = "completed"
             else:
                 openfoam["status"] = "solver-failed"
-                warnings.append("OpenFOAM 运行失败：" + str(run_record.get("error") or ""))
+                warnings.append("注塑流动分析运行失败")
         elif not stl_info:
             openfoam["status"] = "case-incomplete"
-            warnings.append("OpenFOAM case 缺少 product.stl，只导出其余骨架文件")
+            warnings.append("注塑流动分析计算案例缺少产品表面模型，只导出其余骨架文件")
         elif openfoam_solver["found"]:
             openfoam["status"] = "exported"
-            warnings.append("run=false：只导出 OpenFOAM case 与运行脚本，未实际求解，不提供填充/冷却数值")
+            warnings.append("未请求实际运行：只导出注塑流动分析计算包与运行脚本，不提供填充与冷却数值")
         else:
             openfoam["status"] = "solver-missing"
-            warnings.append("未检测到 openInjMoldSim/OpenFOAM：只导出 case 骨架，status=solver-missing，未实跑")
+            warnings.append("未检测到注塑流动分析求解器：只导出计算包骨架，未实际运行")
     else:
         openfoam["status"] = "skipped"
-        warnings.append("options.solver 未包含 openfoam：本次不生成 OpenFOAM case")
+        warnings.append("本次未选择注塑流动分析，不生成对应计算包")
 
     results = calculix.get("results") or {}
     calculix_status = "skipped"
@@ -2585,35 +2568,35 @@ def build_cae(payload):
         "case": openfoam.get("caseDir") or "",
     }
     assumptions = [
-        "材料机械/热物性取 data/cae-materials.json 的行业参考值（dataQuality=reference），不是供应商牌号数据",
+        "材料机械与热物性取行业参考值，不是供应商牌号数据",
         "温场：初始 " + str(thermal.get("initialTempC")) + " °C 冷却到表层 " + str(thermal.get("surfaceTempC"))
         + " °C、心部 " + str(thermal.get("centerTempC")) + " °C（Z 向抛物线梯度 " + str(thermal.get("gradientK")) + " K）",
         "约束为 3-2-1 三点约束，只消除刚体位移；均匀温场不产生约束应力，梯度场产生残余热应力",
         "网格尺寸 " + str((mesh or {}).get("meshSizeMm")) + " mm，目标节点数 < " + str(TARGET_MAX_NODES),
-        "OpenFOAM 时间参数为规则估算（注射时间/保压压力/冷却时间），不是模流计算结果",
-        "OpenFOAM 温度字段用 K，process.json 与报告用 °C",
+        "注塑流动分析时间参数为规则估算（注射时间、保压压力、冷却时间），不是模流计算结果",
+        "计算输入温度使用绝对温标，报告与工艺参数使用摄氏度",
     ]
     files = []
     if calculix.get("deck"):
-        files.append(file_entry(calculix["deck"]["path"], "calculix-deck", "CalculiX 计算 deck"))
+        files.append(file_entry(calculix["deck"]["path"], "calculix-deck", "热弹性分析输入模型"))
     if calculix.get("runScriptPath"):
-        files.append(file_entry(calculix["runScriptPath"], "calculix-run-script", "CalculiX 运行脚本"))
+        files.append(file_entry(calculix["runScriptPath"], "calculix-run-script", "热弹性分析运行脚本"))
     if calculix.get("logPath"):
-        files.append(file_entry(calculix["logPath"], "calculix-log", "CalculiX 求解日志"))
+        files.append(file_entry(calculix["logPath"], "calculix-log", "热弹性分析运行日志"))
     if calculix.get("datPath"):
-        files.append(file_entry(calculix["datPath"], "calculix-dat", "CalculiX 结果 DAT"))
+        files.append(file_entry(calculix["datPath"], "calculix-dat", "热弹性分析结果数据"))
     if calculix.get("frdPath"):
-        files.append(file_entry(calculix["frdPath"], "calculix-frd", "CalculiX 结果 FRD"))
+        files.append(file_entry(calculix["frdPath"], "calculix-frd", "热弹性分析结果模型"))
     if openfoam.get("caseDir"):
-        files.append(file_entry(openfoam["caseDir"], "openfoam-case", "OpenFOAM case 目录"))
+        files.append(file_entry(openfoam["caseDir"], "openfoam-case", "注塑流动分析计算案例"))
     if openfoam.get("runScriptPath"):
-        files.append(file_entry(openfoam["runScriptPath"], "openfoam-run-script", "OpenFOAM 运行脚本"))
+        files.append(file_entry(openfoam["runScriptPath"], "openfoam-run-script", "注塑流动分析运行脚本"))
     if openfoam.get("processPath"):
-        files.append(file_entry(openfoam["processPath"], "openfoam-process", "OpenFOAM 工艺参数"))
+        files.append(file_entry(openfoam["processPath"], "openfoam-process", "注塑流动分析工艺参数"))
     if openfoam.get("stl"):
-        files.append(file_entry(openfoam["stl"].get("path"), "openfoam-stl", "产品 STL（snappyHexMesh 输入）"))
+        files.append(file_entry(openfoam["stl"].get("path"), "openfoam-stl", "注塑流动分析产品表面模型"))
     if openfoam.get("readmePath"):
-        files.append(file_entry(openfoam["readmePath"], "openfoam-readme", "OpenFOAM 说明"))
+        files.append(file_entry(openfoam["readmePath"], "openfoam-readme", "注塑流动分析使用说明"))
     files = [item for item in files if item]
 
     cae = {
@@ -2681,19 +2664,19 @@ def build_cae(payload):
         "assumptions": assumptions,
         "limits": list(CAE_LIMITS),
         "references": [
-            "CalculiX 手册：C3D4 实体单元、SOLID SECTION、ELASTIC/EXPANSION/DENSITY、INITIAL CONDITIONS TYPE=TEMPERATURE、STATIC、TEMPERATURE、BOUNDARY",
-            "OpenFOAM 7 与 openInjMoldSim（interFoam 派生）用户文档：controlDict、fvSchemes、fvSolution、blockMesh、snappyHexMesh",
-            "插件 data/cae-materials.json 与 data/materials.json 材料参考表",
+            "热弹性有限元分析方法与材料参数参考表",
+            "注塑流动分析方法与材料参数参考表",
+            "材料参考库中的塑料与模具钢参数表",
         ],
         "warnings": warnings,
         "files": files,
     }
-    readme_path = os.path.join(out_dir, "README.md")
+    readme_path = os.path.join(out_dir, "CAE使用说明.md")
     write_text_file(readme_path, build_report_readme(cae))
-    files.append(file_entry(readme_path, "cae-readme", "CAE 说明"))
+    files.append(file_entry(readme_path, "cae-readme", "CAE 使用说明"))
     cae["files"] = [item for item in files if item]
     write_json_file(report_path, cae)
-    cae["files"].append(file_entry(report_path, "cae-report", "CAE 结构化报告"))
+    cae["files"].append(file_entry(report_path, "cae-report", "CAE 分析记录"))
     write_json_file(report_path, cae)
     return {"ok": True, "cae": cae, "files": cae["files"], "warnings": warnings, "error": None}
 

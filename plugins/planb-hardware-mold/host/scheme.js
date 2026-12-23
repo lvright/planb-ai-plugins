@@ -9,6 +9,7 @@
  * 旧 flat 冲压路径保持原逻辑不变。
  */
 import { buildFormingScheme, isFormingAnalysis } from './forming.js'
+import { flatPatternModeLabel, flatPatternSourceLabel } from './wording.js'
 
 const SCHEMA = 'planb-hardware-mold/design/v1'
 const STEEL_DENSITY_KG_PER_MM3 = 0.00000785
@@ -109,7 +110,7 @@ const DIE_BASE_SEEDS = [
   {
     seriesId: 'GB-T2851-1',
     seriesName: '后侧导柱模架',
-    brand: '国标 GB/T 2851.1',
+    brand: 'GB/T 2851-2008',
     material: 'Q235/45#',
     guidePostDiaMm: 25,
     guidePostCount: 2,
@@ -124,7 +125,7 @@ const DIE_BASE_SEEDS = [
   {
     seriesId: 'GB-T2851-3',
     seriesName: '对角导柱模架',
-    brand: '国标 GB/T 2851.3',
+    brand: 'GB/T 2851-2008',
     material: 'Q235/45#',
     guidePostDiaMm: 25,
     guidePostCount: 2,
@@ -138,7 +139,7 @@ const DIE_BASE_SEEDS = [
   {
     seriesId: 'GB-T2851-5',
     seriesName: '中间导柱模架',
-    brand: '国标 GB/T 2851.5',
+    brand: 'GB/T 2851-2008',
     material: 'Q235/45#',
     guidePostDiaMm: 25,
     guidePostCount: 2,
@@ -194,8 +195,8 @@ const FALLBACK_STANDARD_PARTS = [
   { id: 'SC-M12', category: 'screw', name: '内六角螺钉', spec: 'M12×40', standard: 'GB/T 70.1', material: '12.9 级', unit: '件', unitPriceCny: 9 },
   { id: 'DP-8', category: 'dowel-pin', name: '圆柱销', spec: 'Φ8×30', standard: 'GB/T 119.1', material: '45#', unit: '件', unitPriceCny: 6 },
   { id: 'DP-10', category: 'dowel-pin', name: '圆柱销', spec: 'Φ10×35', standard: 'GB/T 119.1', material: '45#', unit: '件', unitPriceCny: 9 },
-  { id: 'SB-M8', category: 'stripper-bolt', name: '卸料螺钉', spec: 'M8×45', standard: 'GB/T 2862', material: '45#', unit: '件', unitPriceCny: 12 },
-  { id: 'SB-M10', category: 'stripper-bolt', name: '卸料螺钉', spec: 'M10×55', standard: 'GB/T 2862', material: '45#', unit: '件', unitPriceCny: 16 },
+  { id: 'SB-M8', category: 'stripper-bolt', name: '卸料螺钉', spec: 'M8×45', standard: '卸料螺钉参考规格，按供应商图纸复核', material: '45#', unit: '件', unitPriceCny: 12 },
+  { id: 'SB-M10', category: 'stripper-bolt', name: '卸料螺钉', spec: 'M10×55', standard: '卸料螺钉参考规格，按供应商图纸复核', material: '45#', unit: '件', unitPriceCny: 16 },
   { id: 'LP-8', category: 'locating-pin', name: '定位销', spec: 'Φ8×20', standard: 'GB/T 2204', material: 'GCr15', unit: '件', unitPriceCny: 14 },
   { id: 'SG-160', category: 'side-guide', name: '侧导板', spec: '160×20×12', standard: '—', material: '45#', unit: '件', unitPriceCny: 148 },
   { id: 'SG-200', category: 'side-guide', name: '侧导板', spec: '200×24×14', standard: '—', material: '45#', unit: '件', unitPriceCny: 196 },
@@ -612,7 +613,7 @@ function resolveRules(api, warnings) {
     raw = null
   }
   if (!raw || typeof raw !== 'object') {
-    if (Array.isArray(warnings)) warnings.push('冲压规则数据（stamp-rules）不可用，已按内置经验规则估算')
+    if (Array.isArray(warnings)) warnings.push('冲压规则数据不可用，已按内置经验规则估算')
     return normalizeRules(null)
   }
   return normalizeRules(raw)
@@ -661,7 +662,7 @@ function resolveThickness(analysis, options, material, warnings) {
     return { thicknessMm: round2(fromProduct), thicknessSource: source }
   }
   const fallback = finite(material.defaultThicknessMm, 1.5)
-  warnings.push('图纸未解析到板厚，已按 ' + material.name + ' 默认板厚 ' + fallback + ' mm 估算（厚度来源 material-default），请确认')
+  warnings.push('图纸未解析到板厚，已按 ' + material.name + ' 默认板厚 ' + fallback + ' mm 估算（材料默认值），请确认')
   return { thicknessMm: round2(fallback), thicknessSource: 'material-default' }
 }
 
@@ -1043,8 +1044,8 @@ function chooseDieType({ options, geometry, quantity, rules, warnings }) {
   if (id === 'single' && bends > 0) warnings.push('单工序折弯模只含折弯工序，落料与冲孔需另开模具或由剪板/激光下料，本次报价只覆盖折弯模')
   if (id === 'single' && bends === 0 && holes > 0) warnings.push('单工序落料模不含冲孔，' + holes + ' 个孔需另开冲孔模或后工序加工，本次报价只覆盖落料模')
   const stripMode = text(options.stripMode) || 'auto'
-  if (id !== 'progressive' && stripMode !== 'auto' && stripMode !== 'none') warnings.push('非连续模不使用排样，stripMode=' + stripMode + ' 已忽略')
-  if (id === 'progressive' && stripMode === 'none') warnings.push('连续模必须排样，stripMode=none 已改按单排排样')
+  if (id !== 'progressive' && stripMode !== 'auto' && stripMode !== 'none') warnings.push('当前模具类型不使用排样，已忽略排样方式设置')
+  if (id === 'progressive' && stripMode === 'none') warnings.push('连续模必须排样，已改按单排排样')
   if (id === 'progressive' && quantity < 5000) warnings.push('订单仅 ' + quantity + ' 件，连续模模具费摊销偏高，建议核对批量或改复合模')
   if (id === 'progressive' && bends > 0) reasons.push('含 ' + bends + ' 处折弯，连续模设独立折弯工位')
   return { id, name: dieTypeNameOf(id, rules), reason: reasons.join('；'), stationCount: 0 }
@@ -1109,14 +1110,14 @@ function buildStripLayout({ dieTypeId, stripMode, stationCount, geometry, materi
   if (dieTypeId !== 'progressive') return base
   const stations = Math.max(2, Math.round(finite(stationCount, 3)))
   const orientations = [
-    { feed: geometry.blankLengthMm, across: geometry.blankWidthMm, label: '沿长边送料' },
-    { feed: geometry.blankWidthMm, across: geometry.blankLengthMm, label: '沿短边送料' },
+    { feed: geometry.blankLengthMm, across: geometry.blankWidthMm, angle: 0 },
+    { feed: geometry.blankWidthMm, across: geometry.blankLengthMm, angle: 90 },
   ]
   let best = null
   for (const item of orientations) {
     const pitch = round1(item.feed + bridge)
     const requiredWidth = stripMode === 'double-row' ? round1(2 * item.across + bridge + 2 * edge) : round1(item.across + 2 * edge)
-    const score = requiredWidth * pitch / (stripMode === 'double-row' ? 2 : 1)
+    const score = standardCoilWidth(requiredWidth, rules, []) * pitch / (stripMode === 'double-row' ? 2 : 1)
     if (!best || score < best.score) {
       best = { ...item, pitch, requiredWidth, score }
     }
@@ -1125,7 +1126,8 @@ function buildStripLayout({ dieTypeId, stripMode, stationCount, geometry, materi
   const rowCount = stripMode === 'double-row' ? 2 : 1
   const pitchMm = best.pitch
   const utilizationPct = round1(clamp((geometry.flatAreaMm2 * rowCount) / (widthMm * pitchMm) * 100, 0, 100))
-  const weightPer1000 = round1(1000 * (widthMm * pitchMm / rowCount) * geometry.thicknessMm * STEEL_DENSITY_KG_PER_MM3)
+  const weightPer1000 = round1(widthMm * pitchMm * geometry.thicknessMm * material.densityGCm3 / (rowCount * 1000))
+  const actualEdge = (widthMm - best.across * rowCount - bridge * (rowCount - 1)) / 2
   const stages = []
   for (let station = 1; station <= stations; station += 1) {
     stages.push({ seq: station, station, id: 'station-' + station, name: '工位 ' + station, advanceMm: pitchMm, note: station === 1 ? '首工位冲孔/切边' : (station === stations ? '末工位切断落料' : '折弯/成形工位') })
@@ -1135,16 +1137,19 @@ function buildStripLayout({ dieTypeId, stripMode, stationCount, geometry, materi
     widthMm,
     pitchMm,
     bridgeMm: bridge,
-    edgeMm: edge,
+    edgeMm: round2(actualEdge),
+    minimumEdgeMm: edge,
+    rotationDeg: best.angle,
+    rowSpacingMm: rowCount > 1 ? round2(best.across + bridge) : 0,
     rowCount,
     utilizationPct,
     materialWeightPer1000Kg: weightPer1000,
     coilWidthMm: widthMm,
     requiredWidthMm: round1(best.requiredWidth),
-    feedDirection: best.label,
+    feedDirection: best.feed >= best.across ? '沿长边送料' : '沿短边送料',
     stationCount: stations,
     stages,
-    note: '规则排样：条宽取标准卷宽最近档，搭边 ' + bridge + '/' + edge + ' mm，' + (rowCount === 2 ? '双排' : '单排') + '；实际排样需工艺评审',
+    note: '排样按可用卷宽比较用料，搭边 ' + bridge + ' mm，居中边距 ' + round2(actualEdge) + ' mm，' + (rowCount === 2 ? '双排' : '单排') + '。送料方向与轧制纹向需工艺评审。',
   }
 }
 
@@ -1292,7 +1297,7 @@ function normalizeDieBaseEntry(raw, series) {
     return {
       seriesId: text(parent.seriesId || parent.id) || 'GB-T2851-1',
       seriesName: text(parent.seriesName || parent.name) || '后侧导柱模架',
-      brand: text(parent.brand) || '国标 GB/T 2851.1',
+      brand: text(parent.brand) || 'GB/T 2851-2008',
       material: text(parent.material) || 'Q235/45#',
       code: wMm + '×' + lMm,
       wMm,
@@ -1949,7 +1954,7 @@ function buildDieBaseDesign({ entry, oversized, footprint, closedHeightMm, dieTy
   return {
     seriesId: text(entry.seriesId) || 'GB-T2851-1',
     seriesName: text(entry.seriesName) || '后侧导柱模架',
-    brand: text(entry.brand) || '国标 GB/T 2851.1',
+    brand: text(entry.brand) || 'GB/T 2851-2008',
     code: text(entry.code) || (entry.wMm + '×' + entry.lMm),
     wMm: round1(entry.wMm),
     lMm: round1(entry.lMm),
@@ -1979,9 +1984,9 @@ function buildAssumptions({ geometry, material, thicknessSource, options, dieTyp
   const shapeText = Array.isArray(geometry.openingShapes) ? geometry.openingShapes.map((item) => item.name + ' ' + item.count).join('、') : ''
   list.push('板厚 ' + geometry.thicknessMm + ' mm 来源：' + thicknessLabel + (geometry.thicknessSource === 'material-default' ? '，图纸未标注板厚，需设计确认后才能开模' : ''))
   list.push('板材 ' + material.displayName + (material.matched ? '' : '（目录未匹配，按内置参考参数估算）') + '；冲裁间隙系数 ' + finite(clearance && clearance.factorPct, 8) + '%（单边间隙 ' + finite(clearance && clearance.punchingMm, 0) + ' mm），抗剪强度 ' + material.shearStrengthMPa + ' MPa')
-  list.push('展开毛坯 ' + finite(flat.lengthMm || geometry.blankLengthMm, 0) + ' × ' + finite(flat.widthMm || geometry.blankWidthMm, 0) + ' × ' + finite(geometry.thicknessMm, 0) + ' mm（模式 ' + text(flat.mode, geometry.bendCount > 0 ? 'bent-flat-pattern' : 'flat-view') + '，来源 ' + text(flat.source, '图纸解析') + '），展开面积 ' + finite(geometry.flatAreaMm2, 0) + ' mm²、周长 ' + finite(geometry.flatPerimeterMm, 0) + ' mm' + (flat.note ? '；' + flat.note : ''))
+  list.push('展开毛坯 ' + finite(flat.lengthMm || geometry.blankLengthMm, 0) + ' × ' + finite(flat.widthMm || geometry.blankWidthMm, 0) + ' × ' + finite(geometry.thicknessMm, 0) + ' mm（' + flatPatternModeLabel(flat.mode, geometry.bendCount > 0 ? 'bent-flat-pattern' : 'flat-view') + '，来源 ' + flatPatternSourceLabel(flat.source, '图纸解析') + '），展开面积 ' + finite(geometry.flatAreaMm2, 0) + ' mm²、周长 ' + finite(geometry.flatPerimeterMm, 0) + ' mm' + (flat.note ? '；' + flat.note : ''))
   list.push('开口 ' + geometry.openingCount + ' 个（圆孔 ' + geometry.circleCount + '、异形 ' + geometry.profileCount + '）：' + (shapeText || '无开口') + '；开口周长合计 ' + finite(geometry.openingPerimeterMm, 0) + ' mm，折弯 ' + geometry.bendCount + ' 处')
-  if (geometry.profileCount > 0) list.push('异形开口（矩形/长槽/多边形）由 profile 冲头与凹模镶块线割/电火花加工，冲头刃口强度、废料排出与防跳屑需工艺评审；报价已含 profile 冲头料费')
+  if (geometry.profileCount > 0) list.push('异形开口（矩形/长槽/多边形）由异形冲头与凹模镶块线割/电火花加工，冲头刃口强度、废料排出与防跳屑需工艺评审；报价已含异形冲头料费')
   if (geometry.bendCount > 0) list.push('弯曲件展开按中面规则化展开：翼缘孔按法兰带中心映射，法兰深度方向坐标与端部小缺口/折弯让位未逐段还原，展开长度需工艺复核')
   list.push('订单量 ' + options.quantity + ' 件（' + (options.quantity >= 100000 ? '大批量' : (options.quantity >= 10000 ? '中批量' : '小批量')) + '），模具费按整套报价，单件摊销仅供报价参考')
   list.push('模具类型 ' + dieType.name + '，' + (strip.mode === 'none' ? '不排样，整体落料' : ('条宽 ' + strip.widthMm + ' mm、步距 ' + strip.pitchMm + ' mm、' + (strip.rowCount === 2 ? '双排' : '单排') + '排样')))
@@ -1993,9 +1998,10 @@ function buildAssumptions({ geometry, material, thicknessSource, options, dieTyp
     list.push('主模只覆盖 ' + processPlan.operations.map((item) => item.name).join(' + ') + '；另需 ' + processPlan.companionOperations.map((item) => item.name).join('、') + '，未计入本次报价，需单独核价')
   }
   list.push('费用口径：设计、材料（工作板与冲头料费）、标准件采购、加工装配工时、热处理、试模与管理/风险/利润/税分项计；模架为成套外购件')
-  list.push('报价地区 ' + options.region + '，工时按 8 小时/班折算；含税与不含税口径见报价章节')
+  const regionLabel = (FALLBACK_REGION_SEEDS.find((item) => item.id === options.region) || {}).name || options.region
+  list.push('报价地区 ' + regionLabel + '，工时按 8 小时/班折算；含税与不含税口径见报价章节')
   list.push('本方案为参数化工程估算，未做冲压仿真、材料流动/回弹补偿、模具应力与疲劳分析、GD&T 公差分配，也未取得真实试模数据')
-  list.push('2D/3D 图纸与模型为参考图，不是经审签正式模具图；连续模排样为规则排样，不替代工艺工程师评审')
+  list.push('二维图纸与三维模型为参考图，不是经审签正式模具图；连续模排样为规则排样，不替代工艺工程师评审')
   if (strip.mode !== 'none') list.push('条宽已按标准卷宽最近档取整，实际下料规格与卷料采购需与供应商确认')
   return list
 }
@@ -2012,7 +2018,7 @@ function buildRisks({ analysis, geometry, material, options, dieType, strip, pre
     push('medium', 'companion-die', '主模未覆盖全部工序', '本方案主模只覆盖 ' + processPlan.operations.map((item) => item.name).join(' + ') + '；另需 ' + processPlan.companionOperations.map((item) => item.name).join('、') + '，未计入本次报价', '补齐其余工序模具费用后再报价，或改选连续模一次成形')
   }
   if (geometry.profileCount > 0) {
-    push('medium', 'profile-openings', '异形开口需要 profile 冲头', '识别到 ' + geometry.profileCount + ' 个异形开口（矩形/长槽/多边形），需 profile 冲头与凹模镶块线割/电火花加工，刃口强度、废料排出与防跳屑需评审', '按剖视图/端子口尺寸复核冲头与镶块结构，试模前做废料排出与刃口强度验证')
+    push('medium', 'profile-openings', '异形开口需要异形冲头', '识别到 ' + geometry.profileCount + ' 个异形开口（矩形/长槽/多边形），需异形冲头与凹模镶块线割/电火花加工，刃口强度、废料排出与防跳屑需评审', '按剖视图/端子口尺寸复核冲头与镶块结构，试模前做废料排出与刃口强度验证')
   }
   if (geometry.flatPattern && geometry.flatPattern.developed && geometry.bendCount > 0) {
     push('medium', 'developed-flat-pattern', '弯曲件展开为规则化展开', '图纸为弯曲件，按中面规则化展开为 ' + finite(geometry.blankLengthMm, 0) + ' × ' + finite(geometry.blankWidthMm, 0) + ' mm 毛坯；翼缘孔按法兰带中心映射，端部小缺口与折弯让位未逐段还原', '用工艺展开图复核展开长度、折弯补偿与法兰孔位，必要时按真实展开图重新分析')
@@ -2045,7 +2051,7 @@ function buildRisks({ analysis, geometry, material, options, dieType, strip, pre
     push('high', 'oversize-part', '板件尺寸偏大', '展开尺寸 ' + geometry.blankLengthMm + '×' + geometry.blankWidthMm + ' mm 超出常规压力机与模架适用范围', '确认设备能力，分序冲裁或改用其他工艺')
   }
   if (warnings.length > 3) {
-    push('low', 'data-gaps', '输入数据存在缺口', warnings.length + ' 条估算警告，主要涉及板厚/展开/材料/目录数据', '按 warnings 逐条补齐输入或确认假设，再进入正式开模流程')
+    push('low', 'data-gaps', '输入数据存在缺口', warnings.length + ' 条估算警告，主要涉及板厚/展开/材料/目录数据', '按提示逐条补齐输入或确认假设，再进入正式开模流程')
   }
   return risks
 }
@@ -2055,7 +2061,7 @@ function verifyDesign(design, warnings) {
   const punchesCny = round2(design.punches.reduce((sum, punch) => sum + finite(punch.priceCny, 0), 0))
   const partsCny = round2(design.standardParts.reduce((sum, part) => sum + finite(part.priceCny, 0), 0))
   const bom = round2(platesCny + punchesCny + partsCny)
-  if (Math.abs(bom - design.bomTotalCny) > 0.01) warnings.push('BOM 分项合计 ' + bom + ' 元与 bomTotalCny ' + design.bomTotalCny + ' 元不一致，请检查板件/冲头/标准件计价')
+  if (Math.abs(bom - design.bomTotalCny) > 0.01) warnings.push('BOM 分项合计 ' + bom + ' 元与物料合计 ' + design.bomTotalCny + ' 元不一致，请检查板件/冲头/标准件计价')
   const forceSum = round2(design.force.shearingKn + design.force.strippingKn + design.force.bendingKn)
   if (Math.abs(forceSum - design.force.totalKn) > 0.01) warnings.push('冲裁/卸料/折弯力分项合计与总力不一致，请检查力计算')
   if (design.strip.mode !== 'none') {
@@ -2068,7 +2074,7 @@ function verifyDesign(design, warnings) {
   if (totalHoursHint <= 0) warnings.push('板件重量为 0，工时与热处理费会失真')
   const profileOpenings = finite(design.part && design.part.profileCount, 0)
   const profilePunches = (Array.isArray(design.punches) ? design.punches : []).filter((punch) => text(punch.kind) === 'profile')
-  if (profileOpenings > 0 && profilePunches.length === 0) warnings.push('识别到 ' + profileOpenings + ' 个异形开口，但设计中没有 profile 冲头，BOM 与图纸会漏项')
+  if (profileOpenings > 0 && profilePunches.length === 0) warnings.push('识别到 ' + profileOpenings + ' 个异形开口，但设计中没有异形冲头，物料清单与图纸会漏项')
   const openingCount = finite(design.part && design.part.openingCount, 0)
   const circleCount = finite(design.part && design.part.circleCount, 0)
   if (openingCount > 0 && circleCount + finite(design.part && design.part.profileCount, 0) < openingCount) warnings.push('开口数量 ' + openingCount + ' 与圆孔/异形分项之和不一致，请检查展开开口识别')
@@ -2101,7 +2107,7 @@ function normalizeOptionsDetailed(partial) {
     if (value === undefined || value === null || value === '') continue
     const parsed = Number(value)
     if (!Number.isFinite(parsed) || parsed < min) {
-      warnings.push(label + '参数无效，已回退默认值 ' + DEFAULT_OPTIONS[key])
+      warnings.push('部分方案选项参数无效，已按默认值估算')
       continue
     }
     options[key] = key === 'quantity' || key === 'tryoutRuns' ? Math.round(clamp(parsed, min, max)) : round2(clamp(parsed, min, max))
@@ -2111,7 +2117,7 @@ function normalizeOptionsDetailed(partial) {
     if (value === undefined || value === null || value === '') continue
     const candidate = String(value).trim()
     if (OPTION_ENUMS[key].includes(candidate)) options[key] = candidate
-    else warnings.push('选项 ' + key + ' 的值 ' + candidate + ' 无效，已回退默认值 ' + DEFAULT_OPTIONS[key])
+    else warnings.push('部分方案选项值无效，已按默认值估算')
   }
   const region = text(input.region)
   if (region) options.region = region
@@ -2138,14 +2144,14 @@ export function designSummary(design) {
   const parts = []
   if (text(part.materialName)) parts.push(text(part.materialName))
   parts.push('板厚 ' + finite(part.thicknessMm, 0) + ' mm')
-  parts.push('展开毛坯 ' + finite(flat.lengthMm || part.blankLengthMm, 0) + '×' + finite(flat.widthMm || part.blankWidthMm, 0) + ' mm（' + text(flat.mode, 'flat-view') + '）')
+  parts.push('展开毛坯 ' + finite(flat.lengthMm || part.blankLengthMm, 0) + '×' + finite(flat.widthMm || part.blankWidthMm, 0) + ' mm（' + flatPatternModeLabel(flat.mode, 'flat-view') + '）')
   if (openingCount > 0) parts.push('开口 ' + openingCount + '（圆孔 ' + circleCount + '/异形 ' + profileCount + '）')
   if (text(dieType.name)) parts.push(dieType.name + (finite(dieType.stationCount, 1) > 1 ? '（' + dieType.stationCount + ' 工位）' : ''))
   if (base.code) parts.push(text(base.brand || base.seriesName) + ' ' + base.code)
   const oneLiner = parts.filter(Boolean).join(' · ')
   const keySpecs = []
   if (part.blankLengthMm > 0) {
-    keySpecs.push('展开毛坯 ' + finite(flat.lengthMm || part.blankLengthMm, 0) + ' × ' + finite(flat.widthMm || part.blankWidthMm, 0) + ' × ' + finite(part.thicknessMm, 0) + ' mm（' + text(flat.mode, 'flat-view') + '，来源 ' + text(flat.source, '图纸解析') + '），展开面积 ' + finite(part.flatAreaMm2, 0) + ' mm²、周长 ' + finite(part.flatPerimeterMm, 0) + ' mm，单件 ' + finite(part.weightG, 0) + ' g')
+    keySpecs.push('展开毛坯 ' + finite(flat.lengthMm || part.blankLengthMm, 0) + ' × ' + finite(flat.widthMm || part.blankWidthMm, 0) + ' × ' + finite(part.thicknessMm, 0) + ' mm（' + flatPatternModeLabel(flat.mode, 'flat-view') + '，来源 ' + flatPatternSourceLabel(flat.source, '图纸解析') + '），展开面积 ' + finite(part.flatAreaMm2, 0) + ' mm²、周长 ' + finite(part.flatPerimeterMm, 0) + ' mm，单件 ' + finite(part.weightG, 0) + ' g')
   }
   if (finite(flat.webWidthMm, 0) > 0 || finite(flat.flangeBottomMm, 0) > 0) {
     keySpecs.push('弯曲截面：腹板 ' + finite(flat.webWidthMm, 0) + ' mm，下翼缘 ' + finite(flat.flangeBottomMm, 0) + ' mm，上翼缘 ' + finite(flat.flangeTopMm, 0) + ' mm；折弯 ' + finite(part.bendCount, 0) + ' 处')
@@ -2164,7 +2170,7 @@ export function designSummary(design) {
   const profilePunches = punches.filter((punch) => text(punch.kind) === 'profile')
   const holePunches = punches.filter((punch) => text(punch.kind) === 'hole')
   const partsCount = Array.isArray(source.standardParts) ? source.standardParts.length : 0
-  keySpecs.push('BOM：自制板件 ' + platesCount + ' 项、冲头 ' + punches.length + ' 项（圆孔 ' + holePunches.length + ' / 异形 profile ' + profilePunches.length + '）、外购标准件 ' + partsCount + ' 项，合计 ' + finite(source.bomTotalCny, 0) + ' 元')
+  keySpecs.push('BOM：自制板件 ' + platesCount + ' 项、冲头 ' + punches.length + ' 项（圆孔 ' + holePunches.length + ' / 异形 ' + profilePunches.length + '）、外购标准件 ' + partsCount + ' 项，合计 ' + finite(source.bomTotalCny, 0) + ' 元')
   if (source.dieLife && source.dieLife.label) keySpecs.push('模具寿命：' + source.dieLife.label)
   return { oneLiner, keySpecs }
 }

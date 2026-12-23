@@ -361,7 +361,7 @@ def select_drawing_holes(view):
     for circle in circles:
         for group in groups:
             distance = math.hypot(circle["xMm"] - group[0]["xMm"], circle["yMm"] - group[0]["yMm"])
-            if distance <= max(0.3, span * 0.02):
+            if distance <= 0.02:
                 group.append(circle)
                 break
         else:
@@ -375,7 +375,7 @@ def select_drawing_holes(view):
             "diameterMm": round_number(smallest["diameterMm"], 3),
         })
     selected.sort(key=lambda item: (item["diameterMm"], item["xMm"], item["yMm"]))
-    return selected[:80]
+    return selected
 
 
 def opening_shape_of(points):
@@ -414,7 +414,7 @@ def point_in_polygon(point, polygon):
     return inside
 
 
-def collect_raw_closed_loops(dxf_path, view, outline, thickness):
+def collect_raw_closed_loops(dxf_path, view, outline):
     """
     直接读取 DXF 中闭合的 LWPOLYLINE/POLYLINE 内环，补充图纸解析器漏掉的内轮廓
 
@@ -425,7 +425,7 @@ def collect_raw_closed_loops(dxf_path, view, outline, thickness):
         return []
     try:
         import ezdxf
-        from ezdxf import path as ezpath
+        from drawing_curves import curve_points
     except Exception:
         return []
     try:
@@ -453,23 +453,13 @@ def collect_raw_closed_loops(dxf_path, view, outline, thickness):
     for entity in document.modelspace():
         try:
             kind = entity.dxftype()
-            is_closed = False
-            points_raw = []
-            if kind == "LWPOLYLINE" and getattr(entity, "closed", False):
-                is_closed = True
-                try:
-                    points_raw = [(float(vertex[0]), float(vertex[1])) for vertex in ezpath.make_path(entity).flattening(0.35)]
-                except Exception:
-                    points_raw = [(float(vertex[0]), float(vertex[1])) for vertex in entity.get_points("xy")]
-            elif kind == "POLYLINE" and getattr(entity, "is_closed", False):
-                is_closed = True
-                try:
-                    points_raw = [(float(vertex[0]), float(vertex[1])) for vertex in ezpath.make_path(entity).flattening(0.35)]
-                except Exception:
-                    points_raw = [(float(vertex[0]), float(vertex[1])) for vertex in entity.points()]
+            if kind not in ("LWPOLYLINE", "POLYLINE", "SPLINE", "ELLIPSE"):
+                continue
+            vertices, is_closed = curve_points(entity, max(sx, sy))
+            points_raw = [(float(p[0]), float(p[1])) for p in vertices]
             if not is_closed or len(points_raw) < 3:
                 continue
-            local = [[round_number((point[0] - x0) * sx, 3), round_number((y1 - point[1]) * sy, 3)] for point in points_raw]
+            local = [[round_number((point[0] - x0) * sx, 3), round_number((point[1] - y0) * sy, 3)] for point in points_raw]
             area = abs(polygon_area(local))
             if area < 0.5:
                 continue
@@ -507,7 +497,7 @@ def collect_raw_closed_loops(dxf_path, view, outline, thickness):
     return found
 
 
-def select_drawing_openings(view, holes, outline=None, dxf_path="", thickness_mm=1.0):
+def select_drawing_openings(view, holes, outline=None, raw_loops=None):
     """
     主视图全部开口：圆孔 + 闭合内轮廓（矩形/长槽/异形）
 
@@ -594,7 +584,7 @@ def select_drawing_openings(view, holes, outline=None, dxf_path="", thickness_mm
             "source": "generic-drawing-inner-loop",
         })
         existing_centers.append((round_number(center_x, 3), round_number(center_y, 3), round_number(area, 3)))
-    for item in collect_raw_closed_loops(dxf_path, view, outline, thickness_mm):
+    for item in raw_loops or []:
         center = (float(item.get("xMm") or 0.0), float(item.get("yMm") or 0.0))
         duplicate = False
         for existing_x, existing_y, existing_area in existing_centers:
@@ -718,24 +708,12 @@ def tessellate_shape(shape, tolerance=0.3, angular_tolerance=0.4):
     return points, indices
 
 
-def decimate_mesh(points, indices, max_triangles):
-    """
-    三角预算裁剪：按面片比例抽样，重建顶点表，保证预览文件可控
-    """
-    triangle_count = len(indices) // 3
-    if triangle_count <= max_triangles:
-        return points, indices
-    step = max(1, int(math.ceil(triangle_count / float(max_triangles))))
-    result_points = []
-    result_indices = []
-    for triangle in range(0, triangle_count, step):
-        for corner in range(3):
-            source = indices[triangle * 3 + corner]
-            if source < 0 or source >= len(points):
-                continue
-            result_indices.append(len(result_points))
-            result_points.append(points[source])
-    return result_points, result_indices
+def decimate_mesh(points, indices, max_triangles, warnings):
+    if CAD_DRAWING_DIR not in sys.path:
+        sys.path.insert(0, CAD_DRAWING_DIR)
+    from solid_check import reduce_preview
+
+    return reduce_preview(points, indices, max_triangles, warnings)
 
 
 def write_product_mesh(workdir, points, indices, source, warnings):
@@ -776,99 +754,16 @@ def bbox_of(shape):
         return [0.0, 0.0, 0.0]
 
 
-def opening_cutter(cq, opening, thickness):
-    """
-    圆孔/异形开口 -> 切除体；坐标按产品中心原点
-    """
-    diameter = float(opening.get("diameterMm") or 0.0)
-    if diameter > 0.2:
-        return (cq.Workplane("XY").center(float(opening.get("xMm") or 0.0), float(opening.get("yMm") or 0.0))
-                .circle(diameter / 2.0).extrude(thickness + 2.0).translate((0, 0, -1.0)))
-    points = opening.get("pointsMm") or []
-    if len(points) < 3:
-        return None
-    return (cq.Workplane("XY").polyline([(float(point[0]), float(point[1])) for point in points]).close()
-            .extrude(thickness + 2.0).translate((0, 0, -1.0)))
+def build_extruded_product(workdir, outline, thickness, openings):
+    prepare_cad_paths()
+    from solid_check import extrude_plate
 
-
-def build_extruded_product(cq, workdir, outline, holes, thickness, warnings, openings=None):
-    """
-    2D 展开轮廓 + 全部开口（圆孔/异形）拉伸成产品实体，输出 input/product.step
-    """
-    points, center_x, center_y = center_outline(outline)
-    solid = None
-    use_openings = openings if isinstance(openings, list) and openings else None
+    points = center_outline(outline)[0]
     try:
-        workplane = cq.Workplane("XY").polyline(points).close().extrude(thickness)
-        if use_openings:
-            failed = []
-            for opening in use_openings:
-                try:
-                    cutter = opening_cutter(cq, opening, thickness)
-                    if cutter is None:
-                        continue
-                    workplane = workplane.cut(cutter)
-                except Exception as exc:
-                    failed.append(str(opening.get("id") or "opening") + ":" + str(exc)[:80])
-            if failed:
-                warnings.append("部分异形开口布尔切除失败：" + "；".join(failed[:4]))
-        elif holes:
-            try:
-                for hole in holes:
-                    workplane = (workplane.faces(">Z").workplane()
-                                 .center(hole["xMm"] - center_x, hole["yMm"] - center_y)
-                                 .circle(float(hole["diameterMm"]) / 2.0).cutThruAll())
-            except Exception as exc:
-                warnings.append("通孔布尔切除失败，改用圆柱逐孔切除：" + str(exc)[:120])
-                for hole in holes:
-                    cutter = (cq.Workplane("XY")
-                              .center(hole["xMm"] - center_x, hole["yMm"] - center_y)
-                              .circle(float(hole["diameterMm"]) / 2.0)
-                              .extrude(thickness + 2.0).translate((0, 0, -1.0)))
-                    workplane = workplane.cut(cutter)
-        solid = workplane.val()
+        solid, report = extrude_plate(os.path.join(workdir, "product.step"), points, openings, thickness)
     except Exception as exc:
-        width = max(0.5, max(point[0] for point in points) - min(point[0] for point in points))
-        height = max(0.5, max(point[1] for point in points) - min(point[1] for point in points))
-        warnings.append("主视图外轮廓无法拉伸，按包围盒盒体近似：" + str(exc)[:160])
-        solid = cq.Workplane("XY").box(width, height, thickness, centered=(True, True, True)).val()
-    solid = solid.translate(cq.Vector(0, 0, -thickness / 2.0))
-    step_path = os.path.join(workdir, "product.step")
-    cq.exporters.export(cq.Workplane(obj=solid), step_path)
-    if not os.path.isfile(step_path) or os.path.getsize(step_path) < 200:
-        raise AnalysisError("拉伸实体导出 STEP 失败：文件为空")
-    return solid, "product.step"
-
-
-def normalize_dxf_units(dxf_path, scratch, warnings):
-    """
-    把 DXF 单位统一成毫米：未声明或非毫米单位时，几何按毫米处理并写警告
-    单位码不一致会把尺寸缩放成过大/过小，图纸解析的像素循环会退化到不可用耗时
-    """
-    import ezdxf
-
-    try:
-        document = ezdxf.readfile(dxf_path)
-    except Exception:
-        return dxf_path
-    try:
-        units = int(document.header.get("$INSUNITS", 0) or 0)
-    except (TypeError, ValueError):
-        units = 0
-    if units == 4:
-        return dxf_path
-    try:
-        document.header["$INSUNITS"] = 4
-        patched = os.path.join(scratch, "units-mm.dxf")
-        document.saveas(patched)
-    except Exception:
-        return dxf_path
-    if units == 0:
-        warnings.append("DXF 未声明单位（$INSUNITS=0），已按毫米读取；如原图是英寸请确认单位后重导")
-    else:
-        warnings.append("DXF 单位码为 " + str(units) + "（非毫米），已按图纸坐标数值当毫米读取；"
-                        "尺寸须人工核对，建议在 CAD 中按毫米重新导出")
-    return patched
+        raise AnalysisError("展开板件实体生成失败，" + str(exc)[:240]) from exc
+    return solid, "product.step", report
 
 
 def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warnings):
@@ -892,7 +787,7 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
     if thickness <= 0.05:
         raise AnalysisError("钣金展开识别没有可靠板厚，无法建产品实体")
     measured_thickness = round_number(float(flat.get("measuredThicknessMm") or thickness), 3)
-    solid, step_name = build_extruded_product(cq, workdir, outline, [], thickness, warnings, openings=openings)
+    solid, step_name, verification = build_extruded_product(workdir, outline, thickness, openings)
     bbox = bbox_of(solid)
     volume = float(solid.Volume())
     surface_area = surface_area_of(solid)
@@ -994,6 +889,8 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
             "materialHint": material,
         },
         "drawing": {
+            "stepVerification": verification,
+            "calibration": flat.get("calibration"),
             "sheet": {
                 "widthMm": round_number(float(flat.get("lengthMm") or bbox[0]), 2),
                 "heightMm": round_number(float(flat.get("widthMm") or bbox[1]), 2),
@@ -1015,7 +912,7 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
     }
     try:
         mesh_points, mesh_indices = tessellate_shape(solid, 0.3, 0.4)
-        mesh_points, mesh_indices = decimate_mesh(mesh_points, mesh_indices, MAX_PRODUCT_TRIANGLES)
+        mesh_points, mesh_indices = decimate_mesh(mesh_points, mesh_indices, MAX_PRODUCT_TRIANGLES, warnings)
         analysis["productMeshPath"] = write_product_mesh(workdir, mesh_points, mesh_indices, "sheetmetal-flat", warnings)
     except Exception as exc:
         warnings.append("展开毛坯网格生成失败：" + str(exc)[:160])
@@ -1077,7 +974,7 @@ def analyze_drawing(source_path, ext, workdir, options):
             try:
                 return build_flat_pattern_result(cq, workdir, source_path, ext, flat_pattern, options, warnings)
             except Exception as exc:
-                warnings.append("钣金展开毛坯生成失败，回退通用图纸解析：" + str(exc)[:240])
+                raise AnalysisError("已识别钣金展开，但毛坯生成失败，请复核折弯与轮廓。" + str(exc)[:240]) from exc
     drawing_dxf, drawing_views = import_drawing_modules()
     payload = None
     dxf_path = source_path
@@ -1100,7 +997,7 @@ def analyze_drawing(source_path, ext, workdir, options):
                 warnings.extend(convert_warnings or [])
                 if not dxf_path:
                     raise AnalysisError("DWG 没有转换出 DXF；请安装 ODA File Converter，或从 CAD 导出 DXF 后重试")
-            dxf_path = normalize_dxf_units(dxf_path, scratch, warnings)
+            # 共用解析器按图纸声明的单位换算一次，补读内环仍用原始坐标。
             try:
                 payload = drawing_dxf.extract(dxf_path, scratch, render_preview=False)
             except Exception as exc:
@@ -1109,6 +1006,10 @@ def analyze_drawing(source_path, ext, workdir, options):
             view = choose_drawing_view(payload.get("views") or [])
             if view is None:
                 raise AnalysisError("图纸中没有找到闭合的产品主视图；请确认图纸包含零件外形轮廓，或提供 DXF")
+            if view.get("profileClosed") is False:
+                raise AnalysisError("主视图轮廓未闭合或存在自交，请修复缺口、交叉边后重新导入。")
+            if (payload.get("calibration") or {}).get("source") == "mixed":
+                raise AnalysisError("图纸混用多个比例，请单独导出等比例产品主视图后重新导入。")
             view_width = float(view.get("widthMm") or 0.0)
             view_height = float(view.get("heightMm") or 0.0)
             if view_width <= 0.5 or view_height <= 0.5 or view_width > 200000.0 or view_height > 200000.0:
@@ -1122,13 +1023,15 @@ def analyze_drawing(source_path, ext, workdir, options):
             if scale_value == 0.0:
                 calibration = payload.get("calibration") or {}
                 scale_value = round_number(calibration.get("scaleRatio") or 1.0, 3)
+        view = drawing_dxf.model_profile(view)
+        outline = [(round_number(point[0], 3), round_number(point[1], 3))
+                   for point in (view.get("profilePointsMm") or [])]
+        if len(outline) < 3:
+            raise AnalysisError("主视图外轮廓点数不足，无法拉伸成产品实体；请提供带闭合轮廓的 DXF/DWG/PDF")
+        holes = select_drawing_holes(view)
+        raw_loops = collect_raw_closed_loops(dxf_path, view, outline) if ext != "pdf" else []
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    outline = [(round_number(point[0], 3), round_number(point[1], 3))
-               for point in (view.get("profilePointsMm") or [])]
-    if len(outline) < 3:
-        raise AnalysisError("主视图外轮廓点数不足，无法拉伸成产品实体；请提供带闭合轮廓的 DXF/DWG/PDF")
-    holes = select_drawing_holes(view)
     requested_thickness = clamp_number(options.get("thicknessMm"), 0.0, 60.0, 0.0)
     parsed_thickness = parse_thickness_texts(texts)
     material = normalize_material(options.get("material")) or parse_material_texts(texts)
@@ -1145,7 +1048,7 @@ def analyze_drawing(source_path, ext, workdir, options):
         thickness_source = "material-default"
         warnings.append("图纸未标注板厚，按材料默认板厚 " + str(default_thickness)
                         + " mm 假设；可在参数 thicknessMm 里指定")
-    raw_openings = select_drawing_openings(view, holes, outline, dxf_path, thickness)
+    raw_openings = select_drawing_openings(view, holes, outline, raw_loops)
     outline_points, center_x, center_y = center_outline(outline)
     openings = []
     for item in raw_openings:
@@ -1157,7 +1060,7 @@ def analyze_drawing(source_path, ext, workdir, options):
             for point in (item.get("pointsMm") or [])
         ]
         openings.append(opening)
-    solid, step_name = build_extruded_product(cq, workdir, outline, [], thickness, warnings, openings=openings)
+    solid, step_name, verification = build_extruded_product(workdir, outline, thickness, openings)
     bbox = bbox_of(solid)
     volume = float(solid.Volume())
     surface_area = surface_area_of(solid)
@@ -1171,7 +1074,7 @@ def analyze_drawing(source_path, ext, workdir, options):
     weight = blank_area * thickness * density / 1000.0
     try:
         mesh_points, mesh_indices = tessellate_shape(solid, 0.3, 0.4)
-        mesh_points, mesh_indices = decimate_mesh(mesh_points, mesh_indices, MAX_PRODUCT_TRIANGLES)
+        mesh_points, mesh_indices = decimate_mesh(mesh_points, mesh_indices, MAX_PRODUCT_TRIANGLES, warnings)
     except Exception as exc:
         raise AnalysisError("拉伸实体三角化失败：" + str(exc)[:240])
     mesh_path = write_product_mesh(workdir, mesh_points, mesh_indices, "extruded-drawing", warnings)
@@ -1261,6 +1164,9 @@ def analyze_drawing(source_path, ext, workdir, options):
             "materialHint": material,
         },
         "drawing": {
+            "stepVerification": verification,
+            "calibration": (payload or {}).get("calibration"),
+            "coordinates": "model-centered-y-up",
             "sheet": {
                 "widthMm": round_number(drawing_width, 2),
                 "heightMm": round_number(drawing_height, 2),
@@ -1528,7 +1434,7 @@ def analyze_solid(source_path, ext, workdir, options):
     weight = volume / 1000.0 * density
     try:
         mesh_points, mesh_indices = tessellate_shape(shape, 0.35, 0.5)
-        mesh_points, mesh_indices = decimate_mesh(mesh_points, mesh_indices, MAX_PRODUCT_TRIANGLES)
+        mesh_points, mesh_indices = decimate_mesh(mesh_points, mesh_indices, MAX_PRODUCT_TRIANGLES, warnings)
     except Exception as exc:
         raise AnalysisError("实体三角化失败：" + str(exc)[:240])
     mesh_path = write_product_mesh(workdir, mesh_points, mesh_indices, "solid", warnings)
@@ -1703,7 +1609,7 @@ def analyze_stl(source_path, ext, workdir, options):
     array_center = (minimum + maximum) / 2.0
     centered = (array - array_center).tolist()
     indices = list(range(len(centered)))
-    centered, indices = decimate_mesh(centered, indices, MAX_PRODUCT_TRIANGLES)
+    centered, indices = decimate_mesh(centered, indices, MAX_PRODUCT_TRIANGLES, warnings)
     mesh_path = write_product_mesh(workdir, centered, indices, "stl", warnings)
     thickness = round_number(min(box), 3)
     material = normalize_material(options.get("material"))

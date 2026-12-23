@@ -5,7 +5,10 @@
  * 颜色全部来自宿主 token。页面优先组合这些组件，保持表格、表单和弹层的密度一致。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon } from './icons.jsx'
+import { DateInput } from './date-input.jsx'
+import { rowMenuPositionOf } from './row-menu.js'
 import { money, statusLabel, statusTone } from './format.js'
 
 export function cn() {
@@ -56,6 +59,8 @@ export function IconButton(props) {
 
 export function Input(props) {
   const { className, size, value, onChange, onKeyDown, placeholder, type = 'text', disabled, autoFocus, inputMode, min, max, step, name, ariaLabel } = props || {}
+  // 全局日期输入改为年-月-日自定义控件，避免原生 date 按浏览器 locale 显示成 mm/dd/yyyy；值仍为 YYYY-MM-DD
+  if (type === 'date') return <DateInput {...props} />
   return (
     <input
       className={cn('erp-input', size === 'sm' ? 'is-sm' : '', className)}
@@ -394,7 +399,13 @@ export function RowActions(props) {
       if (menuRef.current && menuRef.current.contains(target)) return
       close()
     }
-    const onKeyDown = (event) => { if (event.key === 'Escape') close() }
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return
+      // 菜单打开时 Esc 只关闭菜单并阻止继续冒泡，避免连同所在抽屉 / 弹窗一起关掉
+      event.stopPropagation()
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+      close()
+    }
     document.addEventListener('mousedown', onPointerDown, true)
     document.addEventListener('keydown', onKeyDown)
     window.addEventListener('resize', close)
@@ -414,15 +425,11 @@ export function RowActions(props) {
     event.stopPropagation()
     if (menu) { setMenu(null); return }
     const rect = event.currentTarget.getBoundingClientRect()
-    const viewWidth = window.innerWidth || 1200
-    const viewHeight = window.innerHeight || 800
-    const width = Math.max(140, Math.min(176, viewWidth - 16))
-    const height = moreEntries.length * 32 + 10
-    const left = Math.max(8, Math.min(rect.right - width, viewWidth - width - 8))
-    const top = rect.bottom + 4 + height > viewHeight - 8
-      ? Math.max(8, rect.top - height - 4)
-      : rect.bottom + 4
-    setMenu({ left, top, width })
+    // 弹层挂到 .erp-root 的 Portal，脱离粘性操作列与表格滚动容器；定位按视口夹取，底部自动上翻
+    setMenu(rowMenuPositionOf(rect, moreEntries.length, {
+      width: window.innerWidth || 1200,
+      height: window.innerHeight || 800,
+    }))
   }
   return (
     <div className={cn('erp-row-actions', className)}>
@@ -457,7 +464,7 @@ export function RowActions(props) {
           更多
         </button>
       ) : null}
-      {collapsible && menu ? (
+      {collapsible && menu ? createPortal(
         <div
           ref={menuRef}
           className="erp-tab-menu"
@@ -486,7 +493,8 @@ export function RowActions(props) {
               </button>
             )
           })}
-        </div>
+        </div>,
+        document.querySelector('.erp-root') || document.documentElement,
       ) : null}
     </div>
   )
@@ -1027,7 +1035,7 @@ export function DataTable(props) {
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = 'ERP-选中数据-' + new Date().toISOString().slice(0, 10) + '.csv'
+    anchor.download = '选中数据-' + new Date().toISOString().slice(0, 10) + '.csv'
     anchor.rel = 'noopener'
     document.documentElement.appendChild(anchor)
     anchor.click()

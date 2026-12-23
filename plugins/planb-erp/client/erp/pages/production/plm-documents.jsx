@@ -13,6 +13,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useFocusDetail } from '../../focus.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, Input,
   PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Toolbar,
@@ -130,9 +132,23 @@ function stopClick(event) {
   event.stopPropagation()
 }
 
+/** 被未取消 / 未驳回的工程变更引用时不能删除；宿主列表 / 详情回 referenced、change_ref_count 与首个变更单号。 */
+function docReferenced(row) {
+  if (!row) return false
+  return row.referenced === true || Number(row.change_ref_count) > 0
+}
+
+function docChangeRefText(row) {
+  if (!row) return ''
+  if (row.change_ref_number) return ' ' + row.change_ref_number
+  const count = Number(row.change_ref_count) || 0
+  return count > 1 ? '（' + count + ' 条）' : ''
+}
+
 export default function PlmDocumentsPage() {
-  const { toast, confirm, can } = useErp()
-  const canWrite = can('business.write')
+  const { toast, confirm } = useErp()
+  // 图文档属于 PLM 主数据，宿主发布 / 作废 / 删除都不校验会计期间，这里只按写权限与状态控制操作可见性
+  const { allow, canWrite } = useActionGate({})
   const fileInputRef = useRef(null)
 
   const [tab, setTab] = useState('')
@@ -166,6 +182,7 @@ export default function PlmDocumentsPage() {
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
   const [detailId, setDetailId] = useState(0)
+  useFocusDetail('plm-documents', setDetailId)
   const [actionId, setActionId] = useState(0)
   const [fileData, setFileData] = useState(null)
   const [fileLoading, setFileLoading] = useState(false)
@@ -396,7 +413,7 @@ export default function PlmDocumentsPage() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = data.file_name || detailRow.file_name || 'attachment'
+      link.download = data.file_name || detailRow.file_name || '附件'
       link.rel = 'noopener'
       document.documentElement.appendChild(link)
       link.click()
@@ -454,7 +471,7 @@ export default function PlmDocumentsPage() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = data.file_name || 'document-v' + row.file_version
+      link.download = data.file_name || '文档-版本' + row.file_version
       link.rel = 'noopener'
       document.documentElement.appendChild(link)
       link.click()
@@ -503,7 +520,8 @@ export default function PlmDocumentsPage() {
       disabled: versionBusyId === Number(row.id),
       onClick: () => downloadVersionFile(row),
     }]
-    if (canWrite && versionStatus === 'draft') {
+    // 只有草稿且具备写权限时可把历史版本恢复为当前附件；已发布 / 已作废仅保留下载
+    if (allow({ statuses: ['draft'] }, { status: versionStatus })) {
       items.push({
         key: 'restore',
         label: '恢复该历史版本',
@@ -629,11 +647,14 @@ export default function PlmDocumentsPage() {
   const rowActions = (row) => {
     const busyRow = actionId === row.id
     const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
-    if (canWrite && row.status === 'draft') {
+    if (allow({ statuses: ['draft'] }, row)) {
       items.push({ key: 'edit', label: '编辑', disabled: busyRow, onClick: () => openEdit(row) })
       items.push({ key: 'release', label: '发布', disabled: busyRow, onClick: () => runRelease(row) })
-      items.push({ key: 'delete', label: '删除', danger: true, disabled: busyRow, onClick: () => removeDocument(row) })
-    } else if (canWrite && row.status === 'released') {
+      // 被有效工程变更引用的草稿不能删除，直接不显示删除按钮
+      if (allow({ statuses: ['draft'], when: (doc) => !docReferenced(doc) }, row)) {
+        items.push({ key: 'delete', label: '删除', danger: true, disabled: busyRow, onClick: () => removeDocument(row) })
+      }
+    } else if (allow({ statuses: ['released'] }, row)) {
       items.push({ key: 'obsolete', label: '作废', danger: true, disabled: busyRow, onClick: () => runObsolete(row) })
     }
     return items
@@ -672,8 +693,7 @@ export default function PlmDocumentsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={!canWrite}
-              title={canWrite ? '登记图文档' : '当前操作员没有业务单据写权限'}>新建图文档</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新建图文档</Button> : null}
           </>
         )}
       />
@@ -803,14 +823,16 @@ export default function PlmDocumentsPage() {
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
             <Button icon="history" onClick={() => openVersionHistory(detailRow)}>版本历史</Button>
-            {canWrite && detailRow.status === 'draft' ? (
+            {allow({ statuses: ['draft'] }, detailRow) ? (
               <>
-                <Button icon="trash" variant="danger" onClick={() => removeDocument(detailRow)} disabled={actionId === detailRow.id}>删除</Button>
+                {allow({ statuses: ['draft'], when: (doc) => !docReferenced(doc) }, detailRow) ? (
+                  <Button icon="trash" variant="danger" onClick={() => removeDocument(detailRow)} disabled={actionId === detailRow.id}>删除</Button>
+                ) : null}
                 <Button icon="upload" onClick={() => runRelease(detailRow)} disabled={actionId === detailRow.id}>发布</Button>
                 <Button icon="edit" variant="primary" onClick={() => openEdit(detailRow)} disabled={actionId === detailRow.id}>编辑</Button>
               </>
             ) : null}
-            {canWrite && detailRow.status === 'released' ? (
+            {allow({ statuses: ['released'] }, detailRow) ? (
               <Button icon="archive" variant="danger" onClick={() => runObsolete(detailRow)} disabled={actionId === detailRow.id}>作废</Button>
             ) : null}
           </>
@@ -820,6 +842,12 @@ export default function PlmDocumentsPage() {
           <div className="erp-loading"><span className="erp-spinner" />正在读取图文档…</div>
         ) : detailRow ? (
           <>
+            {detailRow.status === 'draft' && docReferenced(detailRow) ? (
+              <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+                <Icon name="info" size={14} />
+                <span>该图文档已被工程变更{docChangeRefText(detailRow)}引用，不提供删除；如需移除，请先修改或作废对应工程变更。</span>
+              </div>
+            ) : null}
             <DescriptionList items={[
               { label: '文档编码', value: detailRow.code },
               { label: '文档名称', value: detailRow.name },
@@ -848,7 +876,7 @@ export default function PlmDocumentsPage() {
                 {detailRow.has_file ? (
                   <span className="erp-row" style={{ gap: 6 }}>
                     <Button size="xs" icon="download" onClick={downloadAttachment} busy={fileBusy}>下载</Button>
-                    {canWrite && detailRow.status === 'draft' ? (
+                    {allow({ statuses: ['draft'] }, detailRow) ? (
                       <Button size="xs" icon="trash" variant="ghost" onClick={clearAttachment} disabled={fileBusy}>清除附件</Button>
                     ) : null}
                   </span>
@@ -912,7 +940,9 @@ export default function PlmDocumentsPage() {
                 : ''}
               共 {versionRows.length} 个版本。历史文件走版本文件接口读取，列表与详情响应不含附件 base64。
               {versionStatus === 'draft'
-                ? '恢复会把当前附件、文档版本与文件名改写为所选快照，并新增一条「恢复历史版本」快照；历史版本全部保留。'
+                ? (canWrite
+                  ? '恢复会把当前附件、文档版本与文件名改写为所选快照，并新增一条「恢复历史版本」快照；历史版本全部保留。'
+                  : '当前账号没有业务单据写权限，只能下载历史版本；恢复需由有权限的操作员在草稿状态执行。')
                 : '已发布 / 已作废图文档只能下载历史版本，不能恢复。'}
             </div>
             <DataTable

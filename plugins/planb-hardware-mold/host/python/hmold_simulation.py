@@ -616,41 +616,68 @@ def build_run_script(deck_name, solver):
 
 def build_readme(simulation):
     """
-    生成说明文档：运行步骤、结果解析字段与边界
+    生成说明文档：计算状态、模型概况、结果与边界
     """
     solver = simulation.get("solver") or {}
     deck = simulation.get("deck") or {}
+    results = simulation.get("results") or {}
+    analytical = simulation.get("analytical") or {}
+    status = str(simulation.get("status") or "")
+    status_text = {
+        "completed": "已计算完成",
+        "ready": "计算模型已准备，尚未运行求解",
+        "solver-missing": "本机未检测到可用的成形求解器，仅完成计算准备",
+        "solver-failed": "求解未完成，请复核计算条件",
+    }.get(status, "状态待确认")
+    material = deck.get("material") or {}
     lines = [
-        "# 五金模具 P3 仿真桥接产物",
+        "# 五金模具成形仿真说明",
         "",
-        "## 求解器",
-        "- 检测状态：" + ("已找到 " if solver.get("found") else "未找到 ") + str(solver.get("label") or ""),
-        "- 可执行文件：" + str((solver.get("selected") or {}).get("path") or "未找到"),
-        "- 版本：" + str((solver.get("selected") or {}).get("version") or "未知"),
+        "## 计算状态",
+        "- 计算环境：" + ("已找到可用的成形求解器" if solver.get("found") else "本机未找到可用的成形求解器"),
+        "- 当前状态：" + status_text,
         "",
-        "## 计算 deck",
-        "- 文件：" + str(deck.get("path") or ""),
-        "- 板料：" + str(deck.get("lengthMm")) + " x " + str(deck.get("widthMm")) + " x " + str(deck.get("thicknessMm")) + " mm",
-        "- 网格：S4 壳单元 " + str(deck.get("elementCount")) + " 个 / 节点 " + str(deck.get("nodeCount")) + " 个",
-        "- 拉深行程：" + str(deck.get("strokeMm")) + " mm（中心冲头节点位移驱动，外圈固定）",
-        "- 材料：" + str(deck.get("material", {}).get("yieldMPa")) + " MPa 屈服 / " + str(deck.get("material", {}).get("tensileMPa")) + " MPa 抗拉，弹塑性双线性",
+        "## 模型概况",
+        "- 板料：" + str(deck.get("lengthMm")) + " × " + str(deck.get("widthMm")) + " × " + str(deck.get("thicknessMm")) + " mm",
+        "- 计算网格：按壳模型离散，共 " + str(deck.get("elementCount")) + " 个单元、"
+        + str(deck.get("nodeCount")) + " 个节点",
+        "- 拉深行程：" + str(deck.get("strokeMm")) + " mm（中心冲头位移驱动，外圈固定）",
+        "- 材料：" + str(material.get("yieldMPa")) + " MPa 屈服 / " + str(material.get("tensileMPa"))
+        + " MPa 抗拉，按弹塑性简化模型",
         "",
-        "## 运行",
-        "在产物目录执行：",
-        "",
-        "    sh run-ccx.sh",
-        "",
-        "结果文件：forming.frd（位移/应力/应变）与 forming.dat（节点位移、单元应力表）。",
-        "",
-        "## 结果解析",
-        "- 最大位移、最大 von Mises、厚度方向应变/减薄从 .frd/.dat 解析；解析失败时 results.source 为 none，不填假数据。",
-        "- 解析式兜底（draw force / blank holder force / press tonnage / energy）来自 hmold_forming_process，明确标注“解析校核，不是 FEA”。",
+        "## 计算结果",
+    ]
+    if status == "completed" and results.get("source") == "fea":
+        lines.extend([
+            "- 最大位移：" + str(results.get("maxDisplacementMm")) + " mm",
+            "- 最大应力：" + str(results.get("maxVonMisesMPa")) + " MPa",
+            "- 最大减薄：" + str(results.get("maxThinningPct")) + " %",
+        ])
+        if results.get("maxSpringbackMm") is None:
+            lines.append("- 回弹：单步计算未包含卸载阶段，未给出回弹数值")
+        else:
+            lines.append("- 回弹：" + str(results.get("maxSpringbackMm")) + " mm")
+    else:
+        lines.append("- 本次未完成求解，未产生仿真数值（不提供估算值冒充计算结果）")
+    if analytical.get("available"):
+        parts = []
+        if analytical.get("drawForceKn") is not None:
+            parts.append("拉深力 " + str(analytical.get("drawForceKn")) + " kN")
+        if analytical.get("blankHolderForceKn") is not None:
+            parts.append("压边力 " + str(analytical.get("blankHolderForceKn")) + " kN")
+        if analytical.get("totalForceKn") is not None:
+            parts.append("总力 " + str(analytical.get("totalForceKn")) + " kN")
+        if analytical.get("pressTonnageT") is not None:
+            parts.append("建议压力机 " + str(analytical.get("pressTonnageT")) + " T")
+        if parts:
+            lines.append("- 解析校核（不是仿真）：" + "、".join(parts))
+    lines.extend([
         "",
         "## 边界",
-        "- 计算 deck 为位移驱动简化模型，未包含真实模具型面与接触；forming-tools.inp 是含刚体/接触卡的模板，未在本机求解验证。",
-        "- OpenFOAM case 仅作热-流耦合扩展占位，不适用于板料成形。",
-        "- 仿真结果依赖网格、材料硬化与边界假设，不能直接作为正式模具设计依据；需试模/专业 FEA 复核。",
-    ]
+        "- 计算模型为位移驱动简化模型，未包含真实模具型面与接触；不能直接作为正式模具设计依据，需专业仿真与试模复核。",
+        "- 回弹、起皱、拉裂与模具寿命不在模型评估范围内。",
+        "- 只有本机实际运行求解并得到结果时，才给出仿真数值；未求解时不提供任何仿真数值。",
+    ])
     return "\n".join(lines) + "\n"
 
 
@@ -1023,7 +1050,7 @@ def build_simulation(payload):
     if forming_info.get("formingSource"):
         assumptions.append("成形参数来源：" + str(forming_info["formingSource"]))
     else:
-        warnings.append("缺少 T16 forming 结果与 analysis，仿真输入几何按请求参数估算，解析式兜底可能不可用")
+        warnings.append("缺少成形分析结果，仿真输入几何按请求参数估算，解析校核可能不完整")
     detected = detect_solvers(options.get("detectPath") if "detectPath" in options else None)
     requested = str(options.get("solver") or payload.get("solver") or "auto")
     selected = select_solver(detected, requested)
@@ -1098,16 +1125,16 @@ def build_simulation(payload):
                 deck["verifiedBy"] = "本机 CalculiX ccx 实际求解（Job finished）"
             else:
                 status = "solver-failed"
-                warnings.append("求解器运行结束但未解析到有效 FRD/DAT 结果：" + "；".join(results.get("notes") or [])[:240])
+                warnings.append("求解已结束但未取得有效计算结果；请检查计算条件或求解器版本后重试")
         else:
             status = "solver-failed"
-            warnings.append("求解器运行失败：" + str(run_record.get("error") or ""))
+            warnings.append("求解未完成，请检查计算条件或求解器环境后重试")
     elif not selected:
-        warnings.append("未检测到 CalculiX/OpenFOAM 求解器：已导出 deck、运行脚本与说明，状态为 solver-missing；未生成任何 FEA 数值")
+        warnings.append("未检测到可用的成形求解器：已准备计算模型与说明，未生成任何仿真数值")
     analytical = build_analytical(payload, forming_info)
     if not analytical.get("available"):
-        warnings.append("解析式兜底不可用：缺少 T16 成形结果/analysis 且无法调用 hmold_forming_process")
-    readme_path = os.path.join(out_dir, "README.md")
+        warnings.append("解析校核数据不足，无法提供解析力值")
+    readme_path = os.path.join(out_dir, "成形仿真说明.md")
     simulation = {
         "schema": SCHEMA_SIMULATION,
         "status": status,

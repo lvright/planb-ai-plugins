@@ -16,7 +16,7 @@ const FIELD_DEFINITIONS = [
     id: 'controller',
     label: '控制器平台与型号',
     critical: true,
-    hint: '品牌、系列、型号决定软元件范围、定时器基准和导出格式。',
+    hint: '品牌、系列、型号决定软元件范围、定时器基准与可导出的程序文件。',
     question: {
       header: 'PLC 平台',
       question: '这台设备使用哪个 PLC 平台与型号？如果没有确定，请说明现有硬件或希望兼容的方向。',
@@ -38,7 +38,7 @@ const FIELD_DEFINITIONS = [
       question: '请给出输入/输出清单：地址（如 X0/Y0）、名称、信号类型（开关量/模拟量）、常开或常闭，以及对应的执行器（电机、气缸、阀、灯）。',
       options: [
         { label: '我粘贴完整 IO 表', description: '按“地址、名称、类型、说明”提供即可。' },
-        { label: '先按我的描述整理一版', description: '我会把推断项列入 assumptions 与 openQuestions。' },
+        { label: '先按我的描述整理一版', description: '我会把推断项列入假设与待确认清单。' },
         { label: '只有部分点位，其余待定', description: '先实现已确认部分，未确认项不当作已定。' },
       ],
     },
@@ -47,7 +47,7 @@ const FIELD_DEFINITIONS = [
     id: 'sequence',
     label: '动作顺序与互锁',
     critical: true,
-    hint: '启动、停止、自动/手动、动作先后、自锁与互锁决定 rung 结构。',
+    hint: '启动、停止、自动/手动、动作先后、自锁与互锁决定梯形图支路结构。',
     question: {
       header: '动作顺序',
       question: '请描述设备的启动、停止、动作顺序和互锁关系：按下启动后先做什么、什么条件下进入下一步、停止或故障时各输出如何复位？',
@@ -109,10 +109,10 @@ const FIELD_DEFINITIONS = [
     id: 'deliverable',
     label: '程序文件与语言',
     critical: false,
-    hint: '本项目以梯形图为源，导出 ST 与 FX 风格指令表；不支持 FBD/SFC 原生工程。',
+    hint: '本项目以梯形图为源，导出 ST 结构化文本与 FX 风格指令表；不支持 FBD/SFC 原生工程。',
     question: {
       header: '程序文件',
-      question: '需要哪些程序文件？当前插件可生成 .plc 项目、IEC 风格 .st、FX 风格 .il、IO .csv 与说明 .md。',
+      question: '需要哪些程序文件？可生成 PLC 项目、IEC 风格结构化文本（ST）、FX 风格指令表（IL）、IO 清单表与项目说明。',
       options: [
         { label: '梯形图 + ST + IO 表', description: '推荐：兼顾仿真、评审与迁移。' },
         { label: '梯形图 + 指令表', description: '面向三菱 FX 风格阅读与迁移参考。' },
@@ -213,11 +213,11 @@ function buildClarification(request, known) {
     criticalMissing: criticalMissing.map((field) => field.label),
     questions,
     guidance: [
-      '只问上面 questions 里的问题，最多 4 个；不要询问已经给出的信息。',
+      '只问上面列出的问题，最多 4 个；不要询问已经给出的信息。',
       '优先确认控制器、IO、动作顺序与安全/联锁；时序与验收场景可以后置。',
-      '用户未确认的关键项必须写入项目的 assumptions 或 openQuestions，不能当作已确认事实。',
+      '用户未确认的关键项必须写入项目的假设或待确认清单，不能当作已确认事实。',
       '不要在澄清前编造完整 I/O 表、急停回路或执行器动作。',
-      '用户回答后，把答案映射到 plc_generate 的 controller/io/rungs/scenarios 参数，再生成。',
+      '用户回答后，把答案整理为控制器、IO 清单、梯形图支路与仿真场景，再生成项目。',
     ],
     assumptionsNeeded,
   }
@@ -235,17 +235,20 @@ function formatClarification(result) {
   lines.push('仍缺少：' + (result.missing.length ? result.missing.join('、') : '无'))
   lines.push('')
   if (result.questions.length) {
-    lines.push('建议提问（可直接作为 ask_user_question 的 questions 数组）：')
-    lines.push('```json')
-    lines.push(JSON.stringify(result.questions, null, 2))
-    lines.push('```')
+    lines.push('建议向用户确认以下问题：')
+    result.questions.forEach((question, index) => {
+      lines.push((index + 1) + '. ' + question.header + '：' + question.question)
+      if (Array.isArray(question.options) && question.options.length) {
+        lines.push('   可选：' + question.options.map((option) => option.label).join('；'))
+      }
+    })
     lines.push('')
   }
   lines.push('使用约束：')
   for (const item of result.guidance) lines.push('- ' + item)
   if (result.assumptionsNeeded.length) {
     lines.push('')
-    lines.push('未确认项：' + result.assumptionsNeeded.join('、') + '。生成时必须写入 assumptions/openQuestions，并在回答里明确列出。')
+    lines.push('未确认项：' + result.assumptionsNeeded.join('、') + '。生成时必须写入假设与待确认清单，并在回答里明确列出。')
   }
   return lines.join('\n')
 }

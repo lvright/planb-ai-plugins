@@ -224,6 +224,10 @@ export function saveTaxFiling(store, input = {}) {
   const filedAt = text(input.filed_at) || (status === 'filed' || status === 'paid' ? today() : null)
   const remark = text(input.remark)
   const existing = get(db, 'SELECT * FROM tax_filings WHERE period = ? AND tax_type = ?', [period, taxType])
+  // 已缴纳记录只能通过缴款流程产生凭证后变更，普通保存不得覆盖
+  if (existing && existing.status === 'paid') {
+    throw new Error('该申报已缴纳，不能修改或覆盖申报记录。')
+  }
   let id = existing ? Number(existing.id) : 0
   if (existing) {
     run(db, 'UPDATE tax_filings SET taxable = ?, tax_amount = ?, status = ?, filed_at = ?, remark = ? WHERE id = ?', [

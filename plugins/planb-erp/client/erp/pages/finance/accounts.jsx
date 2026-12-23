@@ -3,6 +3,7 @@
  *
  * 科目树来自基础资料服务，余额来自账簿服务的同一口径（期初快照 + 已过账凭证）；
  * 新增与修改走 /basedata/accounts，删除前由宿主做引用校验，被凭证引用的科目无法删除。
+ * 写操作按业务写权限直接隐藏，无权限时只保留树形查看与余额查询。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api.js'
@@ -13,6 +14,7 @@ import {
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { directionLabel, money, periodLabel } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const CATEGORIES = ['资产', '负债', '权益', '成本', '收入', '费用']
 
@@ -69,6 +71,8 @@ function balanceCell(value) {
 
 export default function AccountsPage() {
   const { bootstrap, currentPeriod, navigate, toast, confirm } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.business })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
   const periods = periodsOf(bootstrap)
   const [period, setPeriod] = useState(currentPeriod || '')
   useEffect(() => { setPeriod(currentPeriod || '') }, [currentPeriod])
@@ -142,6 +146,7 @@ export default function AccountsPage() {
   const totalCredit = balanceRows.reduce((sum, row) => sum + (Number(row.end_credit) || 0), 0)
 
   const openCreate = () => {
+    if (!canWrite) return
     const base = emptyForm()
     base.code = suggestCode(allFlat, '')
     setForm(base)
@@ -151,6 +156,7 @@ export default function AccountsPage() {
   }
 
   const openEdit = (row) => {
+    if (!canWrite) return
     setForm({
       code: row.code,
       name: row.name,
@@ -289,6 +295,7 @@ export default function AccountsPage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
+    if (!canWrite) return []
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
     return [{
@@ -373,14 +380,17 @@ export default function AccountsPage() {
     { key: 'status', title: '状态', width: 68, render: (row) => <StatusBadge status={row.status} /> },
     {
       key: '__actions', title: '操作', width: 80, align: 'center',
-      render: (row) => (
-        <div onClick={(event) => event.stopPropagation()}>
-          <RowActions items={[
-            { key: 'edit', icon: 'edit', label: '编辑 ' + row.code, onClick: () => openEdit(row) },
-            { key: 'delete', icon: 'trash', label: '删除 ' + row.code, danger: true, onClick: () => remove(row) },
-          ]} />
-        </div>
-      ),
+      render: (row) => {
+        if (!canWrite) return <RowActions items={[]} />
+        return (
+          <div onClick={(event) => event.stopPropagation()}>
+            <RowActions items={[
+              { key: 'edit', icon: 'edit', label: '编辑 ' + row.code, onClick: () => openEdit(row) },
+              { key: 'delete', icon: 'trash', label: '删除 ' + row.code, danger: true, onClick: () => remove(row) },
+            ]} />
+          </div>
+        )
+      },
     },
   ]
 
@@ -392,7 +402,7 @@ export default function AccountsPage() {
         <>
           <Button icon="refresh" onClick={() => { treeQuery.reload(); balanceQuery.reload() }}>刷新</Button>
           <Button icon="table" onClick={() => navigate('trial-balance')}>科目余额表</Button>
-          <Button icon="plus" variant="primary" onClick={openCreate}>新增科目</Button>
+          {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新增科目</Button> : null}
         </>
       )}
     />
@@ -410,6 +420,12 @@ export default function AccountsPage() {
   return (
     <div>
       {header}
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，新增、编辑与删除科目操作已隐藏，仅可查看。</span>
+        </div>
+      ) : null}
       <Toolbar
         left={(
           <>
@@ -447,11 +463,11 @@ export default function AccountsPage() {
           rows={visibleRows}
           rowKey="code"
           maxHeight={560}
-          onRowClick={openEdit}
+          onRowClick={canWrite ? openEdit : undefined}
           batchActions={batchActions}
           emptyTitle="没有匹配的会计科目"
           emptyDescription={keyword ? '没有科目编码或名称匹配「' + keyword + '」。' : '当前筛选条件下没有科目，请调整类别或先新增科目。'}
-          emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增科目</Button>}
+          emptyAction={canWrite ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增科目</Button> : undefined}
           summary={[
             { label: '期间', value: periodLabel(period) },
             { label: '科目数', value: allFlat.length },
@@ -470,7 +486,7 @@ export default function AccountsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeDrawer} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy}>{editing ? '保存修改' : '创建科目'}</Button>
+            {canWrite ? <Button variant="primary" onClick={save} busy={busy}>{editing ? '保存修改' : '创建科目'}</Button> : null}
           </>
         )}
       >

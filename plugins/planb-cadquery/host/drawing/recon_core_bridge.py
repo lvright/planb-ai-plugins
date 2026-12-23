@@ -79,7 +79,7 @@ def main(argv=None):
     args, _unknown = parser.parse_known_args(argv)
 
     if not os.path.isfile(CORE_SCRIPT):
-        emit({'ok': False, 'error': '插件缺少重建核心 recon_core/reconstruct.py'})
+        emit({'ok': False, 'error': '插件组件不完整，无法重建模型；请重新安装插件后重试。'})
         return 1
     strategy = STRATEGY_MAP.get(String(args.strategy).strip(), 'auto')
     command = [sys.executable, CORE_SCRIPT, '--ir', args.ir, '--outdir', args.outdir,
@@ -89,18 +89,17 @@ def main(argv=None):
     try:
         run = subprocess.run(command, capture_output=True, text=True, timeout=900, env=env)
     except subprocess.TimeoutExpired:
-        emit({'ok': False, 'error': '重建核心超时（900 秒）'})
+        emit({'ok': False, 'error': '模型重建超时（900 秒），请简化图纸后重试。'})
         return 1
     core_result = parse_last_json(run.stdout, CORE_MARKER)
     recon_path = os.path.join(args.outdir, 'recon.json')
     if core_result is None or not os.path.isfile(recon_path):
-        detail = String(run.stderr).strip().splitlines()[-6:]
-        emit({'ok': False, 'error': '重建核心没有产出 recon.json：' + ' | '.join(detail)[:800]})
+        emit({'ok': False, 'error': '模型重建没有返回结果，请确认图纸可正常解析后重试。'})
         return 1
     try:
         recon = load_json(recon_path)
     except (OSError, ValueError) as exc:
-        emit({'ok': False, 'error': '重建结果 recon.json 不可读：' + str(exc)})
+        emit({'ok': False, 'error': '模型重建结果无法读取，请重试。'})
         return 1
 
     geometry = recon.setdefault('geometry', {})
@@ -166,5 +165,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except Exception:
-        emit({'ok': False, 'error': '重建核心桥异常：' + traceback.format_exc(limit=4)[:1200]})
+        emit({'ok': False, 'error': '模型重建未完成，请检查图纸是否完整可读后重试。'})
         sys.exit(1)

@@ -154,7 +154,7 @@ async function main() {
     scheme = generated.scheme
   }
   const reportFile = path.join(folder, 'report.json')
-  const sceneFile = path.join(folder, path.basename(folder) + '.mold')
+  const sceneFile = path.join(folder, '模具方案.mold')
   assert.ok(fs.existsSync(reportFile), '缺少 report.json：' + reportFile)
   const report = readJson(reportFile)
   const scene = fs.existsSync(sceneFile) ? readJson(sceneFile) : null
@@ -168,6 +168,13 @@ async function main() {
     assert.ok(v2.length >= 40, 'v2 模架条目 ' + v2.length)
     const items = (parts.categories || []).flatMap((category) => category.items || [])
     const withGeometry = items.filter((item) => item.geometry && item.standard && item.source)
+    for (const [id, standard] of Object.entries({
+      'guide-pin': '4169.4-2006', 'guide-bushing': '4169.3-2006', 'ejector-pin': '4169.1-2006',
+      'return-pin': '4169.13-2006', 'ejector-sleeve': '4169.17-2006', 'dowel-pin': '119.2-2000',
+    })) {
+      const rows = parts.categories.find((c) => c.id === id)?.items
+      assert.ok(rows?.length && rows.every((item) => item.standard === 'GB/T ' + standard), id + ' 标准分册或版本不匹配')
+    }
     assert.ok(parts.categories.length >= 18, '标准件类别 ' + parts.categories.length)
     assert.ok(withGeometry.length >= 100, '带几何标准件 ' + withGeometry.length)
     return bases.series.length + ' 系列 / ' + bases.entries.length + ' 模架 / ' + parts.categories.length + ' 类 / ' + withGeometry.length + ' 标准件'
@@ -323,9 +330,9 @@ async function main() {
   })
 
   await check('BOM CSV 与报告一致', () => {
-    const csv = fs.readFileSync(path.join(folder, 'bom.csv'), 'utf8')
+    const csv = fs.readFileSync(path.join(folder, '物料清单.csv'), 'utf8')
     const rows = csv.trim().split('\n').length - 1
-    assert.ok(rows >= 15, 'bom.csv 行 ' + rows)
+    assert.ok(rows >= 15, '物料清单.csv 行 ' + rows)
     assert.ok(report.standardParts === undefined, 'report.standardParts unexpected')
     assert.ok(report.manufacturing && report.manufacturing.assembly, 'manufacturing.assembly 缺失')
     return rows + ' 行'

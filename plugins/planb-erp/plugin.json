@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-erp",
   "name": "AI MOM 管理系统",
-  "version": "1.23.0",
+  "version": "1.28.0",
   "description": "AI MOM 制造运营管理系统：业财一体勾稽、全流程向导、财务与供应链、制造执行、工艺排工与报工过站、金蝶式订单下推、单据来源管控与就地审批、条码追溯、多组织合并报表、基础资料编码规则与 AI 助手；数据存于本机 SQLite，可切换存储位置并备份/恢复。",
   "author": "iuniva",
   "icon": "factory",

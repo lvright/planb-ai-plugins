@@ -2,7 +2,7 @@
 /**
  * planb-pack-print 端到端验收。
  *
- * 覆盖：数据目录/盒型/材料/开纸；四类盒型的展开图、折叠树、折合网格与包围盒；
+ * 覆盖纸盒、瓦楞、袋型、卷材标签和商业印品的展开、折叠、曲面与工艺层；
  * 拼版边界/ups/张数/利用率/开纸刀数；DXF/SVG/OBJ/STL；八工具注册与全链路生成；
  * .pack schema/体积/价格自洽；拼版/报价/2D/3D 重算；只读与非法参数拒绝；客户端 bundle
  * 标记与体积；宿主 .pack kind 接入。不依赖 Python 或 Electron。
@@ -12,11 +12,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { auditDrawingFolder } from '../../../planb-cadquery/benchmark/verify/layout-audit.mjs'
+import { buildFoldModel, computeNodeMatrices, nodeWorldPolygon } from '../../client/fold.js'
+import { buildPouchMesh } from '../../client/pouch-geometry.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '../..')
 const repoRoot = path.resolve(pluginRoot, '../../..')
-const outRoot = path.join('/tmp', 'planb-pack-print-verify')
+const outRoot = fs.mkdtempSync(path.join('/tmp', 'planb-pack-print-verify-'))
 const workspace = path.join(outRoot, 'workspace')
 const results = []
 let passed = 0
@@ -83,8 +85,85 @@ function finiteAll(value, trail = '') {
   }
 }
 
+function triangleArea(mesh) {
+  let area = 0
+  for (const [i, j, k] of mesh.faces) {
+    const origin = mesh.vertices[i]
+    const [x, y, z] = mesh.vertices[j].map((p, a) => p - origin[a])
+    const [u, v, w] = mesh.vertices[k].map((p, a) => p - origin[a])
+    const value = Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) / 2
+    assert.ok(value > 1e-6, '存在非有限或退化三角面')
+    area += value
+  }
+  return area
+}
+
+function verifyPouch(spec, box) {
+  const fin = ['pillow', 'side-gusset'].includes(spec.style)
+  const w = fin ? 2 * (spec.lengthMm + spec.widthMm + spec.sealMm) : 2 * spec.depthMm + spec.widthMm
+  const h = fin ? spec.depthMm : spec.lengthMm
+  const flat = box.flat
+  approx(flat.widthMm, w, 1e-6, '膜宽')
+  approx(flat.heightMm, h, 1e-6, '毛坯走料长度')
+  approx(flat.metrics.dielineAreaMm2, w * h, 0.001, '膜面积')
+  const byKind = kind => flat.paths.filter(p => p.kind === kind)
+  assert.equal(byKind('crease').length, (fin ? 2 : 1) * (spec.widthMm ? 3 : 1))
+  assert.equal(byKind('safe').length, fin ? 3 : 2)
+  assert.ok(byKind('seal').length > 0)
+  assert.equal(byKind('notch').length, spec.tearNotchMm ? 4 : 0)
+  assert.deepEqual(byKind('zipper').filter(p => !p.closed).map(p => p.points[0][0]),
+    spec.zipperOffsetMm ? [spec.zipperOffsetMm, w - spec.zipperOffsetMm] : [])
+  const start = buildPouchMesh(spec, 0)
+  approx(triangleArea(start), w * h, 0.001, '平片网格面积')
+  approx(start.bbox.size[2], 0, 1e-6, '平片厚向坐标')
+  for (let i = 1; i <= 30; i++) {
+    const mesh = buildPouchMesh(spec, i / 30)
+    assert.equal(mesh.faces.length, start.faces.length)
+    assert.equal(mesh.faceKinds.length, mesh.faces.length)
+    assert.ok(mesh.faceKinds.includes('seal') && mesh.faceKinds.includes('panel'))
+    assert.equal(mesh.faceKinds.includes('zipper'), Boolean(spec.zipperOffsetMm))
+    assert.equal(mesh.faceKinds.includes('gusset'), Boolean(spec.widthMm))
+    triangleArea(mesh)
+  }
+  const last = buildPouchMesh(spec, 1)
+  assert.deepEqual(last, box.mesh)
+  assert.deepEqual(last.bbox, box.fold.foldedBBox)
+  assert.ok(last.bbox.size[2] > buildPouchMesh(spec, 0.7).bbox.size[2], '充填后袋体应撑开')
+  approx(last.bbox.size[0], spec.lengthMm, 0.05, '袋面宽')
+  approx(last.bbox.size[1], spec.depthMm, 0.05, '袋高')
+}
+
+function verifyRoll(spec, plan, flat) {
+  const r = plan.roll
+  assert.equal(plan.layout, 'roll')
+  assert.equal(plan.ups, r.lanes * r.rows)
+  assert.equal(plan.placements.length, plan.ups)
+  assert.ok(plan.placements.every(p => !p.rotated))
+  assert.ok(plan.layoutValidation.ok)
+  assert.equal(r.netRepeats, Math.ceil(spec.quantity / plan.ups))
+  assert.ok(r.runRepeats >= r.netRepeats && r.grossRepeats === r.runRepeats + r.setupRepeats)
+  approx(r.repeatMm, r.pitchMm * r.rows, 1e-5, '版周')
+  approx(r.grossLengthM, r.repeatMm * r.grossRepeats / 1000, 1e-5, '总备料长度')
+  approx(r.webWidthMm, r.trimEachMm * 2 + r.laneWidthMm + (r.lanes - 1) * r.lanePitchMm, 1e-5, '分切宽度闭合')
+  assert.ok(r.lanePitchMm + 0.001 >= flat.widthMm + 2 * spec.bleedMm + spec.gapMm)
+  assert.ok(r.pitchMm + 0.001 >= flat.heightMm + 2 * spec.bleedMm + spec.gapMm)
+  if (spec.webWidthMm) assert.equal(r.webWidthMm, spec.webWidthMm)
+  if (spec.repeatMm) assert.equal(r.repeatMm, spec.repeatMm)
+}
+
+function verifyLayers(folder, flat) {
+  const svg = fs.readFileSync(path.join(folder, 'drawings/刀模展开图.svg'), 'utf8')
+  const dxf = fs.readFileSync(path.join(folder, 'drawings/刀模展开图.dxf'), 'utf8').replaceAll('\r', '')
+  for (const kind of new Set(flat.paths.map(p => p.kind))) {
+    assert.ok(svg.includes('data-layer="' + kind + '"'), 'SVG 缺少 ' + kind)
+    assert.ok(dxf.includes('\nLINE\n8\n' + kind.toUpperCase() + '\n'), 'DXF 缺少 ' + kind + ' 实体')
+  }
+  if (flat.paths.some(p => p.kind === 'kiss')) {
+    assert.ok(!dxf.includes('\nLINE\n8\nCUT\n'), '半穿标签不应包含底纸切穿线')
+  }
+}
+
 async function main() {
-  fs.rmSync(outRoot, { recursive: true, force: true })
   fs.mkdirSync(workspace, { recursive: true })
   fs.copyFileSync(path.join(pluginRoot, 'benchmark', 'fixtures', 'sample-dieline.svg'), path.join(workspace, 'sample-dieline.svg'))
   console.log('planb-pack-print 验收 · 输出目录 ' + outRoot)
@@ -109,22 +188,22 @@ async function main() {
     assert.ok(manifest.capabilities.includes('client'))
     assert.ok(manifest.client.entry === './client/index.js')
     assert.ok(manifest.host.entry === './host/index.js')
-    assert.equal(catalog.BOARDS.length, 13)
-    assert.equal(catalog.STYLES.length, 5)
-    assert.equal(catalog.STRUCTURES.length, 5)
+    assert.ok(catalog.BOARDS.length >= 21)
+    assert.equal(catalog.STYLES.length, 18)
+    assert.deepEqual(catalog.STRUCTURES.map(s => s.id).sort(), catalog.STYLES.map(s => s.id).sort())
     assert.ok(catalog.listStructures().every((item) => item.standard && item.features && item.dimensionBasis))
     assert.equal(catalog.getStructure('rsc').knownSample.expected.flatWidthMm, 1425)
     assert.ok(catalog.getStructure('rte').knownSample.expected.lipWidthRatio[0] <= 0.72)
     assert.ok(catalog.SHEET_PARENTS.length >= 5)
-    assert.deepEqual(Object.keys(catalog.PRINT_METHODS).sort(), ['digital', 'flexo', 'offset'])
-    return '13 纸板 / 5 盒型 / 5 结构模型 / ' + catalog.SHEET_PARENTS.length + ' 全张 / 3 印刷方式'
+    assert.deepEqual(Object.keys(catalog.PRINT_METHODS).sort(), ['digital', 'flexo', 'gravure', 'offset', 'web-digital', 'web-flexo'])
+    return catalog.BOARDS.length + ' 种材料 / 18 种结构 / ' + catalog.SHEET_PARENTS.length + ' 全张 / 6 印刷方式'
   })
 
   await check('数据价格与家族完整性', () => {
     for (const board of catalog.BOARDS) {
       assert.ok(board.priceCnyPerM2 > 0, board.id + ' 缺价格')
       assert.ok(board.caliperMm > 0, board.id + ' 缺厚度')
-      assert.ok(['folding-carton', 'corrugated'].includes(board.family))
+      assert.ok(['folding-carton', 'corrugated', 'flexible', 'label', 'commercial'].includes(board.family))
       assert.ok(catalog.boardPricePerM2(board) > 0)
     }
     for (const style of catalog.STYLES) {
@@ -143,6 +222,8 @@ async function main() {
     { style: 'sleeve', lengthMm: 160, widthMm: 45, depthMm: 90, material: 'CCNB-350', quantity: 2000 },
     { style: 'rsc', lengthMm: 400, widthMm: 300, depthMm: 300, material: 'CORR-B', quantity: 2000 },
     { style: 'tray', lengthMm: 180, widthMm: 120, depthMm: 50, material: 'SBS-350', quantity: 2000 },
+    { style: 'hsc', lengthMm: 400, widthMm: 300, depthMm: 300, material: 'CORR-B', quantity: 2000 },
+    { style: 'fol', lengthMm: 360, widthMm: 220, depthMm: 240, material: 'CORR-B', quantity: 2000 },
   ]
   const prepared = []
   for (const item of cases) {
@@ -170,7 +251,7 @@ async function main() {
       assert.ok(box.flat && Array.isArray(box.flat.paths) && box.flat.paths.length >= 6, 'flat.paths 不足')
       assert.ok(box.flat.widthMm > 0 && box.flat.heightMm > 0)
       assert.ok(box.flat.metrics && box.flat.metrics.dielineAreaMm2 > 0)
-      assert.ok(Array.isArray(box.fold.nodes) && box.fold.nodes.length >= ((spec.style === 'sleeve' || spec.style === 'tray') ? 5 : 10))
+      assert.ok(Array.isArray(box.fold.nodes) && box.fold.nodes.length === ({ sleeve: 5, tray: 5, hsc: 9 }[spec.style] || 13))
       const roots = box.fold.nodes.filter((node) => !node.parentId)
       assert.equal(roots.length, 1, '折叠树必须有且只有一个根节点')
       const ids = new Set(box.fold.nodes.map((node) => node.id))
@@ -190,15 +271,27 @@ async function main() {
       if (spec.style === 'rte' || spec.style === 'ste') {
         assert.ok(box.structure.params.glueWidthMm >= 10 && box.structure.params.glueWidthMm <= 16)
         assert.ok(box.structure.params.lipWidthRatio >= 0.65 && box.structure.params.lipWidthRatio <= 0.8)
-        assert.ok(box.fold.nodes.filter((node) => node.kind === 'lip').every((node) => Math.abs(node.targetDeg) >= 170), '插舌折入角度不足')
+        const model = buildFoldModel(box.fold)
+        const folded = computeNodeMatrices(model, 1)
+        const lips = model.nodes.filter(node => node.kind === 'lip')
+        assert.equal(lips.length, 2)
+        for (const lip of lips) {
+          const top = lip.id === 'top-lip'
+          assert.equal(lip.targetDeg, top ? 90 : -90)
+          const points = nodeWorldPolygon(lip, folded[lip.index])
+          assert.ok(points.every(([x, y, z]) => x > 0 && x < spec.lengthMm && y >= -1e-6 && y <= spec.depthMm + 1e-6 && z > 0 && z < spec.widthMm))
+          approx(Math.max(...points.map(([, y]) => top ? spec.depthMm - y : y)), box.structure.params.lipDepthMm, 0.01, '插入深度')
+        }
         const glue = box.fold.nodes.find((node) => node.id === 'glue')
         assert.ok(glue && glue.polygon.length === 6, '粘口缺少斜切角')
         assert.ok(box.fold.nodes.filter((node) => node.kind === 'lip').every((node) => node.polygon.length >= 8), '插舌缺少刀口细节')
       }
-      if (spec.style === 'rsc') {
-        approx(box.structure.params.majorDepthMm, spec.widthMm / 2 - 2, 1e-6, 'RSC 长摇盖深度')
+      if (spec.family === 'corrugated') {
+        const flap = spec.style === 'fol' ? spec.widthMm - 2 : spec.widthMm / 2 - 2
+        approx(box.structure.params.majorDepthMm, flap, 1e-6, '长摇盖深度')
         approx(box.flat.widthMm, 2 * spec.lengthMm + 2 * spec.widthMm + box.structure.params.glueWidthMm, 0.02, 'RSC 展开宽')
-        approx(box.flat.heightMm, spec.depthMm + spec.widthMm, 0.02, 'RSC 展开高')
+        approx(box.flat.heightMm, spec.depthMm + flap * (spec.style === 'hsc' ? 1 : 2), 0.02, '瓦楞展开高')
+        assert.equal(box.fold.nodes.some(node => node.role.startsWith('top-')), spec.style !== 'hsc')
       }
       if (spec.style === 'rte') {
         const sp = box.structure.params
@@ -410,7 +503,29 @@ async function main() {
     assert.equal(generated.ok, true, generated.error)
     assert.match(generated.output, /包装印刷方案已生成/)
     assert.ok(Array.isArray(generated.deliverables) && generated.deliverables.length >= 8, 'deliverables=' + (generated.deliverables || []).length)
+    const names = new Set(generated.deliverables.map((item) => item.name))
+    for (const name of ['方案说明书.md', '方案报告.html', '报价单.md', '报价明细.csv', '物料清单.csv', '工艺路线.csv', '刀模展开图.svg', '刀模展开图.dxf', '拼版图.svg', '拼版图.dxf', '开纸图.svg', '包装盒.obj', '包装盒.stl']) {
+      assert.ok(names.has(name), '交付物缺少中文文件名：' + name)
+    }
+    assert.ok(generated.deliverables.every((item) => !/\.json$/i.test(item.name)), '内部计算文件不应作为交付物')
+    assert.ok(!/\bJSON\b|schema|report\.json|scheme\.md|dieline\.|box\.(obj|stl)|\bBOM\b|ups/i.test(generated.output), '生成输出仍含技术细节：' + generated.output)
     return generated.output.split('\n').slice(0, 5).join(' / ')
+  })
+
+  await check('默认方案名与交付文件名使用中文', async () => {
+    const result = await tools.pack_scheme_generate.run({ style: 'rte', lengthMm: 90, widthMm: 55, depthMm: 130, material: 'SBS-350', quantity: 1000, overwrite: true }, runCtx)
+    assert.equal(result.ok, true, result.error)
+    const sceneName = path.basename(result.scenePath)
+    assert.match(sceneName, /^反向插口盒-\d+x\d+x\d+\.pack$/, '默认方案名应为中文：' + sceneName)
+    const folderName = path.basename(path.dirname(result.scenePath))
+    assert.equal(folderName + '.pack', sceneName)
+    const defaultFolder = path.join(workspace, path.dirname(result.scenePath))
+    for (const fixed of ['方案说明书.md', '方案报告.html', '报价单.md', '报价明细.csv', '物料清单.csv', '工艺路线.csv', 'drawings/刀模展开图.svg', 'drawings/拼版图.svg', 'drawings/开纸图.svg', '3d/包装盒.stl', '3d/包装盒.obj']) {
+      assert.ok(fs.existsSync(path.join(defaultFolder, fixed)), '默认命名缺少：' + fixed)
+    }
+    assert.ok(result.deliverables.some((item) => item.name === '方案说明书.md'))
+    assert.ok(!result.deliverables.some((item) => /\.json$/i.test(item.name)))
+    return result.scenePath
   })
 
   const folder = path.join(workspace, 'pack', 'verify-rte')
@@ -428,6 +543,9 @@ async function main() {
     assert.ok(scene.cost && scene.cost.totalCny > 0)
     assert.ok(Array.isArray(scene.risks))
     assert.ok(Array.isArray(scene.artifacts) && scene.artifacts.length >= 8)
+    assert.ok(scene.artifacts.every((item) => item.format !== 'json'), '内部计算文件不应列入产物清单')
+    assert.ok(scene.artifacts.some((item) => item.path.endsWith('方案说明书.md')))
+    assert.ok(scene.artifacts.every((item) => !/(^|\/)(scheme\.md|report\.html|report\.json|quote\.md|quote\.csv|bom\.csv|process\.csv|dieline\.|imposition\.|cutting\.svg|box\.(obj|stl))/.test(item.path)), '产物路径含英文交付文件名')
     finiteAll(scene, 'scene')
     const size = fs.statSync(sceneFile).size
     assert.ok(size < 1.9 * 1024 * 1024, '.pack 超过 1.9 MB：' + size)
@@ -436,15 +554,21 @@ async function main() {
 
   await check('产物文件齐全', () => {
     const required = [
-      'report.json', 'scheme.md', 'report.html', 'quote.md', 'quote.csv', 'bom.csv', 'process.csv',
-      'input/spec.json',
-      'drawings/dieline.svg', 'drawings/dieline.dxf', 'drawings/imposition.svg', 'drawings/imposition.dxf',
-      'drawings/cutting.svg', '3d/box.obj', '3d/box.stl',
+      '方案说明书.md', '方案报告.html', '报价单.md', '报价明细.csv', '物料清单.csv', '工艺路线.csv',
+      'drawings/刀模展开图.svg', 'drawings/刀模展开图.dxf', 'drawings/拼版图.svg', 'drawings/拼版图.dxf',
+      'drawings/开纸图.svg', '3d/包装盒.obj', '3d/包装盒.stl',
     ]
     const missing = required.filter((relative) => !fs.existsSync(path.join(folder, relative)))
     assert.deepEqual(missing, [], '缺少产物：' + missing.join('、'))
-    assert.ok(fs.statSync(path.join(folder, '3d/box.stl')).size > 1000)
-    assert.ok(fs.statSync(path.join(folder, 'drawings/dieline.dxf')).size > 2000)
+    const retired = [
+      'scheme.md', 'report.html', 'quote.md', 'quote.csv', 'bom.csv', 'process.csv',
+      'drawings/dieline.svg', 'drawings/dieline.dxf', 'drawings/imposition.svg', 'drawings/imposition.dxf',
+      'drawings/cutting.svg', '3d/box.obj', '3d/box.stl', 'analysis/svg-analysis.md',
+    ]
+    const leftover = retired.filter((relative) => fs.existsSync(path.join(folder, relative)))
+    assert.deepEqual(leftover, [], '不应再生成英文交付文件名：' + leftover.join('、'))
+    assert.ok(fs.statSync(path.join(folder, '3d/包装盒.stl')).size > 1000)
+    assert.ok(fs.statSync(path.join(folder, 'drawings/刀模展开图.dxf')).size > 2000)
     return required.length + ' 个关键产物'
   })
 
@@ -466,16 +590,26 @@ async function main() {
   })
 
   await check('报告与 CSV 可用', () => {
-    const markdown = fs.readFileSync(path.join(folder, 'scheme.md'), 'utf8')
-    const html = fs.readFileSync(path.join(folder, 'report.html'), 'utf8')
-    const bomCsv = fs.readFileSync(path.join(folder, 'bom.csv'), 'utf8')
-    const quoteCsv = fs.readFileSync(path.join(folder, 'quote.csv'), 'utf8')
+    const markdown = fs.readFileSync(path.join(folder, '方案说明书.md'), 'utf8')
+    const html = fs.readFileSync(path.join(folder, '方案报告.html'), 'utf8')
+    const bomCsv = fs.readFileSync(path.join(folder, '物料清单.csv'), 'utf8')
+    const processCsv = fs.readFileSync(path.join(folder, '工艺路线.csv'), 'utf8')
+    const quoteCsv = fs.readFileSync(path.join(folder, '报价明细.csv'), 'utf8')
     assert.match(markdown, /刀模|拼版|印刷|报价/)
+    assert.match(markdown, /物料清单/)
     assert.match(html, /<html/i)
+    assert.match(bomCsv.split('\n')[0], /序号,类别,名称,规格,单位,数量,单价,金额/)
+    assert.match(processCsv.split('\n')[0], /序号,工序,部门/)
+    assert.match(quoteCsv.split('\n')[0], /分组,项目,数量,单位,单价,金额/)
     assert.ok(bomCsv.split('\n').length >= 3)
+    assert.ok(processCsv.split('\n').length >= 3)
     assert.ok(quoteCsv.split('\n').length >= 3)
     assert.ok(!/<script[^>]+src=/i.test(html), '报告 HTML 不应引用外部脚本')
-    return 'scheme.md ' + fileSizeLabel(Buffer.byteLength(markdown)) + ' / report.html ' + fileSizeLabel(Buffer.byteLength(html))
+    const internal = /scheme\.md|report\.html|report\.json|quote\.md|quote\.csv|bom\.csv|process\.csv|dieline\.|box\.(obj|stl)|svg-analysis\.|spec\.json|data\/structures\.json|JSON|schema|Python|bbox|traceback|stdout|stderr/i
+    for (const [label, text] of [['方案说明书', markdown], ['方案报告', html], ['物料清单', bomCsv], ['工艺路线', processCsv], ['报价明细', quoteCsv]]) {
+      assert.ok(!internal.test(text), label + ' 仍包含内部实现信息')
+    }
+    return '方案说明书.md ' + fileSizeLabel(Buffer.byteLength(markdown)) + ' / 方案报告.html ' + fileSizeLabel(Buffer.byteLength(html))
   })
 
   await check('宿主 .pack 预览接入', () => {
@@ -509,27 +643,29 @@ async function main() {
     assert.equal(updated.spec.region, 'dongguan')
     assert.ok(updated.cost.unitCny > 0)
     assert.notEqual(updated.cost.unitCny, before)
-    assert.match(fs.readFileSync(path.join(folder, 'quote.md'), 'utf8'), /验收备注|12000|12,000/)
+    assert.match(fs.readFileSync(path.join(folder, '报价单.md'), 'utf8'), /验收备注|12000|12,000/)
     return '单件 ' + before.toFixed(2) + ' → ' + updated.cost.unitCny.toFixed(2)
   })
 
   await check('重建 2D 图纸', async () => {
-    const before = fs.statSync(path.join(folder, 'drawings/dieline.dxf')).mtimeMs
+    const before = fs.statSync(path.join(folder, 'drawings/刀模展开图.dxf')).mtimeMs
     const result = await tools.pack_2d_export.run({ scheme: 'pack/verify-rte/verify-rte.pack' }, runCtx)
     assert.equal(result.ok, true, result.error)
-    const after = fs.statSync(path.join(folder, 'drawings/dieline.dxf')).mtimeMs
+    const after = fs.statSync(path.join(folder, 'drawings/刀模展开图.dxf')).mtimeMs
     assert.ok(after >= before)
-    assert.match(result.output, /2D 图纸已重建/)
-    return 'dieline DXF/SVG、拼版 DXF/SVG、开纸图已刷新'
+    assert.match(result.output, /二维图纸已重建/)
+    assert.ok(!/\b2D\b|SVG|DXF|OBJ|STL|\bBOM\b|ups|实体|pack_3d_export/.test(result.output), '二维图纸输出仍含技术缩写：' + result.output)
+    return '刀模展开图、拼版图与开纸图已刷新'
   })
 
   await check('重建 3D 模型', async () => {
     const result = await tools.pack_3d_export.run({ scheme: 'pack/verify-rte/verify-rte.pack', formats: ['obj', 'stl'] }, runCtx)
     assert.equal(result.ok, true, result.error)
-    assert.match(result.output, /三角网格/)
-    assert.ok(fs.statSync(path.join(folder, '3d/box.obj')).size > 1000)
-    assert.ok(fs.statSync(path.join(folder, '3d/box.stl')).size > 1000)
-    return 'OBJ/STL 已重建'
+    assert.match(result.output, /三维模型已重建/)
+    assert.match(result.output, /外形尺寸/)
+    assert.ok(fs.statSync(path.join(folder, '3d/包装盒.obj')).size > 1000)
+    assert.ok(fs.statSync(path.join(folder, '3d/包装盒.stl')).size > 1000)
+    return '包装盒.obj / 包装盒.stl 已重建'
   })
 
   await check('瓦楞 RSC 全链路生成', async () => {
@@ -553,10 +689,184 @@ async function main() {
     return rscScene.printing.methodName + ' / ' + rscScene.imposition.printSheet.name + ' / ' + rscScene.imposition.ups + ' ups'
   })
 
+  const products = [
+    { style: 'three-side-seal', sealMm: 9, endSealMm: 12, tearNotchMm: 18 },
+    { style: 'pillow', lengthMm: 135, depthMm: 210, sealMm: 11 },
+    { style: 'stand-up', widthMm: 68, printMethod: 'web-flexo' },
+    { style: 'side-gusset', widthMm: 64 },
+    { style: 'zipper-pouch', printMethod: 'gravure', quantity: 50000, webWidthMm: 1100, repeatMm: 600, zipperOffsetMm: 33, tearNotchMm: 19 },
+    { style: 'roll-label', printMethod: 'web-digital', webWidthMm: 330, repeatMm: 305, cornerRadiusMm: 4 },
+    { style: 'round-label', lengthMm: 80, widthMm: 50 },
+    { style: 'flyer', printSides: 2 },
+    { style: 'card', cornerRadiusMm: 4 },
+    { style: 'bifold', printSides: 2 },
+    { style: 'z-fold', printSides: 2 },
+  ]
+  for (const item of products) {
+    const name = 'verify-' + item.style
+    const folder = path.join(workspace, 'pack', name)
+    const file = path.join(folder, name + '.pack')
+    const scheme = 'pack/' + name + '/' + name + '.pack'
+    const spec = specModule.normalizeSpec(item)
+    const pouch = spec.family === 'flexible'
+    const label = spec.family === 'label'
+    await check('展开与成形 · ' + item.style, () => {
+      const validation = specModule.validateSpec(spec)
+      assert.ok(validation.ok, validation.errors.join('，'))
+      const box = boxModule.buildBox(spec, catalog)
+      const { flat } = box
+      if (pouch) verifyPouch(spec, box)
+      else {
+        const panels = ({ bifold: 2, 'z-fold': 3 })[item.style] || 1
+        assert.equal(flat.widthMm, panels * spec.lengthMm)
+        assert.equal(flat.heightMm, spec.widthMm)
+        assert.equal(flat.paths.filter(p => p.kind === 'safe').length, panels)
+        assert.deepEqual(flat.paths.filter(p => p.kind === 'crease').map(p => p.points[0][0]),
+          Array.from({ length: panels - 1 }, (_, i) => spec.lengthMm * (i + 1)))
+        const outline = flat.paths.find(p => p.kind === (label ? 'kiss' : 'cut'))
+        assert.ok(outline.closed)
+        const radius = item.cornerRadiusMm || 0
+        const area = item.style === 'round-label' ? Math.PI * flat.widthMm * flat.heightMm / 4
+          : flat.widthMm * flat.heightMm - (4 - Math.PI) * radius * radius
+        approx(flat.metrics.dielineAreaMm2, area, area * 0.001, '轮廓面积')
+        assert.equal(box.fold.nodes.length, 0)
+        assert.equal(box.mesh.faces.length, 0)
+      }
+      return flat.widthMm + '×' + flat.heightMm + ' mm / ' + (pouch ? '31 帧膜面' : '平面印品')
+    })
+    await check('工艺、拼版和产物 · ' + item.style, async () => {
+      const result = await tools.pack_scheme_generate.run({ name, quantity: spec.quantity, ...item }, runCtx)
+      assert.equal(result.ok, true, result.error)
+      const output = readJson(file)
+      const { box, imposition, printing, cost, preflight } = output
+      assert.ok(fs.statSync(file).size < 1900 * 1024)
+      assert.equal(output.spec.style, item.style)
+      assert.ok(cost.totalCny > 0)
+      assert.ok(imposition.layoutValidation.ok)
+      assert.equal(printing.printSides, spec.printSides)
+      if (item.printMethod) assert.equal(printing.method, item.printMethod)
+      assert.ok(preflight.checks.some(c => c.code === 'sample' && c.level === 'review'))
+      if (pouch || label) verifyRoll(spec, imposition, box.flat)
+      if (label) {
+        assert.ok(output.bom.some(line => line.id === 'core'))
+        assert.ok(output.process.some(row => row.name.includes('半穿')))
+      }
+      if (spec.zipperOffsetMm) assert.ok(output.bom.some(line => line.id === 'zipper'))
+      verifyLayers(folder, box.flat)
+      for (const ext of ['stl', 'obj']) {
+        const model = output.artifacts.find(artifact => artifact.format === ext)
+        assert.equal(Boolean(model), pouch)
+        if (model) assert.ok(fs.statSync(path.join(workspace, model.path)).size > 1000)
+      }
+      if (!pouch) {
+        const model = await tools.pack_3d_export.run({ scheme }, runCtx)
+        assert.equal(model.ok, false, '平面印品不得生成空网格')
+      }
+      finiteAll(output)
+      return printing.method + ' / ' + imposition.ups + ' 拼 / ' + preflight.label
+    })
+  }
+
+  await check('预检阻断与复核状态同步到方案和报告', async () => {
+    const result = await tools.pack_scheme_generate.run({
+      name: 'press-limits', style: 'stand-up', pressColors: 2, maxPressWidthMm: 100, minBleedMm: 5,
+    }, runCtx)
+    assert.equal(result.ok, true, result.error)
+    const dir = path.join(workspace, 'pack', 'press-limits')
+    const scene = readJson(path.join(dir, 'press-limits.pack'))
+    assert.equal(scene.preflight.status, 'blocked')
+    assert.deepEqual(readJson(path.join(dir, 'report.json')).preflight, scene.preflight)
+    for (const code of ['colors', 'press-width', 'bleed']) {
+      assert.ok(scene.preflight.checks.some(check => check.code === code && check.level === 'block'), code)
+    }
+    for (const id of ['scheme', 'report-html']) {
+      const file = scene.artifacts.find(artifact => artifact.id === id)
+      const content = fs.readFileSync(path.join(workspace, file.path), 'utf8')
+      assert.ok(content.includes(scene.preflight.label))
+      assert.ok(content.includes(scene.imposition.roll.grossLengthM + ' m'))
+    }
+    return '幅宽、色组、出血限制及卷材长度'
+  })
+
+  await check('白样与纯专色分开计费', async () => {
+    for (const style of ['rte', 'zipper-pouch', 'roll-label', 'flyer']) {
+      const name = 'blank-' + style
+      const run = await tools.pack_scheme_generate.run({ name, style, colors: 0, quantity: 10000 }, runCtx)
+      assert.equal(run.ok, true, run.error)
+      const scheme = 'pack/' + name + '/' + name + '.pack'
+      const initial = readJson(path.join(workspace, scheme))
+      assert.ok(initial.printing.blank)
+      assert.equal(initial.printing.ink.grams, 0)
+      assert.ok(initial.cost.totalCny > 0)
+      const result = await tools.pack_quote.run({ scheme, spotColors: ['专色红'] }, runCtx)
+      assert.equal(result.ok, true, result.error)
+      const revised = readJson(path.join(workspace, scheme))
+      assert.ok(!revised.printing.blank)
+      assert.equal(revised.spec.processColors, 0)
+      assert.ok(revised.printing.ink.grams > 0)
+    }
+    return '四类零印色订单与单专色重算'
+  })
+
+  await check('重算保留内尺寸、印色和制袋参数', async () => {
+    const cases = [
+      { style: 'ste', sizeBasis: 'inside', lengthMm: 111, widthMm: 52, depthMm: 147, colors: 2 },
+      { style: 'zipper-pouch', tearNotchMm: 21, zipperOffsetMm: 34, sealMm: 11, endSealMm: 12, colors: 3, webWidthMm: 1100, repeatMm: 600 },
+    ]
+    for (const item of cases) {
+      const name = 'replan-' + item.style
+      const scheme = 'pack/' + name + '/' + name + '.pack'
+      const run = await tools.pack_scheme_generate.run({ name, ...item }, runCtx)
+      assert.equal(run.ok, true, run.error)
+      const initial = readJson(path.join(workspace, scheme))
+      for (const tool of [tools.pack_quote, tools.pack_imposition_replan, tools.pack_2d_export, tools.pack_3d_export]) {
+        const result = await tool.run({ scheme }, runCtx)
+        assert.equal(result.ok, true, result.error)
+        const after = readJson(path.join(workspace, scheme))
+        assert.deepEqual(after.box.flat.paths.map(p => ({ kind: p.kind, points: p.points, closed: Boolean(p.closed) })),
+          initial.box.flat.paths.map(p => ({ kind: p.kind, points: p.points, closed: Boolean(p.closed) })),
+          item.style + ' 重算刀版发生变化，工具 ' + tool.definition.name)
+        assert.deepEqual(after.box.fold.foldedBBox, initial.box.fold.foldedBBox)
+        assert.equal(after.spec.processColors, item.colors)
+        assert.equal(after.spec.webWidthMm, item.webWidthMm)
+        assert.equal(after.spec.repeatMm, item.repeatMm)
+      }
+    }
+  })
+
+  await check('未知结构、封边冲突、无效机台和卷料拒绝且不写产物', async () => {
+    const cases = [
+      { style: 'unregistered' },
+      { style: 'rte', material: 'missing-board' },
+      { style: 'rte', quantity: 0 },
+      { style: 'pillow', widthMm: 21 },
+      { style: 'pillow', tearNotchMm: 20 },
+      { style: 'pillow', printSides: 2 },
+      { style: 'stand-up', sizeBasis: 'inside' },
+      { style: 'stand-up', sealMm: 1 },
+      { style: 'side-gusset', widthMm: 126, lengthMm: 140 },
+      { style: 'zipper-pouch', tearNotchMm: 28, zipperOffsetMm: 30 },
+      { style: 'zipper-pouch', zipperOffsetMm: 10 },
+      { style: 'zipper-pouch', webWidthMm: 300 },
+      { style: 'three-side-seal', repeatMm: 50 },
+      { style: 'roll-label', printMethod: 'offset' },
+      { style: 'roll-label', printMethod: 'web-digital', spotColors: ['white'] },
+      { style: 'flyer', sealMm: 10 },
+      { style: 'card', cornerRadiusMm: 32 },
+    ]
+    for (const [index, item] of cases.entries()) {
+      const name = 'invalid-' + index
+      const result = await tools.pack_scheme_generate.run({ name, ...item }, runCtx)
+      assert.equal(result.ok, false, '应拒绝 ' + JSON.stringify(item))
+      assert.ok(!fs.existsSync(path.join(workspace, 'pack', name)), '已写入 ' + JSON.stringify(item))
+    }
+    return cases.length + ' 个反例'
+  })
+
   await check('上传 SVG 刀版：工艺预检/分色图/2D 拼版', async () => {
     const result = await tools.pack_svg_import.run({ path: 'sample-dieline.svg', name: 'verify-svg', quantity: 1000, layoutMode: 'nest', overwrite: true }, runCtx)
     assert.equal(result.ok, true, result.error)
-    assert.match(result.output, /SVG 刀版已导入/)
+    assert.match(result.output, /刀版图纸已导入/)
     const svgFolder = path.join(workspace, 'pack', 'verify-svg')
     const svgScene = readJson(path.join(svgFolder, 'verify-svg.pack'))
     assert.equal(svgScene.spec.style, 'custom-svg')
@@ -566,10 +876,18 @@ async function main() {
     assert.ok(svgScene.imposition.layoutValidation && svgScene.imposition.layoutValidation.ok, 'SVG 拼版自检未通过')
     assert.equal(svgScene.imposition.placements.length, svgScene.imposition.ups)
     const files = walkFiles(path.join(svgFolder, 'drawings')).map((file) => path.basename(file))
-    assert.ok(files.filter((file) => /^process-.+\.svg$/.test(file)).length >= 3, '缺少特殊工艺 SVG')
-    assert.ok(files.filter((file) => /^process-.+\.dxf$/.test(file)).length >= 3, '缺少特殊工艺 DXF')
+    assert.ok(files.filter((file) => /^特殊工艺-.+\.svg$/.test(file)).length >= 3, '缺少特殊工艺矢量分色图')
+    assert.ok(files.filter((file) => /^特殊工艺-.+\.dxf$/.test(file)).length >= 3, '缺少特殊工艺交换图纸')
+    assert.ok(fs.existsSync(path.join(svgFolder, 'analysis', '刀模预检报告.md')))
     assert.ok(fs.existsSync(path.join(svgFolder, 'analysis', 'svg-analysis.json')))
-    const processSvg = fs.readFileSync(path.join(svgFolder, 'drawings', files.find((file) => /^process-.+\.svg$/.test(file))), 'utf8')
+    assert.ok(!result.deliverables.some((item) => /\.json$/i.test(item.name)), '内部 json 不应作为交付物')
+    assert.ok(!svgScene.artifacts.some((item) => item.format === 'json'), '内部 json 不应列入产物清单')
+    assert.ok(result.deliverables.some((item) => item.name === '刀模预检报告.md'))
+    assert.ok(result.deliverables.some((item) => /^特殊工艺-.+\.svg$/.test(item.name)))
+    const preflightReport = fs.readFileSync(path.join(svgFolder, 'analysis', '刀模预检报告.md'), 'utf8')
+    assert.match(preflightReport, /刀模预检报告/)
+    assert.ok(!/unitScale|verdict|schema|JSON|Python|host\/|data\//.test(preflightReport), '预检报告仍含内部实现信息')
+    const processSvg = fs.readFileSync(path.join(svgFolder, 'drawings', files.find((file) => /^特殊工艺-.+\.svg$/.test(file))), 'utf8')
     assert.match(processSvg, /<svg[\s>]/)
     assert.match(processSvg, /工艺分色图/)
     assert.ok(fs.statSync(path.join(svgFolder, 'verify-svg.pack')).size < 1.9 * 1024 * 1024)

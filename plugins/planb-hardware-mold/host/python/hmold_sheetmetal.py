@@ -483,6 +483,12 @@ def extract_flat_pattern(source_path, options, warnings):
         if recon_ok and profile and holes and profile.get("shape"):
             result = build_bent_flat_pattern(profile, holes, views_payload, requested_thickness, warnings)
             if result:
+                source = views_payload.get("source") or {}
+                result["calibration"] = {"source": "units", "unitToMm": source.get("unitToMm"),
+                                         "insunits": source.get("insunits")}
+                for message in views_payload.get("warnings") or []:
+                    if "$INSUNITS" in message and message not in warnings:
+                        warnings.append(message)
                 result["texts"] = texts
                 result["views"] = [{"id": view.get("id"), "role": view.get("role"),
                                     "bboxMm": view.get("bboxMm"),

@@ -10,6 +10,7 @@ import { Button, IconButton } from './ui.jsx'
 import { useErp } from './hooks.js'
 import { downloadFinanceXlsx } from './finance-excel.js'
 import { isolatePrintArea } from './doc-print.jsx'
+import { buildPrintBrand, PrintBrandHeader, brandHasContent } from './print-brand.jsx'
 
 const SKIP_HEADER = /^(操作|选择|勾选|单行生成|单张生成|展开|更多|查看|选项)$/
 const TEXT_COLUMN = /(编码|工号|单号|编号|日期|期间|科目|账号|电话|税号|条码|状态|类型|名称|客户|供应商|部门|岗位|姓名|摘要|备注|类别|方向|项目|指标|评价|说明)/
@@ -238,6 +239,7 @@ export function extractFinanceReport(options = {}) {
   const root = document.querySelector('.erp-main-scroll') || document.querySelector('.erp-root') || document.documentElement
   const companyInfo = options.company && typeof options.company === 'object' ? options.company : {}
   const companyName = cleanText(options.companyName || companyInfo.name || companyInfo.short_name || '')
+  const sourceCompanyName = cleanText(options.sourceCompanyName || '')
   const pageTitle = cleanText((document.querySelector('.erp-page-title') || {}).textContent || '')
   const papers = Array.from(root.querySelectorAll('.erp-report-paper')).filter(isVisible)
   const tables = []
@@ -299,7 +301,8 @@ export function extractFinanceReport(options = {}) {
   }
   const period = cleanText(options.period || '')
   const unit = cleanText(options.unit || '元') || '元'
-  metaLines = Array.from(new Set(metaLines.filter((line) => line && line !== companyName)))
+  metaLines = Array.from(new Set(metaLines.filter((line) => line && line !== companyName && (!sourceCompanyName || line !== sourceCompanyName))))
+  if (companyName) metaLines = metaLines.map((line) => (/^编制单位[：:]/.test(line) ? '编制单位：' + companyName : line))
   if (!metaLines.length) {
     metaLines = [
       companyName ? '编制单位：' + companyName : '',
@@ -337,11 +340,12 @@ function cellClassOf(cell, rowStyle) {
 }
 
 function PrintSheet(props) {
-  const { model } = props || {}
+  const { model, brand } = props || {}
   if (!model) return null
+  const brandModel = brand || buildPrintBrand({}, undefined, { fallbackName: model.company || '' })
   return (
     <div className={'erp-fin-print-sheet is-' + (model.orientation === 'portrait' ? 'portrait' : 'landscape')}>
-      <div className="erp-fin-sheet-company">{model.company || '—'}</div>
+      {brandHasContent(brandModel) ? <PrintBrandHeader brand={brandModel} variant="finance" /> : null}
       <div className="erp-fin-sheet-title">{model.title}</div>
       <div className="erp-fin-sheet-meta">
         {model.metaLines.map((line, index) => <span key={index}>{line}</span>)}
@@ -384,7 +388,7 @@ function PrintSheet(props) {
         {model.signatures.map((item, index) => <span key={index}>{item}</span>)}
       </div>
       <div className="erp-fin-sheet-foot">
-        <span>本报表由系统根据已过账业务数据生成</span>
+        <span>{brandModel.footerText || '本报表由系统根据已过账业务数据生成'}</span>
         <span>打印日期：{todayText()}</span>
       </div>
     </div>
@@ -412,7 +416,7 @@ function isolateFinancePrint(mask) {
 }
 
 function FinancePrintModal(props) {
-  const { open, model, onClose } = props || {}
+  const { open, model, brand, onClose } = props || {}
   const [orientation, setOrientation] = useState(model && model.orientation === 'portrait' ? 'portrait' : 'landscape')
   const [printing, setPrinting] = useState(false)
   const [error, setError] = useState('')
@@ -494,11 +498,11 @@ function FinancePrintModal(props) {
           <span className="erp-fin-print-tools-label">纸张方向</span>
           <Button size="xs" variant={orientation === 'landscape' ? 'primary' : 'outline'} onClick={() => setOrientation('landscape')}>A4 横向</Button>
           <Button size="xs" variant={orientation === 'portrait' ? 'primary' : 'outline'} onClick={() => setOrientation('portrait')}>A4 纵向</Button>
-          <span className="erp-fin-print-tools-hint">打印时自动隐藏菜单、筛选与按钮，只输出纸面</span>
+          <span className="erp-fin-print-tools-hint">打印时只输出纸面 · 抬头 / Logo 取自「系统设置 → 打印设置」</span>
         </div>
         {error ? <div className="erp-fin-print-error">{error}</div> : null}
         <div className="erp-fin-print-preview">
-          <PrintSheet model={sheetModel} />
+          <PrintSheet model={sheetModel} brand={brand} />
         </div>
         <div className="erp-fin-print-foot erp-fin-print-chrome">
           <span className="erp-fin-print-foot-hint">共 {sheetModel.tables.length} 张表 · 支持在系统打印对话框中另存为 PDF</span>
@@ -554,26 +558,38 @@ export function FinanceReportActions(props) {
   const bootstrap = erp.bootstrap || {}
   const companyInfo = bootstrap.company || {}
   const toast = typeof erp.toast === 'function' ? erp.toast : function noop() { return undefined }
+  const printBrand = buildPrintBrand(companyInfo, bootstrap.printSettings, { fallbackName: companyInfo.name || companyInfo.short_name || '' })
+  const sourceCompanyName = companyInfo.name || companyInfo.short_name || ''
+  const targetCompanyName = printBrand.fullCompanyName || sourceCompanyName
   const [open, setOpen] = useState(false)
   const [model, setModel] = useState(null)
   const [busy, setBusy] = useState('')
+
+  const withConfiguredCompany = (next) => {
+    if (!next || !targetCompanyName) return next
+    const lines = Array.isArray(next.metaLines) ? next.metaLines.filter((line) => line && line !== sourceCompanyName && line !== targetCompanyName) : []
+    const replaced = lines.map((line) => (/^编制单位[：:]/.test(line) ? '编制单位：' + targetCompanyName : line))
+    if (replaced.length && !replaced.some((line) => /编制单位|单位名称/.test(line))) replaced.unshift('编制单位：' + targetCompanyName)
+    return { ...next, company: targetCompanyName, metaLines: replaced.length ? replaced : next.metaLines }
+  }
 
   const build = async () => {
     if (typeof fetchModel === 'function') {
       const custom = await fetchModel()
       if (custom && Array.isArray(custom.tables) && custom.tables.length) {
-        return {
+        return withConfiguredCompany({
           ...custom,
           title: custom.title || title || '财务报表',
           orientation: custom.orientation || orientation,
           filename: custom.filename || filename || '',
           period: custom.period || period || '',
-        }
+        })
       }
     }
     return extractFinanceReport({
       title, period, unit, filename, orientation, includeKpi,
-      companyName: companyInfo.name || companyInfo.short_name || '',
+      companyName: targetCompanyName,
+      sourceCompanyName,
     })
   }
   const handleExport = async () => {
@@ -615,7 +631,7 @@ export function FinanceReportActions(props) {
     <>
       {!hideExport ? <Button icon="download" onClick={handleExport} disabled={disabled} busy={busy === 'export'}>导出 Excel</Button> : null}
       {!hidePrint ? <Button icon="printer" onClick={openPrint} disabled={disabled} busy={busy === 'print'}>打印</Button> : null}
-      {open && model ? <FinancePrintModal open={open} model={model} onClose={() => setOpen(false)} /> : null}
+      {open && model ? <FinancePrintModal open={open} model={model} brand={printBrand} onClose={() => setOpen(false)} /> : null}
     </>
   )
 }

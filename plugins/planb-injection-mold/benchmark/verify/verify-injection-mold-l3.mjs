@@ -27,10 +27,10 @@ const outRoot = process.env.PLANB_INJECTION_MOLD_L3_OUT
 const workspace = path.join(outRoot, 'workspace')
 const fixturesDir = path.join(workspace, 'fixtures')
 const schemeName = 'verify-l3'
-const schemeRel = 'mold/verify-l3/verify-l3.mold'
+const schemeRel = 'mold/verify-l3/模具方案.mold'
 const schematicName = 'verify-l3-schematic'
 const pythonModules = ['cadquery', 'OCP', 'ezdxf', 'numpy', 'fitz', 'matplotlib']
-const checkIds = ['01-mold-assembly', '02-cavity-insert', '03-core-insert', '04-ejector-layout', '05-cooling']
+const checkIds = ['01-模具总装图', '02-型腔镶件图', '03-型芯镶件图', '04-顶针布置图', '05-冷却水路图']
 const sheetSizeMm = { A1: [841, 594], A2: [594, 420], A3: [420, 297] }
 const requiredGlobalLayers = ['FRAME', 'TITLE', 'OUTLINE', 'HIDDEN', 'CENTER', 'DIM', 'TEXT', 'HATCH', 'BOM']
 
@@ -498,7 +498,7 @@ async function main() {
   const schemeDurationMs = Date.now() - schemeStarted
   const folder = path.join(workspace, 'mold', schemeName)
   const reportFile = path.join(folder, 'report.json')
-  const sceneFile = path.join(folder, schemeName + '.mold')
+  const sceneFile = path.join(folder, '模具方案.mold')
   const threeDir = path.join(folder, '3d')
   const partsDir = path.join(threeDir, 'parts')
   const report = readJsonSafe(reportFile)
@@ -509,9 +509,15 @@ async function main() {
   const planFile = resolveWorkspaceRel(manufacturing.machiningPlan) || path.join(threeDir, 'machining-plan.json')
   const plan = readJsonSafe(planFile)
   const assemblyReport = manufacturing.assembly && typeof manufacturing.assembly === 'object' ? manufacturing.assembly : null
+  await check('基孔制配合、导向圆柱面、型腔体积与二维标注回读', () => {
+    const script = path.resolve(pluginRoot, '../planb-cadquery/benchmark/scripts/verify_mold_geometry.py')
+    const result = runPython(python, [script, path.dirname(threeDir)])
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+    return result.stdout.trim()
+  })
   const manifestFile = artifactFile(report, 'parts-manifest', path.join(threeDir, 'parts-manifest.json'))
   const manifest = readJsonSafe(manifestFile)
-  const stepFile = artifactFile(report, '3d-step', path.join(threeDir, 'mold-assembly.step'))
+  const stepFile = artifactFile(report, '3d-step', path.join(threeDir, '模具装配.step'))
   const planStats = plan && plan.stats && typeof plan.stats === 'object' ? plan.stats : {}
   const designPlates = design.moldBase && Array.isArray(design.moldBase.plates) ? design.moldBase.plates : []
   const layout = plan && plan.layout && typeof plan.layout === 'object' ? plan.layout : {}
@@ -538,7 +544,7 @@ async function main() {
     assert.ok(Array.isArray(schemeResult.deliverables) && schemeResult.deliverables.length >= 6, 'deliverables=' + (schemeResult.deliverables || []).length + '：' + (schemeResult.deliverables || []).map((item) => item.name).join('、'))
     assert.ok(Array.isArray(report.artifacts) && report.artifacts.length >= 30, 'report.artifacts=' + (report.artifacts || []).length + '（加工级完整产物清单应 ≥30）')
     const artifactPaths = (report.artifacts || []).map((item) => String((item && item.path) || ''))
-    for (const suffix of ['drawings/01-mold-assembly.dxf', '3d/mold-assembly.step', '3d/assembly-report.json']) {
+    for (const suffix of ['drawings/01-模具总装图.dxf', '3d/模具装配.step', '方案说明书.md', '报价单.md', '物料清单.csv']) {
       assert.ok(artifactPaths.some((artifactPath) => artifactPath.endsWith(suffix)), 'report.artifacts 缺少 ' + suffix)
     }
     assert.ok(report, 'report.json 缺失')
@@ -787,7 +793,7 @@ async function main() {
   })
 
   await check('4 · XCAF 装配 STEP（中文命名 / COLOUR_RGB / 重导入 ≥25 solid）+ HLR 等轴测', () => {
-    assert.ok(stepFile && fs.existsSync(stepFile), 'mold-assembly.step 缺失：' + stepFile)
+    assert.ok(stepFile && fs.existsSync(stepFile), '模具装配.step 缺失：' + stepFile)
     const stepStat = fs.statSync(stepFile)
     assert.ok(stepStat.size > 100 * 1024, '装配 STEP 过小：' + formatBytes(stepStat.size))
     const stepText = fs.readFileSync(stepFile, 'utf8')
@@ -825,8 +831,8 @@ async function main() {
     }
 
     // 等轴测 SVG 必须是真实 HLR 投影（线数远多于示意盒体的十几条线）
-    const isometricFile = artifactFile(report, '3d-svg', path.join(threeDir, 'isometric.svg'))
-    assert.ok(isometricFile && fs.existsSync(isometricFile), '3d/isometric.svg 缺失')
+    const isometricFile = artifactFile(report, '3d-svg', path.join(threeDir, '等轴测图.svg'))
+    assert.ok(isometricFile && fs.existsSync(isometricFile), '3d/等轴测图.svg 缺失')
     const isometricSvg = fs.readFileSync(isometricFile, 'utf8')
     assertSafeSvg(isometricSvg, '等轴测 SVG')
     const primitiveCount = svgPrimitiveCount(isometricSvg)
@@ -1039,8 +1045,15 @@ async function main() {
     const script = path.resolve(here, '../../../planb-cadquery/benchmark/scripts/layout_output_diff.py')
     assert.ok(fs.existsSync(script), '缺少 DIFF 脚本 ' + script)
     const rerun = await tools.mold_2d_drawings.run(
-      { scheme: 'mold/verify-l3/verify-l3.mold', formats: ['dxf', 'svg', 'pdf'] }, runCtx)
+      { scheme: 'mold/verify-l3/模具方案.mold', formats: ['dxf', 'svg', 'pdf'] }, runCtx)
     assert.equal(rerun.ok, true, '重出 PDF 失败：' + (rerun.error || ''))
+    const outputs = (rerun.deliverables || []).map((item) => item.path)
+    assert.equal(outputs.length, new Set(outputs).size, '重绘重复登记同一文件')
+    assert.ok(outputs.length && outputs.every((file) => fs.statSync(file).size > 0), '重绘文件为空或不存在')
+    for (const extension of ['.dxf', '.svg', '.pdf']) {
+      assert.ok(outputs.some((file) => file.endsWith(extension)), '重绘未返回 ' + extension)
+    }
+    assert.match(rerun.output, /加工级/, '重绘意外降级到示意图纸')
     const result = spawnSync(python, [script, path.join(folder, 'drawings'), '--json'], { encoding: 'utf8', timeout: 120000 })
     const stdout = String(result.stdout || '').trim()
     assert.ok(stdout, 'DIFF 无输出：' + String(result.stderr || '').slice(-300))
@@ -1090,10 +1103,10 @@ async function main() {
       }
       return hashes
     }
-    const rerunA = await tools.mold_2d_drawings.run({ scheme: 'mold/verify-l3/verify-l3.mold' }, runCtx)
+    const rerunA = await tools.mold_2d_drawings.run({ scheme: 'mold/verify-l3/模具方案.mold' }, runCtx)
     assert.equal(rerunA.ok, true, '重出图纸失败：' + (rerunA.error || ''))
     const before = snapshot()
-    const rerunB = await tools.mold_2d_drawings.run({ scheme: 'mold/verify-l3/verify-l3.mold' }, runCtx)
+    const rerunB = await tools.mold_2d_drawings.run({ scheme: 'mold/verify-l3/模具方案.mold' }, runCtx)
     assert.equal(rerunB.ok, true, '重出图纸失败：' + (rerunB.error || ''))
     const after = snapshot()
     const changed = Object.keys(before).filter((name) => before[name] !== after[name])
@@ -1107,6 +1120,9 @@ async function main() {
     assert.equal(scene.detail, 'machining')
     const parts = Array.isArray(scene.parts) ? scene.parts : []
     assert.ok(parts.length >= 10, '.mold 预览零件数=' + parts.length)
+    const manifest = readJson(path.join(folder, '3d', 'parts-manifest.json'))
+    assert.deepEqual(parts.map((part) => part.id).sort(), manifest.parts.map((part) => part.id).sort(),
+      '加工级预览未覆盖逐件 STEP 清单')
     const categories = new Set(parts.map((part) => String(part.category || '')))
     for (const category of ['plate', 'insert']) assert.ok(categories.has(category), '.mold 预览缺少 ' + category + ' 类别')
     const triangles = parts.reduce((sum, part) => sum + Math.floor((Number(part.mesh && part.mesh.indexCount) || 0) / 3), 0)
@@ -1191,8 +1207,8 @@ async function main() {
     assert.ok(schematicReport, 'schematic report.json 缺失')
     assert.equal(schematicReport.detail, 'schematic')
     assert.equal((schematicReport.drawings || []).length, 5, 'schematic 图纸数=' + (schematicReport.drawings || []).length)
-    assert.ok(fs.existsSync(path.join(schematicFolder, '3d', 'mold-assembly.step')), 'schematic 装配 STEP 缺失')
-    const schematicScene = readJsonSafe(path.join(schematicFolder, schematicName + '.mold'))
+    assert.ok(fs.existsSync(path.join(schematicFolder, '3d', '模具装配.step')), 'schematic 装配 STEP 缺失')
+    const schematicScene = readJsonSafe(path.join(schematicFolder, '模具方案.mold'))
     assert.ok(schematicScene, 'schematic .mold 缺失')
     assert.equal(schematicScene.detail, 'schematic')
     for (const sheet of schematicReport.drawings) {
@@ -1227,7 +1243,8 @@ async function main() {
     const bridge = await pythonBridge.runPythonHelper({ helperPath: brokenHelper, request: {}, pythonPath: python, timeoutMs: 30000 })
     assert.equal(bridge.ok, false, 'Python 进程退出码 2 时 runPythonHelper 应返回 ok:false')
     assert.equal(bridge.payload, null, 'Python 进程退出码 2 时 payload 应为 null')
-    assert.match(String(bridge.error || bridge.stderr || ''), /依赖缺失|退出码|Python/)
+    assert.match(String(bridge.error || ''), /几何计算依赖缺失|几何计算/, '桥接失败应给出可执行的业务提示')
+    assert.doesNotMatch(String(bridge.error || ''), /Python|Traceback|stderr/i, '桥接错误不应暴露实现细节')
 
     // 加工图编排：输出目录不可写时返回 ok:false + 中文错误，不抛异常
     const drawingsModule = await loadHostModule('manufacturing-drawings')

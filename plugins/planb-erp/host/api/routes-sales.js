@@ -4,6 +4,7 @@
  * 处理器只做参数整理、调用服务与审计留痕，业务校验和事务都在 services/sales.js。
  */
 import { queryText } from './helpers.js'
+import { orderPushSummaryOf } from '../services/flow.js'
 import {
   closeSalesOrder, confirmSalesOrder, deleteSalesInvoice, deleteSalesOrder, deleteSalesOutbound,
   deleteSalesReturn, getSalesInvoice, getSalesOrder, getSalesOutbound, getSalesReturn,
@@ -28,8 +29,15 @@ function listQuery(api) {
 }
 
 export const routes = [
-  ['GET', '/sales/orders', (api) => listSalesOrders(api.db, listQuery(api))],
-  ['GET', '/sales/orders/:id', (api) => getSalesOrder(api.db, api.params.id)],
+  ['GET', '/sales/orders', (api) => {
+    const result = listSalesOrders(api.db, listQuery(api))
+    return { ...result, rows: (result.rows || []).map((row) => ({ ...row, ...orderPushSummaryOf(api.store, 'sales_order', row) })) }
+  }],
+  ['GET', '/sales/orders/:id', (api) => {
+    const result = getSalesOrder(api.db, api.params.id)
+    if (result && result.row) result.row = { ...result.row, ...orderPushSummaryOf(api.store, 'sales_order', result.row) }
+    return result
+  }],
   ['POST', '/sales/orders', (api) => {
     const result = saveSalesOrder(api.db, api.body)
     api.audit(api.body && api.body.id ? 'sales.order.update' : 'sales.order.create', 'sales_order', result.row.id, result.row.number)

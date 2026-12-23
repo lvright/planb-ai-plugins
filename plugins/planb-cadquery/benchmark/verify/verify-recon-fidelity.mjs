@@ -37,7 +37,7 @@ const BASELINE_PATH = path.join(PLUGIN, 'benchmark/recon-fidelity-baseline.json'
 const BUILD_DIR = path.join(ROOT, 'build/verify-recon-fidelity')
 const FIXTURE_DIR = path.join(BUILD_DIR, 'fixtures')
 
-const CASES = ['plate', 'counterbore', 'stepped', 'flange', 'noisy', 'bracket', 'counterbore-nohidden', 'ellipse', 'spline']
+const CASES = ['plate', 'counterbore', 'stepped', 'flange', 'noisy', 'bracket', 'counterbore-nohidden', 'counterbore-note', 'ellipse', 'spline']
 // 已知缺口：阈值不达标但已定位原因，先记为 expected-fail，避免长期红灯掩盖新回归；
 // 用例达标后脚本会提示移除，以免缺口被忘记
 const KNOWN_GAPS = {}
@@ -274,11 +274,26 @@ function main() {
       '实测 ' + row.holeCountModel + '/' + row.holeCountTruth + ' 缺 ' + row.holeMissing)
     if (row.holeDiameterMm !== null) {
       check(name + ' 孔径误差 ≤ ' + THRESHOLDS.holeDiameterMm + ' mm', Math.abs(row.holeDiameterMm) <= THRESHOLDS.holeDiameterMm, '实测 ' + row.holeDiameterMm + ' mm')
+    }
+    if (row.holeCountTruth > 0) {
+      check(name + ' 孔心误差', row.holeCenterMm !== null && row.holeCenterMm <= THRESHOLDS.holeCenterMm,
+        '实测 ' + row.holeCenterMm + ' mm')
+    }
+    const verified = evaluated.recon.stepVerification
+    check(name + ' STEP 实体回读', verified?.valid && verified.solids === evaluated.recon.geometry.solidCount,
+      '实体 ' + verified?.solids)
+    if (fixture.expectedDepthSource) {
+      const bore = evaluated.recon.params.counterbores?.[0]
+      check(name + ' 深度来源', bore?.depthSource === fixture.expectedDepthSource, '实测 ' + bore?.depthSource)
+      if (fixture.expectedDepthMm) {
+        check(name + ' 孔底与标注或虚线一致', Math.abs(bore?.depthMm - fixture.expectedDepthMm) < 0.001 &&
+          Math.abs(row.volumePct) < 0.001, '孔深 ' + bore?.depthMm + ' mm，实际体积偏差 ' + row.volumePct + '%')
+      }
+    }
     // 不变量：偏差明显时必须 needsReview=true，不能把错模型当「无异议」交付
     if (row.p95Mm > 1.0 || Math.abs(row.volumePct) > 5) {
       check(name + ' 明显偏差必须 needsReview', row.needsReview === true,
         'P95=' + row.p95Mm + ' mm，体积=' + row.volumePct + ' %，needsReview=' + row.needsReview)
-    }
     }
     // 图纸缺信息时必须人工确认：expected.expectNeedsReview 为 true 的用例强制断言
     const expected = fixture.expectNeedsReview === true

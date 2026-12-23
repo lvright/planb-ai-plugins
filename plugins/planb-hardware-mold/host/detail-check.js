@@ -60,26 +60,34 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
     ? arrayOf(guides.bushings)
     : planStandards.filter((item) => isRole(item, 'guide-bushing'))
 
-  // 1) 导柱/导套配合
-  if (posts.length && bushings.length) {
-    const count = Math.min(posts.length, bushings.length)
-    const gaps = []
-    for (let index = 0; index < count; index += 1) {
-      const post = objectOf(posts[index])
-      const bushing = objectOf(bushings[index])
-      const diameter = finiteNumber(post.diameterMm, finiteNumber(specNumber(post), 0))
-      const bore = finiteNumber(bushing.innerDiameterMm, finiteNumber(specNumber(bushing), diameter))
-      gaps.push(Math.max(0, bore - diameter))
-    }
-    const worst = Math.max(...gaps)
-    const best = Math.min(...gaps)
-    const status = best >= 0.01 && worst <= 0.35 ? 'pass' : (worst <= 0.6 ? 'warn' : 'fail')
-    checks.push(makeCheck('guide-fit', '导柱/导套配合', status,
-      count + ' 对导向配合，单边间隙 ' + best.toFixed(2) + '–' + worst.toFixed(2) + ' mm（H7/g6 目标 0.01–0.35）',
-      Number(worst.toFixed(3)), 0.35))
-  } else {
-    checks.push(makeCheck('guide-fit', '导柱/导套配合', 'warn', '加工计划缺少导柱/导套数据，无法校核配合间隙'))
-  }
+  const fits = arrayOf(plan.guideFits)
+  const guideRows = posts.map((post, index) => {
+    const bushing = bushings[index]
+    const limits = fits[index]?.running
+    const shaft = Number(post.modelShaftDiaMm)
+    const bore = Number(bushing?.modelBoreDiaMm)
+    if (!limits || !Number.isFinite(shaft) || !Number.isFinite(bore)) return null
+    const gap = bore - shaft
+    const valid = shaft >= limits.shaftMm[0] && shaft <= limits.shaftMm[1] &&
+      bore >= limits.holeMm[0] && bore <= limits.holeMm[1] &&
+      limits.basicMm === post.diameterMm && limits.basicMm === bushing.innerDiameterMm
+    return { index: index + 1, gap, valid, limits }
+  })
+  const measured = guideRows.filter(Boolean)
+  const failed = measured.filter((row) => !row.valid)
+  const incomplete = measured.length !== posts.length || posts.length !== bushings.length ||
+    !measured.length || fits.some((fit) => fit.needsReview)
+  const gaps = measured.map((row) => row.gap)
+  const minimum = Math.min(...gaps)
+  const maximum = Math.max(...gaps)
+  const message = !measured.length ? '缺少导柱或导套极限尺寸，请核对目录规格' :
+    measured.length + ' 对导向副，模型直径间隙 ' + minimum.toFixed(4) + ' 至 ' + maximum.toFixed(4) +
+    ' mm，单边 ' + (minimum / 2).toFixed(5) + ' 至 ' + (maximum / 2).toFixed(5) + ' mm' +
+    (failed.length ? '，超差序号 ' + failed.map((row) => row.index).join('、') : '') +
+    (incomplete ? '，部分极限尺寸待复核' : '')
+  checks.push(makeCheck('guide-fit', '导柱/导套配合', failed.length ? 'fail' : incomplete ? 'warn' : 'pass',
+    message, measured.length ? Number(maximum.toFixed(6)) : null, null))
+
 
   // 2) 导套压入长度（导套长度 / 上模座厚度）与导柱压入长度
   const upperShoe = plateById['upper-shoe'] || plates.find((plate) => /upper-shoe|上模座/.test(String((plate && plate.role) || (plate && plate.id) || ''))) || null
@@ -105,16 +113,15 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
   }
   const planDowels = arrayOf(fasteners.dowels).concat(arrayOf(fasteners.upperDowels))
   if (dowelFeatures.length || planDowels.length) {
-    const bad = dowelFeatures.filter((item) => {
-      const fit = textOf(item.feature.fit)
-      return fit && !/H7\/(m6|n6|p6)/i.test(fit) && !/m6|n6|p6/i.test(fit)
-    })
-    const status = bad.length === 0 ? 'pass' : 'warn'
+    const bad = dowelFeatures.filter(({ feature }) =>
+      feature.fit !== 'H7/m6' || feature.limits?.type !== 'transition' ||
+      feature.limits?.basicMm !== feature.diameterMm)
+    const status = dowelFeatures.length && planDowels.length && !bad.length ? 'pass' : 'warn'
     checks.push(makeCheck('dowel-fit', '销孔配合', status,
-      '销孔特征 ' + dowelFeatures.length + ' 处、销 ' + planDowels.length + ' 支；' +
-      (bad.length ? bad.length + ' 处配合标注不是 H7/m6' : '按 H7/m6 过盈配合'), dowelFeatures.length, null))
+      '销孔特征 ' + dowelFeatures.length + ' 处、销 ' + planDowels.length + ' 支，' +
+      (status === 'pass' ? '按 H7/m6 过渡配合' : '请复核 H7/m6 极限尺寸与配对数量'), dowelFeatures.length, null))
   } else {
-    checks.push(makeCheck('dowel-fit', '销孔配合', 'warn', '加工计划缺少销孔特征/销数据'))
+    checks.push(makeCheck('dowel-fit', '销孔配合', 'warn', '缺少销孔特征或销数据，请补充后复核'))
   }
 
   // 4) 螺钉螺纹啮合长度
@@ -134,7 +141,7 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
     const minRatio = Math.min(...threadFeatureRatios)
     const status = minRatio >= 1.5 ? 'pass' : (minRatio >= 1.0 ? 'warn' : 'fail')
     checks.push(makeCheck('screw-engagement', '螺钉螺纹啮合', status,
-      '成形计划螺纹特征 ' + threadFeatureRatios.length + ' 处，最小有效啮合/直径 ' + minRatio.toFixed(2) + '（目标 ≥1.5，底线 ≥1.0）',
+      '螺纹特征 ' + threadFeatureRatios.length + ' 处，最小有效啮合/直径 ' + minRatio.toFixed(2) + '（目标 ≥1.5，底线 ≥1.0）',
       Number(minRatio.toFixed(3)), 1.5))
   } else if (screws.length) {
     const ratios = []
@@ -159,7 +166,7 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
       screws.length + ' 支螺钉，最小有效啮合/直径 ' + minRatio.toFixed(2) + '（目标 ≥1.5，底线 ≥1.0）',
       Number(minRatio.toFixed(3)), 1.5))
   } else {
-    checks.push(makeCheck('screw-engagement', '螺钉螺纹啮合', 'warn', '加工计划缺少螺钉数据'))
+    checks.push(makeCheck('screw-engagement', '螺钉螺纹啮合', 'warn', '缺少螺钉数据，请补充后复核'))
   }
 
   // 5) 顶针/回针同心与数量
@@ -207,7 +214,7 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
       checks.push(makeCheck('spring-compression', '弹簧压缩率', 'warn', '弹簧缺少自由/安装长度'))
     }
   } else {
-    checks.push(makeCheck('spring-compression', '弹簧压缩率', 'warn', '加工计划缺少弹簧数据'))
+    checks.push(makeCheck('spring-compression', '弹簧压缩率', 'warn', '缺少弹簧数据，请补充后复核'))
   }
 
   // 7) 冲头/凹模间隙
@@ -242,7 +249,7 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
   const missingFeatures = plates.filter((plate) => !Array.isArray(plate.features) || plate.features.length === 0)
   checks.push(makeCheck('feature-coverage', '板件特征清单', missingFeatures.length === 0 ? 'pass' : 'warn',
     plates.length + ' 块板、' + plates.reduce((sum, plate) => sum + arrayOf(plate.features).length, 0)
-    + ' 条特征；' + (missingFeatures.length ? missingFeatures.length + ' 块板缺 features[]' : '全部板件有特征清单'),
+    + ' 条特征；' + (missingFeatures.length ? missingFeatures.length + ' 块板缺少特征清单' : '全部板件有特征清单'),
     plates.length, null))
 
   const summary = { pass: 0, warn: 0, fail: 0 }
@@ -259,7 +266,7 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
       withStandard: planStandards.filter((item) => textOf(objectOf(item).standard)).length,
       withDataQuality: planStandards.filter((item) => textOf(objectOf(item).dataQuality)).length,
     },
-    note: '规则化细节校核：基于加工计划/成形计划字段，不替代真实配合公差分配与试模。',
+    note: '规则化细节校核：基于加工计划与成形计划，不替代真实配合公差分配与试模。',
   }
 }
 

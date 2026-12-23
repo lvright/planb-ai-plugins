@@ -518,17 +518,19 @@ export function listPurchaseInbounds(db, query = {}) {
   const from = ' FROM purchase_inbounds o LEFT JOIN suppliers s ON s.id = o.supplier_id' + where
   const totals = countAndSum(db, 'SELECT COUNT(*) AS count, COALESCE(SUM(o.amount), 0) AS amount' + from, params, ['amount'])
   const rows = all(db, 'SELECT o.*, s.code AS supplier_code, s.name AS supplier_name, s.short_name AS supplier_short_name, ' +
-    'w.name AS warehouse_name, po.number AS order_number FROM purchase_inbounds o ' +
+    'w.name AS warehouse_name, po.number AS order_number, po.status AS order_status, ' +
+    'CASE WHEN o.status = \'posted\' AND (v.source IS NULL OR v.source = \'purchase_inbound\') THEN 1 ELSE 0 END AS voidable FROM purchase_inbounds o ' +
     'LEFT JOIN suppliers s ON s.id = o.supplier_id LEFT JOIN warehouses w ON w.id = o.warehouse_id ' +
-    'LEFT JOIN purchase_orders po ON po.id = o.order_id' + where + ' ORDER BY o.date DESC, o.id DESC LIMIT ? OFFSET ?', [...params, pageSize, offset])
+    'LEFT JOIN purchase_orders po ON po.id = o.order_id LEFT JOIN vouchers v ON v.id = o.voucher_id' + where + ' ORDER BY o.date DESC, o.id DESC LIMIT ? OFFSET ?', [...params, pageSize, offset])
   return { rows, total: totals.count, page, pageSize, summary: { amount: totals.amount, count: totals.count } }
 }
 
 export function getPurchaseInbound(db, id) {
   const row = get(db, 'SELECT o.*, s.code AS supplier_code, s.name AS supplier_name, s.short_name AS supplier_short_name, ' +
-    'w.name AS warehouse_name, po.number AS order_number FROM purchase_inbounds o ' +
+    'w.name AS warehouse_name, po.number AS order_number, po.status AS order_status, ' +
+    'CASE WHEN o.status = \'posted\' AND (v.source IS NULL OR v.source = \'purchase_inbound\') THEN 1 ELSE 0 END AS voidable FROM purchase_inbounds o ' +
     'LEFT JOIN suppliers s ON s.id = o.supplier_id LEFT JOIN warehouses w ON w.id = o.warehouse_id ' +
-    'LEFT JOIN purchase_orders po ON po.id = o.order_id WHERE o.id = ?', [int(id)])
+    'LEFT JOIN purchase_orders po ON po.id = o.order_id LEFT JOIN vouchers v ON v.id = o.voucher_id WHERE o.id = ?', [int(id)])
   if (!row) throw new Error('采购入库单不存在。')
   const lines = all(db, 'SELECT l.*, m.code AS material_code, m.name AS material_name, m.spec AS material_spec, m.unit ' +
     'FROM purchase_inbound_lines l LEFT JOIN materials m ON m.id = l.material_id WHERE l.inbound_id = ? ORDER BY l.id', [int(id)])
@@ -753,7 +755,8 @@ export function listPurchaseInvoices(db, query = {}) {
   const totals = countAndSum(db, 'SELECT COUNT(*) AS count, COALESCE(SUM(i.amount), 0) AS amount, ' +
     'COALESCE(SUM(i.tax_amount), 0) AS tax_amount, COALESCE(SUM(i.total), 0) AS total' + from, params, ['amount', 'tax_amount', 'total'])
   const rows = all(db, 'SELECT i.*, s.code AS supplier_code, s.name AS supplier_name, s.short_name AS supplier_short_name, ' +
-    'po.number AS order_number, p.number AS payable_number FROM purchase_invoices i ' +
+    'po.number AS order_number, po.status AS order_status, p.number AS payable_number, ' +
+    'CASE WHEN i.status = \'posted\' AND COALESCE(p.paid_amount, 0) <= 0.004 THEN 1 ELSE 0 END AS voidable FROM purchase_invoices i ' +
     'LEFT JOIN suppliers s ON s.id = i.supplier_id LEFT JOIN purchase_orders po ON po.id = i.order_id ' +
     'LEFT JOIN payables p ON p.id = i.payable_id' + where + ' ORDER BY i.date DESC, i.id DESC LIMIT ? OFFSET ?', [...params, pageSize, offset])
   return { rows, total: totals.count, page, pageSize, summary: { amount: totals.amount, tax_amount: totals.tax_amount, total: totals.total, count: totals.count } }
@@ -761,7 +764,8 @@ export function listPurchaseInvoices(db, query = {}) {
 
 export function getPurchaseInvoice(db, id) {
   const row = get(db, 'SELECT i.*, s.code AS supplier_code, s.name AS supplier_name, s.short_name AS supplier_short_name, ' +
-    'po.number AS order_number, p.number AS payable_number FROM purchase_invoices i ' +
+    'po.number AS order_number, po.status AS order_status, p.number AS payable_number, ' +
+    'CASE WHEN i.status = \'posted\' AND COALESCE(p.paid_amount, 0) <= 0.004 THEN 1 ELSE 0 END AS voidable FROM purchase_invoices i ' +
     'LEFT JOIN suppliers s ON s.id = i.supplier_id LEFT JOIN purchase_orders po ON po.id = i.order_id ' +
     'LEFT JOIN payables p ON p.id = i.payable_id WHERE i.id = ?', [int(id)])
   if (!row) throw new Error('采购发票不存在。')
@@ -1151,4 +1155,3 @@ export function deletePurchaseReturn(db, id) {
   })
   return { deleted: true, id: doc.id }
 }
-

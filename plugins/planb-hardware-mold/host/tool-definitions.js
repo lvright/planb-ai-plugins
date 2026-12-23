@@ -5,19 +5,19 @@
  * 唯一数据字典，避免模型凭记忆编造模架、板材、压力机吨位或报价口径。
  */
 
-const ANALYZE_DESCRIPTION = '解析板件图纸并做五金冲压 DFM 预检：DXF/DWG/PDF 图纸取主视图闭合外轮廓、圆孔、比例与板厚文字；STEP/STP/IGES 薄板件取包围盒、体积、表面积、孔与板厚；STL 只取网格几何。输出板厚、展开轮廓/面积/周长、孔、折弯、重量、风险与工艺可行性判定（processFit：可以做/有条件/不建议）；不建议的产品会明确给出替代工艺，后续 hardware_scheme_generate 将拒绝生成模具方案。'
+const ANALYZE_DESCRIPTION = '解析板件图纸并做五金冲压工艺预检：从二维图纸或三维模型提取外形、板厚、展开尺寸、孔与开口、折弯、重量和风险，给出工艺可行性判定（可以做 / 有条件 / 不建议）；不建议的产品会说明替代工艺，后续生成方案会拒绝。'
 
-const STANDARD_PARTS_DESCRIPTION = '查询五金冲压模具标准件与材料目录：模架系列、导柱导套、冲头、凹模镶块、模具弹簧、内六角螺钉、圆柱销、卸料螺钉、定位销、侧导板、氮气弹簧，以及板材与模具钢参数。按类别、关键词、直径/长度筛选，返回规格与参考单价。'
+const STANDARD_PARTS_DESCRIPTION = '查询五金冲压模具标准件与材料目录：模架系列、导柱导套、冲头、凹模镶块、模具弹簧、内六角螺钉、圆柱销、卸料螺钉、定位销、侧导板、氮气弹簧，以及板材与模具钢参数。按类别、关键词、直径或长度筛选，返回规格与参考单价。'
 
-const SCHEME_DESCRIPTION = '由板件图纸或 STEP 成形件生成五金模具方案。平板件走冷冲压链路（单工序/复合/连续模、排样、冲裁/折弯力、模架/冲头/标准件 BOM）；STEP 装配中的深拉深外壳（analysis.processType=deep-draw）自动走成形模链路（拉深凸/凹模、压边圈、顶件、GB/T 标准件、拉深力/压边力/毛坯/DFM）。detail=schematic 为快速示意，detail=machining 生成加工级几何、XCAF 装配、逐件 STEP、HLR 加工图与干涉检查；成形件 detail=machining 出 4 张成形模图纸（总装/工序/工作零件/明细）。生成前先做工艺可行性闸门；缺参数按默认值生成并列出假设，报价是估算不是厂商报价单。'
+const SCHEME_DESCRIPTION = '由板件图纸或成形件三维模型生成五金模具方案。平板件走冷冲压链路（单工序 / 复合 / 连续模、排样、冲裁与折弯力、模架、冲头与标准件清单）；深拉深外壳自动走成形模链路（拉深凸模与凹模、压边圈、顶件、标准件、拉深力与压边力、毛坯与工艺注意项）。detail=machining 生成加工级几何、带名称的装配、逐件三维零件、加工图纸与干涉检查；detail=schematic 为快速示意。成形件加工级出 4 张成形模图纸（总装、工序、工作零件、明细）。生成前先做工艺可行性闸门；缺参数按默认值生成并列出假设，报价是估算不是厂商报价单。交付文件默认使用中文文件名，方案名建议使用中文。'
 
-const BUILD3D_DESCRIPTION = '按已有 .hmold 方案重建模具 3D 装配。detail=machining 为加工级：板件真实开孔/开框、冲头与凹模镶块实体、导向件/弹簧/紧固件实体、XCAF 命名着色装配 STEP、逐件 STEP、装配与干涉/间隙报告；detail=schematic 为盒体示意图装配。输出 STEP/STL、等轴测 SVG，并更新 .hmold 中的 3D 预览网格。'
+const BUILD3D_DESCRIPTION = '按已有五金模具方案重建三维装配。加工级会做板件真实开孔与开框、冲头与凹模镶块实体、导向件、弹簧与紧固件实体，并生成带名称与颜色的装配模型、逐件三维零件、装配与干涉检查结果；示意级为外形盒体示意装配。输出模具三维装配模型、网格模型与等轴测图，并更新交互方案中的三维预览。'
 
-const DRAWINGS2D_DESCRIPTION = '按已有 .hmold 方案重建 2D 模具图纸：模具总装图（A1）、排样图（A3）、凸模固定板/凹模板（A2）、零件明细与技术要求（A2）。detail=machining 用真实 HLR 投影与 DXF DIMENSION 实体出图；detail=schematic 为参数化示意图纸。输出 DXF/SVG/PDF/PNG。公差带只是参考文本，不是经审签的正式模具图纸。'
+const DRAWINGS2D_DESCRIPTION = '按已有五金模具方案重建二维模具图纸：模具总装图（A1）、排样图（A3）、凸模固定板与凹模板（A2）、零件明细与技术要求（A2）；成形模对应成形模总装图、成形工序与排样图、工作零件图、零件明细与技术条件。加工级按实体投影出图并带尺寸标注；示意级为参数化示意图纸。默认输出中文文件名的二维图纸，计算环境支持时另出打印版与图片。公差带只是参考文本，不是经审签的正式模具图纸。'
 
-const QUOTE_DESCRIPTION = '按已有 .hmold 方案重算报价：可调整订单数量、地区费率、精度等级、加工模式与试模轮次，输出新的成本明细、分组占比、敏感性与报价单（CSV/Markdown），并更新 .hmold 中的报价页。不改变模具设计。'
+const QUOTE_DESCRIPTION = '按已有五金模具方案重算报价：可调整订单数量、地区费率、精度等级、加工模式与试模轮次，输出新的报价单、报价明细、分组占比与敏感性分析，并更新交互方案中的报价页。不改变模具设计。'
 
-const SIMULATION_DESCRIPTION = '对成形模做 P3 仿真桥接：从 analysis/design 生成拉深成形 CalculiX 输入 deck（壳单元板料 + 位移驱动凸模 + 材料/边界）、run-ccx 脚本与 README；检测本机 ccx/openInjMoldSim/OpenFOAM；run=false 只导出 deck，run=true 实际运行 CalculiX 并解析 FRD/DAT 的最大位移、von Mises、减薄；无求解器时 status=solver-missing，不伪造 FEA 数值。结果是简化位移驱动模型，不是完整模具型面接触仿真。'
+const SIMULATION_DESCRIPTION = '对深拉深成形件做成形仿真：准备位移驱动的板料成形简化模型并检测本机计算环境；可选择实际求解，求解成功时给出最大位移、应力与减薄，没有可用求解器或未求解时不提供任何仿真数值。结果基于简化假设，不是完整模具型面接触仿真，不能替代专业仿真与试模。'
 
 const REFERENCE_DESCRIPTION = '查看 planb-hardware-mold 插件的能力范围、输入格式与依赖、选项与默认值、产物清单、模架/板材/费率数据口径、工艺可行性闸门、工作流与能力边界。开始五金模具任务前先调用一次。'
 
@@ -33,7 +33,7 @@ export const TOOL_INPUT_ANALYZE = {
       productType: { type: 'string', enum: ['auto', 'flat', 'bracket', 'enclosure', 'contact', 'spring', 'shaft', 'deep-draw', 'machined', 'plastic', 'assembly'], description: '产品类型，用于工艺可行性判定；不确定时传 auto。深拉深/机加工块/塑料/装配体会被拒绝或降级判定并给替代工艺。' },
       componentName: { type: 'string', description: 'STEP 装配体中目标组件名（如“下盖/下壳”）；省略时自动按名称优先匹配下壳/下盖/lower/bottom。' },
       quantity: { type: 'number', description: '预计订单件数（用于工艺可行性判定，<500 件会被判定开模不经济）；可省略。' },
-      name: { type: 'string', description: '输出目录名，默认取图纸文件名。' },
+      name: { type: 'string', description: '输出目录名，建议使用中文方案名；省略时取图纸文件名。' },
     },
     required: ['path'],
     additionalProperties: false,
@@ -71,7 +71,7 @@ const OPTION_PROPERTIES = {
   dieLife: { type: 'string', enum: ['standard', 'long'], description: '模具寿命档：standard 约 30 万冲次 / long 约 100 万冲次，默认 standard。' },
   pressTonnageT: { type: 'number', description: '覆盖压力机吨位（吨）；0=按冲裁/折弯力自动推荐。' },
   productType: { type: 'string', enum: ['auto', 'flat', 'bracket', 'enclosure', 'contact', 'spring', 'shaft', 'deep-draw', 'machined', 'plastic', 'assembly'], description: '产品类型，用于工艺可行性闸门；不确定传 auto。' },
-  detail: { type: 'string', enum: ['schematic', 'machining'], description: '几何精细度：schematic（默认，快速示意装配与示意图纸）/ machining（板件真实开孔、冲头/凹模实体、XCAF 装配、HLR 加工图、干涉检查；耗时长）。' },
+  detail: { type: 'string', enum: ['schematic', 'machining'], default: 'machining', description: '默认 machining，生成开孔板件、冲头、凹模实体、带名称的装配、加工图纸与干涉检查，耗时较长。快速示意请指定 schematic。' },
   build2d: { type: 'boolean', description: '是否生成 2D 图纸，默认 true。' },
   build3d: { type: 'boolean', description: '是否生成 3D 装配，默认 true。' },
   buildPdf: { type: 'boolean', description: '是否把 DXF 转 PDF/PNG（需要 matplotlib），默认 true。' },
@@ -85,7 +85,7 @@ export const TOOL_SCHEME_GENERATE = {
     properties: {
       path: { type: 'string', description: '工作区内板件图纸路径（STEP/STP/IGES/STL/DXF/DWG/PDF）；与 analysis 二选一。' },
       analysis: { type: 'string', description: '已有 hardware_input_analyze 产出的 input/analysis.json 路径；与 path 二选一。' },
-      name: { type: 'string', description: '方案名（同时作为输出目录 hardware-mold/<name>/），默认取板件文件名。' },
+      name: { type: 'string', description: '方案名（同时作为输出目录和方案文件名），建议使用中文方案名；省略时取板件文件名。' },
       overwrite: { type: 'boolean', description: '同名输出已存在时是否覆盖，默认 false；覆盖会先删除旧产物。' },
       options: { type: 'object', description: '可选：把下面所有选项打包传入；与扁平参数合并，扁平参数优先。', properties: OPTION_PROPERTIES, additionalProperties: false },
       ...OPTION_PROPERTIES,
@@ -100,9 +100,9 @@ export const TOOL_BUILD3D = {
   parameters: {
     type: 'object',
     properties: {
-      scheme: { type: 'string', description: '工作区内 .hmold 方案文件或 report.json 路径。' },
+      scheme: { type: 'string', description: '工作区内五金模具方案文件路径（默认文件名 五金模具方案.hmold）。' },
       formats: { type: 'array', items: { type: 'string', enum: ['step', 'stl', 'svg'] }, description: '输出格式，默认 step/stl/svg。' },
-      detail: { type: 'string', enum: ['schematic', 'machining'], description: '覆盖方案的几何精细度；省略时沿用方案 detail。' },
+      detail: { type: 'string', enum: ['schematic', 'machining'], description: '覆盖方案的几何精细度；省略时沿用方案设置。' },
       overwrite: { type: 'boolean', description: '是否覆盖已有 3D 产物，默认 true。' },
     },
     required: ['scheme'],
@@ -116,9 +116,9 @@ export const TOOL_DRAWINGS2D = {
   parameters: {
     type: 'object',
     properties: {
-      scheme: { type: 'string', description: '工作区内 .hmold 方案文件或 report.json 路径。' },
-      formats: { type: 'array', items: { type: 'string', enum: ['dxf', 'svg', 'pdf', 'png'] }, description: '输出格式，默认 dxf/svg，Python 可用时补 pdf/png。' },
-      detail: { type: 'string', enum: ['schematic', 'machining'], description: '覆盖方案的几何精细度；省略时沿用方案 detail。' },
+      scheme: { type: 'string', description: '工作区内五金模具方案文件路径（默认文件名 五金模具方案.hmold）。' },
+      formats: { type: 'array', items: { type: 'string', enum: ['dxf', 'svg', 'pdf', 'png'] }, description: '图纸输出格式，默认二维图纸与矢量图；计算环境支持时补打印版与图片。' },
+      detail: { type: 'string', enum: ['schematic', 'machining'], description: '覆盖方案的几何精细度；省略时沿用方案设置。' },
       overwrite: { type: 'boolean', description: '是否覆盖已有图纸，默认 true。' },
     },
     required: ['scheme'],
@@ -132,7 +132,7 @@ export const TOOL_QUOTE = {
   parameters: {
     type: 'object',
     properties: {
-      scheme: { type: 'string', description: '工作区内 .hmold 方案文件或 report.json 路径。' },
+      scheme: { type: 'string', description: '工作区内五金模具方案文件路径（默认文件名 五金模具方案.hmold）。' },
       quantity: { type: 'number', description: '订单件数；省略沿用方案。' },
       region: { type: 'string', description: '地区费率 id；省略沿用方案。' },
       precision: { type: 'string', enum: ['standard', 'precision', 'high'], description: '精度等级；省略沿用方案。' },
@@ -152,10 +152,10 @@ export const TOOL_SIMULATION = {
   parameters: {
     type: 'object',
     properties: {
-      analysis: { type: 'string', description: 'analysis.json 路径（工作区内相对路径或绝对路径）；省略时尝试 hardware-mold/<name>/input/analysis.json。' },
-      name: { type: 'string', description: '方案名；缺省从 analysis 文件名推导。' },
-      run: { type: 'boolean', description: 'true 时实际运行 CalculiX（需要 ccx），默认 false 只生成 deck/脚本/README。' },
-      detectPath: { type: 'string', description: '可选：额外探测求解器的 PATH/目录，测试 solver-missing 分支时使用。' },
+      analysis: { type: 'string', description: '已有板件分析结果路径（板件分析产出的 input/analysis.json，工作区内相对路径或绝对路径）。' },
+      name: { type: 'string', description: '方案名，建议使用中文方案名；省略时从分析结果推导。' },
+      run: { type: 'boolean', description: '是否实际执行成形计算，默认否，只做计算准备。' },
+      detectPath: { type: 'string', description: '可选：额外指定求解器所在目录。' },
       material: { type: 'string', description: '材料 id；缺省取 analysis 的 materialHint 或 SPCC。' },
       quantity: { type: 'number', description: '订单件数，用于解析式校核兜底。' },
     },
@@ -188,18 +188,16 @@ export const HARDWARE_TOOL_DEFINITIONS = {
 }
 
 export const REFERENCE = [
-  '# planb-hardware-mold · 五金模具工程',
+  '# 五金模具工程 · 使用参考',
   '',
-  '由板件图纸生成冷冲压五金模具方案：展开/DFM 分析 → 工艺判定 → 模具类型与排样 → 模架/模板/冲头/凹模设计 → 冲裁/折弯力与压力机校核 → 标准件 BOM → 制造工艺与交期 → 报价 → 2D 模具图纸 + 3D 装配 + .hmold 交互方案。',
+  '由板件图纸或成形件三维模型生成冷冲压五金模具方案：展开与工艺预检 → 模具类型与排样 → 模架/模板/冲头/凹模设计 → 冲裁/折弯力与压力机校核 → 标准件与物料清单 → 制造工艺与交期 → 报价 → 二维图纸 + 三维装配 + 交互方案。交付文件使用中文文件名，方案名建议也用中文。',
   '',
   '## 1. 输入格式',
   '',
-  '- DXF：首选。复用 planb-cadquery 的图纸解析（视图切分 + 比例标定），取主视图闭合外轮廓、圆孔与板厚文字；没有板厚时用参数或材料默认板厚。',
-  '- DWG：先转 DXF（ODA File Converter 优先），转换失败会明确报错。',
-  '- PDF：自动提取图框内主视图（优先同目录配套 DWG/DXF 的几何；纯 PDF 矢量为实验路径）。',
-  '- STEP / STP / IGES：cadquery/OCP 读入薄板件，取包围盒、体积、表面积、孔与板厚；展开轮廓按投影近似，会写 warning。',
-  '- STL：网格体积/面积/包围盒可用；孔、板厚与折弯不可靠，工艺判定会给 conditional。',
-  '- 2D 图纸没有板厚就不会有真实 3D：未传 thicknessMm 且图纸文字解析不到时按材料默认板厚（1.5 mm）假设并在报告与 warnings 标注。',
+  '- 二维图纸（DXF/DWG/PDF）：取主视图闭合外轮廓、圆孔与板厚文字；DWG 会先转成 DXF，转换失败会说明原因。',
+  '- 三维模型（STEP/STP/IGES）：取外形、体积、表面积、孔与板厚；展开轮廓按投影近似，会在提示里说明。',
+  '- 三维网格（STL）：可读体积、面积与外形；孔、板厚与折弯不可靠，工艺判定会给“有条件通过”。',
+  '- 二维图纸未标注板厚：未传板厚且图纸文字解析不到时，按材料默认板厚（1.5 mm）假设，并在报告与提示中标注。',
   '',
   '## 2. 选项（hardware_scheme_generate）',
   '',
@@ -213,17 +211,18 @@ export const REFERENCE = [
   '- machining：standard/fast（加急会缩短交期并提高费率）。',
   '- tryoutRuns：试模轮次默认 2；toleranceGrade：normal/fine；dieLife：standard/long。',
   '- pressTonnageT：覆盖压力机吨位，0=自动；productType：工艺判定用，不确定传 auto。',
-  '- detail：schematic（默认，约 10–30 秒，示意装配与示意图纸）/ machining（加工级：板件开孔、冲头/凹模实体、XCAF 命名装配 STEP、逐件 STEP、HLR 加工图与干涉检查，较慢）。',
-  '- build2d / build3d / buildPdf：控制 2D 图纸、3D 装配与 PDF/PNG 转换，默认全开。',
+  '- name：方案名，同时作为输出目录与方案文件名，建议使用中文方案名。',
+  '- detail 默认 machining，生成开孔板件、冲头、凹模实体、带名称的装配、逐件三维零件、加工图纸与干涉检查。schematic 为快速示意。',
+  '- build2d / build3d / buildPdf：控制二维图纸、三维装配与打印版/图片转换，默认全开。',
   '',
-  '## 3. 输出（工作区 hardware-mold/<name>/）',
+  '## 3. 输出（工作区 hardware-mold/<name>/，以下为交付文件）',
   '',
-  '- <name>.hmold：交互方案 JSON（schema planb-hardware-mold/scene/v1），右侧预览：概览 / 3D / 2D 图纸 / BOM / 工艺 / 报价 / 风险。',
-  '- report.json：全量结构化报告；scheme.md：方案说明书；report.html：自包含报告；process.md：工艺卡；quote.md：报价单。',
-  '- bom.csv、standard-parts.csv、process.csv、quote.csv。',
-  '- drawings/01-die-assembly、02-strip-layout、03-punch-die-plate、04-parts-detail：DXF + SVG，Python 可用时另出 PDF/PNG。',
-  '- 3d/die-assembly.step（detail=machining 时为 XCAF 命名/着色装配）、.stl、isometric.svg、machining-plan.json、parts-manifest.json、parts/<id>.step、assembly-report.json、preview-meshes.json。',
-  '- input/analysis.json、input/input-report.md、input/product-mesh.json、input/product.step（Python 可用时）。',
+  '- 五金模具方案.hmold：交互方案，右侧预览：概览 / 三维 / 二维图纸 / 物料清单 / 工艺 / 报价 / 风险。',
+  '- 方案说明书.md；方案报告.html；工艺说明.md；报价单.md；供应商询价包.md。',
+  '- 物料清单.csv、标准件清单.csv、工艺路线.csv、报价明细.csv。',
+  '- drawings/01-模具总装图、02-排样图、03-凸模固定板与凹模板、04-零件明细与技术要求（成形模为 01-成形模总装图、02-成形工序与排样图、03-工作零件图、04-零件明细与技术条件）：默认输出二维图纸与矢量图，计算环境支持时另出打印版与图片。',
+  '- 3d/模具装配.step、模具装配.stl、等轴测图.svg；逐件三维零件在 3d/parts/ 下。',
+  '- 内部工作文件（方案报告、加工计划、成形计划、装配报告、零件清单、预览网格、板件分析结果与中间模型等）只供后续工具使用，不要作为交付物展示，也不要在回答里引用。',
   '',
   '## 4. 数据口径',
   '',
@@ -237,40 +236,40 @@ export const REFERENCE = [
   '## 5. 工作流',
   '',
   '1. 上传/放置板件图纸到工作区。',
-  '2. hardware_input_analyze → 核对板厚、展开尺寸、孔、折弯与 DFM 风险；2D 图必须确认板厚。',
+  '2. hardware_input_analyze → 核对板厚、展开尺寸、孔、折弯与 DFM 风险；二维图纸必须确认板厚。',
   '3. hardware_scheme_generate → 全链路产物；把模具类型、模架、压力机、交期、总价与假设写进回答。',
   '4. 改设计/补出图/重报价分别用 hardware_3d_build / hardware_2d_drawings / hardware_quote，不要整条链重跑。',
-  '5. 成形件需要 FEA 桥接时用 hardware_simulation（run=false 只导出 deck，run=true 需本机 ccx）。',
-  '6. 交付：.hmold + scheme.md + 主要 2D DXF + 3D STEP + 报价单一次 present。',
+  '5. 成形件需要成形仿真时用 hardware_simulation（默认只准备计算，运行求解需要本机有可用求解器）。',
+  '6. 交付：五金模具方案.hmold + 方案说明书.md + 主要二维图纸 + 三维装配模型 + 报价单一次 present；全部使用中文文件名，不 present 内部工作文件。',
   '',
   '## 6. 能力边界（必须如实转述）',
   '',
-  '- 平板件覆盖冷冲压：冲裁、冲孔、折弯（单工序/复合/连续模）；STEP 成形件覆盖单次/多工序深拉深成形模估算；翻边、精冲、热冲压、压铸/锻造模不在范围内。',
-  '- 排样、间隙、冲裁力、折弯力、拉深力/压边力、模架与模板结构都是规则化工程估算；成形路径另有 hardware_simulation 的 CalculiX 位移驱动简化 deck，但不是完整模具型面/接触/回弹 FEA，不能替代专业冲压仿真与试模。',
-  '- detail=machining 的 2D 图纸使用 HLR 投影与 DXF DIMENSION 实体，但公差带只是按精度等级的参考文本，不是经审签的正式模具图，不能直接下发加工。',
-  '- detail=schematic 的 3D 装配是盒体示意；machining 会真实开孔/开框并生成冲头/凹模实体，但仍不含螺纹、公差配合与热处理变形。',
+  '- 平板件覆盖冷冲压：冲裁、冲孔、折弯（单工序/复合/连续模）；成形件三维模型覆盖单次/多工序深拉深成形模估算；翻边、精冲、热冲压、压铸/锻造模不在范围内。',
+  '- 排样、间隙、冲裁力、折弯力、拉深力/压边力、模架与模板结构都是规则化工程估算；成形路径另有位移驱动简化计算，但不是完整模具型面/接触/回弹有限元分析，不能替代专业冲压仿真与试模。',
+  '- 加工级二维图纸按实体投影出图并带尺寸标注，但公差带只是按精度等级的参考文本，不是经审签的正式模具图，不能直接下发加工。',
+  '- 示意级三维装配是盒体示意；加工级会真实开孔/开框并生成冲头/凹模实体，但仍不含螺纹、公差配合与热处理变形。',
   '- 报价是参数化估算：板材价、标准件价格、工时与费率均为参考区间，不是厂商报价单；实际价格随地区、供应商、精度与交期波动。',
-  '- 没有试模、真实模具型面接触仿真、回弹补偿、模具寿命与安全校核；成形件 STEP 常为热仿真简化实体，壁厚非均匀，必须提供实际料厚/展开图；量产可行性结论由用户/模具厂复核。',
-  '- 未检测到 Python 环境时：方案/BOM/工艺/报价/2D SVG/DXF/.hmold 仍生成，3D STEP/STL 与 PDF/PNG 跳过并给出警告。',
+  '- 没有试模、真实模具型面接触仿真、回弹补偿、模具寿命与安全校核；成形件三维模型常为热仿真简化实体，壁厚非均匀，必须提供实际料厚/展开图；量产可行性结论由用户/模具厂复核。',
+  '- 未检测到可用几何分析环境时：方案、物料清单、工艺、报价、二维图纸与交互方案仍生成，三维装配模型与打印版/图片跳过并给出提示。',
   '',
   '## 7. 失败与降级',
   '',
-  '- 输入无法解析：返回明确中文错误（缺依赖/缺 ODA/图纸无闭合轮廓），不要连续重试同一输入。',
-  '- 2D 板厚缺失：按材料默认板厚 1.5 mm 假设并标注，回答里必须列出。',
-  '- 3D 布尔失败：降级盒体/圆柱示意并写 warnings；STEP 仍尽量导出。',
-  '- Python 缺失：3D 输入分析会失败；2D/STL 走降级路径，方案、表格与 SVG 仍可完成。',
+  '- 输入无法解析：返回明确中文错误（缺组件/缺转换工具/图纸无闭合轮廓），不要连续重试同一输入。',
+  '- 二维图纸板厚缺失：按材料默认板厚 1.5 mm 假设并标注，回答里必须列出。',
+  '- 三维布尔失败：降级盒体/圆柱示意并给出提示；三维模型仍尽量导出。',
+  '- 计算环境缺失：三维输入分析会失败；二维图纸与三维网格走降级路径，方案、表格与示意图纸仍可完成。',
   '',
   '## 8. 工艺可行性闸门（生成前判定，不建议的产品不生成）',
   '',
   '可以做（suitable）：金属薄板冲压件——板材在支持列表内、板厚 0.2–4 mm、展开最大边 <= 1000 mm、单实体、孔数 >= 1、最小孔径 >= 板厚、孔边距 >= 1.2 倍板厚、折弯数 <= 3、订单 >= 2000 件。',
-  '有条件通过（conditional）：材料未指定/不在目录、板厚 4–6 mm、订单 500–2000 件、高精度、孔边距 1.0–1.2t、折弯半径 < 1t、不锈钢/高强钢、连续模折弯站 > 3、2D 成形件轮廓近似展开、STL 网格输入。',
+  '有条件通过（conditional）：材料未指定/不在目录、板厚 4–6 mm、订单 500–2000 件、高精度、孔边距 1.0–1.2t、折弯半径 < 1t、不锈钢/高强钢、连续模折弯站 > 3、二维成形件轮廓近似展开、三维网格输入。',
   '不建议（not-recommended，直接拒绝且不生成方案文件）：',
   '- 非金属材料：塑料/橡胶/硅胶/木材/玻璃/陶瓷/复合材料/碳纤维；',
-  '- 产品类型：厚块料/铸锻件/机加工块、多实体装配、微型件（最大边 < 5 mm）；STEP 成形件按成形路径单独判定，不适用 2D 平板件闸门。',
+  '- 产品类型：厚块料/铸锻件/机加工块、多实体装配、微型件（最大边 < 5 mm）；成形件三维模型按成形路径单独判定，不适用二维平板件闸门。',
   '- 几何/规模：板厚 > 6 mm 或 < 0.1 mm、展开最大边 > 1500 mm；',
   '- 订单 < 500 件（开模不经济）。',
   '替代工艺示例：塑料件→注塑模/3D 打印；厚板/铸锻件→CNC/铸造/锻造；多实体装配→拆件分别开模；深拉深→拉深模/专业冲压厂；小批量→激光切割+折弯/CNC/3D 打印；微型件→精密冲压/蚀刻/激光。',
   'productType 参数：auto/flat/bracket/enclosure/contact/spring/shaft/deep-draw/machined/plastic/assembly；不确定传 auto。',
   '拒绝时工具返回 ok:false，错误信息包含原因、替代工艺与“未生成任何模具方案文件”；不要把拒绝改写成“已生成”。',
-  '五金模具（冲压/钣金）与注塑模具是两套独立插件：金属薄板件在本插件处理；注塑插件会拒绝钣金件并提示改用五金模具插件。',
+  '五金模具（冲压/钣金）与注塑模具是两套独立方案：金属薄板件在本流程处理；注塑方案不处理钣金件，会提示改用五金模具方案。',
 ].join('\n')

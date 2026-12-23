@@ -87,18 +87,18 @@ def import_dependencies():
     try:
         import ezdxf
     except ImportError as exc:
-        raise DependencyError("需要 ezdxf 才能读取 DXF 图纸：python3 -m pip install ezdxf（" + str(exc) + "）")
+        raise DependencyError("缺少二维图纸处理组件，无法读取图纸，请检查计算环境配置后重试")
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError as exc:
-        raise DependencyError("需要 matplotlib 才能把 DXF 渲染成 PDF：python3 -m pip install matplotlib（" + str(exc) + "）")
+        raise DependencyError("缺少图纸打印组件，无法生成打印版图纸，请检查计算环境配置后重试")
     try:
         from ezdxf.addons.drawing import Frontend, RenderContext
         from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
     except ImportError as exc:
-        raise DependencyError("ezdxf 的绘图扩展不可用：" + str(exc))
+        raise DependencyError("二维图纸绘图组件不可用，请检查计算环境配置后重试")
     return ezdxf, matplotlib, plt, RenderContext, Frontend, MatplotlibBackend
 
 
@@ -242,7 +242,7 @@ def run_render(request):
                 pass
             continue
         if not os.path.isfile(output_pdf) or os.path.getsize(output_pdf) < 200:
-            warnings.append("图纸 " + stem + " 没有生成有效 PDF")
+            warnings.append("图纸 " + stem + " 没有生成有效打印版")
             continue
         files.append({
             "id": stem,

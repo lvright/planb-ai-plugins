@@ -43,12 +43,12 @@ def load_masks(step_path, drawing_png, direction, out_dir):
         "strokeWidth": 1.4,
         "projectionDir": tuple(direction),
     })
-    svg_path = os.path.join(out_dir, "model-projection.svg")
+    svg_path = os.path.join(out_dir, "模型投影.svg")
     with open(svg_path, "w", encoding="utf-8") as handle:
         handle.write(svg)
     doc = fitz.open(svg_path)
     pix = doc[0].get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-    model_png = os.path.join(out_dir, "model-projection.png")
+    model_png = os.path.join(out_dir, "模型投影.png")
     pix.save(model_png)
     doc.close()
 
@@ -59,7 +59,7 @@ def load_masks(step_path, drawing_png, direction, out_dir):
         model_gray = model_gray[:, :, 0]
     drawing_gray = cv2.imread(drawing_png, cv2.IMREAD_GRAYSCALE)
     if drawing_gray is None:
-        raise RuntimeError("无法读取图纸视图 PNG：" + drawing_png)
+        raise RuntimeError("无法读取图纸视图图片：" + drawing_png)
 
     model_mask = (model_gray < 200).astype(np.uint8)
     drawing_mask = (drawing_gray < 200).astype(np.uint8)
@@ -114,7 +114,7 @@ def compare_masks(model_mask, drawing_mask, out_dir):
     overlay[model_mask > 0] = (0, 0, 255)        # 模型投影 = 红色
     both = np.logical_and(drawing_mask > 0, model_mask > 0)
     overlay[both] = (0, 128, 0)                  # 重合 = 绿色
-    overlay_path = os.path.join(out_dir, "overlay.png")
+    overlay_path = os.path.join(out_dir, "重投影对比.png")
     cv2.imwrite(overlay_path, overlay)
 
     diagonal = math.hypot(w, h)
@@ -131,7 +131,7 @@ def compare_masks(model_mask, drawing_mask, out_dir):
 
 def main():
     if len(sys.argv) < 2:
-        raise SystemExit("usage: drawing_compare.py <json-config>")
+        raise SystemExit("缺少对比请求")
     cfg = json.loads(sys.argv[1])
     step = cfg.get("step")
     drawing_png = cfg.get("drawingPng")
@@ -139,9 +139,9 @@ def main():
     direction_name = cfg.get("direction") or "front"
     direction = cfg.get("projectionDir") or DIRECTIONS.get(direction_name) or DIRECTIONS["front"]
     if not step or not os.path.isfile(step):
-        raise SystemExit("STEP 文件不存在：" + str(step))
+        raise SystemExit("三维模型文件不存在：" + str(step))
     if not drawing_png or not os.path.isfile(drawing_png):
-        raise SystemExit("图纸视图 PNG 不存在：" + str(drawing_png))
+        raise SystemExit("图纸视图图片不存在：" + str(drawing_png))
     os.makedirs(out_dir, exist_ok=True)
     model_crop, drawing_crop, model_png, info = load_masks(step, drawing_png, direction, out_dir)
     import numpy as np
@@ -177,5 +177,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print(MARKER + json.dumps({"ok": False, "error": str(exc), "trace": traceback.format_exc(limit=2)}, ensure_ascii=False))
+        message = str(exc) if str(exc).startswith(("三维模型", "图纸视图", "视图为空")) else '投影对比未成功，请确认模型与图纸视图匹配后重试。'
+        print(MARKER + json.dumps({"ok": False, "error": message}, ensure_ascii=False))
         sys.exit(1)

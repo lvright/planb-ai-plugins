@@ -755,8 +755,7 @@ export default function CapaPage() {
         <>
           <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
           <Button icon="refresh" onClick={() => listQuery.reload()}>刷新</Button>
-          <Button icon="plus" variant="primary" onClick={openCreate} disabled={!canWrite}
-            title={canWrite ? '登记新的纠正预防措施' : '当前操作员没有业务写权限'}>新建 CAPA</Button>
+          {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新建 CAPA</Button> : null}
         </>
       )}
     />
@@ -837,7 +836,7 @@ export default function CapaPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy}>保存</Button>
+            {canWrite ? <Button variant="primary" onClick={save} busy={busy}>保存</Button> : null}
           </>
         )}
       >

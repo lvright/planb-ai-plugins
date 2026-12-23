@@ -11,6 +11,7 @@ import { BarChart, LineChart, Donut, MiniBars } from '../charts.jsx'
 import { Icon } from '../icons.jsx'
 import { Button, Input, Kpi, PageHeader, Section, DataTable, Badge, StatusBadge, Progress, Modal, DescriptionList } from '../ui.jsx'
 import { money, compact, date, periodLabel, qty, statusLabel } from '../format.js'
+import { openDocumentDetail, pageOfDocumentType } from '../focus.js'
 
 function valueOf(source, keys, fallback = 0) {
   if (!source) return fallback
@@ -40,14 +41,6 @@ const QUICK_LINKS = [
   { page: 'balance-sheet', label: '资产负债表', icon: 'file-text' },
   { page: 'vat-filing', label: '增值税申报', icon: 'percent' },
 ]
-
-const TRACE_PAGE_MAP = {
-  sales_order: 'sales-orders', purchase_order: 'purchase-orders', sales_outbound: 'sales-outbounds',
-  purchase_inbound: 'purchase-inbounds', sales_invoice: 'sales-invoices', purchase_invoice: 'purchase-invoices',
-  receipt: 'receipts', payment: 'payments', receivable: 'receivables', payable: 'payables',
-  work_order: 'work-orders', inspection: 'inspections', quality_inspection: 'inspections',
-  bom: 'boms', material: 'materials', purchase_requisition: 'purchase-requisitions',
-}
 
 const TRACE_ROLE_LABELS = {
   source: '源头单据', current: '当前单据', upstream: '上游单据', downstream: '下游单据', related: '关联单据',
@@ -219,13 +212,10 @@ export default function DashboardPage() {
     : null
   const openTraceNode = (node) => {
     if (!node) return
-    const page = TRACE_PAGE_MAP[node.type]
+    const page = pageOfDocumentType(node.type)
     if (!page) return
-    try {
-      window.sessionStorage.setItem('planb-erp.focus', JSON.stringify({ page, number: node.number || '', id: node.id, detail: true, at: Date.now() }))
-    } catch (error) { /* 存储不可用时仍跳转页面 */ }
+    if (!openDocumentDetail(node.type, node.id, node.number, navigate, { page })) return
     setTraceModalOpen(false)
-    navigate(page)
   }
   const traceMetaEntries = selectedTraceNode && selectedTraceNode.meta && typeof selectedTraceNode.meta === 'object'
     ? Object.entries(selectedTraceNode.meta).filter((entry) => entry[1] !== '' && entry[1] !== null && entry[1] !== undefined).slice(0, 10)
@@ -511,7 +501,7 @@ export default function DashboardPage() {
           <>
             <span className="erp-small erp-muted">点击节点查看详细信息，双击或点「打开单据」跳转；源头单据优先标记为销售订单。</span>
             <span style={{ flex: 1 }} />
-            {selectedTraceNode && TRACE_PAGE_MAP[selectedTraceNode.type] ? <Button variant="primary" icon="external-link" onClick={() => openTraceNode(selectedTraceNode)}>打开单据</Button> : null}
+            {selectedTraceNode && pageOfDocumentType(selectedTraceNode.type) ? <Button variant="primary" icon="external-link" onClick={() => openTraceNode(selectedTraceNode)}>打开单据</Button> : null}
             <Button variant="ghost" onClick={() => setTraceModalOpen(false)}>关闭</Button>
           </>
         )}
@@ -541,7 +531,7 @@ export default function DashboardPage() {
                   {traceMetaEntries.length ? (
                     <DescriptionList items={traceMetaEntries.map(([key, value]) => ({ label: key, value: String(value) }))} />
                   ) : <div className="erp-small erp-muted">该节点没有更多摘要字段。</div>}
-                  {TRACE_PAGE_MAP[selectedTraceNode.type] ? <Button size="sm" variant="primary" icon="external-link" onClick={() => openTraceNode(selectedTraceNode)}>打开单据</Button> : null}
+                  {pageOfDocumentType(selectedTraceNode.type) ? <Button size="sm" variant="primary" icon="external-link" onClick={() => openTraceNode(selectedTraceNode)}>打开单据</Button> : null}
                 </>
               ) : <div className="erp-small erp-muted">点击拓扑节点查看详细信息。</div>}
             </aside>

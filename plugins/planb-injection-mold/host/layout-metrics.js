@@ -138,6 +138,6 @@ export function wrapText(value, maxWidth, size) {
 export function layoutMetricsNote() {
   const info = layoutMetricsInfo()
   return info.estimated
-    ? '文本宽度退回保守估算（未找到 planb-cadquery 共享字宽表）'
+    ? '未找到共享字宽表，文本宽度按保守估算'
     : '文本宽度来自共享字宽表（' + (info.font || 'unknown') + '）'
 }

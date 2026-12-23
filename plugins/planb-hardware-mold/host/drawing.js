@@ -12,10 +12,10 @@ import { layoutFromDesign } from './meshes.js'
 const LAYOUT = createLayoutKernel({ textWidth })
 
 const SHEET_DEFS = [
-  { id: '01-die-assembly', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 },
-  { id: '02-strip-layout', title: '排样图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
-  { id: '03-punch-die-plate', title: '凸模固定板 / 凹模板', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
-  { id: '04-parts-detail', title: '零件明细与技术要求', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
+  { id: '01-die-assembly', fileBase: '01-模具总装图', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 },
+  { id: '02-strip-layout', fileBase: '02-排样图', title: '排样图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
+  { id: '03-punch-die-plate', fileBase: '03-凸模固定板与凹模板', title: '凸模固定板 / 凹模板', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
+  { id: '04-parts-detail', fileBase: '04-零件明细与技术要求', title: '零件明细与技术要求', sheetSize: 'A2', widthMm: 594, heightMm: 420 },
 ]
 const LAYER_COLORS = {
   FRAME: '#111827',
@@ -141,6 +141,7 @@ function polygonBounds(points) {
 class Sheet {
   constructor(sheetDef, drawingNo, sheetIndex) {
     this.id = sheetDef.id
+    this.fileBase = sheetDef.fileBase || sheetDef.id
     this.title = sheetDef.title
     this.sheetSize = sheetDef.sheetSize
     this.widthMm = sheetDef.widthMm
@@ -316,9 +317,11 @@ class Sheet {
   leader(fromPoint, elbow, toPoint, label, size = 2.3) {
     this.line('DIM', fromPoint[0], fromPoint[1], elbow[0], elbow[1])
     this.line('DIM', elbow[0], elbow[1], toPoint[0], toPoint[1])
+    const leaderEnd = this.entities.at(-1)
     this.arrow(fromPoint[0], fromPoint[1], elbow[0] - fromPoint[0], elbow[1] - fromPoint[1])
     const anchor = toPoint[0] >= elbow[0] ? 'start' : 'end'
     this.text('DIM', toPoint[0] + (anchor === 'start' ? 0.6 : -0.6), toPoint[1] - 1, label, size, anchor)
+    this.entities.at(-1).leaderEnd = leaderEnd
     this.dimCount += 1
   }
 
@@ -580,37 +583,40 @@ function openingSizeLabel(opening) {
 }
 
 function mapOpeningPoints(mapper, points, rotate = false, feedOffset = 0) {
-  return (points || []).map((point) => {
-    let x = finiteNumber(point[0])
-    let y = finiteNumber(point[1])
-    if (rotate) { x = point[1]; y = point[0] }
-    return mapPoint(mapper, x + feedOffset, y)
-  })
+  return (points || []).map(([x, y]) => mapOpeningCenter(mapper, x, y, rotate, feedOffset))
 }
 
 function mapOpeningCenter(mapper, xMm, yMm, rotate = false, feedOffset = 0) {
   let x = finiteNumber(xMm)
   let y = finiteNumber(yMm)
-  if (rotate) { x = yMm; y = xMm }
-  return mapPoint(mapper, x + feedOffset, y)
+  return rotate ? mapPoint(mapper, -y + feedOffset, x) : mapPoint(mapper, x + feedOffset, y)
 }
 
 function drawOpeningsJs(sheet, mapper, openings, rotate = false, feedOffset = 0, leaders = 0) {
   let drawn = 0
+  const counts = new Map()
+  for (const opening of openings || []) {
+    if (opening.shape === 'circle') counts.set(opening.diameterMm, (counts.get(opening.diameterMm) || 0) + 1)
+  }
   for (const opening of openings || []) {
     if (opening.shape === 'circle') {
       const center = mapOpeningCenter(mapper, opening.xMm, opening.yMm, rotate, feedOffset)
       const radius = Math.max(0.3, opening.diameterMm / 2 * mapper.scale)
       sheet.circle('PUNCH', center[0], center[1], radius)
-      if (drawn < leaders) {
+      const count = counts.get(opening.diameterMm)
+      if (leaders > 0 && count) {
+        counts.delete(opening.diameterMm)
+        leaders -= 1
         sheet.leader([center[0] + radius * 0.6, center[1] + radius * 0.6],
-          [center[0] + 9, center[1] + 9], [center[0] + 20, center[1] + 14], openingSizeLabel(opening))
+          [center[0] + 9, center[1] + 9], [center[0] + 20, center[1] + 14],
+          (count > 1 ? count + '×' : '') + openingSizeLabel(opening))
       }
     } else {
       const mapped = mapOpeningPoints(mapper, opening.points, rotate, feedOffset)
       if (mapped.length >= 3) {
         sheet.polyline('PUNCH', mapped, true)
-        if (drawn < leaders) {
+        if (leaders > 0) {
+          leaders -= 1
           const centerX = mapped.reduce((sum, point) => sum + point[0], 0) / mapped.length
           const centerY = mapped.reduce((sum, point) => sum + point[1], 0) / mapped.length
           sheet.leader([centerX, centerY], [centerX + 7, centerY + 6],
@@ -656,7 +662,8 @@ function buildContext(input, warnings) {
     stripStages || (design.processPlan && design.processPlan.stationCount) || 0, 0))
   const stages = mode === 'none' ? 1 : Math.max(1, Math.min(6, stationCount || 3))
   // 细长件长边横跨条宽、短边沿送料方向步进
-  const rotate = blankLength > pitch * 0.98 && stripWidth >= blankLength * 0.98
+  const rotate = strip.rotationDeg == null ? Math.abs(pitch - bridge - blankWidth) < Math.abs(pitch - bridge - blankLength)
+    : strip.rotationDeg === 90
   const feedSize = rotate ? blankWidth : blankLength
   const crossSize = rotate ? blankLength : blankWidth
   const openings = normalizeOpenings(product, holes)
@@ -688,7 +695,7 @@ function buildContext(input, warnings) {
   const force = design.force && typeof design.force === 'object' ? design.force : {}
   const press = design.press && typeof design.press === 'object' ? design.press : {}
   return {
-    name: String(input.name || part.name || 'hardware-mold'),
+    name: String(input.name || part.name || '五金模具方案'),
     design, analysis, options, part, product, layout, tolerance, precision,
     outline, bounds, blankLength, blankWidth, holes, punches, standardParts, strip,
     thickness, edge, bridge, mode, stripWidth, pitch, stages, utilization,
@@ -772,14 +779,14 @@ function buildSheetAssembly(ctx, sheetIndex) {
   const height = layout.heightMm
   const width = layout.widthMm
   const notes = [
-    '1. 未注公差按 ' + ctx.tolerance.label + '，未注圆角 R0.5。',
+    '1. 未注公差参考 ' + ctx.tolerance.label + '，刃口与圆角按零件图复核。',
     '2. 工作件（凹模镶块/凸模）淬火 HRC58-62，刃口粗糙度 ' + ctx.tolerance.working + '。',
     '3. 本模 ' + String(ctx.openings.length) + ' 个开口（' + String(ctx.openings.filter((i) => i.shape === 'circle').length)
       + ' 圆孔 + ' + String(ctx.profileOpenings.length) + ' 异形）在凹模面/排样图/镶块放大图中全部画出。',
     '4. 上下模座、固定板、垫板配作销孔与螺纹孔，装配后导柱导套滑动无卡滞。',
-    '4. 落料间隙单边 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3) + ' mm，试模后按断面质量微调。',
-    '5. 装配后总装高度 ' + formatMm(height, 1) + ' mm，压力机装模高度校核通过前不得试冲。',
-    '6. 示意图纸为参数化估算，不是经审签的正式模具图纸。',
+    '5. 落料间隙单边 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3) + ' mm，试模后按断面质量微调。',
+    '6. 装配后总装高度 ' + formatMm(height, 1) + ' mm，压力机装模高度校核通过前不得试冲。',
+    '7. 示意图纸为参数化估算，需另行审签。',
   ]
   sheet.prepareTemplate(notes, '技术要求', 2.1)
   sheet.drawFrame()
@@ -845,15 +852,20 @@ function buildSheetAssembly(ctx, sheetIndex) {
   if (diePlate) {
     const stripCorner = mapPoint(front, -width / 2 + 30, diePlate.z1)
     sheet.rect('STRIP', stripCorner[0], stripCorner[1], (width - 60) * scale, layout.materialThicknessMm * scale)
-    sheet.text('STRIP', stripCorner[0] + 2, stripCorner[1] + layout.materialThicknessMm * scale + 2,
-      '条料 t=' + formatMm(layout.materialThicknessMm, 2), 2.1)
+    const edge = stripCorner[0] + (width - 60) * scale
+    const above = offsetY + height * scale + 10
+    sheet.leader([edge, stripCorner[1] + layout.materialThicknessMm * scale / 2],
+      [edge - 8, above], [edge - 14, above], '条料 t=' + formatMm(layout.materialThicknessMm, 2), 2.5)
   }
   // 冲头与导向件
   for (const [index, point] of ctx.guides.entries()) {
     const bottom = mapPoint(front, point[0], 5)
     const top = mapPoint(front, point[0], height - 8)
     sheet.line('CENTER', bottom[0], bottom[1], top[0], top[1])
-    if (index === 0) sheet.text('CENTER', bottom[0] + 1.4, top[1] + 2, '导柱', 2.1, 'start', false, 90)
+    if (index === 0) {
+      const above = offsetY + height * scale + 5
+      sheet.leader(top, [top[0] - 4, above], [top[0] - 8, above], '导柱', 2.5)
+    }
   }
   for (const punch of ctx.punches) {
     if (String(punch.kind) === 'blank') {
@@ -861,7 +873,9 @@ function buildSheetAssembly(ctx, sheetIndex) {
       const retainer = layout.plates.find((plate) => plate.id === 'punch-retainer')
       const topZ = retainer ? retainer.z1 : height
       sheet.rect('PUNCH', corner[0], corner[1], ctx.blankLength * scale, (topZ - (diePlate ? diePlate.z1 : 0)) * scale)
-      sheet.text('PUNCH', corner[0] + ctx.blankLength * scale / 2, corner[1] + 20, '落料凸模', 2.1, 'middle')
+      const above = offsetY + height * scale + 10
+      sheet.leader([corner[0], offsetY + topZ * scale],
+        [corner[0] - 8, above], [corner[0] - 14, above], '落料凸模', 2.5)
     } else {
       const diameter = finiteNumber(punch.diameterMm, 8)
       const z0 = diePlate ? diePlate.z1 : 0
@@ -874,12 +888,10 @@ function buildSheetAssembly(ctx, sheetIndex) {
     }
   }
   sheet.dimV(mapPoint(front, 0, 0)[1], mapPoint(front, 0, height)[1], frontBox.x - 6, frontBox.x + 2, height, '闭合高度 ' + formatMm(height, 1))
-  let chain = 0
   for (const plate of layout.plates) {
-    const bottom = mapPoint(front, -width / 2, chain)
-    const top = mapPoint(front, -width / 2, chain + plate.thickness)
+    const bottom = mapPoint(front, -width / 2, plate.z0)
+    const top = mapPoint(front, -width / 2, plate.z1)
     sheet.dimV(bottom[1], top[1], frontBox.x + 2, frontBox.x + 8, plate.thickness)
-    chain += plate.thickness
   }
   sheet.dimH(mapPoint(front, -width / 2, 0)[0], mapPoint(front, width / 2, 0)[0],
     frontBox.y + 4, frontBox.y + 10, width, '模架宽 ' + formatMm(width, 1))
@@ -888,9 +900,9 @@ function buildSheetAssembly(ctx, sheetIndex) {
   sheet.text('TEXT', frontBox.x - 2, frontBox.y + 6, '下模座底面 Z=0', 2.2)
 
   // 俯视
-  const topScale = fitScale(width, layout.lengthMm, topBox.w - 20, topBox.h - 26)
+  const topScale = fitScale(width, layout.lengthMm, topBox.w - 20, topBox.h - 36)
   const top = makeMapper({ minX: -width / 2, minY: -layout.lengthMm / 2, maxX: width / 2, maxY: layout.lengthMm / 2 },
-    { x: topBox.x, y: topBox.y + 8, w: topBox.w, h: topBox.h - 20 }, topScale)
+    { x: topBox.x, y: topBox.y + 19, w: topBox.w, h: topBox.h - 31 }, topScale)
   const topCorner = mapPoint(top, -width / 2, -layout.lengthMm / 2)
   sheet.rect('OUTLINE', topCorner[0], topCorner[1], width * topScale, layout.lengthMm * topScale)
   const insertCorner = mapPoint(top, -ctx.insertWidth / 2, -ctx.insertLength / 2)
@@ -910,7 +922,7 @@ function buildSheetAssembly(ctx, sheetIndex) {
   if (ctx.guides.length >= 2) {
     const first = mapPoint(top, ctx.guides[0][0], ctx.guides[0][1])
     const second = mapPoint(top, ctx.guides[1][0], ctx.guides[1][1])
-    sheet.dimH(first[0], second[0], first[1] - 10, first[1] - 3,
+    sheet.dimH(first[0], second[0], topCorner[1] - 6, first[1] - 3,
       Math.abs(ctx.guides[1][0] - ctx.guides[0][0]), '导柱距 ' + formatMm(Math.abs(ctx.guides[1][0] - ctx.guides[0][0]), 1))
   }
   sheet.text('TEXT', topBox.x + topBox.w / 2, topBox.y - 4, '俯视图', 3.4, 'middle', true)
@@ -935,23 +947,26 @@ function buildSheetStrip(ctx, sheetIndex) {
   const circleCount = ctx.openings.filter((item) => item.shape === 'circle').length
   const profileCount = ctx.openings.length - circleCount
   const notes = [
-    '1. 排样按规则排样生成，条宽取标准卷宽最近档；试模前按材料宽度复核送料。',
+    ctx.mode === 'none' ? '1. 单件备料按毛坯外形加经验余量估算，按工艺卡复核。' : '1. 复核可用卷宽、轧制纹向和送料方向。图中各工位仅供排布核对。',
     '2. 搭边与边距按板厚 ' + formatMm(ctx.thickness, 2) + ' mm 取经验值。',
-    '3. 图中每个工位画出 product.openings 的全部 ' + String(ctx.openings.length) + ' 个开口：'
+    '3. 每件共 ' + String(ctx.openings.length) + ' 个开口，'
       + String(circleCount) + ' 个圆孔 + ' + String(profileCount) + ' 个异形/长槽/矩形端子口。',
-    '4. ' + (ctx.rotate ? '细长毛坯长边横跨条宽、短边沿送料方向步进。' : '毛坯长边沿送料方向布置。')
-      + '连续模另设导正销孔与侧刃。',
+    ctx.mode === 'none' ? '4. 本图不指定连续模步距。' : '4. 导正销孔、侧刃及各工位冲裁顺序另行设计。',
     '5. 材料利用率为几何估算，不含头尾料与废料带。',
   ]
   sheet.prepareTemplate(notes, '排样说明', 2)
   sheet.drawFrame()
   const content = sheet.content
-  const per1000 = ctx.stripWidth * ctx.pitch * ctx.thickness * (String(ctx.material).toUpperCase().includes('SUS') ? 7.93 : 7.85) / 1000
+  const rowCount = ctx.mode === 'double-row' ? 2 : 1
+  const spacing = ctx.crossSize + ctx.bridge
+  const rowCenters = rowCount === 2 ? [-spacing / 2, spacing / 2] : [0]
+  const density = positive(ctx.design.material?.densityGCm3, positive(ctx.product.densityGCm3, 7.85))
+  const per1000 = positive(ctx.design.strip?.materialWeightPer1000Kg, ctx.stripWidth * ctx.pitch * ctx.thickness * density / (1000 * rowCount))
   const rows = [
     ['排样方式', ctx.mode === 'none' ? '单件排样' : (ctx.mode === 'double-row' ? '双排' : '单排')],
-    ['条料宽度', formatMm(ctx.stripWidth, 1) + ' mm'],
-    ['步距', formatMm(ctx.pitch, 1) + ' mm'],
-    ['搭边 / 边距', formatMm(ctx.bridge, 1) + ' / ' + formatMm(ctx.edge, 1) + ' mm'],
+    [ctx.mode === 'none' ? '备料宽度' : '条料宽度', formatMm(ctx.stripWidth, 1) + ' mm'],
+    [ctx.mode === 'none' ? '备料长度' : '步距', formatMm(ctx.pitch, 1) + ' mm'],
+    ['搭边 / 边距', formatMm(ctx.bridge, 2) + ' / ' + formatMm(ctx.edge, 2) + ' mm'],
     ['材料利用率', formatMm(ctx.utilization, 1) + ' %'],
     ['每千件条料重量', formatMm(per1000, 1) + ' kg'],
     ['开口总数（圆 / 异形）', String(circleCount) + ' / ' + String(profileCount)
@@ -977,19 +992,16 @@ function buildSheetStrip(ctx, sheetIndex) {
   sheet.rect('STRIP', corner[0], corner[1], (stripRight - stripLeft) * scale, ctx.stripWidth * scale)
   for (let stage = 0; stage < ctx.stages; stage += 1) {
     const centerX = stage * ctx.pitch
-    const mapped = ctx.outline.map((point) => {
-      let x = finiteNumber(point[0])
-      let y = finiteNumber(point[1])
-      if (ctx.rotate) { const rotatedX = point[1]; const rotatedY = point[0]; x = rotatedX; y = rotatedY }
-      return mapPoint(mapper, centerX + x, y)
-    })
-    sheet.polyline('OUTLINE', mapped, true)
-    drawOpeningsJs(sheet, mapper, ctx.openings, ctx.rotate, centerX, stage === 0 ? 2 : 0)
-    const center = mapPoint(mapper, centerX, 0)
-    sheet.line('CENTER', center[0] - 4, center[1], center[0] + 4, center[1])
-    sheet.line('CENTER', center[0], center[1] - 4, center[0], center[1] + 4)
+    for (const offset of rowCenters) {
+      const row = { ...mapper, y: mapper.y + offset * scale }
+      sheet.polyline('OUTLINE', mapOpeningPoints(row, ctx.outline, ctx.rotate, centerX), true)
+      drawOpeningsJs(sheet, row, ctx.openings, ctx.rotate, centerX, stage === 0 && offset === rowCenters[0] ? 2 : 0)
+      const center = mapPoint(row, centerX, 0)
+      sheet.line('CENTER', center[0] - 4, center[1], center[0] + 4, center[1])
+      sheet.line('CENTER', center[0], center[1] - 4, center[0], center[1] + 4)
+    }
     sheet.text('TEXT', mapPoint(mapper, centerX, ctx.stripWidth / 2)[0],
-      mapPoint(mapper, centerX, ctx.stripWidth / 2)[1] + 3, '工位 ' + (stage + 1), 2.1, 'middle', true)
+      mapPoint(mapper, centerX, ctx.stripWidth / 2)[1] + 3, ctx.mode === 'none' ? '单件' : '工位 ' + (stage + 1), 2.1, 'middle', true)
   }
   for (let stage = 0; stage + 1 < ctx.stages; stage += 1) {
     const x = ctx.pitch * (stage + 1) - ctx.pitch / 2
@@ -997,26 +1009,25 @@ function buildSheetStrip(ctx, sheetIndex) {
     const top = mapPoint(mapper, x, ctx.stripWidth / 2)
     sheet.line('HIDDEN', bottom[0], bottom[1], top[0], top[1])
   }
-  sheet.dimH(mapPoint(mapper, 0, 0)[0], mapPoint(mapper, ctx.pitch, 0)[0],
+  sheet.dimH(mapPoint(mapper, stripLeft, 0)[0], mapPoint(mapper, stripLeft + ctx.pitch, 0)[0],
     mapPoint(mapper, 0, -ctx.stripWidth / 2)[1] - 12, mapPoint(mapper, 0, -ctx.stripWidth / 2)[1] - 3,
-    ctx.pitch, '步距 ' + formatMm(ctx.pitch, 1))
+    ctx.pitch, (ctx.mode === 'none' ? '备料长 ' : '步距 ') + formatMm(ctx.pitch, 1))
   sheet.dimH(mapPoint(mapper, -ctx.feedSize / 2, 0)[0], mapPoint(mapper, ctx.feedSize / 2, 0)[0],
     mapPoint(mapper, 0, ctx.stripWidth / 2)[1] + 10, mapPoint(mapper, 0, ctx.stripWidth / 2)[1] + 3,
-    ctx.feedSize, '送料方向落料宽 ' + formatMm(ctx.feedSize, 1))
-  sheet.dimV(mapPoint(mapper, 0, -ctx.crossSize / 2)[1], mapPoint(mapper, 0, ctx.crossSize / 2)[1],
+    ctx.feedSize, '毛坯 X ' + formatMm(ctx.feedSize, 1))
+  sheet.dimV(mapPoint(mapper, 0, rowCenters[0] - ctx.crossSize / 2)[1], mapPoint(mapper, 0, rowCenters[0] + ctx.crossSize / 2)[1],
     mapPoint(mapper, stripLeft, 0)[0] - 6, mapPoint(mapper, stripLeft, 0)[0],
-    ctx.crossSize, '落料长 ' + formatMm(ctx.crossSize, 1))
+    ctx.crossSize, '毛坯 Y ' + formatMm(ctx.crossSize, 1))
   sheet.dimV(mapPoint(mapper, stripLeft, -ctx.stripWidth / 2)[1], mapPoint(mapper, stripLeft, ctx.stripWidth / 2)[1],
-    corner[0] - 18, corner[0], ctx.stripWidth, '条宽 ' + formatMm(ctx.stripWidth, 1))
+    corner[0] - 18, corner[0], ctx.stripWidth, (ctx.mode === 'none' ? '备料宽 ' : '条宽 ') + formatMm(ctx.stripWidth, 1))
   sheet.dimV(mapPoint(mapper, stripLeft, -ctx.stripWidth / 2)[1],
     mapPoint(mapper, stripLeft, -ctx.stripWidth / 2 + ctx.edge)[1], corner[0] - 30, corner[0],
-    ctx.edge, '边距 ' + formatMm(ctx.edge, 1))
-  sheet.text('TEXT', box.x + box.w / 2, box.y - 4, '排样图', 3.4, 'middle', true)
+    ctx.edge, '边距 ' + formatMm(ctx.edge, 2))
+  sheet.text('TEXT', box.x + box.w / 2, box.y - 4, '排样图 1:' + formatMm(1 / scale, 2), 3.4, 'middle', true)
   sheet.text('TEXT', box.x + box.w / 2, box.y - 9,
-    '条料 ' + formatMm(ctx.stripWidth, 1) + ' × 步距 ' + formatMm(ctx.pitch, 1) + ' mm · '
-    + (ctx.mode === 'none' ? '单件排样' : (ctx.mode === 'double-row' ? '双排' : '单排'))
+    (ctx.mode === 'none' ? '单件备料估算' : (ctx.mode === 'double-row' ? '双排' : '单排'))
     + ' · ' + String(ctx.stages) + ' 工位 · 开口 ' + String(circleCount) + ' 圆 + '
-    + String(profileCount) + ' 异形' + (ctx.rotate ? ' · 长边横跨条宽' : ''), 2.2, 'middle')
+    + String(profileCount) + ' 异形' + (ctx.rotate ? ' · 逆时针 90°' : ''), 2.2, 'middle')
   drawTableFitted(sheet, content.x, tableTopY, tableColumns, rows, 5, 6, '排样参数', 2.4, tableH)
   sheet.drawTemplateNotes(notes, '排样说明', 2)
   sheet.drawTitleBlock(sheetMeta(ctx, sheet))
@@ -1162,7 +1173,7 @@ function buildSheetPunchDiePlate(ctx, sheetIndex) {
   const fitColumns = [{ title: '配合 / 项目', width: 46 }, { title: '规格', width: 48 }, { title: '公差 / 要求', width: 54 }]
   drawTableFitted(sheet, rightX, tableY, fitColumns, [
     ['导柱 / 导套', 'Φ' + formatMm(ctx.guideDiameter, 1), ctx.tolerance.fit],
-    ['销钉 / 销孔', 'Φ8', 'H7/m6（压入）'],
+    ['销钉 / 销孔', 'Φ8', 'H7/m6（过渡）'],
     ['冲头 / 固定板', 'Φ' + formatMm(ctx.holes.length ? ctx.holes[0].diameterMm : 8, 1), 'H7/h6'],
     ['落料间隙', '单边 ' + formatMm(ctx.design.clearance && ctx.design.clearance.punchingMm, 3), '试模修正'],
     ['刃口粗糙度', '—', ctx.tolerance.working],
@@ -1333,9 +1344,10 @@ export function buildDrawings(input) {
   for (const [index, builder] of builders.entries()) {
     try {
       const sheet = builder(ctx, index + 1)
+      LAYOUT.placeSheetLabels(sheet, true)
       sheets.push({
         id: sheet.id,
-        fileBase: sheet.id,
+        fileBase: sheet.fileBase,
         title: sheet.title,
         sheetSize: sheet.sheetSize,
         widthMm: sheet.widthMm,

@@ -97,7 +97,7 @@ def main():
     data = json.load(open(analysis_path, 'r', encoding='utf-8'))
     views = data.get('views') or []
     if not views:
-        emit({'ok': False, 'error': 'analysis.json 没有 views'})
+        emit({'ok': False, 'error': '分析结果中没有视图，请重新分析图片。'})
         return
     image = views[0]
     regions = image.get('views') or []

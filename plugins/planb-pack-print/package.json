@@ -1,8 +1,8 @@
 {
   "name": "planb-pack-print",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "盒型尺寸或 SVG 刀版 -> 基于结构数据模型库的包装印刷方案：2D/3D 折盒、刀模图、工艺预检与分色图、拼版、开纸、印刷工艺、BOM、报价与 .pack 交互预览。",
+  "description": "生成纸盒、瓦楞箱、软包装袋、卷筒不干胶和商业印品方案，含分层刀版、成型动画、拼版、开纸或分切、工艺、成本及签样预检。",
   "type": "module",
   "main": "host/index.js",
   "exports": {

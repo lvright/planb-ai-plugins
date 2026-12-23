@@ -708,8 +708,14 @@ export function listOrderChanges(db, query = {}) {
   const pageSize = Math.min(500, Math.max(1, int(input.pageSize, 20)))
   const rows = all(db, 'SELECT c.* FROM order_changes c' + listWhere +
     ' ORDER BY c.id DESC LIMIT ? OFFSET ?', [...listParams, pageSize, (page - 1) * pageSize])
+  const views = rows.map((row) => {
+    const view = baseView(row)
+    // 列表行同样带源订单当前状态与期间，供页面按「源订单已关闭 / 期间已结账」隐藏应用按钮
+    view.order_current = currentOrderBrief(db, text(row.order_type), Number(row.order_id))
+    return view
+  })
   return {
-    rows: rows.map(baseView),
+    rows: views,
     total: totalRow ? int(totalRow.n) : 0,
     page,
     pageSize,

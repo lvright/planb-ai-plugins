@@ -214,6 +214,7 @@ export const NAV_GROUPS = [
     items: [
       { id: 'organizations', label: "组织管理", icon: 'building', section: '组织与期间' },
       { id: 'company', label: "公司信息", icon: 'building', section: '组织与期间' },
+      { id: 'print-settings', label: "打印设置", icon: 'printer', section: '组织与期间' },
       { id: 'periods', label: "会计期间", icon: 'calendar', section: '组织与期间' },
       { id: 'code-rules', label: "编码规则", icon: 'hash', section: '组织与期间' },
       { id: 'system-users', label: "用户与角色", icon: 'users', section: '组织与期间' },

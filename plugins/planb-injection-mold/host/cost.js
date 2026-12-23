@@ -195,7 +195,7 @@ function buildMaterialLines({ design, api, warnings }) {
     if (declared <= 0) {
       price = insertFallbackPrice(insert, api)
       note = '设计未填价格，按钢料重量 × 单价 + 热处理费估算'
-      warnings.push('镶件「' + text(insert && insert.name) + '」缺少 priceCny，已按重量估算')
+    warnings.push('镶件「' + text(insert && insert.name) + '」缺少价格，已按重量估算')
     }
     const size = insert && insert.size ? insert.size : {}
     const spec = [finite(size.xMm, 0) + '×' + finite(size.yMm, 0) + '×' + finite(size.zMm, 0) + ' mm', text(insert && insert.materialName)].filter(Boolean).join(' · ')
@@ -232,7 +232,7 @@ function buildStandardPartLines({ design, api, warnings }) {
     })
   }
   if (!parts.length) {
-    warnings.push('设计未提供 standardParts，标准件费按冷却/顶出/浇注明细估算，可能与采购清单不一致')
+    warnings.push('设计未提供标准件明细，标准件费按冷却、顶出与浇注明细估算，可能与采购清单不一致')
     const cooling = design && design.cooling && Array.isArray(design.cooling.fittings) ? design.cooling.fittings : []
     for (const fitting of cooling) {
       const qty = Math.max(0, finite(fitting && fitting.qty, 0)) || 1
@@ -318,7 +318,7 @@ function buildStandardPartLines({ design, api, warnings }) {
         amountCny: round2(finite(hotRunner.priceCny, 0)),
         note: '标准件清单未列热流道，按浇注明细补充'
       })
-      warnings.push('standardParts 未列热流道，已按 gating.hotRunner 补充一行，避免漏计')
+    warnings.push('标准件清单未列热流道，已按浇注系统明细补充一行，避免漏计')
     }
   }
   return lines
@@ -361,7 +361,7 @@ function buildProcessLines({ process, sliders, warnings }) {
         unit: '套',
         unitPriceCny: round2(total / qty),
         amountCny: total,
-        note: '按 design.sliders 明细计入，配研调试工时另见工艺路线'
+        note: '按滑块/斜顶明细计入，配研调试工时另见工艺路线'
       })
     }
   }
@@ -705,7 +705,7 @@ function buildCostAssumptions({ design, process, options, rates, precision, tria
       finite(estimateRange.typicalCny) + '，置信度 ' + text(estimateRange.confidenceLabel, estimateRange.confidence) + '），为同类模具厂可能报价范围，不是厂商报价')
   }
   if (Array.isArray(warnings) && warnings.length > 0) {
-    list.push('本报价有 ' + warnings.length + ' 条估算警告（见 warnings 与报告章节）：缺项已按回退值计入，需供应商核价时逐项确认')
+    list.push('本报价有 ' + warnings.length + ' 条估算提示（见方案报告）：缺项已按回退值计入，需供应商核价时逐项确认')
   }
   return list
 }
@@ -840,14 +840,14 @@ function buildRfq({ analysis, design, process, options, rates, lines, groups, ca
       (gating.hotRunner
         ? '，热流道 ' + text(gating.hotRunner.type) + ' ' + Math.round(finite(gating.hotRunner.drops, 0)) + ' 点'
         : (gate.kind ? '，' + text(gate.kind) + ' 深 ' + finite(gate.depthMm) + ' × 宽 ' + finite(gate.widthMm) + ' mm，' + Math.round(finite(gate.count, 0)) + ' 处' : '，冷流道')),
-    '冷却：' + (circuits.length ? circuits.length + ' 组回路，Φ' + finite(cooling.diameterMm) + ' mm，总长 ' + Math.round(finite(cooling.totalLengthMm, 0)) + ' mm' : '冷却水路按方案示意') + '；试压 ≥0.5 MPa 无渗漏',
+    '冷却：' + (circuits.length ? circuits.length + ' 组回路，Φ' + finite(cooling.diameterMm) + ' mm，总长 ' + Math.round(finite(cooling.totalLengthMm, 0)) + ' mm' : '冷却水路按方案示意') + '。' + (cooling.pressureTest || '逐回路试压条件待确认'),
     '顶出：' + (pinCount > 0 ? 'Φ' + finite(pins.diaMm) + ' × ' + pinCount + ' 支顶针，' + (Array.isArray(ejection.springs) ? ejection.springs.length : 0) + ' 组复位弹簧' : text(ejection.type, '顶针顶出')) + '，KO 孔 ' + Math.round(finite(ejection.koHole && ejection.koHole.count, 0)) + ' 个',
     '滑块/斜顶：' + (sliders.length
       ? sliders.map((slider) => (text(slider.kind) === 'lifter' ? '斜顶' : '滑块') + ' 行程 ' + finite(slider.strokeMm) + ' mm').join('；')
       : '无侧向抽芯，直接顶出脱模'),
     '精度与表面：' + (PRECISION_LABELS[precision] || precision) + '；型腔/型芯抛光按外观要求，分型面配合间隙 ≤0.02 mm，未含 GD&T 公差分配与全尺寸检测报告',
     '试模：' + trialShots + ' 模次，提供 T1 样品、试模报告与修模记录；建议试模机 ' + (finite(machine.tonnageT, 0) > 0 ? Math.round(finite(machine.tonnageT, 0)) + ' T' : '按锁模力选择'),
-    '数据接口：3D STEP + 2D DXF/SVG（参考图，需厂内审图、公差确认与工艺会签后加工）',
+    '交付资料：三维模型 + 二维图纸（参考图，需厂内审图、公差确认与工艺会签后加工）',
     '交期：' + finite(process && process.leadTimeDays, 0) + ' 个工作日（含模架采购与热处理外协；不含客户确认、运输与试模差旅）'
   ]
 
@@ -906,7 +906,7 @@ function buildRfqMarkdown({ title, part, parts, keyRequirements, delivery, quote
   const lines = []
   lines.push('# ' + title)
   lines.push('')
-  lines.push('> 本询价包由 planb-injection-mold 按产品图纸与规则化模具方案生成，用于向模具供应商询价；技术参数、数量与交期需供需双方确认。')
+  lines.push('> 本询价包按产品图纸与规则化模具方案生成，用于向模具供应商询价；技术参数、数量与交期需供需双方确认。')
   lines.push('')
   lines.push('## 1. 产品与模具基本参数')
   lines.push('')
@@ -925,7 +925,7 @@ function buildRfqMarkdown({ title, part, parts, keyRequirements, delivery, quote
   lines.push('')
   for (const item of keyRequirements) lines.push('- ' + item)
   lines.push('')
-  lines.push('## 3. BOM 与费用摘要')
+  lines.push('## 3. 物料清单与费用摘要')
   lines.push('')
   lines.push('| 序号 | 类别 | 项目 | 规格 | 数量 | 单位 | 参考金额（元） | 备注 |')
   lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |')
@@ -961,7 +961,7 @@ function buildRfqMarkdown({ title, part, parts, keyRequirements, delivery, quote
   lines.push('')
   lines.push('## 7. 边界声明')
   lines.push('')
-  lines.push('本询价包中的参考金额、交期与区间为 planb-injection-mold 的规则估算，不是厂商报价；供应商须按自身工艺、钢价、外协与排产重新报价。')
+  lines.push('本询价包中的参考金额、交期与区间为规则估算，不是厂商报价；供应商须按自身工艺、钢价、外协与排产重新报价。')
   lines.push('')
   return lines.join('\n')
 }
@@ -1040,7 +1040,7 @@ export function buildCost({ analysis, design, process, options, catalog } = {}) 
   const directCostCny = round2(DIRECT_GROUP_IDS.reduce((sum, id) => sum + groupAmounts[id], 0))
   const detailSum = round2(lines.reduce((sum, line) => sum + finite(line.amountCny, 0), 0))
   if (Math.abs(detailSum - directCostCny) > 0.01) {
-    warnings.push('明细求和 ' + detailSum + ' 元与直接成本 ' + directCostCny + ' 元不一致，请检查分组映射')
+    warnings.push('报价明细合计 ' + detailSum + ' 元与直接成本 ' + directCostCny + ' 元不一致，请复核费用归类')
   }
 
   const markup = markups(directCostCny, rates)
@@ -1059,7 +1059,7 @@ export function buildCost({ analysis, design, process, options, catalog } = {}) 
   })
   const groupSum = round2(groups.reduce((sum, group) => sum + group.amountCny, 0))
   if (Math.abs(groupSum - totalCny) > 0.01) {
-    warnings.push('分组求和 ' + groupSum + ' 元与总价 ' + totalCny + ' 元不一致，请检查报价公式')
+    warnings.push('分组合计 ' + groupSum + ' 元与总价 ' + totalCny + ' 元不一致，请复核报价汇总')
   }
 
   const cavityCount = Math.max(1, Math.round(finite(design.cavity && design.cavity.count, 1)))
@@ -1147,12 +1147,12 @@ export function buildCost({ analysis, design, process, options, catalog } = {}) 
       '价格为参考估算，不构成报价；含增值税 ' + finite(rates.taxPct, 0) + '%',
       '口径：直接成本（材料/标准件/加工与装配/设计/试模/表面处理）+ 管理费与风险金 + 利润 + 税金 = 总价（管理费与风险金 ' + markup.overhead + ' 元 = 管理费 ' + markup.management + ' + 风险金 ' + markup.riskReserve + '）',
       '费率区域：' + regionName + '（管理费 ' + finite(rates.overheadPct, 0) + '%、风险金 ' + finite(rates.riskPct, 0) + '%、利润 ' + finite(rates.profitPct, 0) + '%、税率 ' + finite(rates.taxPct, 0) + '%）',
-      '批量档：' + (rates.quantityTier ? rates.quantityTier.label : '默认批量') + '，利润与风险金已按批量档调整，mold_quote 换数量会重算总价',
+      '批量档：' + (rates.quantityTier ? rates.quantityTier.label : '默认批量') + '，利润与风险金已按批量档调整，调整订单数量会重新计算总价',
       '敏感性为单因素估算：其余条件不变，仅按工时/材料系数缩放，用于判断价格弹性，不作为报价依据',
       '试模材料按试模模次 × 单件重量估算；模具运输、客户图纸变更、试模差旅与产品后处理未计入',
-      '报价单号由产品分析、设计与选项内容 sha1 前 8 位派生，同一输入可复现',
+      '报价单号由产品分析、设计与报价条件生成，同一输入可复现',
       '估算区间 ' + estimateRange.lowCny + ' – ' + estimateRange.highCny + ' 元（典型值 ' + estimateRange.typicalCny + '，置信度 ' + estimateRange.confidenceLabel + '）按 ' + estimateRange.lowPct + '% / +' + estimateRange.highPct + '% 规则浮动确定性推导，不是厂商报价；实际价格以供应商按询价包核价为准',
-      '供应商询价包（BOM 摘要、技术要求、交期与报价口径）在 report.json 的 cost.rfq；成本驱动项与估算假设同在此章节'
+      '供应商询价包（物料清单摘要、技术要求、交期与报价口径）随方案一同提供；成本驱动项与估算假设同在此章节'
     ]
   }
   return { cost, warnings }

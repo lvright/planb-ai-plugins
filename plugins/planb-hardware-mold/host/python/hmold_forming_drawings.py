@@ -34,13 +34,13 @@ DEFAULT_TIMEOUT_MS = 300000
 
 SHEET_DEFS = [
     {"id": "01-die-assembly", "title": "成形模总装图", "sheetSize": "A1",
-     "drawingNo": "HM-FORM-01"},
+     "drawingNo": "HM-FORM-01", "fileBase": "01-成形模总装图"},
     {"id": "02-process-layout", "title": "成形工序与排样图", "sheetSize": "A3",
-     "drawingNo": "HM-FORM-02"},
+     "drawingNo": "HM-FORM-02", "fileBase": "02-成形工序与排样图"},
     {"id": "03-working-parts", "title": "工作零件图（拉深凸模/凹模/压边圈）", "sheetSize": "A2",
-     "drawingNo": "HM-FORM-03"},
+     "drawingNo": "HM-FORM-03", "fileBase": "03-工作零件图"},
     {"id": "04-parts-detail", "title": "零件明细与技术条件", "sheetSize": "A2",
-     "drawingNo": "HM-FORM-04"},
+     "drawingNo": "HM-FORM-04", "fileBase": "04-零件明细与技术条件"},
 ]
 
 SAMPLE_PLATES = [
@@ -73,9 +73,9 @@ SAMPLE_HOLES = [
     {"id": "H6", "xMm": 0.0, "yMm": 38.0, "diameterMm": 12.0, "depthMm": 1.0, "purpose": "安装孔"},
 ]
 SAMPLE_BOUNDARIES = [
-    "本图为 P1 骨架的独立样例图纸：成形计划（hmold_forming）与真实工作零件 STEP 尚未接入，几何为规则化样例，不代表目标件实际模具",
+    "本图为独立样例图纸：几何为规则化样例，不代表目标件实际模具",
     "尺寸为参考尺寸，不是经审签的正式模具图；材料、热处理、公差与表面粗糙度需工艺评审确认",
-    "未做冲压仿真、回弹补偿、模具应力与疲劳校核；拉深系数/压边力/拉深力由 P2 解析计算补充",
+    "未做冲压仿真、回弹补偿、模具应力与疲劳校核；拉深系数、压边力与拉深力按解析式计算",
     "图纸标准按 GB/T 14689 图幅、GB/T 14691 字体、GB/T 1804 未注公差组织，采购前核对最新标准版本",
 ]
 
@@ -197,7 +197,7 @@ def build_sample_solids(warnings):
     try:
         import cadquery as cq
     except ImportError:
-        warnings.append("缺少 cadquery/OCP，03 工作零件图按参数化轮廓绘制（无 HLR 真实投影）")
+        warnings.append("缺少三维几何组件，工作零件图按参数化轮廓绘制（无真实投影）")
         return None
     try:
         punch = cq.Workplane("XY").rect(SAMPLE_PUNCH["wMm"], SAMPLE_PUNCH["lMm"]).extrude(
@@ -224,6 +224,7 @@ def build_assembly_sheet(ctx):
     sheet_def = SHEET_DEFS[0]
     sheet = drafting.Sheet(sheet_def["id"], sheet_def["title"], sheet_def["sheetSize"],
                            sheet_def["drawingNo"], 1, len(SHEET_DEFS), "见视图")
+    sheet.file_base = sheet_def.get("fileBase", "")
     sheet.draw_frame()
     sheet.draw_revision_block([{"mark": "A", "count": "1", "zone": "B3",
                                 "date": time.strftime("%Y-%m-%d"), "sign": "iuniva", "note": "P1 骨架"}])
@@ -416,6 +417,7 @@ def build_process_sheet(ctx):
     sheet_def = SHEET_DEFS[1]
     sheet = drafting.Sheet(sheet_def["id"], sheet_def["title"], sheet_def["sheetSize"],
                            sheet_def["drawingNo"], 2, len(SHEET_DEFS), "见视图")
+    sheet.file_base = sheet_def.get("fileBase", "")
     sheet.draw_frame()
     sheet.draw_revision_block([{"mark": "A", "count": "1", "zone": "A2",
                                 "date": time.strftime("%Y-%m-%d"), "sign": "iuniva", "note": "P1 骨架"}])
@@ -550,7 +552,7 @@ def draw_part_view_pair(sheet, solids, key, box, title, geometry, warnings, tole
                 else:
                     front_mapper = result["mapper"]
             except Exception as exc:
-                warnings.append(title + " " + label + " HLR 投影失败：" + str(exc)[:160])
+                warnings.append(title + " " + label + " 投影失败：" + str(exc)[:160])
     if top_mapper is None:
         scale, _label = drafting.fit_scale(width, length, top_box["w"] - 18.0, top_box["h"] - 30.0)
         top_mapper = drafting.make_mapper((-width / 2.0, -length / 2.0), (width / 2.0, length / 2.0),
@@ -579,6 +581,7 @@ def build_working_parts_sheet(ctx, solids, warnings):
     sheet_def = SHEET_DEFS[2]
     sheet = drafting.Sheet(sheet_def["id"], sheet_def["title"], sheet_def["sheetSize"],
                            sheet_def["drawingNo"], 3, len(SHEET_DEFS), "见视图")
+    sheet.file_base = sheet_def.get("fileBase", "")
     sheet.draw_frame()
     sheet.draw_revision_block([{"mark": "A", "count": "1", "zone": "C2",
                                 "date": time.strftime("%Y-%m-%d"), "sign": "iuniva", "note": "P1 骨架"}])
@@ -682,7 +685,7 @@ def build_working_parts_sheet(ctx, solids, warnings):
         + " mm；压边圈与凹模间隙 0.10–0.20 mm。",
         "3. 未注公差按 " + tolerance["label"] + "；未注形位公差按 GB/T 1184-K。",
         "4. 凸模/凹模圆角 R" + format_mm(radius, 1) + "，试模后按拉深件起皱/开裂情况修正。",
-        "5. 本图工作零件为规则化样例几何；目标件下盖 STEP 接入后替换为真实曲面与壁厚补偿。",
+        "5. 本图工作零件为规则化样例几何；目标件外壳三维模型接入后替换为真实曲面与壁厚补偿。",
     ]
     sheet.notes_box(40.0, 176.0, 250.0, 72.0, "工作零件技术要求", notes, base_size=1.7)
     sheet.draw_table(310.0, 176.0, [{"title": "零件", "width": 56.0},
@@ -700,6 +703,7 @@ def build_parts_sheet(ctx):
     sheet_def = SHEET_DEFS[3]
     sheet = drafting.Sheet(sheet_def["id"], sheet_def["title"], sheet_def["sheetSize"],
                            sheet_def["drawingNo"], 4, len(SHEET_DEFS), "见视图")
+    sheet.file_base = sheet_def.get("fileBase", "")
     sheet.draw_frame()
     sheet.draw_revision_block([{"mark": "A", "count": "1", "zone": "D3",
                                 "date": time.strftime("%Y-%m-%d"), "sign": "iuniva", "note": "P1 骨架"}])
@@ -725,7 +729,7 @@ def build_parts_sheet(ctx):
         + " 个工作件 + " + str(len(ctx.get("standard_parts") or []))
         + " 类标准件；件号与 01 总装图气泡一致。",
         "2. 板件材料/热处理：模座 Q235 正火，垫板 45# HRC28-32，凹模/压边圈/凸模 Cr12MoV HRC58-62。",
-        "3. 标准件按 GB/T 2861、GB/T 70.1、GB/T 119.1、GB/T 2089 选用；采购前核对最新版本与实物规格。",
+        "3. 标准件按 GB/T 2861、GB/T 70.1、GB/T 119.2-2000、GB/T 2089 选用；采购前核对最新版本与实物规格。",
         "4. 装配技术要求：导柱导套滑动无卡滞；压边圈与凹模间隙均匀；顶件块行程 ≥ 拉深深度 + 5 mm。",
         "5. 热仿真简化实体壁厚非均匀，正式开模必须按实际料厚/展开图重新校核拉深系数、压边力与间隙。",
         "6. 未注公差按 GB/T 1804-m，未注形位公差按 GB/T 1184-K；图纸为 P1 骨架样例，不是经审签正式图。",
@@ -1339,9 +1343,9 @@ def build_forming_drawings(request):
                     "sheets": [entry.get("timings") or {} for entry in entries]},
         "warnings": warnings,
         "assumptions": [
-            "拉深深度/拉深系数/压边力为 P2 解析估算或 plan 推导，未做 FEA",
+            "拉深深度、拉深系数与压边力按解析式计算，未做有限元仿真",
             "目标件为热仿真简化实体，壁厚非均匀，按钣金冲压/深拉深假设计算",
-            "图纸为 P1 成形模参考图，不是经审签的正式模具图纸",
+            "图纸为成形模参考图，不是经审签的正式模具图纸",
         ],
         "boundaries": list(SAMPLE_BOUNDARIES),
     }

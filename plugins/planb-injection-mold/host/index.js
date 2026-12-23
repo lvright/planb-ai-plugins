@@ -19,7 +19,7 @@ import { buildProcess } from './process.js'
 import { buildCost, buildQuote } from './cost.js'
 import { buildReport } from './report.js'
 import { buildDrawings } from './drawing.js'
-import { MAX_PREVIEW_BYTES, alignmentOf, buildPreview, quantizeMesh } from './preview.js'
+import { MAX_PREVIEW_BYTES, alignmentOf, buildPreview, compactDrawing, quantizeMesh } from './preview.js'
 import { buildPreviewMeshes } from './meshes.js'
 import { build3dAssembly, renderDrawingsPdf } from './exporters.js'
 import { buildManufacturingDrawings } from './manufacturing-drawings.js'
@@ -34,18 +34,38 @@ import { MOLD_TOOL_DEFINITIONS, REFERENCE } from './tool-definitions.js'
 const DEFAULT_SUBDIR = 'mold'
 const SCENE_SCHEMA = 'planb-mold/scene/v1'
 const REPORT_SCHEMA = 'planb-mold/report/v1'
-const PLUGIN_VERSION = '2.4.0'
+const PLUGIN_VERSION = '2.4.1'
 const DEFAULT_TIMEOUT_SECONDS = 240
 const MAX_NAME_LENGTH = 64
+const SCENE_FILE_NAME = '模具方案.mold'
+const DELIVERABLE_FILES = {
+  inputReport: '产品分析说明.md',
+  scheme: '方案说明书.md',
+  reportHtml: '方案报告.html',
+  process: '工艺说明.md',
+  quote: '报价单.md',
+  rfq: '供应商询价包.md',
+  bom: '物料清单.csv',
+  standardParts: '标准件清单.csv',
+  processCsv: '工艺路线.csv',
+  quoteCsv: '报价明细.csv',
+}
+const PRECISION_TEXT = { standard: '标准级', precision: '精密级', high: '高精密级' }
+const DETAIL_TEXT = { machining: '加工级', schematic: '示意级' }
+const FORMAT_TEXT = { dxf: '二维图纸', svg: '矢量预览图', pdf: '打印版图纸', png: '图纸图片' }
+const SEVERITY_TEXT = { high: '高', medium: '中', low: '低' }
+const WALL_METHOD_TEXT = { 'ray-sample': '壁厚分布抽样', '2v/s': '体积/面积估算', extrusion: '按板厚拉伸' }
+const STATUS_TEXT = { pass: '通过', warn: '警告', fail: '失败' }
+const GATE_TEXT = { side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
 
 const BOUNDARIES = [
   '只覆盖单色热塑性注塑模；压铸模、冲压模、吹塑/吸塑、双色/包胶与叠模不在范围内。',
   '分型、浇口、冷却与顶出是规则化启发式设计，没有模流/翘曲/冷却时间/结构强度仿真。',
-  '2D 图纸是参数化示意装配图，图框/标题栏/明细表/尺寸可读，但不是经审签的正式模具图，不能直接下发加工。',
-  '3D 装配是几何示意：产品实体可切出型腔/型芯，布尔失败会降级盒形凹腔；不含公差、配合与螺纹细节。',
+  '二维图纸是参数化或加工级图纸，图框、标题栏、明细表与尺寸可读，但不是经审签的正式模具图，不能直接下发加工。',
+  '三维装配是几何示意：产品实体可切出型腔/型芯，布尔失败会降级盒形凹腔；不含公差、配合与螺纹细节。',
   '报价是参数化估算（材料/标准件/工时/费率参考区间），不是厂商报价单，实际价格随地区、供应商与交期波动。',
-  '没有试模与模流/翘曲/寿命校核；mold_cae 只提供研究级 CalculiX 热-弹性趋势与 openInjMoldSim/OpenFOAM case 骨架，不是 Moldflow/Moldex3D 签核，量产可行性与安全结论必须由用户/模具厂复核。',
-  'detail=machining 只把几何做到加工级（开框/孔系/冷却钻孔/浇注切除/标准件实体/干涉间隙/HLR 图纸）；真实模流（填充/保压/冷却/翘曲）、真实接触/回弹、电极、CAM 刀路与 GD&T 公差分配未实现，需要专业 CAE 工程师与外部软件复核。',
+  '没有试模与模流/翘曲/寿命校核；研究级 CAE 只提供简化温度场下的热弹性趋势与注塑流动分析计算包，不是专业模流签核，量产可行性与安全结论必须由用户/模具厂复核。',
+  '加工级只把几何做到开框、孔系、冷却钻孔、浇注切除、标准件实体、干涉间隙与真实投影图纸；真实模流（填充/保压/冷却/翘曲）、真实接触/回弹、电极、CAM 刀路与 GD&T 公差分配未实现，需要专业 CAE 工程师与外部软件复核。',
 ]
 
 function pluginLogger(ctx) {
@@ -60,8 +80,45 @@ function errorMessage(error) {
   return error && error.message ? error.message : String(error)
 }
 
-function fail(error, started) {
-  return { ok: false, output: '', error: errorMessage(error), durationMs: Math.max(0, nowMs() - started) }
+function businessText(value) {
+  return String(value == null ? '' : value)
+    .replace(/Python/gi, '几何计算环境')
+    .replace(/cadquery|OCP|ezdxf|matplotlib|numpy|gmsh|fitz|PyMuPDF/gi, '几何计算组件')
+    .replace(/XCAF/gi, '命名装配')
+    .replace(/HLR/gi, '真实投影')
+    .replace(/\bJSON\b/gi, '数据')
+    .replace(/\bschema\b/gi, '文件格式')
+    .replace(/report\.json/g, '方案数据')
+    .replace(/machining-plan\.json/g, '加工计划')
+    .replace(/assembly-report\.json/g, '装配与干涉记录')
+    .replace(/parts-manifest\.json/g, '逐件模型清单')
+    .replace(/cae-report\.json/g, 'CAE 分析记录')
+    .replace(/dataQuality=reference/g, '参考数据')
+    .replace(/包围盒/g, '外形尺寸')
+    .replace(/planb-injection-mold/g, '注塑模具方案')
+}
+
+function friendlyError(error, logger, fallback) {
+  const raw = errorMessage(error).trim()
+  if (logger && typeof logger.warn === 'function') logger.warn('模具工具执行失败详情', { detail: raw })
+  if (!raw) return fallback || '操作未完成，请检查输入后重试。'
+  if (/Traceback|File "[^"]+", line \d+|ModuleNotFoundError|ImportError|\bat\s+\S+:\d+:\d+|ENOENT|stderr|stdout/.test(raw)) {
+    return fallback || '处理失败，请检查输入文件是否完整、几何计算环境是否可用后重试。'
+  }
+  return businessText(raw)
+}
+
+function fail(error, started, logger) {
+  return { ok: false, output: '', error: friendlyError(error, logger), durationMs: Math.max(0, nowMs() - started) }
+}
+
+function sanitizeAnalysisText(analysis) {
+  if (!analysis || typeof analysis !== 'object') return analysis
+  if (Array.isArray(analysis.notes)) analysis.notes = analysis.notes.map((item) => businessText(item))
+  if (analysis.source && Array.isArray(analysis.source.warnings)) {
+    analysis.source.warnings = analysis.source.warnings.map((item) => businessText(item))
+  }
+  return analysis
 }
 
 function resolveWorkspace(runCtx) {
@@ -77,21 +134,21 @@ function isInside(root, target) {
 
 function requireWrite(runCtx) {
   if (runCtx && runCtx.permission === 'readonly') {
-    throw new Error('当前是只读权限模式：模具方案需要写工作区，请切换到 workspace-write 或更高权限后重试。')
+    throw new Error('当前是只读权限模式：模具方案需要写工作区，请切换到可写权限后重试。')
   }
 }
 
 function safeName(input, fallback) {
-  const value = String(input || fallback || 'mold-scheme')
+  const value = String(input || fallback || '模具方案')
     .trim()
     .replace(/[^\w\u4e00-\u9fa5.-]+/g, '-')
     .replace(/^[._-]+/, '')
     .slice(0, MAX_NAME_LENGTH)
-  return value || 'mold-scheme'
+  return value || '模具方案'
 }
 
 function fileStem(file) {
-  return nodePath.basename(String(file || ''), nodePath.extname(String(file || ''))) || 'mold-scheme'
+  return nodePath.basename(String(file || ''), nodePath.extname(String(file || ''))) || '模具方案'
 }
 
 function toRel(workspace, file) {
@@ -223,6 +280,9 @@ function summarizeMachining(assemblyReport, drawingsReport, validation, mechanis
   const compensation = report.compensation && typeof report.compensation === 'object' ? report.compensation : null
   const expectedPairs = Array.isArray(interference.expectedContacts) ? interference.expectedContacts : []
   const unexpectedPairs = Array.isArray(interference.unexpected) ? interference.unexpected : []
+  const pendingPairs = Array.isArray(interference.needsReview) ? interference.needsReview : []
+  const degraded = Boolean(report.degraded || unexpectedPairs.length || pendingPairs.length || !interference.checkedPairs
+    || sideCoreWarning(report, mechanismValidation))
   return {
     partsCount: Number(report.partsCount) || 0,
     solidCount: Number(report.solidCount) || 0,
@@ -233,8 +293,12 @@ function summarizeMachining(assemblyReport, drawingsReport, validation, mechanis
     gates: Number((report.machining && report.machining.gates) || 0),
     interferencePairs: Number(interference.checkedPairs) || 0,
     unexpectedInterference: unexpectedPairs.length,
+    pendingInterference: pendingPairs.length,
+    degraded,
     expectedContacts: expectedPairs.length,
     interference: {
+      degraded,
+      needsReview: pendingPairs,
       checkedPairs: Number(interference.checkedPairs) || 0,
       expectedContacts: expectedPairs,
       unexpected: unexpectedPairs,
@@ -256,7 +320,7 @@ function summarizeMachining(assemblyReport, drawingsReport, validation, mechanis
     summary: typeof interference.summary === 'string'
       ? interference.summary
       : (interference.summary && typeof interference.summary === 'object'
-        ? '非预期 ' + (Number(interference.summary.unexpected) || 0) + ' 对 / 应配合 ' + (Number(interference.summary.expectedContacts) || 0) + ' 对'
+        ? '非预期 ' + unexpectedPairs.length + ' 对 / 待复核 ' + pendingPairs.length + ' 对 / 应配合 ' + expectedPairs.length + ' 对'
         : ''),
   }
 }
@@ -275,7 +339,7 @@ function readJsonFile(file, label) {
   try {
     return JSON.parse(text)
   } catch (error) {
-    throw new Error(label + '不是合法 JSON：' + errorMessage(error))
+    throw new Error(label + '内容无法读取（文件格式异常），请重新生成后再试。')
   }
 }
 
@@ -332,9 +396,9 @@ function prepareFolder(folder, overwrite) {
 
 function ensureSchemeNotGenerated(folder, name, overwrite) {
   const reportPath = nodePath.join(folder, 'report.json')
-  const scenePath = nodePath.join(folder, name + '.mold')
+  const scenePath = nodePath.join(folder, SCENE_FILE_NAME)
   if (!overwrite && (fs.existsSync(reportPath) || fs.existsSync(scenePath))) {
-    throw new Error('方案目录已存在：' + nodePath.basename(folder) + '；需要重新生成请传 overwrite: true，或换一个 name。')
+    throw new Error('方案目录已存在：' + nodePath.basename(folder) + '；需要重新生成请确认覆盖已有方案，或换一个方案名。')
   }
 }
 
@@ -390,8 +454,41 @@ function dedupeRisks(risks) {
   return out
 }
 
+function interferenceLine(summary) {
+  if (!summary.interferencePairs) return '· 干涉检查未完成，请复核装配报告'
+  return '· 干涉检查：' + summary.interferencePairs + ' 对，非预期 ' + summary.unexpectedInterference
+    + ' 对，待复核 ' + summary.pendingInterference + ' 对' + (summary.degraded ? '（装配结果需复核）' : '')
+}
+
+function sideCoreWarning(assembly, validation) {
+  const engagement = validation?.checks?.find((item) => item.id === 'slider-engagement')
+  if (engagement && engagement.status !== 'pass') return engagement.detail
+  const pending = assembly?.sideCoreReview
+  return pending?.length ? pending.join('、') + ' 侧型芯行程或轴线待复核，禁止按当前方案开模' : ''
+}
+
+function geometryReview(assembly, mechanismValidation) {
+  const messages = []
+  pushWarning(messages, sideCoreWarning(assembly, mechanismValidation))
+  if (!assembly) return messages
+  if (assembly.cavityVerification?.status !== 'verified') {
+    messages.push('产品型腔切除未验证，须补充有效的单实体三维模型并复核分型')
+  }
+  if (!assembly.stepVerification?.valid) messages.push('装配三维模型未通过回读校核')
+  if (!assembly.interference?.checkedPairs) messages.push('干涉检查未完成，请复核装配报告')
+  const unexpected = assembly.interference?.unexpected?.length || 0
+  if (unexpected) messages.push('存在 ' + unexpected + ' 对非预期干涉')
+  const pending = assembly.interference?.needsReview?.length || 0
+  if (pending) messages.push('有 ' + pending + ' 对距离或干涉待复核')
+  if (Object.keys(assembly.stepVerification?.multiSolidComponents || {}).length) messages.push('有多实体零件待复核')
+  if (!assembly.guideFits?.length || assembly.guideFits.some((fit) => fit.needsReview)) {
+    messages.push('导向副极限尺寸未全部验证')
+  }
+  return messages
+}
+
 function pushWarning(list, value) {
-  const text = String(value || '').trim()
+  const text = businessText(String(value || '').trim())
   if (text !== '' && !list.includes(text)) list.push(text)
 }
 
@@ -405,15 +502,15 @@ function optionsFromArgs(args) {
 
 function inputReportMarkdown(analysis, warnings) {
   const product = (analysis && analysis.product) || {}
+  const base = String((analysis && analysis.source && analysis.source.base) || '') === '2d' ? '二维图纸' : '三维模型'
   const lines = [
     '# 产品分析 · ' + String((analysis && analysis.source && analysis.source.name) || '产品'),
     '',
-    '- 来源：' + String((analysis && analysis.source && analysis.source.file) || '') + '（' + String((analysis && analysis.source && analysis.source.format) || '') + '）',
-    '- 基础：' + String((analysis && analysis.source && analysis.source.base) || '') + '；Python：' + ((analysis && analysis.source && analysis.source.pythonUsed) ? '已使用' : '未使用'),
-    '- 包围盒：' + formatNumber(product.bboxMm && product.bboxMm.x) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.y) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.z) + ' mm',
+    '- 来源：' + String((analysis && analysis.source && analysis.source.file) || '') + '（' + base + '）',
+    '- 外形尺寸：' + formatNumber(product.bboxMm && product.bboxMm.x) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.y) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.z) + ' mm',
     '- 体积 / 重量：' + formatNumber(Number(product.volumeMm3) / 1000, 2) + ' cm³ / ' + formatNumber(product.weightG, 1) + ' g',
     '- 投影面积：' + formatNumber(Number(product.projectedAreaMm2) / 100, 1) + ' cm²',
-    '- 等效壁厚：' + formatNumber(product.wallThicknessMm && product.wallThicknessMm.min, 2) + '–' + formatNumber(product.wallThicknessMm && product.wallThicknessMm.mean, 2) + ' mm（' + String((product.wallThicknessMm && product.wallThicknessMm.method) || '') + '）',
+    '- 等效壁厚：' + formatNumber(product.wallThicknessMm && product.wallThicknessMm.min, 2) + '–' + formatNumber(product.wallThicknessMm && product.wallThicknessMm.mean, 2) + ' mm（' + (WALL_METHOD_TEXT[String((product.wallThicknessMm && product.wallThicknessMm.method) || '')] || '采样估算') + '）',
     '- 拔模角：最小 ' + formatNumber(product.draftDeg && product.draftDeg.min, 1) + '°，平均 ' + formatNumber(product.draftDeg && product.draftDeg.mean, 1) + '°',
     '- 孔：' + ((product.holes && product.holes.length) || 0) + ' 个；倒扣候选：' + ((product.undercuts && product.undercuts.length) || 0) + ' 个',
     '',
@@ -423,7 +520,7 @@ function inputReportMarkdown(analysis, warnings) {
   const risks = Array.isArray(analysis && analysis.risks) ? analysis.risks : []
   if (risks.length === 0) lines.push('- 未发现高置信度 DFM 风险（不代表可以直接开模，仍需人工评审）。')
   for (const risk of risks) {
-    lines.push('- [' + String(risk.severity || 'medium') + '] ' + String(risk.title || '') + '：' + String(risk.detail || '') + (risk.suggestion ? '；建议：' + risk.suggestion : ''))
+    lines.push('- [' + (SEVERITY_TEXT[String(risk.severity || 'medium')] || '中') + '] ' + String(risk.title || '') + '：' + String(risk.detail || '') + (risk.suggestion ? '；建议：' + risk.suggestion : ''))
   }
   const processFit = analysis && analysis.processFit && typeof analysis.processFit === 'object' ? analysis.processFit : null
   if (processFit) {
@@ -432,12 +529,12 @@ function inputReportMarkdown(analysis, warnings) {
     lines.push('- 判定：' + verdictText + '（' + String(processFit.summary || '') + '）')
     lines.push('- 材料：' + String((processFit.material && processFit.material.display) || '未提供') + '；产品类型：' + String(processFit.productTypeLabel || processFit.productType || '自动'))
     for (const item of Array.isArray(processFit.blockers) ? processFit.blockers : []) lines.push('- [硬性限制] ' + String(item.title || '') + '：' + String(item.detail || ''))
-    for (const item of Array.isArray(processFit.cautions) ? processFit.cautions : []) lines.push('- [' + String(item.severity || 'medium') + '] ' + String(item.title || '') + '：' + String(item.detail || ''))
+    for (const item of Array.isArray(processFit.cautions) ? processFit.cautions : []) lines.push('- [' + (SEVERITY_TEXT[String(item.severity || 'medium')] || '中') + '] ' + String(item.title || '') + '：' + String(item.detail || ''))
     const alternatives = Array.isArray(processFit.alternatives) ? processFit.alternatives : []
     if (alternatives.length > 0) lines.push('- 替代工艺建议：' + alternatives.join('；'))
   }
   lines.push('', '## 假设与警告', '')
-  const allWarnings = [...(warnings || []), ...((analysis && analysis.source && analysis.source.warnings) || [])]
+  const allWarnings = [...(warnings || []), ...((analysis && analysis.source && analysis.source.warnings) || [])].map((item) => businessText(item))
   if (allWarnings.length === 0) lines.push('- 无')
   for (const warning of allWarnings) lines.push('- ' + String(warning))
   return lines.join('\n') + '\n'
@@ -447,7 +544,8 @@ function analysisSummaryText(analysis, warnings, folderRel) {
   const product = (analysis && analysis.product) || {}
   const lines = [
     '产品分析完成：' + folderRel,
-    '· 包围盒：' + formatNumber(product.bboxMm && product.bboxMm.x) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.y) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.z) + ' mm',
+    '· 分析说明：' + folderRel + '/input/' + DELIVERABLE_FILES.inputReport,
+    '· 外形尺寸：' + formatNumber(product.bboxMm && product.bboxMm.x) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.y) + ' × ' + formatNumber(product.bboxMm && product.bboxMm.z) + ' mm',
     '· 体积 / 重量：' + formatNumber(Number(product.volumeMm3) / 1000, 2) + ' cm³ / ' + formatNumber(product.weightG, 1) + ' g；投影面积 ' + formatNumber(Number(product.projectedAreaMm2) / 100, 1) + ' cm²',
     '· 等效壁厚：' + formatNumber(product.wallThicknessMm && product.wallThicknessMm.min, 2) + ' mm（最小）；拔模角：' + formatNumber(product.draftDeg && product.draftDeg.min, 1) + '°（最小）',
     '· 孔：' + ((product.holes && product.holes.length) || 0) + ' 个；倒扣候选：' + ((product.undercuts && product.undercuts.length) || 0) + ' 个',
@@ -459,12 +557,12 @@ function analysisSummaryText(analysis, warnings, folderRel) {
     lines.push('· 工艺可行性：' + verdictText)
     if (fit.verdict === 'not-recommended') {
       lines.push('', formatProcessFitText(fit))
-      lines.push('', '后续 mold_scheme_generate 会拒绝生成模具方案（未生成任何模具文件）；请按上面的替代工艺与用户确认。')
+      lines.push('', '后续不会生成模具方案（未生成任何模具文件）；请按上面的替代工艺与用户确认。')
       return lines.join('\n')
     }
   }
-  if (warnings && warnings.length) lines.push('· 警告：' + warnings.slice(0, 3).join('；'))
-  lines.push('', '下一步：确认材料/订单量/精度/地区后调用 mold_scheme_generate 生成模具方案。')
+  if (warnings && warnings.length) lines.push('· 警告：' + warnings.slice(0, 3).map((item) => businessText(item)).join('；'))
+  lines.push('', '下一步：确认材料、订单数量、精度要求与厂区费率后，即可生成模具方案。')
   return lines.join('\n')
 }
 
@@ -545,8 +643,8 @@ function artifactList(workspace, entries, options = {}) {
   return out
 }
 
-function scenePathOf(folder, name) {
-  return nodePath.join(folder, name + '.mold')
+function scenePathOf(folder) {
+  return nodePath.join(folder, SCENE_FILE_NAME)
 }
 
 function loadReport(workspace, value) {
@@ -557,20 +655,20 @@ function loadReport(workspace, value) {
   let reportPath = ''
   let name = ''
   if (extension === '.mold') {
-    name = nodePath.basename(target, '.mold')
+    name = nodePath.basename(folder) || '模具方案'
     reportPath = nodePath.join(folder, 'report.json')
     if (!fs.existsSync(reportPath)) {
-      throw new Error('.mold 缺少同目录 report.json（可能被移动过）；请重新生成方案或传 report.json。')
+      throw new Error('方案文件缺少同目录的方案数据，可能已被移动；请重新生成方案后再试。')
     }
   } else if (nodePath.basename(target).toLowerCase() === 'report.json') {
     reportPath = target
-    name = nodePath.basename(folder) || 'mold-scheme'
+    name = nodePath.basename(folder) || '模具方案'
   } else {
-    throw new Error('只接受 .mold 方案文件或 report.json：' + toRel(workspace, target))
+    throw new Error('只接受模具方案文件或其同目录的方案数据：' + toRel(workspace, target))
   }
   const report = readJsonFile(reportPath, '方案报告')
   if (!report || report.schema !== REPORT_SCHEMA) {
-    throw new Error('不是 planb-injection-mold 方案报告（schema 应为 ' + REPORT_SCHEMA + '）：' + toRel(workspace, reportPath))
+    throw new Error('方案数据不是可用的注塑模具方案记录：' + toRel(workspace, reportPath))
   }
   return { report, reportPath, folder, name: safeName(report.name || name) }
 }
@@ -591,12 +689,13 @@ function sceneSummaryPatch(scene, patch) {
 }
 
 function writeScene(folder, name, scene, warnings) {
-  const file = scenePathOf(folder, name)
-  const text = JSON.stringify(scene, null, 2) + '\n'
+  const file = scenePathOf(folder)
+  const drawings = (scene.drawings || []).map((sheet) => ({ ...sheet, svg: compactDrawing(sheet.svg) }))
+  const text = JSON.stringify({ ...scene, drawings }) + '\n'
   const bytes = Buffer.byteLength(text, 'utf8')
   fs.writeFileSync(file, text, 'utf8')
   if (bytes > MAX_PREVIEW_BYTES) {
-    pushWarning(warnings, '预览文件超过 2 MB（' + Math.round(bytes / 1024) + ' KB），宿主预览可能跳过；可减少腔数或重新生成。')
+    pushWarning(warnings, '方案预览超过 2 MB（' + Math.round(bytes / 1024) + ' KB），可能无法在预览中打开；可减少腔数或重新生成。')
   }
   return { file, bytes }
 }
@@ -608,7 +707,7 @@ async function analyzeProduct(args, runCtx, settings, logger, pluginDir) {
     const workspace = resolveWorkspace(runCtx)
     const inputPath = resolveWorkspacePath(workspace, args.path, '产品图纸')
     if (!fs.existsSync(inputPath)) throw new Error('找不到产品图纸：' + toRel(workspace, inputPath))
-    const name = safeName(args.name || fileStem(inputPath), 'product')
+    const name = safeName(args.name || fileStem(inputPath), '产品')
     const folder = nodePath.join(workspace, outputSubdir(settings), name)
     prepareFolder(folder, false)
     const python = resolvePython(settings, logger)
@@ -617,7 +716,7 @@ async function analyzeProduct(args, runCtx, settings, logger, pluginDir) {
       { workspacePath: workspace, pluginDir, pythonPath: python.command || '', timeoutMs: timeoutMs(settings), logger, workDir: folder },
     )
     if (!result || result.ok !== true) throw new Error((result && result.error) || '产品分析失败')
-    const analysis = result.analysis
+    const analysis = sanitizeAnalysisText(result.analysis)
     const fit = evaluateProcessFit({
       analysis,
       options: { material: args.material, quantity: args.quantity, precision: args.precision },
@@ -631,14 +730,11 @@ async function analyzeProduct(args, runCtx, settings, logger, pluginDir) {
     const inputDir = nodePath.join(folder, 'input')
     mkdirp(inputDir)
     writeJsonFile(nodePath.join(inputDir, 'analysis.json'), analysisForReport(analysis, workspace))
-    writeTextFile(nodePath.join(inputDir, 'input-report.md'), inputReportMarkdown(analysis, result.warnings))
+    const reportFile = nodePath.join(inputDir, DELIVERABLE_FILES.inputReport)
+    writeTextFile(reportFile, inputReportMarkdown(analysis, result.warnings))
     const deliverables = []
-    const analysisFile = nodePath.join(inputDir, 'analysis.json')
-    const reportFile = nodePath.join(inputDir, 'input-report.md')
-    for (const entry of [analysisFile, reportFile]) {
-      const deliverable = deliverableOf(workspace, entry, toRel(workspace, entry))
-      if (deliverable) deliverables.push(deliverable)
-    }
+    const deliverable = deliverableOf(workspace, reportFile, '产品分析说明（尺寸、壁厚、DFM 风险与工艺可行性）')
+    if (deliverable) deliverables.push(deliverable)
     return {
       ok: true,
       output: analysisSummaryText(analysis, [...(result.warnings || []), ...((analysis.source && analysis.source.warnings) || [])], toRel(workspace, folder)),
@@ -647,7 +743,7 @@ async function analyzeProduct(args, runCtx, settings, logger, pluginDir) {
       deliverable: deliverables[0],
     }
   } catch (error) {
-    return fail(error, started)
+    return fail(error, started, logger)
   }
 }
 
@@ -670,18 +766,18 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       folder = nodePath.dirname(nodePath.dirname(analysisPath))
       if (nodePath.basename(folder) === 'input') folder = nodePath.dirname(folder)
       const folderName = nodePath.basename(folder)
-      name = safeName(args.name || folderName, 'mold-scheme')
+      name = safeName(args.name || folderName, '模具方案')
       if (name !== folderName) {
-        throw new Error('analysis 属于目录 ' + folderName + '，name 必须与目录一致；或改用 path 重新分析生成新方案。')
+        throw new Error('已有分析结果属于目录 ' + folderName + '，方案名必须与目录一致；或改用产品图纸重新分析生成新方案。')
       }
       ensureSchemeNotGenerated(folder, name, overwrite)
       if (overwrite && fs.existsSync(folder)) {
-        throw new Error('analysis 位于输出目录内，不能覆盖重建；请改用 path 从头生成，或换 name。')
+        throw new Error('分析结果位于方案目录内，不能覆盖重建；请改用产品图纸从头生成，或换一个方案名。')
       }
     } else if (args.path) {
       const inputPath = resolveWorkspacePath(workspace, args.path, '产品图纸')
       if (!fs.existsSync(inputPath)) throw new Error('找不到产品图纸：' + toRel(workspace, inputPath))
-      name = safeName(args.name || fileStem(inputPath), 'mold-scheme')
+      name = safeName(args.name || fileStem(inputPath), '模具方案')
       folder = nodePath.join(workspace, subdir, name)
       folderExistedBefore = fs.existsSync(folder)
       ensureSchemeNotGenerated(folder, name, overwrite)
@@ -692,16 +788,16 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
         { workspacePath: workspace, pluginDir, pythonPath: python.command || '', timeoutMs: timeoutMs(settings), logger, workDir: folder },
       )
       if (!analyzed || analyzed.ok !== true) throw new Error((analyzed && analyzed.error) || '产品分析失败')
-      analysis = analyzed.analysis
+      analysis = sanitizeAnalysisText(analyzed.analysis)
       for (const warning of analyzed.warnings || []) pushWarning(warnings, warning)
     } else {
-      throw new Error('需要提供 path（产品图纸）或 analysis（已分析结果）之一。')
+      throw new Error('需要提供产品图纸，或已有产品分析结果（二选一）。')
     }
     for (const warning of (analysis.source && analysis.source.warnings) || []) pushWarning(warnings, warning)
     const inputDir = nodePath.join(folder, 'input')
     mkdirp(inputDir)
     writeJsonFile(nodePath.join(inputDir, 'analysis.json'), analysisForReport(analysis, workspace))
-    writeTextFile(nodePath.join(inputDir, 'input-report.md'), inputReportMarkdown(analysis, warnings))
+    writeTextFile(nodePath.join(inputDir, DELIVERABLE_FILES.inputReport), inputReportMarkdown(analysis, warnings))
 
     const options = normalizeOptions({
       material: args.material || settings.defaultMaterial,
@@ -731,7 +827,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     })
     analysis.processFit = processFit
     writeJsonFile(nodePath.join(inputDir, 'analysis.json'), analysisForReport(analysis, workspace))
-    writeTextFile(nodePath.join(inputDir, 'input-report.md'), inputReportMarkdown(analysis, warnings))
+    writeTextFile(nodePath.join(inputDir, DELIVERABLE_FILES.inputReport), inputReportMarkdown(analysis, warnings))
     if (processFit.verdict === 'not-recommended') {
       if (!args.analysis && !folderExistedBefore) {
         try { fs.rmSync(folder, { recursive: true, force: true }) } catch { /* 清理失败不影响拒绝结果 */ }
@@ -747,7 +843,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     }
 
     const schemeResult = buildScheme({ analysis, options, catalog })
-    if (!schemeResult || !schemeResult.design) throw new Error('模具设计计算失败：scheme.js 没有返回 design')
+    if (!schemeResult || !schemeResult.design) throw new Error('模具设计计算未返回有效方案，请检查产品分析与输入参数。')
     const design = schemeResult.design
     let vendorCatalog = null
     let vendorCatalogSummary = null
@@ -758,20 +854,20 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
         const enriched = enrichVendorStandardParts(design.standardParts, vendorCatalog)
         if (enriched.matched > 0) {
           design.standardParts = enriched.rows
-          pushWarning(warnings, '供应商目录匹配 ' + enriched.matched + ' 个标准件，STEP 元数据已写入 BOM 行')
+          pushWarning(warnings, '供应商目录匹配 ' + enriched.matched + ' 个标准件，已补充规格与来源信息')
         }
       }
       vendorCatalogSummary = summarizeVendorCatalog(vendorCatalog)
     } catch (error) {
-      pushWarning(warnings, '供应商 STEP 目录读取失败：' + (error instanceof Error ? error.message : String(error)))
+      pushWarning(warnings, '供应商标准件目录读取失败：' + businessText(error instanceof Error ? error.message : String(error)))
     }
     for (const warning of schemeResult.warnings || []) pushWarning(warnings, warning)
     const processResult = buildProcess({ analysis, design, options, catalog })
-    if (!processResult || !processResult.process) throw new Error('模具工艺计算失败：process.js 没有返回 process')
+    if (!processResult || !processResult.process) throw new Error('模具工艺计算未返回有效结果，请检查设计方案。')
     const processInfo = processResult.process
     for (const warning of processResult.warnings || []) pushWarning(warnings, warning)
     const costResult = buildCost({ analysis, design, process: processInfo, options, catalog })
-    if (!costResult || !costResult.cost) throw new Error('模具报价计算失败：cost.js 没有返回 cost')
+    if (!costResult || !costResult.cost) throw new Error('模具报价计算未返回有效结果，请检查设计方案。')
     const cost = costResult.cost
     for (const warning of costResult.warnings || []) pushWarning(warnings, warning)
     const riskItems = [...(analysis.risks || []), ...(schemeResult.risks || []), ...(processResult.risks || []), ...(costResult.risks || [])]
@@ -814,7 +910,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
             workDir: folder,
             pythonPath: python.command,
             timeoutMs: detailTimeoutMs(settings, 'assembly'),
-            preview: { maxParts: 80, maxTriangles: 90000 },
+            preview: { maxParts: 200, maxTriangles: 90000 },
             logger,
           })
           if (three && three.ok) {
@@ -825,7 +921,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
             if (Array.isArray(three.parts) && three.parts.length > 0) parts = three.parts
             for (const warning of three.warnings || []) pushWarning(warnings, warning)
           } else {
-            pushWarning(warnings, '加工级 3D 生成失败，已回退示意装配：' + String((three && three.error) || '未知原因'))
+            pushWarning(warnings, '加工级三维装配生成失败，已回退示意装配：' + businessText((three && three.error) || '未知原因'))
           }
         }
         if (detailEffective !== 'machining') {
@@ -844,11 +940,11 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
             threeFiles = legacy.files || {}
             for (const warning of legacy.warnings || []) pushWarning(warnings, warning)
           } else {
-            pushWarning(warnings, '3D 装配导出降级为示意几何：' + String((legacy && legacy.error) || '没有可用的 3D 数据'))
+            pushWarning(warnings, '三维装配导出降级为示意几何：' + businessText((legacy && legacy.error) || '没有可用的三维数据'))
           }
         }
       } else {
-        pushWarning(warnings, '未找到 cadquery/OCP 的 Python 环境：3D 预览使用示意几何，STEP/STL 跳过；安装 Python 依赖后可重建。')
+        pushWarning(warnings, '未检测到可用的三维几何计算环境：三维预览使用示意几何，三维装配模型跳过；补齐几何环境后可重建。')
       }
     }
 
@@ -880,14 +976,14 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
           drawingMeta = l3SheetsToMeta(workspace, folder, man.sheets)
           for (const warning of man.warnings || []) pushWarning(warnings, warning)
         } else {
-          pushWarning(warnings, '加工级 2D 图纸失败，已回退示意图纸：' + String((man && man.error) || '未知原因'))
+          pushWarning(warnings, '加工级二维图纸生成失败，已回退示意图纸：' + businessText((man && man.error) || '未知原因'))
         }
       }
       if (!usedManufacturing) {
         const drawingResult = buildDrawings({ name, options, analysis, design, process: processInfo, cost })
         const jsSheets = Array.isArray(drawingResult && drawingResult.sheets) ? drawingResult.sheets : []
         for (const warning of (drawingResult && drawingResult.warnings) || []) pushWarning(warnings, warning)
-        if (jsSheets.length === 0) pushWarning(warnings, '2D 图纸生成失败或为空，方案仍包含 BOM/工艺/报价与 3D 预览。')
+        if (jsSheets.length === 0) pushWarning(warnings, '二维图纸生成失败或为空，方案仍包含物料清单、工艺、报价与三维预览。')
         drawingMeta = writeDrawingsToDisk(folder, jsSheets, warnings)
         drawingSheets = jsSheets
       }
@@ -899,7 +995,8 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     if (drawingsReport) {
       for (const sheet of drawingMeta) {
         if (!sheet.pdf) continue
-        pdfFiles.push({ id: sheet.id, pdf: nodePath.join(folder, sheet.pdf), png: sheet.png ? nodePath.join(folder, sheet.png) : '' })
+        pdfFiles.push({ id: sheet.id, pdf: drawingFileAbs(workspace, folder, sheet.pdf),
+          png: sheet.png ? drawingFileAbs(workspace, folder, sheet.png) : '' })
       }
     } else if (options.buildPdf !== false && drawingMeta.length > 0 && python.command) {
       const pdf = await renderDrawingsPdf({
@@ -912,22 +1009,23 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       if (pdf && pdf.ok) {
         for (const file of pdf.files || []) pdfFiles.push(file)
       } else {
-        pushWarning(warnings, '图纸 PDF/PNG 转换跳过：' + String((pdf && pdf.error) || '未知原因'))
+        pushWarning(warnings, '图纸打印版转换跳过：' + businessText((pdf && pdf.error) || '未知原因'))
       }
       for (const warning of (pdf && pdf.warnings) || []) pushWarning(warnings, warning)
     }
 
     const reportPath = nodePath.join(folder, 'report.json')
-    const sceneFile = scenePathOf(folder, name)
-    const schemeMd = nodePath.join(folder, 'scheme.md')
-    const reportHtml = nodePath.join(folder, 'report.html')
-    const processMd = nodePath.join(folder, 'process.md')
-    const quoteMd = nodePath.join(folder, 'quote.md')
-    const rfqMd = nodePath.join(folder, 'rfq.md')
-    const bomCsv = nodePath.join(folder, 'bom.csv')
-    const standardCsv = nodePath.join(folder, 'standard-parts.csv')
-    const processCsv = nodePath.join(folder, 'process.csv')
-    const quoteCsv = nodePath.join(folder, 'quote.csv')
+    const sceneFile = scenePathOf(folder)
+    const inputReportFile = nodePath.join(folder, 'input', DELIVERABLE_FILES.inputReport)
+    const schemeMd = nodePath.join(folder, DELIVERABLE_FILES.scheme)
+    const reportHtml = nodePath.join(folder, DELIVERABLE_FILES.reportHtml)
+    const processMd = nodePath.join(folder, DELIVERABLE_FILES.process)
+    const quoteMd = nodePath.join(folder, DELIVERABLE_FILES.quote)
+    const rfqMd = nodePath.join(folder, DELIVERABLE_FILES.rfq)
+    const bomCsv = nodePath.join(folder, DELIVERABLE_FILES.bom)
+    const standardCsv = nodePath.join(folder, DELIVERABLE_FILES.standardParts)
+    const processCsv = nodePath.join(folder, DELIVERABLE_FILES.processCsv)
+    const quoteCsv = nodePath.join(folder, DELIVERABLE_FILES.quoteCsv)
 
     const drawingArtifacts = []
     const drawingSeen = new Set()
@@ -937,27 +1035,25 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
         const file = drawingFileAbs(workspace, folder, relative)
         if (!file || drawingSeen.has(file)) continue
         drawingSeen.add(file)
-        drawingArtifacts.push({ path: file, id: sheet.id + '-' + format, label: sheet.title + ' ' + format.toUpperCase(), format })
+        drawingArtifacts.push({ path: file, id: sheet.id + '-' + format, label: sheet.title + '（' + (FORMAT_TEXT[format] || '图纸') + '）', format })
       }
     }
     const artifacts = artifactList(workspace, [
-      { path: sceneFile, id: 'scene', label: '交互方案', format: 'mold' },
+      { path: sceneFile, id: 'scene', label: '注塑模具交互方案', format: 'mold' },
+      { path: inputReportFile, id: 'input-report', label: '产品分析说明', format: 'md' },
       { path: schemeMd, id: 'scheme', label: '方案说明书', format: 'md' },
-      { path: reportHtml, id: 'report-html', label: '自包含报告', format: 'html' },
+      { path: reportHtml, id: 'report-html', label: '方案报告', format: 'html' },
       { path: quoteMd, id: 'quote', label: '报价单', format: 'md' },
+      { path: processMd, id: 'process-md', label: '工艺说明', format: 'md' },
       { path: rfqMd, id: 'rfq', label: '供应商询价包', format: 'md' },
-      { path: reportPath, id: 'report', label: '结构化报告', format: 'json' },
       ...drawingArtifacts,
-      ...pdfFiles.filter((file) => !drawingMeta.some((sheet) => sheet.pdf && drawingFileAbs(workspace, folder, sheet.pdf) === file.pdf)).map((file) => ({ path: file.pdf, id: String(file.id || '') + '-pdf', label: String(file.id || '') + ' PDF', format: 'pdf' })),
-      { path: threeFiles.step || nodePath.join(threeDir, 'mold-assembly.step'), id: '3d-step', label: '模具 3D 装配（STEP）', format: 'step' },
-      { path: threeFiles.stl || nodePath.join(threeDir, 'mold-assembly.stl'), id: '3d-stl', label: '模具 3D 装配（STL）', format: 'stl' },
-      { path: threeFiles.isometricSvg || nodePath.join(threeDir, 'isometric.svg'), id: '3d-svg', label: '3D 等轴测图', format: 'svg' },
-      { path: threeFiles.machiningPlan || '', id: 'machining-plan', label: '加工计划（开框/孔/水路/浇注）', format: 'json' },
-      { path: threeFiles.assemblyReport || '', id: 'assembly-report', label: '装配与干涉报告', format: 'json' },
-      { path: threeFiles.partsManifest || '', id: 'parts-manifest', label: '逐件 STEP 清单', format: 'json' },
-      { path: bomCsv, id: 'bom', label: 'BOM', format: 'csv' },
+      ...pdfFiles.filter((file) => !drawingMeta.some((sheet) => sheet.pdf && drawingFileAbs(workspace, folder, sheet.pdf) === file.pdf)).map((file) => ({ path: file.pdf, id: String(file.id || '') + '-pdf', label: String(file.id || '') + ' 打印版图纸', format: 'pdf' })),
+      { path: threeFiles.step || nodePath.join(threeDir, '模具装配.step'), id: '3d-step', label: '模具装配三维模型', format: 'step' },
+      { path: threeFiles.stl || nodePath.join(threeDir, '模具装配.stl'), id: '3d-stl', label: '模具装配轻量模型', format: 'stl' },
+      { path: threeFiles.isometricSvg || nodePath.join(threeDir, '等轴测图.svg'), id: '3d-svg', label: '等轴测图', format: 'svg' },
+      { path: bomCsv, id: 'bom', label: '物料清单', format: 'csv' },
       { path: standardCsv, id: 'standard-parts', label: '标准件清单', format: 'csv' },
-      { path: processCsv, id: 'process', label: '工艺卡', format: 'csv' },
+      { path: processCsv, id: 'process', label: '工艺路线', format: 'csv' },
       { path: quoteCsv, id: 'quote-csv', label: '报价明细', format: 'csv' },
     ], { requireExisting: false })
 
@@ -966,7 +1062,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       try {
         machiningPlan = readJsonFile(machiningPlanPath, '加工计划')
       } catch (error) {
-        pushWarning(warnings, '加工计划读取失败，结构校核跳过：' + errorMessage(error))
+        pushWarning(warnings, '加工计划读取失败，结构校核跳过：' + businessText(errorMessage(error)))
       }
     }
     const assemblyValidation = assemblyReport && machiningPlan
@@ -974,7 +1070,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       : null
     if (assemblyValidation) {
       for (const warning of (assemblyValidation.checks || []).filter((item) => item.status !== 'pass').slice(0, 4)) {
-        pushWarning(warnings, '结构校核[' + String(warning.status) + '] ' + String(warning.label) + '：' + String(warning.detail))
+        pushWarning(warnings, '结构校核[' + (STATUS_TEXT[warning.status] || warning.status) + '] ' + String(warning.label) + '：' + String(warning.detail))
       }
     }
     // 机构校核在加工计划生成后执行：滑块/斜顶/热流道/冷却的行程、间隙与 BOM 一致性
@@ -983,7 +1079,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       : null
     if (mechanismValidation) {
       for (const warning of (mechanismValidation.checks || []).filter((item) => item.status !== 'pass').slice(0, 4)) {
-        pushWarning(warnings, '机构校核[' + String(warning.status) + '] ' + String(warning.label) + '：' + String(warning.detail))
+        pushWarning(warnings, '机构校核[' + (STATUS_TEXT[warning.status] || warning.status) + '] ' + String(warning.label) + '：' + String(warning.detail))
       }
     }
     // P1 标准件元数据回填 + P2/P3 细节校核：只补字段与检查项，不改设计数量/单价/金额
@@ -991,13 +1087,17 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     if (machiningPlan) {
       const enriched = enrichStandardParts(design, machiningPlan)
       if (enriched.enriched > 0) {
-        pushWarning(warnings, '标准件元数据已回填 ' + enriched.enriched + ' / ' + enriched.rows + ' 行（code/spec/standard/fit/dataQuality，dataQuality=reference）')
+        pushWarning(warnings, '标准件信息已补充 ' + enriched.enriched + ' / ' + enriched.rows + ' 行（规格、标准号与配合为参考值）')
       }
       detailCheck = buildDetailChecks({ design, plan: machiningPlan, assemblyReport, mechanismValidation })
       for (const item of (detailCheck.checks || []).filter((entry) => entry.status !== 'pass').slice(0, 4)) {
-        pushWarning(warnings, '细节校核[' + String(item.status) + '] ' + String(item.label) + '：' + String(item.detail))
+        pushWarning(warnings, '细节校核[' + (STATUS_TEXT[item.status] || item.status) + '] ' + String(item.label) + '：' + String(item.detail))
       }
     }
+    const drawingDetail = options.build2d === false ? 'disabled' : !drawingMeta.length ? 'missing'
+      : drawingsReport ? 'machining' : 'schematic'
+    const review = geometryReview(assemblyReport, mechanismValidation)
+    for (const note of review) pushWarning(warnings, note)
     const reportData = {
       schema: REPORT_SCHEMA,
       version: PLUGIN_VERSION,
@@ -1018,6 +1118,9 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       detailCheck,
       manufacturing: {
         detail: detailEffective,
+        drawingDetail,
+        assemblyDetail: options.build3d === false ? 'disabled' : assemblyReport?.detail || detailEffective,
+        review,
         machiningPlan: machiningPlanPath ? toRel(workspace, machiningPlanPath) : '',
         assembly: assemblyReport,
         drawings: drawingsReport,
@@ -1048,7 +1151,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       manufacturing: reportData.manufacturing,
       warnings,
     })
-    if (!reportResult || typeof reportResult.markdown !== 'string') throw new Error('报告生成失败：report.js 没有返回 markdown')
+    if (!reportResult || typeof reportResult.markdown !== 'string') throw new Error('方案报告生成未返回有效内容，请稍后重试。')
     writeJsonFile(reportPath, reportData)
     writeTextFile(schemeMd, reportResult.markdown)
     writeTextFile(reportHtml, reportResult.html || '')
@@ -1087,18 +1190,20 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       const deliverable = deliverableOf(workspace, file, description)
       if (deliverable) deliverables.push(deliverable)
     }
-    pushDeliverable(sceneFile, '注塑模具方案（右侧预览：概览 / 3D / 2D / BOM / 工艺 / 报价 / 风险）')
-    pushDeliverable(schemeMd, '模具方案说明书（Markdown）')
-    pushDeliverable(reportHtml, '自包含方案报告（HTML）')
-    if (drawingMeta[0] && drawingMeta[0].dxf) pushDeliverable(nodePath.join(folder, drawingMeta[0].dxf), '模具总装图（DXF）')
-    if (drawingMeta[1] && drawingMeta[1].dxf) pushDeliverable(nodePath.join(folder, drawingMeta[1].dxf), '型腔镶件图（DXF）')
-    pushDeliverable(threeFiles.step || nodePath.join(threeDir, 'mold-assembly.step'), '模具 3D 装配（STEP）')
-    if (threeFiles.machiningPlan) pushDeliverable(threeFiles.machiningPlan, '加工计划（开框/孔/水路/浇注）')
-    if (threeFiles.assemblyReport) pushDeliverable(threeFiles.assemblyReport, '装配与干涉/间隙报告')
-    pushDeliverable(bomCsv, '标准件 BOM（CSV）')
-    pushDeliverable(quoteMd, '模具报价单（Markdown）')
-    if (cost.rfq && cost.rfq.markdown) pushDeliverable(rfqMd, '供应商询价包（含 BOM/费用摘要、技术与交付要求）')
-    pushDeliverable(processCsv, '模具工艺卡（CSV）')
+    pushDeliverable(sceneFile, '注塑模具交互方案（右侧预览：概览 / 三维 / 二维图纸 / 工艺 / 报价 / 风险）')
+    pushDeliverable(inputReportFile, '产品分析说明')
+    pushDeliverable(schemeMd, '方案说明书')
+    pushDeliverable(reportHtml, '方案报告')
+    if (drawingMeta[0] && drawingMeta[0].dxf) pushDeliverable(nodePath.join(folder, drawingMeta[0].dxf), '模具总装图')
+    if (drawingMeta[1] && drawingMeta[1].dxf) pushDeliverable(nodePath.join(folder, drawingMeta[1].dxf), '型腔镶件图')
+    pushDeliverable(threeFiles.step || nodePath.join(threeDir, '模具装配.step'), '模具装配三维模型')
+    pushDeliverable(processMd, '工艺说明')
+    pushDeliverable(processCsv, '工艺路线')
+    pushDeliverable(bomCsv, '物料清单')
+    pushDeliverable(standardCsv, '标准件清单')
+    pushDeliverable(quoteMd, '报价单')
+    pushDeliverable(quoteCsv, '报价明细')
+    if (cost.rfq && cost.rfq.markdown) pushDeliverable(rfqMd, '供应商询价包（含物料清单与费用摘要、技术与交付要求）')
 
     const cavity = design.cavity || {}
     const moldBase = design.moldBase || {}
@@ -1108,12 +1213,17 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     const machiningSummary = summarizeMachining(assemblyReport, drawingsReport, assemblyValidation, mechanismValidation, detailCheck)
     const lines = [
       '模具方案已生成：' + toRel(workspace, folder),
+      ...review.map((note) => '· 复核：' + note),
       '· 工艺可行性：' + (processFit.verdict === 'conditional' ? '有条件通过（' + (processFit.cautions || []).length + ' 项注意，需专项评审，不可直接开模）' : (processFit.verdict === 'suitable' ? '常规适合' : '不建议')),
       '· 产品：' + formatNumber(design.product && design.product.lengthMm) + ' × ' + formatNumber(design.product && design.product.widthMm) + ' × ' + formatNumber(design.product && design.product.heightMm) + ' mm，材料 ' + String((design.product && design.product.materialName) || options.material) + '，投影面积 ' + formatNumber((design.product && design.product.projectedAreaCm2) || 0) + ' cm²',
       '· 型腔：' + String(cavity.count || 0) + ' 腔（' + String(cavity.layout || '') + '），模架 ' + String(moldBase.brand || '') + ' ' + String(moldBase.code || '') + '（' + formatNumber(moldBase.wMm) + ' × ' + formatNumber(moldBase.lMm) + ' mm），A/B 板 ' + formatNumber(moldBase.plateStack && moldBase.plateStack.cavityPlateMm) + '/' + formatNumber(moldBase.plateStack && moldBase.plateStack.corePlateMm) + ' mm',
-      '· 浇注：' + String(gating.type || '') + '（' + String(gating.gate && gating.gate.kind) + '）；冷却：' + String((cooling.circuits && cooling.circuits.length) || 0) + ' 回路 Φ' + formatNumber(cooling.diameterMm) + '；顶出：' + String((ejection.pinSummary && ejection.pinSummary.count) || 0) + ' 支 Φ' + formatNumber(ejection.pinSummary && ejection.pinSummary.diaMm) + ' 顶针',
+      '· 浇注：' + (GATE_TEXT[String(gating.type || '')] || String(gating.type || '')) + '（' + String(gating.gate && gating.gate.kind) + '）；冷却：' + String((cooling.circuits && cooling.circuits.length) || 0) + ' 回路 Φ' + formatNumber(cooling.diameterMm) + '；顶出：' + String((ejection.pinSummary && ejection.pinSummary.count) || 0) + ' 支 Φ' + formatNumber(ejection.pinSummary && ejection.pinSummary.diaMm) + ' 顶针',
       '· 交期：' + String(processInfo.leadTimeDays || 0) + ' 个工作日；报价：' + formatMoney(cost.totalCny) + '（含税，单腔摊销 ' + formatMoney(cost.perCavityCny) + '）',
-      '· 几何：' + (detailEffective === 'machining' ? '加工级（模板开框/孔系/冷却钻孔/浇注切除、标准件实体、XCAF 装配、HLR 加工图、干涉检查）' : '示意级（快速装配与示意图纸；detail=schematic）'),
+      '· 几何：' + (options.build3d === false ? '未请求三维装配' :
+        detailEffective !== 'machining' ? '示意级' : assemblyReport?.stepVerification?.valid
+          ? '加工级几何，回读校核通过' : '加工级几何，回读校核待复核'),
+      '· 制图：' + ({ disabled: '未请求图纸', missing: '出图失败', forming: '成形参考图',
+        machining: '加工图（真实投影尺寸标注）', schematic: '示意图纸' })[drawingDetail],
       '· 结构校核：' + (assemblyValidation ? ('通过 ' + assemblyValidation.summary.pass + ' / 警告 ' + assemblyValidation.summary.warn + ' / 失败 ' + assemblyValidation.summary.fail) : '未执行（无加工计划）'),
       '· 机构校核：' + (mechanismValidation
         ? ('滑块 ' + mechanismValidation.mechanism.sliderCount + ' / 斜顶 ' + mechanismValidation.mechanism.lifterCount
@@ -1122,10 +1232,10 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
           + '；通过 ' + mechanismValidation.summary.pass + ' / 警告 ' + mechanismValidation.summary.warn + ' / 失败 ' + mechanismValidation.summary.fail
           + (mechanismValidation.mechanism.minSliderClearanceMm !== null ? '；全行程最小间隙 ' + mechanismValidation.mechanism.minSliderClearanceMm + ' mm' : ''))
         : '未执行（无加工计划）'),
-      '· 2D：' + String(drawingMeta.length) + ' 张图纸（DXF/SVG' + (pdfFiles.length ? '/PDF' : '') + '）；3D：' + (threeFiles.step ? 'STEP + STL' : '示意网格（无 Python）'),
+      '· 二维图纸：' + String(drawingMeta.length) + ' 张；三维装配：' + (threeFiles.step ? '模具装配三维模型与轻量模型' : '示意网格（未启用三维计算环境）'),
       ...(machiningSummary ? [
         '· 加工特征：孔 ' + machiningSummary.holes + ' / 沉头 ' + machiningSummary.counterbores + ' / 沉台 ' + machiningSummary.pockets + ' / 冷却钻孔 ' + machiningSummary.coolingBores + ' / 浇口 ' + machiningSummary.gates,
-        '· 干涉检查：' + machiningSummary.interferencePairs + ' 对，非预期 ' + machiningSummary.unexpectedInterference + ' 对；逐件 STEP 与加工计划已写入 3d/',
+        interferenceLine(machiningSummary),
       ] : []),
       '· 风险：' + risks.filter((item) => item.severity === 'high').length + ' 高 / ' + risks.filter((item) => item.severity === 'medium').length + ' 中；报价为估算，不是厂商报价单。',
     ]
@@ -1143,8 +1253,18 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       deliverable: deliverables[0],
     }
   } catch (error) {
-    return fail(error, started)
+    return fail(error, started, logger)
   }
+}
+
+function refreshSchemeReport(folder, report) {
+  const result = buildReport({ ...report, drawingsMeta: report.drawings || [] })
+  writeJsonFile(nodePath.join(folder, 'report.json'), report)
+  writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.scheme), result.markdown)
+  writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.reportHtml), result.html)
+  writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.quote), result.quoteMarkdown)
+  writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.process), result.processMarkdown)
+  return result
 }
 
 async function build3dTool(args, runCtx, settings, logger) {
@@ -1154,7 +1274,7 @@ async function build3dTool(args, runCtx, settings, logger) {
     const workspace = resolveWorkspace(runCtx)
     const { report, folder, name } = loadReport(workspace, args.scheme)
     const python = resolvePython(settings, logger)
-    if (!python.command) throw new Error('3D 装配需要 Python（cadquery/OCP）。请在插件设置里填 Python 解释器，或安装 CADQuery 依赖。')
+    if (!python.command) throw new Error('三维装配需要可用的三维几何计算环境，请在插件设置中检查计算环境配置。')
     const warnings = []
     const analysis = analysisWithAbsolutePaths(report.analysis, workspace, folder)
     const requested = args.detail === 'machining' || args.detail === 'schematic'
@@ -1173,13 +1293,13 @@ async function build3dTool(args, runCtx, settings, logger) {
         workDir: folder,
         pythonPath: python.command,
         timeoutMs: detailTimeoutMs(settings, 'assembly'),
-        preview: { maxParts: 80, maxTriangles: 90000 },
+        preview: { maxParts: 200, maxTriangles: 90000 },
         logger,
       })
       if (three && three.ok) {
         detailEffective = 'machining'
       } else {
-        pushWarning(warnings, '加工级 3D 重建失败，已回退示意装配：' + String((three && three.error) || '未知原因'))
+        pushWarning(warnings, '加工级三维装配重建失败，已回退示意装配：' + businessText((three && three.error) || '未知原因'))
       }
     }
     if (detailEffective !== 'machining') {
@@ -1195,7 +1315,7 @@ async function build3dTool(args, runCtx, settings, logger) {
       })
     }
     for (const warning of (three && three.warnings) || []) pushWarning(warnings, warning)
-    if (!three || three.ok !== true) throw new Error((three && three.error) || '3D 装配导出失败')
+    if (!three || three.ok !== true) throw new Error((three && three.error) || '三维装配导出失败')
     report.detail = detailEffective
     report.requestedDetail = requested
     if (detailEffective === 'machining') {
@@ -1212,7 +1332,7 @@ async function build3dTool(args, runCtx, settings, logger) {
       try {
         refreshPlan = readJsonFile(three.files.machiningPlan, '加工计划')
       } catch (error) {
-        pushWarning(warnings, '加工计划读取失败，结构校核跳过：' + errorMessage(error))
+        pushWarning(warnings, '加工计划读取失败，结构校核跳过：' + businessText(errorMessage(error)))
       }
     }
     const refreshValidation = three.report && refreshPlan
@@ -1230,7 +1350,7 @@ async function build3dTool(args, runCtx, settings, logger) {
       refreshDetailCheck = buildDetailChecks({ design: report.design, plan: refreshPlan, assemblyReport: three.report, mechanismValidation: refreshMechanismValidation })
       report.detailCheck = refreshDetailCheck
       for (const item of (refreshDetailCheck.checks || []).filter((entry) => entry.status !== 'pass').slice(0, 4)) {
-        pushWarning(warnings, '细节校核[' + String(item.status) + '] ' + String(item.label) + '：' + String(item.detail))
+        pushWarning(warnings, '细节校核[' + (STATUS_TEXT[item.status] || item.status) + '] ' + String(item.label) + '：' + String(item.detail))
       }
     }
     if (report.manufacturing && typeof report.manufacturing === 'object') {
@@ -1239,18 +1359,25 @@ async function build3dTool(args, runCtx, settings, logger) {
       report.manufacturing.detailCheck = refreshDetailCheck
       report.manufacturing.detailFeatureSummary = refreshDetailCheck ? refreshDetailCheck.featureSummary : null
     }
-    writeJsonFile(nodePath.join(folder, 'report.json'), report)
+    if (detailEffective !== 'machining') {
+      report.manufacturing = { detail: detailEffective, assembly: null, machiningPlan: '' }
+    }
+    const manufacturing = report.manufacturing
+    manufacturing.assemblyDetail = manufacturing.assembly?.detail || detailEffective
+    manufacturing.review = geometryReview(manufacturing.assembly, refreshMechanismValidation)
+    manufacturing.drawings = null
+    manufacturing.drawingDetail = report.drawings?.length ? 'stale' : 'missing'
+    if (manufacturing.drawingDetail === 'stale') pushWarning(warnings, '三维已重建，请更新二维图纸后核对')
+    for (const note of manufacturing.review) pushWarning(warnings, note)
+    refreshSchemeReport(folder, report)
     const parts = Array.isArray(three.parts) && three.parts.length > 0 ? three.parts : buildPreviewMeshes({ analysis, design: report.design }).parts
-    const sceneFile = scenePathOf(folder, name)
+    const sceneFile = scenePathOf(folder)
     const scene = fs.existsSync(sceneFile) ? readJsonFile(sceneFile, '.mold 方案') : null
     if (scene) {
       const artifacts = artifactList(workspace, [
-        { path: (three.files && three.files.step) || '', id: '3d-step', label: '模具 3D 装配（STEP）', format: 'step' },
-        { path: (three.files && three.files.stl) || '', id: '3d-stl', label: '模具 3D 装配（STL）', format: 'stl' },
-        { path: (three.files && three.files.isometricSvg) || '', id: '3d-svg', label: '3D 等轴测图', format: 'svg' },
-        { path: (three.files && three.files.machiningPlan) || '', id: 'machining-plan', label: '加工计划（开框/孔/水路/浇注）', format: 'json' },
-        { path: (three.files && three.files.assemblyReport) || '', id: 'assembly-report', label: '装配与干涉报告', format: 'json' },
-        { path: (three.files && three.files.partsManifest) || '', id: 'parts-manifest', label: '逐件 STEP 清单', format: 'json' },
+        { path: (three.files && three.files.step) || '', id: '3d-step', label: '模具装配三维模型', format: 'step' },
+        { path: (three.files && three.files.stl) || '', id: '3d-stl', label: '模具装配轻量模型', format: 'stl' },
+        { path: (three.files && three.files.isometricSvg) || '', id: '3d-svg', label: '等轴测图', format: 'svg' },
       ])
       const merged = Array.isArray(scene.artifacts) ? scene.artifacts : []
       for (const item of artifacts) {
@@ -1273,11 +1400,9 @@ async function build3dTool(args, runCtx, settings, logger) {
     }
     const deliverableList = []
     for (const entry of [
-      { path: (three.files && three.files.step) || '', description: '模具 3D 装配（STEP）' },
-      { path: (three.files && three.files.stl) || '', description: '模具 3D 装配（STL）' },
-      { path: (three.files && three.files.isometricSvg) || '', description: '3D 等轴测图（SVG）' },
-      { path: (three.files && three.files.machiningPlan) || '', description: '加工计划（开框/孔/水路/浇注）' },
-      { path: (three.files && three.files.assemblyReport) || '', description: '装配与干涉/间隙报告' },
+      { path: (three.files && three.files.step) || '', description: '模具装配三维模型' },
+      { path: (three.files && three.files.stl) || '', description: '模具装配轻量模型' },
+      { path: (three.files && three.files.isometricSvg) || '', description: '等轴测图' },
     ]) {
       if (!entry.path) continue
       const deliverable = deliverableOf(workspace, entry.path, entry.description)
@@ -1285,8 +1410,9 @@ async function build3dTool(args, runCtx, settings, logger) {
     }
     const machiningSummary = summarizeMachining(report.manufacturing && report.manufacturing.assembly, report.manufacturing && report.manufacturing.drawings, refreshValidation, refreshMechanismValidation, refreshDetailCheck)
     const outputLines = [
-      '模具 3D 装配已重建：' + toRel(workspace, folder) + '/3d',
-      '· 精细度：' + (detailEffective === 'machining' ? '加工级（开框/孔系/冷却钻孔/浇注切除、XCAF 命名装配）' : '示意级（detail=schematic）'),
+      '模具三维装配已重建：' + toRel(workspace, folder) + ' 的三维模型目录',
+      ...manufacturing.review.map((note) => '· 复核：' + note),
+      '· 精细度：' + (detailEffective === 'machining' ? '加工级（模板开框、孔系、冷却钻孔、浇注切除、命名装配）' : '示意级'),
       '· 零件：' + parts.length + ' 个',
     ]
     if (refreshValidation) outputLines.push('· 结构校核：通过 ' + refreshValidation.summary.pass + ' / 警告 ' + refreshValidation.summary.warn + ' / 失败 ' + refreshValidation.summary.fail)
@@ -1300,7 +1426,7 @@ async function build3dTool(args, runCtx, settings, logger) {
     }
     if (machiningSummary) {
       outputLines.push('· 加工特征：孔 ' + machiningSummary.holes + ' / 沉头 ' + machiningSummary.counterbores + ' / 沉台 ' + machiningSummary.pockets + ' / 冷却钻孔 ' + machiningSummary.coolingBores + ' / 浇口 ' + machiningSummary.gates)
-      outputLines.push('· 干涉检查：' + machiningSummary.interferencePairs + ' 对，非预期 ' + machiningSummary.unexpectedInterference + ' 对')
+      outputLines.push(interferenceLine(machiningSummary))
     }
     if (warnings.length) outputLines.push('· 警告：' + warnings.slice(0, 4).join('；'))
     return {
@@ -1311,7 +1437,7 @@ async function build3dTool(args, runCtx, settings, logger) {
       deliverable: deliverableList[0],
     }
   } catch (error) {
-    return fail(error, started)
+    return fail(error, started, logger)
   }
 }
 
@@ -1330,13 +1456,16 @@ async function drawings2dTool(args, runCtx, settings, logger) {
     const manufacturing = report.manufacturing && typeof report.manufacturing === 'object' ? report.manufacturing : {}
     const machiningPlanPath = manufacturing.machiningPlan ? resolveStoredPath(workspace, folder, manufacturing.machiningPlan) : null
     const partsDir = nodePath.join(folder, '3d', 'parts')
-    const assemblyStepPath = nodePath.join(folder, '3d', 'mold-assembly.step')
+    const assemblyStepPath = nodePath.join(folder, '3d', '模具装配.step')
     let sheets = []
     let drawingMeta = []
     let drawingsReport = null
     let detailEffective = 'schematic'
     let pdfFiles = []
-    if (requested === 'machining' && python.command && machiningPlanPath && fs.existsSync(partsDir)) {
+    if (requested === 'machining') {
+      if (!python.command || !machiningPlanPath || !fs.existsSync(partsDir)) {
+        throw new Error('加工图重建需要可用的几何计算环境、加工计划和逐件三维模型，请先重建加工级装配。原图纸已保留。')
+      }
       const man = await buildManufacturingDrawings({
         name,
         design: report.design,
@@ -1358,10 +1487,11 @@ async function drawings2dTool(args, runCtx, settings, logger) {
         drawingMeta = l3SheetsToMeta(workspace, folder, man.sheets)
         for (const sheet of drawingMeta) {
           if (!sheet.pdf) continue
-          pdfFiles.push({ id: sheet.id, pdf: nodePath.join(folder, sheet.pdf), png: sheet.png ? nodePath.join(folder, sheet.png) : '' })
+          pdfFiles.push({ id: sheet.id, pdf: drawingFileAbs(workspace, folder, sheet.pdf),
+            png: sheet.png ? drawingFileAbs(workspace, folder, sheet.png) : '' })
         }
       } else {
-        pushWarning(warnings, '加工级 2D 图纸重建失败，已回退示意图纸：' + String((man && man.error) || '未知原因'))
+        throw new Error('加工图重建失败，请检查装配与绘图环境。' + businessText(man?.error || '未生成有效图纸'))
       }
     }
     if (detailEffective !== 'machining') {
@@ -1375,7 +1505,7 @@ async function drawings2dTool(args, runCtx, settings, logger) {
       })
       sheets = Array.isArray(drawingResult && drawingResult.sheets) ? drawingResult.sheets : []
       for (const warning of (drawingResult && drawingResult.warnings) || []) pushWarning(warnings, warning)
-      if (sheets.length === 0) throw new Error('2D 图纸生成失败：drawing.js 没有返回图纸。')
+      if (sheets.length === 0) throw new Error('二维图纸生成失败：未生成有效图纸。')
       drawingMeta = writeDrawingsToDisk(folder, sheets, warnings)
       if (python.command) {
         const pdf = await renderDrawingsPdf({
@@ -1388,12 +1518,12 @@ async function drawings2dTool(args, runCtx, settings, logger) {
         if (pdf && pdf.ok) {
           for (const file of pdf.files || []) pdfFiles.push(file)
         } else {
-          pushWarning(warnings, '图纸 PDF/PNG 转换跳过：' + String((pdf && pdf.error) || '未知原因'))
+          pushWarning(warnings, '图纸打印版转换跳过：' + businessText((pdf && pdf.error) || '未知原因'))
         }
       }
     }
     const previewDrawings = readPreviewDrawings(workspace, folder, drawingMeta)
-    const sceneFile = scenePathOf(folder, name)
+    const sceneFile = scenePathOf(folder)
     const scene = fs.existsSync(sceneFile) ? readJsonFile(sceneFile, '.mold 方案') : null
     if (scene) {
       const artifacts = artifactList(workspace, [
@@ -1403,10 +1533,10 @@ async function drawings2dTool(args, runCtx, settings, logger) {
             if (!relative) return null
             const abs = drawingFileAbs(workspace, folder, relative)
             if (!abs) return null
-            return { path: abs, id: sheet.id + '-' + format, label: sheet.title + ' ' + format.toUpperCase(), format }
+            return { path: abs, id: sheet.id + '-' + format, label: sheet.title + '（' + (FORMAT_TEXT[format] || '图纸') + '）', format }
           })
           .filter(Boolean)),
-        ...pdfFiles.filter((file) => !drawingMeta.some((sheet) => sheet.pdf && drawingFileAbs(workspace, folder, sheet.pdf) === file.pdf)).map((file) => ({ path: file.pdf, id: String(file.id || '') + '-pdf', label: String(file.id || '') + ' PDF', format: 'pdf' })),
+        ...pdfFiles.filter((file) => !drawingMeta.some((sheet) => sheet.pdf && drawingFileAbs(workspace, folder, sheet.pdf) === file.pdf)).map((file) => ({ path: file.pdf, id: String(file.id || '') + '-pdf', label: String(file.id || '') + ' 打印版图纸', format: 'pdf' })),
       ])
       const merged = Array.isArray(scene.artifacts) ? scene.artifacts : []
       for (const item of artifacts) {
@@ -1423,40 +1553,47 @@ async function drawings2dTool(args, runCtx, settings, logger) {
       writeScene(folder, name, scene, warnings)
     }
     report.drawings = drawingMeta
-    report.detail = detailEffective
     report.manufacturing = {
       ...(report.manufacturing && typeof report.manufacturing === 'object' ? report.manufacturing : {}),
-      detail: detailEffective,
+      drawingDetail: !drawingMeta.length ? 'missing' : detailEffective,
       drawings: drawingsReport,
     }
-    writeJsonFile(nodePath.join(folder, 'report.json'), report)
+    refreshSchemeReport(folder, report)
     const deliverableList = []
     for (const sheet of drawingMeta) {
       for (const relative of [sheet.dxf, sheet.svg, sheet.pdf]) {
         if (!relative) continue
-        const deliverable = deliverableOf(workspace, nodePath.join(folder, relative), sheet.title + '（' + nodePath.extname(relative).slice(1).toUpperCase() + '）')
+        const file = drawingFileAbs(workspace, folder, relative)
+        if (!file) continue
+        const ext = nodePath.extname(relative).slice(1).toLowerCase()
+        const deliverable = deliverableOf(workspace, file, sheet.title + '（' + (FORMAT_TEXT[ext] || '图纸') + '）')
         if (deliverable) deliverableList.push(deliverable)
       }
     }
     for (const file of pdfFiles) {
-      if (!file.pdf) continue
-      const deliverable = deliverableOf(workspace, file.pdf, '模具图纸 PDF')
+      if (!file.pdf || deliverableList.some((item) => item.path === file.pdf)) continue
+      const deliverable = deliverableOf(workspace, file.pdf, '模具图纸打印版')
       if (deliverable) deliverableList.push(deliverable)
     }
     const dimCount = drawingMeta.reduce((sum, sheet) => sum + (Number(sheet.dimCount) || 0), 0)
+    const sideCore = sideCoreWarning(report.manufacturing.assembly, report.mechanismValidation)
     return {
       ok: true,
-      output: '模具 2D 图纸已重建：' + toRel(workspace, folder) + '/drawings\n· 精细度：' + (detailEffective === 'machining' ? '加工级（HLR 真实投影 + DXF DIMENSION，尺寸实体 ' + dimCount + ' 个）' : '示意图纸（detail=schematic）') + '\n· 图纸：' + drawingMeta.length + ' 张（DXF/SVG' + (pdfFiles.length ? '/PDF' : '') + '）' + (warnings.length ? '\n· 警告：' + warnings.slice(0, 4).join('；') : ''),
+      output: '模具二维图纸已重建：' + toRel(workspace, folder) + ' 的图纸目录'
+        + (sideCore ? '\n· 复核：' + sideCore : '')
+        + '\n· 精细度：' + (detailEffective === 'machining' ? '加工级（真实投影尺寸标注，尺寸 ' + dimCount + ' 处）' : '示意图纸')
+        + '\n· 图纸：' + drawingMeta.length + ' 张（二维图纸与矢量预览' + (pdfFiles.length ? '，含打印版' : '') + '）'
+        + (warnings.length ? '\n· 警告：' + warnings.slice(0, 4).join('；') : ''),
       durationMs: nowMs() - started,
       deliverables: deliverableList.slice(0, 12),
       deliverable: deliverableList[0],
     }
   } catch (error) {
-    return fail(error, started)
+    return fail(error, started, logger)
   }
 }
 
-async function quoteTool(args, runCtx) {
+async function quoteTool(args, runCtx, logger) {
   const started = nowMs()
   try {
     requireWrite(runCtx)
@@ -1474,34 +1611,14 @@ async function quoteTool(args, runCtx) {
     const costResult = buildQuote({ analysis, design: report.design, process: processInfo, options, catalog })
     const cost = costResult.cost
     for (const warning of [...(processResult.warnings || []), ...(costResult.warnings || [])]) pushWarning(warnings, warning)
-    const risks = dedupeRisks(report.risks || [])
-    const reportResult = buildReport({
-      name,
-      options,
-      analysis: report.analysis,
-      design: report.design,
-      process: processInfo,
-      cost,
-      risks,
-      drawingsMeta: report.drawings || [],
-      artifacts: report.artifacts || [],
-      detail: report.detail,
-      processFit: report.processFit,
-      manufacturing: report.manufacturing,
-      cae: report.cae,
-      warnings,
-    })
     report.options = options
     report.process = processInfo
     report.cost = cost
     report.warnings = [...(report.warnings || []), ...warnings]
-    writeJsonFile(nodePath.join(folder, 'report.json'), report)
-    writeTextFile(nodePath.join(folder, 'quote.md'), reportResult.quoteMarkdown || '')
-    writeTextFile(nodePath.join(folder, 'rfq.md'), cost.rfq && typeof cost.rfq.markdown === 'string' ? cost.rfq.markdown : '')
-    writeTextFile(nodePath.join(folder, 'quote.csv'), (reportResult.csv && reportResult.csv.quote) || '')
-    writeTextFile(nodePath.join(folder, 'scheme.md'), reportResult.markdown || '')
-    writeTextFile(nodePath.join(folder, 'report.html'), reportResult.html || '')
-    const sceneFile = scenePathOf(folder, name)
+    const reportResult = refreshSchemeReport(folder, report)
+    writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.rfq), cost.rfq && typeof cost.rfq.markdown === 'string' ? cost.rfq.markdown : '')
+    writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.quoteCsv), (reportResult.csv && reportResult.csv.quote) || '')
+    const sceneFile = scenePathOf(folder)
     const scene = fs.existsSync(sceneFile) ? readJsonFile(sceneFile, '.mold 方案') : null
     if (scene) {
       sceneSummaryPatch(scene, {
@@ -1514,24 +1631,27 @@ async function quoteTool(args, runCtx) {
     }
     const deliverableList = []
     for (const entry of [
-      { path: nodePath.join(folder, 'quote.md'), label: '模具报价单（Markdown）' },
-      { path: nodePath.join(folder, 'rfq.md'), label: '供应商询价包（Markdown）' },
-      { path: nodePath.join(folder, 'quote.csv'), label: '报价明细（CSV）' },
-      { path: nodePath.join(folder, 'report.json'), label: '结构化报告（JSON）' },
-      { path: sceneFile, label: '注塑模具方案（.mold）' },
+      { path: nodePath.join(folder, DELIVERABLE_FILES.quote), label: '报价单' },
+      { path: nodePath.join(folder, DELIVERABLE_FILES.rfq), label: '供应商询价包' },
+      { path: nodePath.join(folder, DELIVERABLE_FILES.quoteCsv), label: '报价明细' },
+      { path: sceneFile, label: '注塑模具交互方案' },
     ]) {
       const deliverable = deliverableOf(workspace, entry.path, entry.label)
       if (deliverable) deliverableList.push(deliverable)
     }
+    const sideCore = sideCoreWarning(report.manufacturing?.assembly, report.mechanismValidation)
     return {
       ok: true,
-      output: '模具报价已重算：' + toRel(workspace, folder) + '\n· 订单：' + String(options.quantity) + ' 件；地区：' + String(cost.regionName || options.region) + '；精度：' + String(options.precision) + '\n· 总价：' + formatMoney(cost.totalCny) + '（含税，单腔摊销 ' + formatMoney(cost.perCavityCny) + '）\n· 交期：' + String(processInfo.leadTimeDays || 0) + ' 个工作日' + (args.note ? '\n· 备注：' + String(args.note) : ''),
+      output: '模具报价已重算：' + toRel(workspace, folder)
+        + (sideCore ? '\n· 复核：' + sideCore : '')
+        + '\n· 订单：' + String(options.quantity) + ' 件；地区：' + String(cost.regionName || options.region) + '；精度：' + (PRECISION_TEXT[String(options.precision)] || String(options.precision))
+        + '\n· 总价：' + formatMoney(cost.totalCny) + '（含税，单腔摊销 ' + formatMoney(cost.perCavityCny) + '）\n· 交期：' + String(processInfo.leadTimeDays || 0) + ' 个工作日' + (args.note ? '\n· 备注：' + String(args.note) : ''),
       durationMs: nowMs() - started,
       deliverables: deliverableList,
       deliverable: deliverableList[0],
     }
   } catch (error) {
-    return fail(error, started)
+    return fail(error, started, logger)
   }
 }
 
@@ -1567,16 +1687,27 @@ function mergeArtifactEntries(original, additions) {
   return out
 }
 
+const CAE_ARTIFACT_KINDS = new Set([
+  'cae-readme',
+  'calculix-deck',
+  'calculix-run-script',
+  'calculix-dat',
+  'calculix-frd',
+  'openfoam-readme',
+  'openfoam-run-script',
+])
+
 /** cae.js 的 artifacts 是 { kind, path, label }；这里转成 .mold/report 统一的 { id, label, path, format }。 */
 function caeArtifacts(workspace, files) {
   const entries = []
   for (const item of (files && Array.isArray(files.artifacts) ? files.artifacts : [])) {
     if (!item || typeof item.path !== 'string' || item.path.trim() === '') continue
+    if (!CAE_ARTIFACT_KINDS.has(String(item.kind || ''))) continue
     const format = nodePath.extname(item.path).replace('.', '').toLowerCase() || 'file'
     entries.push({
       path: item.path,
       id: String(item.kind || format),
-      label: String(item.label || nodePath.basename(item.path)),
+      label: String(CAE_ARTIFACT_LABELS[item.kind] || item.label || nodePath.basename(item.path)),
       format,
     })
   }
@@ -1584,26 +1715,30 @@ function caeArtifacts(workspace, files) {
 }
 
 const CAE_ARTIFACT_LABELS = {
-  'cae-report': 'CAE 结果报告（JSON）',
-  'cae-readme': 'CAE 使用说明（Markdown）',
-  'calculix-deck': 'CalculiX 输入 deck（INP）',
-  'calculix-run-script': 'CalculiX 运行脚本',
-  'calculix-log': 'CalculiX 求解日志',
-  'calculix-dat': 'CalculiX DAT 结果',
-  'calculix-frd': 'CalculiX FRD 结果',
-  'openfoam-case': 'OpenFOAM/openInjMoldSim case',
-  'openfoam-run-script': 'openInjMoldSim 运行脚本',
-  'openfoam-stl': 'OpenFOAM 产品 STL',
+  'cae-report': 'CAE 分析记录',
+  'cae-readme': 'CAE 使用说明',
+  'calculix-deck': '热弹性分析输入模型',
+  'calculix-run-script': '热弹性分析运行脚本',
+  'calculix-log': '热弹性分析运行日志',
+  'calculix-dat': '热弹性分析结果数据',
+  'calculix-frd': '热弹性分析结果模型',
+  'openfoam-case': '注塑流动分析计算案例',
+  'openfoam-run-script': '注塑流动分析运行脚本',
+  'openfoam-process': '注塑流动分析工艺参数',
+  'openfoam-stl': '注塑流动分析产品表面模型',
+  'openfoam-readme': '注塑流动分析使用说明',
   'cae-mesh': 'CAE 体网格',
 }
 
 function caeStatusText(cae) {
   const status = String((cae && cae.status) || '')
-  if (status === 'completed') return '已实跑并解析结果'
+  if (status === 'completed') return '已实际运行并解析结果'
   if (status === 'solver-missing') return '未安装求解器（仅导出输入包）'
   if (status === 'solver-failed') return '求解失败（仅保留输入包）'
-  if (status === 'exported') return '仅导出输入包（未实跑）'
-  return status || '未知'
+  if (status === 'exported') return '仅导出输入包（未实际运行）'
+  if (status === 'skipped') return '未请求该项分析'
+  if (status === 'failed') return '执行失败'
+  return '状态未知'
 }
 
 function formatCaeNumber(value, digits = 3) {
@@ -1621,7 +1756,7 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
     const options = normalizeCaeOptions(args)
     const python = resolvePython(settings, logger)
     if (!python.command) {
-      throw new Error('CAE 需要 Python（gmsh）生成体网格与 CalculiX deck；请在插件设置里填 Python 解释器，并确认已安装 gmsh。')
+      throw new Error('CAE 分析需要可用的网格与计算环境，请在插件设置中检查计算环境配置后重试。')
     }
     const analysis = report.analysis && typeof report.analysis === 'object' ? report.analysis : {}
     const productStepPath = resolveStoredPath(workspace, folder, analysis.productStepPath)
@@ -1645,7 +1780,7 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
     })
     if (!result || result.ok !== true) throw new Error((result && result.error) || 'CAE 输入包生成失败')
     const cae = result.cae
-    if (!cae || typeof cae !== 'object') throw new Error('CAE 模块没有返回 cae 对象')
+    if (!cae || typeof cae !== 'object') throw new Error('CAE 分析未返回有效结果，请稍后重试。')
     for (const warning of result.warnings || []) pushWarning(warnings, warning)
     for (const warning of cae.warnings || []) pushWarning(warnings, warning)
     const files = result.files && typeof result.files === 'object' ? result.files : {}
@@ -1654,7 +1789,7 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
     try {
       caeSummary = cae.summary && typeof cae.summary === 'object' ? cae.summary : summarizeCae(cae)
     } catch (error) {
-      pushWarning(warnings, 'CAE 摘要生成失败：' + errorMessage(error))
+      pushWarning(warnings, 'CAE 摘要生成失败：' + businessText(errorMessage(error)))
     }
 
     report.cae = cae
@@ -1681,10 +1816,10 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
       cae: report.cae,
       warnings: report.warnings,
     })
-    writeTextFile(nodePath.join(folder, 'scheme.md'), reportResult.markdown || '')
-    writeTextFile(nodePath.join(folder, 'report.html'), reportResult.html || '')
+    writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.scheme), reportResult.markdown || '')
+    writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.reportHtml), reportResult.html || '')
 
-    const sceneFile = scenePathOf(folder, name)
+    const sceneFile = scenePathOf(folder)
     let sceneUpdated = false
     if (fs.existsSync(sceneFile)) {
       const scene = readJsonFile(sceneFile, '.mold 方案')
@@ -1705,7 +1840,7 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
       writeScene(folder, name, scene, warnings)
       sceneUpdated = true
     } else {
-      pushWarning(warnings, '没有找到 .mold 方案文件：CAE 摘要只写入 report.json，预览页不会显示 CAE 卡。')
+      pushWarning(warnings, '没有找到模具方案文件：CAE 摘要无法写入预览页，方案报告已更新。')
     }
 
     const deliverables = []
@@ -1719,17 +1854,14 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
       const deliverable = deliverableOf(workspace, file, description)
       if (deliverable) deliverables.push(deliverable)
     }
-    const caeReportFile = files.report && fs.existsSync(files.report)
-      ? files.report
-      : (fs.existsSync(nodePath.join(caeDir, 'cae-report.json')) ? nodePath.join(caeDir, 'cae-report.json') : '')
-    pushDeliverable(caeReportFile, 'CAE 结果报告（JSON，schema planb-mold/cae/v1）')
-    pushDeliverable(files.readme, 'CAE 使用说明（Markdown）')
-    pushDeliverable(files.calculix && files.calculix.deck, 'CalculiX 输入 deck（INP）')
-    pushDeliverable(files.calculix && files.calculix.dat, 'CalculiX DAT 结果')
-    pushDeliverable(files.calculix && files.calculix.frd, 'CalculiX FRD 结果')
-    pushDeliverable(files.openfoam && files.openfoam.runScript, 'openInjMoldSim 运行脚本')
-    pushDeliverable(files.openfoam && files.openfoam.processJson, 'openInjMoldSim 工艺参数（JSON）')
-    if (sceneUpdated) pushDeliverable(sceneFile, '注塑模具方案（.mold，含 CAE 摘要）')
+    pushDeliverable(files.readme, 'CAE 使用说明')
+    pushDeliverable(files.calculix && files.calculix.deck, '热弹性分析输入模型')
+    pushDeliverable(files.calculix && files.calculix.runScript, '热弹性分析运行脚本')
+    pushDeliverable(files.calculix && files.calculix.dat, '热弹性分析结果数据')
+    pushDeliverable(files.calculix && files.calculix.frd, '热弹性分析结果模型')
+    pushDeliverable(files.openfoam && files.openfoam.runScript, '注塑流动分析运行脚本')
+    pushDeliverable(files.openfoam && files.openfoam.readme, '注塑流动分析使用说明')
+    if (sceneUpdated) pushDeliverable(sceneFile, '注塑模具交互方案（含 CAE 摘要）')
 
     const summary = caeSummary || {}
     const calc = cae.calculix && typeof cae.calculix === 'object' ? cae.calculix : {}
@@ -1739,29 +1871,27 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
       ? summary.temperatureRangeC
       : {}
     const lines = [
-      'CAE 输入包已生成：' + toRel(workspace, caeDir),
-      '· 范围：' + String(options.solver) + '；run=' + String(options.run) + '；总体状态：' + caeStatusText(cae),
-      '· CalculiX：' + String(calc.status || summary.calculixStatus || '—')
-        + (summary.solverFound === true ? '（' + String(summary.solverPath || 'ccx') + (summary.solverVersion ? ' ' + String(summary.solverVersion) : '') + '）' : '（未探测到 ccx）')
-        + '；节点 ' + formatNumber(summary.nodeCount, 0) + ' / 单元 ' + formatNumber(summary.elementCount, 0)
-        + (summary.elementType ? ' ' + String(summary.elementType) : '')
+      'CAE 分析已完成：' + toRel(workspace, caeDir),
+      '· 分析范围：' + (options.solver === 'calculix' ? '仅热弹性分析' : options.solver === 'openfoam' ? '仅注塑流动分析' : '热弹性分析与注塑流动分析')
+        + '；总体状态：' + caeStatusText(cae),
+      '· 热弹性分析：' + caeStatusText({ status: calc.status || summary.calculixStatus })
+        + (summary.solverFound === true ? '（已检测到求解器）' : '（未检测到求解器）')
+        + '；网格节点 ' + formatNumber(summary.nodeCount, 0) + ' / 单元 ' + formatNumber(summary.elementCount, 0)
         + '；网格 ' + formatNumber(summary.meshSizeMm, 1) + ' mm',
       '· 结果：' + (summary.runExecuted === true
-        ? ('最大位移 ' + formatCaeNumber(summary.maxDisplacementMm) + ' mm · 最大 von Mises ' + formatCaeNumber(summary.maxVonMisesMPa, 2) + ' MPa · 温度 ' + formatCaeNumber(temperatureRange.min, 1) + '–' + formatCaeNumber(temperatureRange.max, 1) + ' °C')
-        : '未实跑或未解析到结果（不提供仿真数值）'),
-      '· OpenFOAM/openInjMoldSim：' + String(foam.status || summary.openfoamStatus || '—')
-        + (summary.openfoamSolverFound === true ? '（已探测到求解器）' : '（未安装，仅导出 case 骨架，未实跑）')
-        + (summary.caseDir ? '；case ' + String(summary.caseDir) : ''),
+        ? ('最大位移 ' + formatCaeNumber(summary.maxDisplacementMm) + ' mm · 最大 von Mises 应力 ' + formatCaeNumber(summary.maxVonMisesMPa, 2) + ' MPa · 温度 ' + formatCaeNumber(temperatureRange.min, 1) + '–' + formatCaeNumber(temperatureRange.max, 1) + ' °C')
+        : '未实际运行或未解析到结果（不提供仿真数值）'),
+      '· 注塑流动分析：' + caeStatusText({ status: foam.status || summary.openfoamStatus })
+        + (summary.openfoamSolverFound === true ? '（已检测到求解器）' : '（未检测到求解器，仅导出计算包，未实际运行）'),
       '· 材料：' + String(summary.materialId || (cae.material && (cae.material.id || cae.material.materialId)) || 'ABS')
-        + (cae.material && Number.isFinite(Number(cae.material.youngMPa)) ? '（E=' + formatNumber(cae.material.youngMPa, 0) + ' MPa，ν=' + formatNumber(cae.material.poisson, 2) + '）' : '')
+        + (cae.material && Number.isFinite(Number(cae.material.youngMPa)) ? '（弹性模量 ' + formatNumber(cae.material.youngMPa, 0) + ' MPa，泊松比 ' + formatNumber(cae.material.poisson, 2) + '）' : '')
         + '；熔温 ' + formatNumber(processInfo.meltTempC, 0) + ' °C / 模温 ' + formatNumber(processInfo.moldTempC, 0) + ' °C'
         + '；温降 ' + formatNumber(options.temperatureDropK, 0) + ' K / Z 梯度 ' + formatNumber(options.gradientK, 0) + ' K',
-      '· 产物：cae/cae-report.json、cae/README.md、cae/calculix/' + (files.calculix && files.calculix.deck ? nodePath.basename(files.calculix.deck) : 'job.inp')
-        + '、cae/openfoam/' + (summary.caseDir ? nodePath.basename(String(summary.caseDir)) : '<case>'),
-      '· 边界：研究/筛选级，不是 Moldflow/Moldex3D 签核；材料参数为目录参考值，网格/边界/接触需专业 CAE 工程师复核。',
+      '· 产物：方案报告、方案说明书与交互方案已更新；CAE 使用说明、计算输入与结果保存在方案目录的 CAE 文件夹。',
+      '· 边界：研究/筛选级，不是专业模流或有限元签核；材料参数为目录参考值，网格、边界与接触设置需专业 CAE 工程师复核。',
     ]
     if (warnings.length) lines.push('· 警告：' + warnings.slice(0, 5).join('；'))
-    lines.push('', '下一步：在 .mold 制造页查看「CAE 分析（研究级）」卡；需正式模流/结构签核时把 case/deck 交给专业软件与 CAE 工程师复核。')
+    lines.push('', '下一步：在模具方案预览的制造页查看「CAE 分析（研究级）」卡；如需正式模流或结构签核，请把计算包交给专业 CAE 工程师复核。')
     return {
       ok: true,
       output: lines.join('\n'),
@@ -1770,11 +1900,11 @@ async function caeTool(args, runCtx, settings, logger, pluginDir) {
       deliverable: deliverables[0],
     }
   } catch (error) {
-    return fail(error, started)
+    return fail(error, started, logger)
   }
 }
 
-function standardPartsTool(args) {
+function standardPartsTool(args, logger) {
   const started = nowMs()
   try {
     const limit = Math.max(1, Math.min(80, Number(args.limit) || 30))
@@ -1783,9 +1913,9 @@ function standardPartsTool(args) {
       const categories = catalog.listPartCategories()
       const regions = catalog.listRegions()
       const lines = ['# 模具标准件目录', '', '类别：']
-      for (const entry of categories) lines.push('- ' + entry.id + '（' + entry.name + '，' + entry.count + ' 项）')
-      lines.push('', '地区费率：' + regions.map((entry) => entry.id + '（' + entry.name + '）').join('、'))
-      lines.push('', '按类别查询示例：category="ejector-pin"、diameterMm=4；产品塑料：category="plastic"；')
+      for (const entry of categories) lines.push('- ' + entry.name + '（' + entry.count + ' 项）')
+      lines.push('', '地区费率：' + regions.map((entry) => entry.name).join('、'))
+      lines.push('', '可按类别、直径、长度或关键词筛选；产品塑料可单独查询。')
       return { ok: true, output: lines.join('\n'), durationMs: nowMs() - started }
     }
     if (category === 'plastic' || category === 'plastics') {
@@ -1803,24 +1933,23 @@ function standardPartsTool(args) {
       limit,
     })
     if (!Array.isArray(parts) || parts.length === 0) {
-      const categories = catalog.listPartCategories().map((entry) => entry.id)
-      throw new Error('没有匹配的标准件：category=' + category + '；可用类别：' + categories.join('、'))
+      throw new Error('没有匹配的标准件；请调整类别、直径、长度或关键词后重试。')
     }
-    const lines = ['# 标准件 · ' + category, '', '| id | 名称 | 规格 | 标准 | 材料 | 参考单价 |', '| --- | --- | --- | --- | --- | --- |']
+    const lines = ['# 标准件查询结果', '', '| 编号 | 名称 | 规格 | 标准 | 材料 | 参考单价 |', '| --- | --- | --- | --- | --- | --- |']
     for (const part of parts) {
       lines.push('| ' + part.id + ' | ' + part.name + ' | ' + (part.spec || '') + ' | ' + (part.standard || '') + ' | ' + (part.material || '') + ' | ' + formatMoney(part.priceCny) + '/' + (part.unit || '件') + ' |')
     }
     if (args.region) {
       const rates = catalog.getRates(args.region)
-      lines.push('', '地区费率（' + rates.name + '）：设计 ' + formatMoney(rates.machines && rates.machines.designCnyPerHour) + '/h，CNC ' + formatMoney(rates.machines && rates.machines.cncCnyPerHour) + '/h，EDM ' + formatMoney(rates.machines && rates.machines.edmCnyPerHour) + '/h，试模 ' + formatMoney(rates.machines && rates.machines.trialCnyPerHour) + '/h。')
+      lines.push('', '地区费率（' + rates.name + '）：设计 ' + formatMoney(rates.machines && rates.machines.designCnyPerHour) + ' 元/小时，CNC ' + formatMoney(rates.machines && rates.machines.cncCnyPerHour) + ' 元/小时，EDM ' + formatMoney(rates.machines && rates.machines.edmCnyPerHour) + ' 元/小时，试模 ' + formatMoney(rates.machines && rates.machines.trialCnyPerHour) + ' 元/小时。')
     }
     return { ok: true, output: lines.join('\n'), durationMs: nowMs() - started }
   } catch (error) {
-    return fail(error, nowMs() - started)
+    return fail(error, nowMs() - started, logger)
   }
 }
 
-function referenceTool(args) {
+function referenceTool(args, logger) {
   const started = nowMs()
   try {
     const section = String(args.section || '').trim()
@@ -1829,7 +1958,7 @@ function referenceTool(args) {
     }
     const map = { inputs: 1, options: 2, outputs: 3, data: 4, workflow: 5, boundaries: 6, 'process-fit': 8, cae: 9 }
     const index = map[section]
-    if (!index) throw new Error('未知章节：' + section + '；可用：overview/inputs/options/outputs/data/workflow/boundaries/process-fit/cae')
+    if (!index) throw new Error('没有找到该说明章节，请选择可用的说明章节后重试。')
     const lines = REFERENCE.split('\n')
     const start = lines.findIndex((line) => line.startsWith('## ' + index + '. '))
     if (start < 0) return { ok: true, output: REFERENCE, durationMs: nowMs() - started }
@@ -1842,7 +1971,7 @@ function referenceTool(args) {
     }
     return { ok: true, output: lines.slice(start, end).join('\n').trim(), durationMs: nowMs() - started }
   } catch (error) {
-    return fail(error, nowMs() - started)
+    return fail(error, nowMs() - started, logger)
   }
 }
 
@@ -1862,20 +1991,20 @@ export function apply(ctx, config) {
     }))
   }
   register(MOLD_TOOL_DEFINITIONS.analyze, (args, runCtx) => analyzeProduct(args, runCtx, settings, logger, pluginDir))
-  register(MOLD_TOOL_DEFINITIONS.standardParts, (args) => standardPartsTool(args))
+  register(MOLD_TOOL_DEFINITIONS.standardParts, (args) => standardPartsTool(args, logger))
   register(MOLD_TOOL_DEFINITIONS.scheme, (args, runCtx) => generateScheme(args, runCtx, settings, logger, pluginDir))
   register(MOLD_TOOL_DEFINITIONS.build3d, (args, runCtx) => build3dTool(args, runCtx, settings, logger))
   register(MOLD_TOOL_DEFINITIONS.drawings2d, (args, runCtx) => drawings2dTool(args, runCtx, settings, logger))
-  register(MOLD_TOOL_DEFINITIONS.quote, (args, runCtx) => quoteTool(args, runCtx))
+  register(MOLD_TOOL_DEFINITIONS.quote, (args, runCtx) => quoteTool(args, runCtx, logger))
   register(MOLD_TOOL_DEFINITIONS.cae, (args, runCtx) => caeTool(args, runCtx, settings, logger, pluginDir))
-  register(MOLD_TOOL_DEFINITIONS.reference, (args) => referenceTool(args))
-  logger.info('planb-injection-mold 已激活（注塑模具工程：产品分析 / 方案 / 2D 图纸 / 3D 装配 / 工艺 / 报价 / CAE）', { tools: 8 })
+  register(MOLD_TOOL_DEFINITIONS.reference, (args) => referenceTool(args, logger))
+  logger.info('注塑模具工程工具已启用：产品分析 / 方案 / 二维图纸 / 三维装配 / 工艺 / 报价 / CAE', { tools: 8 })
   return () => {
     for (const dispose of disposers) {
       try {
         if (typeof dispose === 'function') dispose()
       } catch (error) {
-        logger.warn('planb-injection-mold 工具释放失败', error)
+        logger.warn('注塑模具工程工具释放失败', error)
       }
     }
   }

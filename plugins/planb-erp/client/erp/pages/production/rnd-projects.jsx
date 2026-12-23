@@ -13,13 +13,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, EmptyState, ErrorBlock, Field, FormGrid,
   IconButton, Input, Kpi, LoadingBlock, PageHeader, Pagination, Progress, RowActions, SearchInput,
   Section, Select, Switch, Tabs, Textarea, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
-import { setEntityFocus } from '../../focus.js'
+import { openDocumentDetail, useFocusDetail } from '../../focus.js'
 import { date, dateTime, money, pct, today } from '../../format.js'
 import { downloadCsv } from '../supply/kit.jsx'
 
@@ -57,6 +58,8 @@ const FALLBACK_META = {
 const PROJECT_STATUS_TONES = {
   planning: 'neutral', in_progress: 'amber', paused: 'violet', completed: 'success', cancelled: 'neutral',
 }
+/** 任务 / 里程碑 / 交付物关联属于项目结构：只在未取消、未完成时允许结构变更。 */
+const STRUCTURE_EDITABLE_STATUSES = ['planning', 'in_progress', 'paused']
 const TASK_STATUS_TONES = { todo: 'neutral', doing: 'amber', done: 'success', blocked: 'danger' }
 const LINK_TONES = { material: 'neutral', bom: 'accent', document: 'sky', change: 'violet' }
 const SOURCE_STATUS_TONES = { draft: 'neutral', confirmed: 'accent', closed: 'neutral', missing: 'danger' }
@@ -130,8 +133,9 @@ function stopClick(event) {
 
 /** initialDetailId / initialDetailTab 供外部深链与验收渲染直接打开某个项目的指定页签。 */
 export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab = 'overview' }) {
-  const { toast, confirm, can, currentUser, navigate } = useErp()
-  const canWrite = can('business.write')
+  const { toast, confirm, currentUser, navigate } = useErp()
+  // 研发项目主数据不校验会计期间结账；操作可见性按写权限、项目状态与删除范围判断
+  const { allow, canWrite } = useActionGate({})
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -160,6 +164,7 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
   const [formBusy, setFormBusy] = useState(false)
 
   const [detailId, setDetailId] = useState(() => Math.max(0, Number(initialDetailId) || 0))
+  useFocusDetail('rnd-projects', setDetailId)
   const [detailTab, setDetailTab] = useState(initialDetailTab || 'overview')
   // 首次挂载沿用外部指定的页签，之后切换项目恢复默认概览页签
   const initialTabRef = useRef(initialDetailTab || 'overview')
@@ -178,6 +183,12 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
   const detailFlow = detail && detail.flow ? detail.flow : (detailRow && detailRow.flow ? detailRow.flow : null)
   const flowStages = detailFlow && Array.isArray(detailFlow.stages) ? detailFlow.stages : []
   const detailTemplate = detail && detail.template ? detail.template : (detailRow && detailRow.template ? detailRow.template : null)
+  // 结构变更（任务 / 里程碑 / 交付物关联）可见性：写权限 + 项目未取消未完成；取消与完成项目保留只读说明
+  const structureEditable = Boolean(detailRow) && allow({ statuses: STRUCTURE_EDITABLE_STATUSES }, detailRow)
+  const structureLocked = Boolean(detailRow) && !STRUCTURE_EDITABLE_STATUSES.includes(String(detailRow.status || ''))
+  const structureLockedText = detailRow && detailRow.status === 'cancelled'
+    ? '项目已取消：任务、里程碑与交付物关联只读，不能再新增、编辑、删除或达成。'
+    : '项目已完成：任务、里程碑与交付物关联只读，不能调整结构；如需继续维护请先「重新打开」项目。'
 
   const [taskEdits, setTaskEdits] = useState({})
   const [taskSavingId, setTaskSavingId] = useState(0)
@@ -380,9 +391,11 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
 
   const rowActions = (row) => {
     const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
-    if (!canWrite) return items
-    items.push({ key: 'edit', label: '编辑项目', onClick: () => openEdit(row) })
-    items.push({ key: 'delete', label: '删除项目', danger: true, onClick: () => runDelete(row) })
+    if (allow({}, row)) items.push({ key: 'edit', label: '编辑项目', onClick: () => openEdit(row) })
+    // 删除项目只在规划状态显示：已开始执行的项目应先取消或完成，避免误删任务与里程碑
+    if (allow({ statuses: ['planning'] }, row)) {
+      items.push({ key: 'delete', label: '删除项目', danger: true, onClick: () => runDelete(row) })
+    }
     return items
   }
 
@@ -639,6 +652,7 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
   }
 
   const addLink = async () => {
+    if (!structureEditable) return
     if (!linkTarget) { toast('请选择要关联的对象', 'warning'); return }
     const exists = currentLinks.some((link) => link.type === linkType && String(link.id) === String(linkTarget))
     if (exists) { toast('该对象已经关联到当前项目', 'warning'); return }
@@ -650,6 +664,7 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
   }
 
   const removeLink = async (link) => {
+    if (!structureEditable) return
     const nextLinks = currentLinks.filter((item) => !(item.type === link.type && item.id === link.id))
     const ok = await saveLinks(nextLinks)
     if (ok) toast('已移除关联：' + link.type_label + ' ' + link.code, 'success')
@@ -734,6 +749,18 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
     { key: 'actions', title: '操作', width: 148, sticky: 'right', render: (row) => <div onClick={stopClick}><RowActions items={rowActions(row)} /></div> },
   ]
 
+  // 任务行操作只在项目结构可编辑时出现；上移 / 下移在首尾边界直接不显示，避免出现可点但无效的按钮
+  const taskActionItems = (row) => {
+    if (!structureEditable) return []
+    const index = tasks.findIndex((item) => item.id === row.id)
+    const items = []
+    if (index > 0) items.push({ key: 'up', label: '上移', disabled: taskSavingId === row.id, onClick: () => moveTask(row, -1) })
+    if (index >= 0 && index < tasks.length - 1) items.push({ key: 'down', label: '下移', disabled: taskSavingId === row.id, onClick: () => moveTask(row, 1) })
+    items.push({ key: 'save', label: '保存', disabled: !taskDirtyOf(row) || taskSavingId === row.id, onClick: () => saveTask(row) })
+    items.push({ key: 'delete', label: '删除', danger: true, disabled: taskSavingId === row.id, onClick: () => removeTask(row) })
+    return items
+  }
+
   const taskColumns = [
     { key: 'seq', title: '序号', width: 46, align: 'center' },
     { key: 'name', title: '任务名称', width: 190, render: (row) => <span className={row.overdue ? 'erp-strong' : ''}>{row.name}{row.overdue ? <Badge tone="danger">逾期</Badge> : null}</span> },
@@ -741,48 +768,47 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
     { key: 'period', title: '计划周期', width: 148, render: (row) => <span className="erp-small">{periodText(row.start_date, row.end_date)}</span> },
     {
       key: 'status', title: '状态', width: 104,
-      render: (row) => (
-        <Select size="sm" value={row.edit_status} disabled={!canWrite || taskSavingId === row.id}
+      render: (row) => (structureEditable ? (
+        <Select size="sm" value={row.edit_status} disabled={taskSavingId === row.id}
           options={taskStatuses.map((item) => ({ value: item.id, label: item.label }))}
           onChange={(event) => updateTaskEdit(row.id, { status: event.target.value })} />
-      ),
+      ) : <Badge tone="neutral">{row.status_label || row.status}</Badge>),
     },
     {
       key: 'progress', title: '进度', width: 132,
-      render: (row) => (
+      render: (row) => (structureEditable ? (
         <span className="erp-row" style={{ gap: 6 }}>
           <Input size="sm" type="number" min="0" max="100" value={row.edit_progress}
-            disabled={!canWrite || taskSavingId === row.id} ariaLabel="任务进度"
+            disabled={taskSavingId === row.id} ariaLabel="任务进度"
             onChange={(event) => updateTaskEdit(row.id, { progress: event.target.value })} />
           <Progress value={Number(row.edit_progress) || 0} />
         </span>
-      ),
+      ) : (
+        <span className="erp-row" style={{ gap: 6 }}>
+          <Progress value={Number(row.progress) || 0} />
+          <span className="erp-small erp-muted">{row.progress}%</span>
+        </span>
+      )),
     },
     { key: 'deliverable', title: '交付物', width: 130, render: (row) => row.deliverable || <span className="erp-dim">—</span> },
     {
       key: 'actions', title: '操作', width: 150, sticky: 'right',
       render: (row) => (
         <div onClick={stopClick}>
-          <RowActions items={[
-            { key: 'up', label: '上移', disabled: !canWrite || taskSavingId === row.id || tasks.findIndex((item) => item.id === row.id) === 0, onClick: () => moveTask(row, -1) },
-            { key: 'down', label: '下移', disabled: !canWrite || taskSavingId === row.id || tasks.findIndex((item) => item.id === row.id) === tasks.length - 1, onClick: () => moveTask(row, 1) },
-            { key: 'save', label: '保存', disabled: !canWrite || !taskDirtyOf(row) || taskSavingId === row.id, onClick: () => saveTask(row) },
-            { key: 'delete', label: '删除', danger: true, disabled: !canWrite || taskSavingId === row.id, onClick: () => removeTask(row) },
-          ]} />
+          <RowActions items={taskActionItems(row)} />
         </div>
       ),
     },
   ]
 
   const milestoneActions = (milestone) => {
+    if (!structureEditable) return []
     const items = []
-    if (canWrite) {
-      if (milestone.status !== 'achieved') {
-        items.push({ key: 'complete', label: '达成', disabled: milestoneBusy, onClick: () => completeMilestoneOf(milestone) })
-      }
-      items.push({ key: 'edit', label: '编辑', disabled: milestoneBusy, onClick: () => startMilestoneEdit(milestone) })
-      items.push({ key: 'delete', label: '删除', danger: true, disabled: milestoneBusy, onClick: () => removeMilestone(milestone) })
+    if (milestone.status !== 'achieved') {
+      items.push({ key: 'complete', label: '达成', disabled: milestoneBusy, onClick: () => completeMilestoneOf(milestone) })
     }
+    items.push({ key: 'edit', label: '编辑', disabled: milestoneBusy, onClick: () => startMilestoneEdit(milestone) })
+    items.push({ key: 'delete', label: '删除', danger: true, disabled: milestoneBusy, onClick: () => removeMilestone(milestone) })
     return items
   }
 
@@ -795,15 +821,16 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
   ]
 
   const detailStatusButtons = () => {
-    if (!detailRow || !canWrite) return null
+    if (!detailRow) return null
     const items = []
-    if (detailRow.status === 'planning') items.push({ key: 'start', label: '开始项目', icon: 'play', next: 'in_progress', variant: 'primary' })
-    if (detailRow.status === 'paused') items.push({ key: 'resume', label: '恢复项目', icon: 'play', next: 'in_progress', variant: 'primary' })
-    if (detailRow.status === 'in_progress') {
+    // 项目状态操作严格按当前状态显示，并受写权限约束
+    if (allow({ statuses: ['planning'] }, detailRow)) items.push({ key: 'start', label: '开始项目', icon: 'play', next: 'in_progress', variant: 'primary' })
+    if (allow({ statuses: ['paused'] }, detailRow)) items.push({ key: 'resume', label: '恢复项目', icon: 'play', next: 'in_progress', variant: 'primary' })
+    if (allow({ statuses: ['in_progress'] }, detailRow)) {
       items.push({ key: 'pause', label: '暂停', icon: 'pause', next: 'paused', variant: 'outline' })
       items.push({ key: 'finish', label: '完成项目', icon: 'check-circle', next: 'completed', variant: 'primary' })
     }
-    if (detailRow.status === 'completed') items.push({ key: 'reopen', label: '重新打开', icon: 'rotate-ccw', next: 'in_progress', variant: 'outline' })
+    if (allow({ statuses: ['completed'] }, detailRow)) items.push({ key: 'reopen', label: '重新打开', icon: 'rotate-ccw', next: 'in_progress', variant: 'outline' })
     return items.map((item) => (
       <Button key={item.key} icon={item.icon} variant={item.variant} busy={statusBusy}
         onClick={() => runStatus(item.next, (statuses.find((entry) => entry.id === item.next) || {}).label || item.next)}>
@@ -815,7 +842,7 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
   const detailFooter = detailRow ? (
     <>
       <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-      <Button icon="edit" onClick={() => openEdit(detailRow)} disabled={!canWrite}>编辑项目</Button>
+      {allow({}, detailRow) ? <Button icon="edit" onClick={() => openEdit(detailRow)}>编辑项目</Button> : null}
       {detailStatusButtons()}
     </>
   ) : null
@@ -886,7 +913,9 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
   }
 
   const jumpToDoc = (doc) => {
-    if (!doc || !doc.id || !doc.route_page || typeof navigate !== 'function') return
+    if (!doc || !doc.id || typeof navigate !== 'function') return
+    if (openDocumentDetail(doc.route_type, doc.id, doc.number, navigate, { page: doc.route_page || '' })) return
+    if (!doc.route_page) return
     setEntityFocus({ page: doc.route_page, type: doc.route_type, id: doc.id, number: doc.number })
     navigate(doc.route_page)
   }
@@ -985,9 +1014,15 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
         title="任务清单"
         icon="list"
         flush
-        extra={<Button size="xs" icon="plus" disabled={!canWrite} onClick={() => { setTaskError(''); setTaskForm(taskForm ? null : emptyTaskForm()) }}>{taskForm ? '收起新增' : '新增任务'}</Button>}
+        extra={structureEditable ? <Button size="xs" icon="plus" onClick={() => { setTaskError(''); setTaskForm(taskForm ? null : emptyTaskForm()) }}>{taskForm ? '收起新增' : '新增任务'}</Button> : undefined}
       >
-        {taskForm ? (
+        {structureLocked ? (
+          <div className="erp-warning-box is-warn" style={{ margin: '0 14px 10px' }}>
+            <Icon name="info" size={14} />
+            <span>{structureLockedText}</span>
+          </div>
+        ) : null}
+        {structureEditable && taskForm ? (
           <div style={{ padding: '0 14px 10px' }}>
             {taskError ? <div className="erp-warning-box is-danger" style={{ marginBottom: 8 }}><Icon name="alert-circle" size={14} /><span>{taskError}</span></div> : null}
             <FormGrid columns={3}>
@@ -1012,8 +1047,8 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
         <DataTable dense rows={taskRows} rowKey="id" columns={taskColumns} loading={false}
           selectable={false} filterable={false}
           emptyTitle="还没有拆分任务"
-          emptyDescription="按阶段补充任务、负责人与计划日期；任务完成进度会汇总成项目进度。"
-          emptyAction={canWrite ? <Button size="sm" variant="primary" icon="plus" onClick={() => { setTaskError(''); setTaskForm(emptyTaskForm()) }}>新增任务</Button> : undefined} />
+          emptyDescription={structureLocked ? '项目已取消或完成，任务清单只读；如需调整请先重新打开项目。' : '按阶段补充任务、负责人与计划日期；任务完成进度会汇总成项目进度。'}
+          emptyAction={structureEditable ? <Button size="sm" variant="primary" icon="plus" onClick={() => { setTaskError(''); setTaskForm(emptyTaskForm()) }}>新增任务</Button> : undefined} />
       </Section>
     )
   }
@@ -1025,9 +1060,15 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
         title="里程碑时间线"
         icon="flag"
         flush
-        extra={<Button size="xs" icon="plus" disabled={!canWrite} onClick={() => { setMilestoneError(''); setMilestoneForm(milestoneForm ? null : emptyMilestoneForm()) }}>{milestoneForm ? '收起新增' : '新增里程碑'}</Button>}
+        extra={structureEditable ? <Button size="xs" icon="plus" onClick={() => { setMilestoneError(''); setMilestoneForm(milestoneForm ? null : emptyMilestoneForm()) }}>{milestoneForm ? '收起新增' : '新增里程碑'}</Button> : undefined}
       >
-        {milestoneForm ? (
+        {structureLocked ? (
+          <div className="erp-warning-box is-warn" style={{ margin: '0 14px 10px' }}>
+            <Icon name="info" size={14} />
+            <span>{structureLockedText}</span>
+          </div>
+        ) : null}
+        {structureEditable && milestoneForm ? (
           <div style={{ padding: '0 14px 10px' }}>
             {milestoneError ? <div className="erp-warning-box is-danger" style={{ marginBottom: 8 }}><Icon name="alert-circle" size={14} /><span>{milestoneError}</span></div> : null}
             <FormGrid columns={3}>
@@ -1043,7 +1084,7 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
             </div>
           </div>
         ) : null}
-        {milestoneEdit ? (
+        {structureEditable && milestoneEdit ? (
           <div style={{ padding: '0 14px 10px' }}>
             {milestoneError ? <div className="erp-warning-box is-danger" style={{ marginBottom: 8 }}><Icon name="alert-circle" size={14} /><span>{milestoneError}</span></div> : null}
             <FormGrid columns={3}>
@@ -1089,6 +1130,12 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
     if (!detailRow) return null
     return (
       <Section title="交付物关联" icon="link" flush>
+        {structureLocked ? (
+          <div className="erp-warning-box is-warn" style={{ margin: '0 14px 10px' }}>
+            <Icon name="info" size={14} />
+            <span>{structureLockedText}</span>
+          </div>
+        ) : null}
         {currentLinks.length ? currentLinks.map((link) => (
           <div className="erp-list-row" key={link.type + '-' + link.id}>
             <Badge tone={LINK_TONES[link.type] || 'neutral'}>{link.type_label}</Badge>
@@ -1096,26 +1143,30 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
               <b>{link.code} {link.name}</b>
               <span>{[link.version ? '版本 ' + link.version : '', link.doc_type_label, link.change_type_label, '状态 ' + link.status_label].filter(Boolean).join(' · ')}</span>
             </div>
-            <IconButton icon="x" label={'移除关联：' + link.code} onClick={() => removeLink(link)} disabled={!canWrite || linkBusy} />
+            {structureEditable ? (
+              <IconButton icon="x" label={'移除关联：' + link.code} onClick={() => removeLink(link)} disabled={linkBusy} />
+            ) : null}
           </div>
         )) : (
           <EmptyState icon="link" title="还没有关联交付物"
             description="把项目与 BOM、图文档、工程变更或关键物料关联起来，风险提示会按关联结果刷新。" />
         )}
-        <div style={{ padding: '10px 14px 14px', borderTop: '1px solid var(--line)' }}>
-          <div className="erp-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <Select size="sm" value={linkType} onChange={(event) => { setLinkType(event.target.value); setLinkTarget('') }} disabled={!canWrite}
-              options={linkTypes.map((item) => ({ value: item.id, label: item.label }))} />
-            <Select size="sm" searchable value={linkTarget} onChange={(event) => setLinkTarget(event.target.value)} disabled={!canWrite}
-              options={linkOptions} placeholder={linkOptions.length ? '选择要关联的对象' : '暂无可选对象'} />
-            <Button size="sm" icon="plus" variant="primary" disabled={!canWrite || !linkTarget || linkBusy} onClick={addLink}>关联</Button>
+        {structureEditable ? (
+          <div style={{ padding: '10px 14px 14px', borderTop: '1px solid var(--line)' }}>
+            <div className="erp-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <Select size="sm" value={linkType} onChange={(event) => { setLinkType(event.target.value); setLinkTarget('') }}
+                options={linkTypes.map((item) => ({ value: item.id, label: item.label }))} />
+              <Select size="sm" searchable value={linkTarget} onChange={(event) => setLinkTarget(event.target.value)}
+                options={linkOptions} placeholder={linkOptions.length ? '选择要关联的对象' : '暂无可选对象'} />
+              <Button size="sm" icon="plus" variant="primary" disabled={!linkTarget || linkBusy} onClick={addLink}>关联</Button>
+            </div>
+            <div className="erp-small erp-muted" style={{ marginTop: 8 }}>
+              {candidates.scoped_by_product
+                ? '候选对象按项目的产品物料过滤；' + (detailRow.product_code ? '当前产品 ' + detailRow.product_code : '当前产品') + ' 下没有的 BOM / 图文档 / 工程变更不会出现在候选里。'
+                : '项目还没有关联产品物料，候选为全部 BOM / 图文档 / 工程变更；先在项目编辑里选择产品可收窄候选。'}
+            </div>
           </div>
-          <div className="erp-small erp-muted" style={{ marginTop: 8 }}>
-            {candidates.scoped_by_product
-              ? '候选对象按项目的产品物料过滤；' + (detailRow.product_code ? '当前产品 ' + detailRow.product_code : '当前产品') + ' 下没有的 BOM / 图文档 / 工程变更不会出现在候选里。'
-              : '项目还没有关联产品物料，候选为全部 BOM / 图文档 / 工程变更；先在项目编辑里选择产品可收窄候选。'}
-          </div>
-        </div>
+        ) : null}
       </Section>
     )
   }
@@ -1128,8 +1179,7 @@ export default function RndProjectsPage({ initialDetailId = 0, initialDetailTab 
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={!canWrite}
-              title={canWrite ? '新建研发项目' : '当前操作员没有业务单据写权限'}>新建项目</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新建项目</Button> : null}
           </>
         )}
       />

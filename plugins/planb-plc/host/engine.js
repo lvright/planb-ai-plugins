@@ -24,6 +24,14 @@ const BOOL_PREFIXES = new Set(['X', 'Y', 'M', 'T', 'C'])
 const OUTPUT_BOOL_PREFIXES = new Set(['Y', 'M'])
 const COMPARE_OPS = new Set(['==', '=', '<>', '!=', '>', '>=', '<', '<='])
 const INVERSE_OPS = { '==': '<>', '=': '<>', '<>': '==', '!=': '==', '>': '<=', '>=': '<', '<': '>=', '<=': '>' }
+const OUTPUT_NAMES = {
+  coil: '线圈', set: '置位', reset: '复位', ton: '通电延时', tof: '断电延时',
+  ctu: '计数器', move: '赋值', add: '加法', sub: '减法',
+}
+const PREFIX_NAMES = {
+  X: '输入 X', Y: '输出 Y', M: '内部继电器 M', T: '定时器 T', C: '计数器 C', D: '数据寄存器 D',
+}
+const TIMER_MODE_NAMES = { TON: '通电延时', TOF: '断电延时' }
 
 class PlcProjectError extends Error {
   constructor(errors, warnings) {
@@ -149,7 +157,7 @@ function normalizeScalar(value, path, errors) {
     const number = Number(value)
     if (Number.isFinite(number)) return { kind: 'const', value: number }
   }
-  errors.push(path + ' 的数值必须是数字或 D 寄存器地址')
+  errors.push(path + '的数值必须是数字或数据寄存器地址')
   return { kind: 'const', value: 0 }
 }
 
@@ -168,17 +176,17 @@ function normalizeCondition(input, path, errors) {
   if (typeof input === 'string') {
     const address = normalizeAddress(input)
     if (!parseAddress(address)) {
-      errors.push(path + ' 的触点地址无效：' + input)
+      errors.push(path + '的触点地址无效：' + input)
       return { type: 'never' }
     }
     return { type: 'contact', device: address, mode: 'NO' }
   }
   if (Array.isArray(input)) {
     if (input.length === 0) return { type: 'always' }
-    return { type: 'and', items: input.map((item, index) => normalizeCondition(item, path + '[' + index + ']', errors)) }
+    return { type: 'and', items: input.map((item, index) => normalizeCondition(item, path + '第 ' + (index + 1) + ' 项', errors)) }
   }
   if (typeof input !== 'object') {
-    errors.push(path + ' 必须是字符串、数组或条件对象')
+    errors.push(path + '的格式不正确，应为触点或条件组合')
     return { type: 'never' }
   }
   const type = text(input.type || input.kind).toLowerCase()
@@ -191,7 +199,7 @@ function normalizeCondition(input, path, errors) {
     case 'nc': {
       const address = normalizeAddress(input.device || input.address)
       if (!parseAddress(address)) {
-        errors.push(path + ' 的触点地址无效：' + (input.device || input.address))
+        errors.push(path + '的触点地址无效：' + (input.device || input.address))
         return { type: 'never' }
       }
       const mode = type === 'nc' ? 'NC' : (text(input.mode || input.normally).toUpperCase() === 'NC' ? 'NC' : 'NO')
@@ -201,13 +209,13 @@ function normalizeCondition(input, path, errors) {
     case 'cmp': {
       const left = normalizeAddress(input.left || input.device)
       if (!parseAddress(left)) {
-        errors.push(path + ' 的比较左值不是有效地址：' + (input.left || input.device))
+        errors.push(path + '的比较左值无效：' + (input.left || input.device))
       } else if (!isNumericDevice(left)) {
-        errors.push(path + ' 的比较左值必须是 D/T/C 数值软元件：' + left)
+        errors.push(path + '的比较左值必须是数据寄存器、定时器或计数器：' + left)
       }
       const op = text(input.op || input.operator || '==')
       if (!COMPARE_OPS.has(op)) {
-        errors.push(path + ' 的比较运算符不支持：' + op + '（可用 ==、<>、>、>=、<、<=）')
+        errors.push(path + '的比较运算符不支持：' + op + '（可用等于、不等于、大于、大于等于、小于、小于等于）')
       }
       const rawRight = input.right !== undefined ? input.right : input.value
       let rightKind = 'const'
@@ -215,11 +223,11 @@ function normalizeCondition(input, path, errors) {
       if (typeof rawRight === 'string' && parseAddress(normalizeAddress(rawRight))) {
         rightKind = 'device'
         right = normalizeAddress(rawRight)
-        if (!isNumericDevice(right)) errors.push(path + ' 的比较右值必须是 D/T/C 数值软元件：' + right)
+        if (!isNumericDevice(right)) errors.push(path + '的比较右值必须是数据寄存器、定时器或计数器：' + right)
       } else {
         right = finiteNumber(rawRight, Number.NaN)
         if (!Number.isFinite(right)) {
-          errors.push(path + ' 的比较右值必须是数字或 D 寄存器地址')
+          errors.push(path + '的比较右值必须是数字或数据寄存器地址')
           right = 0
         }
       }
@@ -229,17 +237,17 @@ function normalizeCondition(input, path, errors) {
     case 'series': {
       const items = Array.isArray(input.items) ? input.items : Array.isArray(input.conditions) ? input.conditions : []
       if (items.length === 0) return { type: 'always' }
-      return { type: 'and', items: items.map((item, index) => normalizeCondition(item, path + '.items[' + index + ']', errors)) }
+      return { type: 'and', items: items.map((item, index) => normalizeCondition(item, path + '第 ' + (index + 1) + ' 项', errors)) }
     }
     case 'or':
     case 'parallel': {
       const items = Array.isArray(input.items) ? input.items : Array.isArray(input.conditions) ? input.conditions : []
       if (items.length === 0) return { type: 'never' }
-      return { type: 'or', items: items.map((item, index) => normalizeCondition(item, path + '.items[' + index + ']', errors)) }
+      return { type: 'or', items: items.map((item, index) => normalizeCondition(item, path + '第 ' + (index + 1) + ' 项', errors)) }
     }
     case 'not':
     case 'invert': {
-      const inner = normalizeCondition(input.item || input.condition || input.node, path + '.not', errors)
+      const inner = normalizeCondition(input.item || input.condition || input.node, path + '的反相条件', errors)
       return invertCondition(inner)
     }
     case 'always':
@@ -249,14 +257,14 @@ function normalizeCondition(input, path, errors) {
     case 'false':
       return { type: 'never' }
     default:
-      errors.push(path + ' 的条件类型不支持：' + (type || '未指定'))
+      errors.push(path + '的条件类型不支持：' + (type || '未指定'))
       return { type: 'never' }
   }
 }
 
 function normalizeOutput(input, path, errors, warnings) {
   if (!input || typeof input !== 'object') {
-    errors.push(path + ' 必须是输出对象')
+    errors.push(path + '的格式不正确，应为输出对象')
     return null
   }
   const rawType = text(input.type || input.kind || 'coil').toLowerCase()
@@ -274,39 +282,39 @@ function normalizeOutput(input, path, errors, warnings) {
   }
   const type = aliases[rawType] || rawType
   if (!['coil', 'set', 'reset', 'ton', 'tof', 'ctu', 'move', 'add', 'sub'].includes(type)) {
-    errors.push(path + ' 的输出类型不支持：' + rawType)
+    errors.push(path + '的输出类型不支持：' + rawType)
     return null
   }
   const address = normalizeAddress(input.device || input.address || input.target)
   if (!parseAddress(address)) {
-    errors.push(path + ' 的输出地址无效：' + (input.device || input.address || input.target))
+    errors.push(path + '的输出地址无效：' + (input.device || input.address || input.target))
     return null
   }
   const output = { type, device: address }
   if (type === 'ton' || type === 'tof') {
     const preset = finiteNumber(input.presetMs !== undefined ? input.presetMs : input.preset, Number.NaN)
     if (!Number.isFinite(preset) || preset < 0) {
-      errors.push(path + ' 的定时器需要非负 presetMs（毫秒）')
+      errors.push(path + '的定时器需要非负的延时时间（毫秒）')
       output.presetMs = 0
     } else {
       output.presetMs = Math.round(preset)
     }
-    if (output.presetMs === 0) warnings.push(path + ' 的定时器预设为 0 ms，输出会立即导通')
+    if (output.presetMs === 0) warnings.push(path + '的定时器预设为 0 毫秒，输出会立即导通')
   }
   if (type === 'ctu') {
     const preset = finiteNumber(input.preset !== undefined ? input.preset : input.presetValue, Number.NaN)
     if (!Number.isFinite(preset) || preset < 1) {
-      errors.push(path + ' 的计数器需要不小于 1 的 preset')
+      errors.push(path + '的计数器预设值不能小于 1')
       output.preset = 1
     } else {
       output.preset = Math.floor(preset)
     }
     if (input.reset !== undefined) {
-      output.reset = normalizeCondition(input.reset, path + '.reset', errors)
+      output.reset = normalizeCondition(input.reset, path + '的复位条件', errors)
     }
   }
   if (type === 'move' || type === 'add' || type === 'sub') {
-    output.value = normalizeScalar(input.value !== undefined ? input.value : input.source, path + '.value', errors)
+    output.value = normalizeScalar(input.value !== undefined ? input.value : input.source, path + '的写入值', errors)
   }
   return output
 }
@@ -338,21 +346,21 @@ function normalizeProject(raw) {
     updatedAt: new Date().toISOString(),
   }
   project.scanMs = clamp(project.scanMs, MIN_SCAN_MS, MAX_SCAN_MS)
-  if (project.scanMs > 200) warnings.push('扫描周期 ' + project.scanMs + ' ms 偏大，仿真中的定时器与响应会变慢')
+  if (project.scanMs > 200) warnings.push('扫描周期 ' + project.scanMs + ' 毫秒偏大，仿真中的定时器与响应会变慢')
 
   const rawIo = Array.isArray(source.io) ? source.io : []
   const ioSeen = new Map()
   for (let index = 0; index < rawIo.length; index += 1) {
     const item = rawIo[index]
-    const path = 'io[' + index + ']'
+    const path = 'IO 清单第 ' + (index + 1) + ' 项'
     if (!item || typeof item !== 'object') {
-      errors.push(path + ' 必须是对象')
+      errors.push(path + '格式不正确')
       continue
     }
     const address = normalizeAddress(item.address || item.device)
     const parsed = parseAddress(address)
     if (!parsed) {
-      errors.push(path + ' 的地址无效：' + (item.address || item.device))
+      errors.push(path + '的地址无效：' + (item.address || item.device))
       continue
     }
     if (ioSeen.has(address)) {
@@ -362,10 +370,10 @@ function normalizeProject(raw) {
     ioSeen.set(address, true)
     const defaultDirection = parsed.prefix === 'Y' ? 'output' : 'input'
     const direction = text(item.direction).toLowerCase() === 'output' ? 'output' : text(item.direction).toLowerCase() === 'input' ? 'input' : defaultDirection
-    if (parsed.prefix === 'X' && direction !== 'input') errors.push(address + ' 是输入地址，direction 必须是 input')
-    if (parsed.prefix === 'Y' && direction !== 'output') errors.push(address + ' 是输出地址，direction 必须是 output')
+    if (parsed.prefix === 'X' && direction !== 'input') errors.push(address + ' 是输入地址，方向只能填输入')
+    if (parsed.prefix === 'Y' && direction !== 'output') errors.push(address + ' 是输出地址，方向只能填输出')
     if (parsed.prefix === 'M' || parsed.prefix === 'T' || parsed.prefix === 'C') {
-      warnings.push(address + ' 通常作为内部软元件，建议放在 tags 而不是 io')
+      warnings.push(address + ' 通常作为内部软元件，建议放在内部软元件清单而不是 IO 清单')
     }
     project.io.push({
       address,
@@ -382,15 +390,15 @@ function normalizeProject(raw) {
   const tagSeen = new Map()
   for (let index = 0; index < rawTags.length; index += 1) {
     const item = rawTags[index]
-    const path = 'tags[' + index + ']'
+    const path = '内部软元件第 ' + (index + 1) + ' 项'
     if (!item || typeof item !== 'object') {
-      errors.push(path + ' 必须是对象')
+      errors.push(path + '格式不正确')
       continue
     }
     const address = normalizeAddress(item.address || item.device)
     const parsed = parseAddress(address)
     if (!parsed) {
-      errors.push(path + ' 的地址无效：' + (item.address || item.device))
+      errors.push(path + '的地址无效：' + (item.address || item.device))
       continue
     }
     if (ioSeen.has(address) || tagSeen.has(address)) {
@@ -401,16 +409,16 @@ function normalizeProject(raw) {
     const kind = kindOfPrefix(parsed.prefix)
     const rawType = text(item.type).toLowerCase()
     if (kind === 'bool' && rawType && rawType !== 'bool' && rawType !== 'boolean') {
-      errors.push(address + ' 是位软元件，type 必须是 bool')
+      errors.push(address + ' 是位软元件，类型应为开关量')
     }
     if (kind === 'word' && rawType && rawType !== 'word' && rawType !== 'int' && rawType !== 'number') {
-      errors.push(address + ' 是字软元件，type 必须是 word')
+      errors.push(address + ' 是字软元件，类型应为整数')
     }
     if (kind === 'timer' && rawType && rawType !== 'timer') {
-      errors.push(address + ' 是定时器，type 必须是 timer')
+      errors.push(address + ' 是定时器，类型应为定时器')
     }
     if (kind === 'counter' && rawType && rawType !== 'counter') {
-      errors.push(address + ' 是计数器，type 必须是 counter')
+      errors.push(address + ' 是计数器，类型应为计数器')
     }
     project.tags.push({
       address,
@@ -424,24 +432,24 @@ function normalizeProject(raw) {
   }
 
   const rawRungs = Array.isArray(source.rungs) ? source.rungs : Array.isArray(source.program && source.program.rungs) ? source.program.rungs : []
-  if (rawRungs.length === 0) warnings.push('项目还没有梯形图 rung，只能作为 IO 清单查看')
+  if (rawRungs.length === 0) warnings.push('项目还没有梯形图支路，只能作为 IO 清单查看')
   const rungIds = new Set()
   for (let index = 0; index < rawRungs.length; index += 1) {
     const item = rawRungs[index]
-    const path = 'rungs[' + index + ']'
+    const path = '第 ' + (index + 1) + ' 条梯形图支路'
     if (!item || typeof item !== 'object') {
-      errors.push(path + ' 必须是对象')
+      errors.push(path + '格式不正确')
       continue
     }
     const id = text(item.id) || 'R' + String(index + 1).padStart(3, '0')
-    if (rungIds.has(id)) errors.push('rung id 重复：' + id)
+    if (rungIds.has(id)) errors.push('梯形图支路编号重复：' + id)
     rungIds.add(id)
-    const condition = normalizeCondition(item.conditions !== undefined ? item.conditions : item.condition !== undefined ? item.condition : item.logic, path + '.conditions', errors)
+    const condition = normalizeCondition(item.conditions !== undefined ? item.conditions : item.condition !== undefined ? item.condition : item.logic, path + '的条件', errors)
     const rawOutputs = Array.isArray(item.outputs) ? item.outputs : item.output ? [item.output] : []
-    if (rawOutputs.length === 0) errors.push(path + ' 至少需要一个输出（coil / set / reset / ton / tof / ctu / move / add / sub）')
+    if (rawOutputs.length === 0) errors.push(path + '至少需要一个输出（线圈、置位、复位、定时器、计数器、赋值或运算）')
     const outputs = []
     for (let outputIndex = 0; outputIndex < rawOutputs.length; outputIndex += 1) {
-      const output = normalizeOutput(rawOutputs[outputIndex], path + '.outputs[' + outputIndex + ']', errors, warnings)
+      const output = normalizeOutput(rawOutputs[outputIndex], path + '第 ' + (outputIndex + 1) + ' 个输出', errors, warnings)
       if (output) outputs.push(output)
     }
     project.rungs.push({
@@ -456,25 +464,25 @@ function normalizeProject(raw) {
   const scenarioIds = new Set()
   for (let index = 0; index < rawScenarios.length; index += 1) {
     const item = rawScenarios[index]
-    const path = 'scenarios[' + index + ']'
+    const path = '第 ' + (index + 1) + ' 个场景'
     if (!item || typeof item !== 'object') {
-      errors.push(path + ' 必须是对象')
+      errors.push(path + '格式不正确')
       continue
     }
     const id = text(item.id) || 'S' + (index + 1)
-    if (scenarioIds.has(id)) errors.push('场景 id 重复：' + id)
+    if (scenarioIds.has(id)) errors.push('场景编号重复：' + id)
     scenarioIds.add(id)
     const events = []
     const rawEvents = Array.isArray(item.events) ? item.events : []
     for (let eventIndex = 0; eventIndex < rawEvents.length; eventIndex += 1) {
       const event = rawEvents[eventIndex]
       if (!event || typeof event !== 'object') {
-        errors.push(path + '.events[' + eventIndex + '] 必须是对象')
+        errors.push(path + '第 ' + (eventIndex + 1) + ' 个事件格式不正确')
         continue
       }
       const address = normalizeAddress(event.device || event.address)
       if (!parseAddress(address)) {
-        errors.push(path + '.events[' + eventIndex + '] 的地址无效：' + (event.device || event.address))
+        errors.push(path + '第 ' + (eventIndex + 1) + ' 个事件的地址无效：' + (event.device || event.address))
         continue
       }
       const atMs = Math.max(0, Math.round(finiteNumber(event.atMs !== undefined ? event.atMs : event.at, 0)))
@@ -487,12 +495,12 @@ function normalizeProject(raw) {
     for (let expectIndex = 0; expectIndex < rawExpect.length; expectIndex += 1) {
       const assertion = rawExpect[expectIndex]
       if (!assertion || typeof assertion !== 'object') {
-        errors.push(path + '.expect[' + expectIndex + '] 必须是对象')
+        errors.push(path + '第 ' + (expectIndex + 1) + ' 条断言格式不正确')
         continue
       }
       const address = normalizeAddress(assertion.device || assertion.address)
       if (!parseAddress(address)) {
-        errors.push(path + '.expect[' + expectIndex + '] 的地址无效：' + (assertion.device || assertion.address))
+        errors.push(path + '第 ' + (expectIndex + 1) + ' 条断言的地址无效：' + (assertion.device || assertion.address))
         continue
       }
       const atMs = Math.max(0, Math.round(finiteNumber(assertion.atMs !== undefined ? assertion.atMs : assertion.at, 0)))
@@ -580,7 +588,7 @@ function buildCompiled(project, errors, warnings) {
     if (devices.has(address)) return devices.get(address)
     const parsed = parseAddress(address)
     if (!parsed) {
-      errors.push(path + ' 的地址无效：' + address)
+      errors.push(path + '的地址无效：' + address)
       return null
     }
     const kind = kindOfPrefix(parsed.prefix)
@@ -600,10 +608,10 @@ function buildCompiled(project, errors, warnings) {
         declared: 'inferred',
       }
       addDevice(placeholder)
-      warnings.push(address + ' 未显式声明，已先按' + (kind === 'timer' ? '定时器' : '计数器') + '占位；请确认有 ton/tof 或 ctu 输出驱动')
+      warnings.push(address + ' 未显式声明，已先按' + (kind === 'timer' ? '定时器' : '计数器') + '占位；请确认已配置对应的定时器或计数器输出')
       return placeholder
     }
-    warnings.push(address + ' 未显式声明，已按 ' + (kind === 'word' ? '字软元件' : '位软元件') + ' 推断（建议补进 io/tags）')
+    warnings.push(address + ' 未显式声明，已按 ' + (kind === 'word' ? '字软元件' : '位软元件') + ' 推断（建议补充到 IO 清单或内部软元件清单）')
     const entry = {
       address,
       prefix: parsed.prefix,
@@ -629,7 +637,7 @@ function buildCompiled(project, errors, warnings) {
       if (node.rightKind === 'device') touch(node.right, path)
       return
     }
-    if (node.items) node.items.forEach((item, index) => visitCondition(item, path + '.items[' + index + ']'))
+    if (node.items) node.items.forEach((item, index) => visitCondition(item, path + '第 ' + (index + 1) + ' 项'))
   }
 
   const outputPrefixes = {
@@ -646,14 +654,15 @@ function buildCompiled(project, errors, warnings) {
 
   for (let rungIndex = 0; rungIndex < project.rungs.length; rungIndex += 1) {
     const rung = project.rungs[rungIndex]
-    visitCondition(rung.condition, 'rungs[' + rungIndex + '].conditions')
+    visitCondition(rung.condition, '第 ' + (rungIndex + 1) + ' 条梯形图支路的条件')
     for (let outputIndex = 0; outputIndex < rung.outputs.length; outputIndex += 1) {
       const output = rung.outputs[outputIndex]
-      const path = 'rungs[' + rungIndex + '].outputs[' + outputIndex + ']'
+      const path = '第 ' + (rungIndex + 1) + ' 条梯形图支路第 ' + (outputIndex + 1) + ' 个输出'
       const parsed = parseAddress(output.device)
       const allowed = outputPrefixes[output.type]
       if (!parsed || !allowed.has(parsed.prefix)) {
-        errors.push(path + ' 的 ' + output.type + ' 不能驱动 ' + output.device + '；允许的前缀是 ' + Array.from(allowed).join('/'))
+        errors.push(path + '的' + (OUTPUT_NAMES[output.type] || output.type) + '不能驱动 ' + output.device
+          + '；该输出只能作用于 ' + Array.from(allowed).map((prefix) => PREFIX_NAMES[prefix] || prefix).join('、'))
         continue
       }
       // 定时器/计数器允许由输出块本身定义（preset 在输出块上），
@@ -686,17 +695,20 @@ function buildCompiled(project, errors, warnings) {
       }
       const entry = touch(output.device, path)
       if (entry && entry.kind === 'word' && output.type !== 'move' && output.type !== 'add' && output.type !== 'sub') {
-        errors.push(path + ' 需要位软元件，' + output.device + ' 是字软元件')
+        errors.push(path + '需要位软元件，' + output.device + ' 是字软元件')
       }
       if (output.type === 'ton' || output.type === 'tof') {
         const mode = output.type.toUpperCase()
         const previous = timerModes.get(output.device)
-        if (previous && previous !== mode) errors.push(output.device + ' 同时被 ' + previous + ' 与 ' + mode + ' 驱动，仿真无法同时满足')
+        if (previous && previous !== mode) {
+          errors.push(output.device + ' 同时被' + (TIMER_MODE_NAMES[previous] || previous)
+            + '与' + (TIMER_MODE_NAMES[mode] || mode) + '驱动，仿真无法同时满足')
+        }
         timerModes.set(output.device, mode)
         timerDriven.add(output.device)
         if (entry) {
           if (entry.presetMs === undefined) entry.presetMs = output.presetMs
-          else if (entry.presetMs !== output.presetMs) warnings.push(output.device + ' 的 presetMs 在 tags（' + entry.presetMs + ' ms）与输出块（' + output.presetMs + ' ms）不一致，以输出块为准')
+          else if (entry.presetMs !== output.presetMs) warnings.push(output.device + ' 的预设时间在内部软元件清单（' + entry.presetMs + ' 毫秒）与输出设置（' + output.presetMs + ' 毫秒）不一致，以输出设置为准')
           entry.presetMs = output.presetMs
         }
       }
@@ -704,17 +716,17 @@ function buildCompiled(project, errors, warnings) {
         counterDriven.add(output.device)
         if (entry) {
           if (entry.preset === undefined) entry.preset = output.preset
-          else if (entry.preset !== output.preset) warnings.push(output.device + ' 的 preset 在 tags（' + entry.preset + '）与输出块（' + output.preset + '）不一致，以输出块为准')
+          else if (entry.preset !== output.preset) warnings.push(output.device + ' 的预设值在内部软元件清单（' + entry.preset + '）与输出设置（' + output.preset + '）不一致，以输出设置为准')
           entry.preset = output.preset
         }
         if (output.reset) {
-          visitCondition(output.reset, path + '.reset')
+          visitCondition(output.reset, path + '的复位条件')
           counterResets.set(output.device, true)
         }
       }
       if (output.value && output.value.kind === 'device') {
-        const valueEntry = touch(output.value.value, path + '.value')
-        if (valueEntry && valueEntry.kind !== 'word') errors.push(path + ' 的源值 ' + output.value.value + ' 必须是 D 字软元件')
+        const valueEntry = touch(output.value.value, path + '的写入值')
+        if (valueEntry && valueEntry.kind !== 'word') errors.push(path + '的写入值 ' + output.value.value + ' 必须是数据寄存器')
       }
       const previous = written.get(output.device)
       const latching = output.type === 'set' || output.type === 'reset'
@@ -722,26 +734,28 @@ function buildCompiled(project, errors, warnings) {
         // SET/RESET 成对出现是正常的锁存写法；只有和普通线圈混用
         // 或两个普通线圈同时驱动时才提示覆盖风险。
         if (!(previous.latching && latching)) {
-          warnings.push(output.device + ' 被多个输出驱动（' + previous.rung + ' 与 rung ' + rung.id + '），后执行的写入会覆盖前一个')
+          warnings.push(output.device + ' 被多个输出驱动（支路 ' + previous.rung + ' 与支路 ' + rung.id + '），后执行的写入会覆盖前一个')
         }
       } else {
-        written.set(output.device, { rung: 'rung ' + rung.id, latching })
+        written.set(output.device, { rung: rung.id, latching })
       }
     }
   }
 
-  for (const scenario of project.scenarios) {
+  for (let scenarioIndex = 0; scenarioIndex < project.scenarios.length; scenarioIndex += 1) {
+    const scenario = project.scenarios[scenarioIndex]
+    const scenarioLabel = '第 ' + (scenarioIndex + 1) + ' 个场景'
     for (const event of scenario.events) {
-      const entry = touch(event.device, 'scenario ' + scenario.id)
-      if (entry && entry.kind === 'word' && typeof event.value !== 'number') errors.push(event.device + ' 是字软元件，事件值必须是数字')
-      if (entry && (entry.kind === 'timer' || entry.kind === 'counter')) errors.push(event.device + ' 是定时器/计数器，场景事件只能强制 X/Y/M/D')
+      const entry = touch(event.device, scenarioLabel + '的事件')
+      if (entry && entry.kind === 'word' && typeof event.value !== 'number') errors.push(event.device + ' 是数据寄存器，事件值必须是数字')
+      if (entry && (entry.kind === 'timer' || entry.kind === 'counter')) errors.push(event.device + ' 是定时器或计数器，场景事件只能写入 X、Y、M、D')
     }
     for (const assertion of scenario.expect) {
-      touch(assertion.device, 'scenario ' + scenario.id)
+      touch(assertion.device, scenarioLabel + '的断言')
       if (isNumericDevice(assertion.device)) {
-        if (!['==', '!=', '<>', '>', '>=', '<', '<='].includes(assertion.op)) errors.push(assertion.device + ' 的比较运算符无效：' + assertion.op)
+        if (!['==', '!=', '<>', '>', '>=', '<', '<='].includes(assertion.op)) errors.push(assertion.device + ' 的比较方式无效：' + assertion.op)
       } else if (assertion.op !== '==' && assertion.op !== '!=' && assertion.op !== '<>') {
-        errors.push(assertion.device + ' 是位软元件，断言运算符只能是 == 或 <>')
+        errors.push(assertion.device + ' 是开关量，断言只能判断相等或不相等')
       }
     }
   }
@@ -763,16 +777,16 @@ function buildCompiled(project, errors, warnings) {
   for (const entry of devices.values()) {
     if (entry.kind === 'timer') {
       if (entry.presetMs === undefined) {
-        errors.push(entry.address + ' 是定时器但没有 presetMs；请补充 tags 或 ton/tof 输出')
+        errors.push(entry.address + ' 是定时器但缺少预设时间；请补充内部软元件或定时器输出')
       }
-      if (!timerDriven.has(entry.address)) warnings.push(entry.address + ' 没有 ton/tof 输出驱动，触点会一直为 OFF')
+      if (!timerDriven.has(entry.address)) warnings.push(entry.address + ' 没有定时器输出驱动，相关触点会一直保持断开')
       timerDevices.push(entry.address)
     }
     if (entry.kind === 'counter') {
       if (entry.preset === undefined) {
-        errors.push(entry.address + ' 是计数器但没有 preset；请补充 tags 或 ctu 输出')
+        errors.push(entry.address + ' 是计数器但缺少预设值；请补充内部软元件或计数器输出')
       }
-      if (!counterDriven.has(entry.address)) warnings.push(entry.address + ' 没有 ctu 输出驱动，触点会一直为 OFF')
+      if (!counterDriven.has(entry.address)) warnings.push(entry.address + ' 没有计数器输出驱动，相关触点会一直保持断开')
       counterDevices.push(entry.address)
     }
   }
@@ -811,7 +825,7 @@ function buildCompiled(project, errors, warnings) {
   if (project.rungs.length > 0) {
     const hasSafety = project.io.some((item) => /急停|安全|光栅|门|互锁|联锁|estop|e-stop|safety|guard/i.test(item.name + ' ' + item.comment))
     if (!hasSafety) warnings.push('未发现急停/安全门/光栅类输入；交付前请确认安全回路由独立硬件或安全 PLC 实现，不能只靠本程序')
-    if (!project.io.some((item) => item.address.startsWith('X'))) warnings.push('没有声明任何 X 输入，仿真只能手动强制软元件')
+    if (!project.io.some((item) => item.address.startsWith('X'))) warnings.push('没有声明任何 X 输入，仿真只能手动置位软元件')
   }
 
   const stats = {

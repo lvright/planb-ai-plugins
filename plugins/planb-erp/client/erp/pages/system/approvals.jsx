@@ -18,6 +18,7 @@ import {
 import { Icon } from '../../icons.jsx'
 import { dateTime, money, roleLabel, statusLabel } from '../../format.js'
 import { ApprovalDocumentDetail } from '../../approval-flow.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { downloadCsv, todayText } from '../supply/kit.jsx'
 
 const DOC_TYPE_OPTIONS = [
@@ -167,7 +168,8 @@ function emptyForm() {
 }
 
 export default function ApprovalsPage() {
-  const { toast, confirm, can, role, currentUser, refreshBootstrap, navigate } = useErp()
+  const { toast, confirm, role, currentUser, refreshBootstrap, navigate } = useErp()
+  const { canWrite } = useActionGate()
   const roleName = (currentUser && (currentUser.display_name || currentUser.username)) || '系统管理员'
 
   const [keyword, setKeyword] = useState('')
@@ -208,7 +210,6 @@ export default function ApprovalsPage() {
   // 批量审核弹窗：targets 为可审核申请、skipped 为选中但不可审核的申请（含跳过原因）
   const [batchState, setBatchState] = useState(null)
 
-  const canWrite = can('business.write')
   // 与宿主 assertDecidable 同口径：仅待审批可处理；指定用户节点只有该用户可批（管理员代批仅限角色节点）；
   // 系统管理员不回避本人提交的申请，其他角色仍需申请人回避。
   const approveBlockReason = (row) => {
@@ -441,9 +442,11 @@ export default function ApprovalsPage() {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
     const approvable = list.filter((row) => !approveBlockReason(row))
+    // 选中项里没有可审核申请时不显示批量按钮，避免出现不可点击的禁用项。
+    if (!approvable.length) return []
     return [
-      { key: 'batch-approve', label: '批量审核通过', disabled: !approvable.length, onClick: () => openBatch('approve', list, helpers) },
-      { key: 'batch-reject', label: '批量驳回', danger: true, disabled: !approvable.length, onClick: () => openBatch('reject', list, helpers) },
+      { key: 'batch-approve', label: '批量审核通过', onClick: () => openBatch('approve', list, helpers) },
+      { key: 'batch-reject', label: '批量驳回', danger: true, onClick: () => openBatch('reject', list, helpers) },
     ]
   }
 
@@ -567,7 +570,7 @@ export default function ApprovalsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={!canWrite} title={canWrite ? '新建审批申请' : '当前操作员无业务单据写权限'}>新建审批</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新建审批</Button> : null}
           </>
         )}
       />

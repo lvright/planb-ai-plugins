@@ -22,6 +22,8 @@ import math
 import os
 import sys
 
+from image_to_3d import feature_mm
+
 RESULT = 'IMAGE_CAD_SKETCH_FEATURES_RESULT '
 
 # 圆校验阈值（像素单位；可用 request 里的 circleValidation 覆盖）
@@ -94,7 +96,7 @@ def rounding_options(request):
     }
 
 
-# 圆周边缘支撑：用 analyze.py 的 view-*-canny.png（与坐标同尺度）做像素级验证
+# 圆周边缘支撑：用 analyze.py 的视图N-边缘图.png（与坐标同尺度）做像素级验证
 def load_edge_map(analysis_path, view, request):
     """
     读取视图的 Canny 边缘图；失败返回 None
@@ -151,7 +153,7 @@ def validate_circles(view, analysis_path, points, bbox, request, warnings):
     max_radius_px = options['max_radius_fraction'] * min(px_width, px_height)
     edge_map = load_edge_map(analysis_path, view, request)
     if edge_map is None:
-        warnings.append('未找到 Canny 边缘图（view-*-canny.png）：跳过圆周边缘支撑校验，假圆过滤能力下降；请用当前 analyze.py 重新分析。')
+        warnings.append('未找到边缘图：跳过圆周边缘支撑校验，假圆过滤能力下降；请重新分析图片。')
 
     raw_circles = view.get('circles') or []
     dropped = []
@@ -237,6 +239,13 @@ def validate_circles(view, analysis_path, points, bbox, request, warnings):
 
 # 多视图厚度：侧视图轮廓像素高度 × 侧视图自身比例（由已知 mm 宽度校准）
 def pick_side_contour(view, warnings):
+    plate = view.get('plateProfile')
+    if plate:
+        fit = plate.get('outerFit')
+        if not fit or fit.get('kind') != 'rectangle' or plate.get('sideReview', plate.get('review')):
+            warnings.append('侧视图没有唯一完整的矩形基准，不能确认板厚。')
+            return None
+        return {'bbox': polygon_bbox(plate['outerPx']), 'pxWidth': fit['width'], 'pxHeight': fit['height']}
     view_width = numeric(view.get('width')) or 0.0
     view_height = numeric(view.get('height')) or 0.0
     contours = [item for item in (view.get('contours') or []) if len(item.get('points') or []) >= 3]
@@ -262,8 +271,8 @@ def pick_side_contour(view, warnings):
     return {
         'points': points,
         'bbox': [round(value, 2) for value in bbox],
-        'pxWidth': round(max(1.0, x1 - x0), 2),
-        'pxHeight': round(max(1.0, y1 - y0), 2),
+        'pxWidth': round(max(y1 - y0, x1 - x0), 2),
+        'pxHeight': round(min(y1 - y0, x1 - x0), 2),
         'area': round(area, 2),
     }
 
@@ -285,34 +294,37 @@ def infer_side_thickness(side_view, side_meta, main_px, main_calibration, reques
     side_mm_per_px = None
     basis = ''
     known_width = numeric(request.get('sideKnownWidthMm'))
+    spans = [main_px_width * mm_per_px, main_px_height * mm_per_px]
     if known_width is not None and known_width > 0:
+        if min(abs(known_width - span) for span in spans) > 2 * (mm_per_px + known_width / px_width):
+            warnings.append('侧视长边与主视长宽不一致，请复核选区和比例。')
+            return None, 'side_width_mismatch'
         side_mm_per_px = known_width / px_width
         basis = 'sideKnownWidthMm'
     if side_mm_per_px is None:
         tolerance_w = max(2.0, main_px_width * 0.02)
         tolerance_h = max(2.0, main_px_height * 0.02)
-        if width_mm and abs(px_width - main_px_width) <= tolerance_w:
-            side_mm_per_px = float(width_mm) / px_width
+        if abs(px_width - main_px_width) <= tolerance_w:
+            side_mm_per_px = spans[0] / px_width
             basis = 'sideWidthMatchesProfileWidth'
-        elif height_mm and abs(px_width - main_px_height) <= tolerance_h:
-            side_mm_per_px = float(height_mm) / px_width
+        elif abs(px_width - main_px_height) <= tolerance_h:
+            side_mm_per_px = spans[1] / px_width
             basis = 'sideWidthMatchesProfileHeight'
         else:
-            # 同一张图纸上两个视图同比例是工程图惯例，作为最后兜底。
-            side_mm_per_px = mm_per_px
-            basis = 'sameDrawingScale'
+            warnings.append('两视图像素跨度不同，请提供 sideKnownWidthMm。')
+            return None, 'side_scale_unknown'
     thickness = px_height * side_mm_per_px
     if thickness <= 0:
         warnings.append('侧视图推断出的厚度 <= 0，已忽略。')
         return None, 'invalid_side_thickness'
-    if width_mm and height_mm and thickness > min(float(width_mm), float(height_mm)):
+    if thickness >= min(spans):
         warnings.append('侧视图推断厚度 ' + str(round(thickness, 3)) + ' mm 大于零件短边，疑似视图比例/轮廓错误，已忽略。')
         return None, 'side_thickness_larger_than_profile'
     inference = {
         'value': round(thickness, 3),
         'basis': basis,
         'sideMmPerPixel': round(side_mm_per_px, 6),
-        'thicknessPx': contour['pxHeight'],
+        'thicknessPx': round(px_height, 4),
         'sidePxWidth': contour['pxWidth'],
         'sidePxHeight': contour['pxHeight'],
         'sideContourBBoxPx': contour['bbox'],
@@ -331,13 +343,13 @@ def resolve_side_view(data, analysis_path, request, warnings, main_view_index=0)
     side_view_index = numeric(request.get('sideViewIndex'))
     same_analysis = side_analysis and os.path.abspath(side_analysis if os.path.isabs(side_analysis) else os.path.join(os.path.dirname(analysis_path), side_analysis)) == os.path.abspath(analysis_path)
     if same_analysis and (side_view_index is None or int(side_view_index) == int(main_view_index)):
-        warnings.append('sideAnalysis 与主分析指向同一份 analysis.json 的同一个视图，无法作为侧视图；需要另一个视图或另一份 analysis.json。')
+        warnings.append('侧视图与主视图指向同一份分析结果中的同一个视图，无法作为侧视图；请提供另一个视图或另一份分析结果。')
         return None, None
     if side_analysis:
         if not os.path.isabs(side_analysis):
             side_analysis = os.path.join(os.path.dirname(analysis_path), side_analysis)
         if not os.path.isfile(side_analysis):
-            warnings.append('sideAnalysis 指定的 analysis.json 不存在：' + str(side_analysis))
+            warnings.append('指定的侧视图分析结果不存在：' + str(side_analysis))
             return None, None
         try:
             side_data = json.load(open(side_analysis, 'r', encoding='utf-8'))
@@ -367,6 +379,18 @@ def resolve_side_view(data, analysis_path, request, warnings, main_view_index=0)
     return None, None
 
 
+def profile_feature(item, origin, scale):
+    shape = feature_mm(item, origin, scale)
+    data = {'center': [shape['cx'], shape['cy']], 'fitErrorMm': shape['fitErrorMm']}
+    if shape['kind'] == 'circle':
+        return {**data, 'kind': 'hole', 'diameter': round(2 * shape['r'], 6)}
+    data['angle'] = shape['angle']
+    if shape['kind'] == 'slot':
+        return {**data, 'kind': 'slot', 'length': shape['width'], 'diameter': shape['height']}
+    return {**data, 'kind': shape['kind'], 'width': shape['width'], 'height': shape['height'],
+            'radius': shape.get('radius', 0)}
+
+
 def main():
     request = json.load(open(sys.argv[1], 'r', encoding='utf-8'))
     analysis_path = request['analysis']
@@ -375,15 +399,22 @@ def main():
     data = json.load(open(analysis_path, 'r', encoding='utf-8'))
     views = data.get('views') or []
     if not views:
-        emit({'ok': False, 'error': 'analysis.json 没有 views'})
+        emit({'ok': False, 'error': '分析结果中没有视图，请重新分析图片。'})
         return
     view_index = int(request.get('viewIndex', 0) or 0)
     if view_index < 0 or view_index >= len(views):
-        emit({'ok': False, 'error': 'viewIndex=' + str(view_index) + ' 超出 views 范围（共 ' + str(len(views)) + ' 个）'})
+        emit({'ok': False, 'error': '视图序号超出范围（共 ' + str(len(views)) + ' 个视图）'})
         return
     image = views[view_index]
     warnings = []
     width, height = float(image.get('width') or 0), float(image.get('height') or 0)
+    if image.get('plateError'):
+        emit({'ok': False, 'error': '轮廓分析失败，请裁切单个板件。' + image['plateError']})
+        return
+    plate = image.get('plateProfile')
+    if plate and (plate.get('widthPx') != width or plate.get('heightPx') != height):
+        emit({'ok': False, 'error': '解析轮廓与线框坐标系不一致，请重新分析图片'})
+        return
     contours = [item for item in (image.get('contours') or []) if len(item.get('points') or []) >= 3]
     candidates = []
     for contour in contours:
@@ -395,6 +426,12 @@ def main():
         if area < width * height * 0.0005:
             continue
         candidates.append((area, contour, (x0, y0, x1, y1)))
+    if plate:
+        points = plate['outerPx']
+        candidates = [(polygon_area(points), {'points': points}, polygon_bbox(points))]
+        warnings.extend(plate['review'])
+        if not plate.get('outerFit'):
+            warnings.append('外形按像素折线近似，请复核圆角与轮廓公差。')
     if not candidates:
         emit({'ok': False, 'error': '没有可用的闭合轮廓'})
         return
@@ -404,14 +441,24 @@ def main():
     x0, y0, x1, y1 = bbox
     px_width, px_height = max(1.0, x1 - x0), max(1.0, y1 - y0)
 
-    # 毫米校准（与原逻辑一致，仅把 widthMm/heightMm 保留给厚度推断）
+    # 显式比例指向原图像素，分析线框可能已等比缩小。
     width_mm = numeric(request.get('widthMm'))
     height_mm = numeric(request.get('heightMm'))
     calibrated = False
     mm_per_px = None
     request_mm_per_px = numeric(request.get('mmPerPixel'))
+    pixel_scale = numeric(image.get('pixelScale', 1))
+    if not pixel_scale or pixel_scale <= 0:
+        emit({'ok': False, 'error': '图片缩放比例无效，请重新分析'})
+        return
+    requestLabels = {'widthMm': '已知宽度', 'heightMm': '已知高度', 'mmPerPixel': '每像素毫米数',
+                     'thicknessMm': '板厚', 'thickness': '板厚', 'sideKnownWidthMm': '侧视图已知宽度'}
+    for key in ('widthMm', 'heightMm', 'mmPerPixel', 'thicknessMm', 'thickness', 'sideKnownWidthMm'):
+        if request.get(key) is not None and (numeric(request[key]) or 0) <= 0:
+            emit({'ok': False, 'error': requestLabels.get(key, '尺寸参数') + '必须为正数'})
+            return
     if request_mm_per_px and request_mm_per_px > 0:
-        mm_per_px = request_mm_per_px
+        mm_per_px = request_mm_per_px / pixel_scale
         calibrated = True
     elif width_mm and width_mm > 0:
         mm_per_px = width_mm / px_width
@@ -421,8 +468,10 @@ def main():
         calibrated = True
     else:
         mm_per_px = 1.0
-    width_mm = width_mm if width_mm and width_mm > 0 else None
-    height_mm = height_mm if height_mm and height_mm > 0 else None
+    for known, extent in ((width_mm, px_width), (height_mm, px_height)):
+        if known and abs(known - extent * mm_per_px) > 2 * mm_per_px:
+            emit({'ok': False, 'error': '宽度、高度与标定比例不一致，请检查图片是否变形并复核尺寸'})
+            return
 
     # 厚度：显式 > 侧视图推断 > 默认 3 mm
     explicit_thickness = numeric(request.get('thicknessMm'))
@@ -451,12 +500,18 @@ def main():
         if thickness_source == 'default':
             warnings.append('未提供厚度且没有可用的侧视图：厚度按默认 ' + str(DEFAULT_THICKNESS_MM) + ' mm，必须人工确认。')
     if thickness <= 0:
-        warnings.append('thickness=' + str(thickness) + ' 无效，改用默认 ' + str(DEFAULT_THICKNESS_MM) + ' mm。')
+        warnings.append('板厚值无效，改用默认 ' + str(DEFAULT_THICKNESS_MM) + ' mm。')
         thickness = DEFAULT_THICKNESS_MM
         thickness_source = 'default'
 
     # 圆校验 → 孔特征
-    kept_circles, circle_filter = validate_circles(image, analysis_path, points, bbox, request, warnings)
+    # 轮廓层级能排除槽端和沉孔的外环，旧分析文件仍按候选圆做边缘校验。
+    evidence = {**image, 'circles': plate['holes']} if plate else image
+    kept_circles, circle_filter = validate_circles(evidence, analysis_path, points, bbox, request, warnings)
+    circle_filter['source'] = 'closedContours' if plate else 'hough'
+    circle_filter['houghCircles'] = len(image.get('circles') or [])
+    if plate and circle_filter['dropped']:
+        warnings.append('部分闭合圆未通过圆周校验，未自动切除，请复核孔数与孔径。')
     holes = []
     for circle in kept_circles:
         cx, cy, radius = float(circle['cx']), float(circle['cy']), float(circle['r'])
@@ -466,14 +521,19 @@ def main():
             'depth': 0,
         })
     if circle_filter['kept'] != len(holes):
-        warnings.append('圆校验诊断与孔数量不一致：kept=' + str(circle_filter['kept']) + '，holes=' + str(len(holes)))
+        warnings.append('圆校验通过数量与孔数量不一致，请复核孔位与孔径。')
 
     # 局部坐标：bbox 左下角为原点，Y 向上，单位 mm（未标定时为像素）。
     profile = []
     for point in points:
         profile.append([round((point[0] - x0) * mm_per_px, 3), round((y1 - point[1]) * mm_per_px, 3)])
+    outline = profile_feature(plate['outerFit'], (x0, y1), mm_per_px) if plate and plate['outerFit'] else None
+    openings = []
+    for item in plate['openings'] if plate else []:
+        opening = profile_feature(item, (x0, y1), mm_per_px)
+        openings.append({'op': 'slot' if opening['kind'] == 'slot' else 'window', **opening, 'depth': 0})
     part = {
-        'id': request.get('partName') or 'part',
+        'id': request.get('partName') or '零件',
         'type': 'extruded_profile',
         'dimensions': {
             'x': round(px_width * mm_per_px, 3),
@@ -483,12 +543,17 @@ def main():
         'features': [{
             'op': 'extrude',
             'profile': profile,
+            'outline': outline,
             'height': round(thickness, 3),
             'origin': [0, 0, 0],
-        }] + holes,
+        }] + holes + openings,
         'source': {
             'analysis': os.path.basename(analysis_path),
             'image': image.get('image'),
+            'calibrated': calibrated,
+            'analysisPixelScale': pixel_scale,
+            'thicknessSource': thickness_source,
+            'reviewReasons': warnings,
             'contour_area_px': round(area, 2),
             'circle_input': circle_filter['inputCircles'],
             'circle_kept': circle_filter['kept'],
@@ -498,6 +563,7 @@ def main():
         'ok': True,
         'calibrated': calibrated,
         'mmPerPixel': mm_per_px,
+        'originalMmPerPixel': mm_per_px * pixel_scale if calibrated else None,
         'part': part,
         'thickness': {
             'value': round(thickness, 3),
@@ -507,9 +573,9 @@ def main():
         },
         'circleFilter': circle_filter,
         'warnings': warnings if calibrated else [
-            '没有 mmPerPixel/widthMm/heightMm：当前坐标按 1 像素 = 1 mm，禁止用于制造'
+            '缺少毫米校准：当前坐标按 1 像素 = 1 毫米，禁止用于制造'
         ] + warnings,
-        'note': '只把最大闭合轮廓和其内部通过圆校验的圆转换为拉伸体+孔。轮廓语义、隐藏边和尺寸仍需人工审核。',
+        'note': '单视图可识别板件外形、圆孔、长槽和矩形窗。开口按贯通建模，隐藏边、孔深和尺寸仍需复核。',
     }
     open(os.path.join(out_dir, 'features.json'), 'w', encoding='utf-8').write(json.dumps(result, ensure_ascii=False, indent=2))
     emit(result)

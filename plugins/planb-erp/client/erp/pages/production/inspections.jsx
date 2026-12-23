@@ -20,6 +20,7 @@ import React, { useMemo, useState } from 'react'
 import { useFocusDetail } from '../../focus.js'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, Checkbox, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, IconButton,
   Input, Kpi, Modal, PageHeader, Pagination, RowActions, SearchInput, Select, StatusBadge, Toolbar,
@@ -497,9 +498,13 @@ export function InspectionPrintSheet(props) {
 }
 
 export default function InspectionsPage() {
-  const { currentPeriod, toast, confirm, navigate, can } = useErp()
+  const { currentPeriod, toast, confirm, navigate } = useErp()
   const guard = usePeriodGuard()
-  const canWrite = can('business.write')
+  // 写操作统一按状态 + 权限 + 期间 + 剩余量判断：不满足条件的按钮直接不渲染
+  const { allow } = useActionGate({
+    closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed,
+  })
+  const canCreate = allow({}, null)
   const lookups = useLookups({ materials: true, employees: true })
   // 检验标准供登记/编辑时选择；列表只返回启用的方案，检查项按需读取详情
   const standardsQuery = useQuery('/quality/standards', { status: 'active', pageSize: 500 })
@@ -662,6 +667,8 @@ export default function InspectionsPage() {
   }
 
   const formClosed = Boolean(form && form.date) && guard.isClosed(form.date.slice(0, 7))
+  // 表单保存与新建 / 编辑同口径：无写权限或期间已结账时不显示保存按钮
+  const canSaveForm = Boolean(form && allow({}, { period: String(form.date || '').slice(0, 7) }))
 
   // 方案下拉按当前检验类型与物料过滤：通用方案始终可选，绑定物料的方案只对同物料可见
   const standardOptions = useMemo(() => {
@@ -1171,6 +1178,14 @@ export default function InspectionsPage() {
     }
   }
 
+  // 查看在途 8D：把报告 id 写入本地存储后跳转 8D 页面直接打开，避免同一检验单重复发起
+  const openEightDReport = (id) => {
+    const reportId = Number(id) || 0
+    if (!(reportId > 0)) return
+    try { localStorage.setItem('planb-erp-8d-open', String(reportId)) } catch { /* 本地存储不可用时仍跳转列表 */ }
+    navigate('quality-8d')
+  }
+
   // 批量判定复用单条提交接口：按各检验单数量全额判定合格，逐张处理并汇总失败项。
   const batchComplete = async (rowsToRun) => {
     const ok = await confirm({
@@ -1202,10 +1217,10 @@ export default function InspectionsPage() {
     return true
   }
 
-  // 已完成检验与已结账期间的检验单不进入批量队列。
+  // 批量判定与行录入同口径：只对草稿、可写且未结账期间的检验单开放。
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    const pending = list.filter((row) => row.status !== 'completed' && !guard.isClosed(row.period) && !guard.currentClosed)
+    const pending = list.filter((row) => allow({ statuses: ['draft'] }, row))
     if (!pending.length) return []
     return [{ key: 'pass', label: '批量判定合格 (' + pending.length + ')', onClick: async () => { if (await batchComplete(pending)) helpers.clear() } }]
   }
@@ -1263,20 +1278,18 @@ export default function InspectionsPage() {
     {
       key: 'actions', title: '操作', width: 152, align: 'center',
       render: (row) => {
-        const closed = guard.isClosed(row.period) || guard.currentClosed
         const items = [
           { key: 'view', icon: 'eye', label: '查看详情', onClick: () => setDetailId(row.id) },
         ]
-        if (row.status !== 'completed' && !closed) {
+        if (allow({ statuses: ['draft'] }, row)) {
           items.push({ key: 'edit', label: '编辑检验单', onClick: () => openEdit(row) })
           items.push({
             key: 'complete', icon: 'check-circle', label: '录入检验结果',
             onClick: () => { setDetailId(row.id); openComplete(row) },
           })
         }
-        // 已完成且有不合格数量、尚未处置完的检验单可直接发起不良处置
-        if (row.status === 'completed' && Number(row.unqualified_qty) > 0 &&
-          row.disposition_status !== 'done' && !guard.currentClosed && canWrite) {
+        // 已完成且仍有待处置数量（与 pending-inspections 同口径）的检验单可直接发起不良处置
+        if (allow({ statuses: ['completed'], when: (item) => Number(item.remaining_qty) > 0.004 }, row)) {
           items.push({
             key: 'dispose', icon: 'archive', label: '发起处置',
             onClick: () => startDisposition(row, navigate, toast),
@@ -1324,10 +1337,10 @@ export default function InspectionsPage() {
     },
     {
       key: 'actions', title: '单行生成', width: 100, align: 'center',
-      render: (row) => (
-        <Button size="xs" variant="outline" disabled={pgBusy || pgUnfinished.length > 0}
-          onClick={() => generateFromPurchaseOrder('single', [Number(row.id)])}>单行生成</Button>
-      ),
+      render: (row) => (pgUnfinished.length > 0
+        ? <span className="erp-dim">—</span>
+        : <Button size="xs" variant="outline" disabled={pgBusy}
+          onClick={() => generateFromPurchaseOrder('single', [Number(row.id)])}>单行生成</Button>),
     },
   ]
 
@@ -1376,11 +1389,10 @@ export default function InspectionsPage() {
     },
     {
       key: 'actions', title: '单张生成', width: 100, align: 'center',
-      render: (row) => (
-        <Button size="xs" variant="outline"
-          disabled={wgBusy || row.status === 'closed' || wgUnfinishedOf(row, wgType).length > 0}
-          onClick={() => generateFromWorkOrder('single', [Number(row.id)])}>单张生成</Button>
-      ),
+      render: (row) => (row.status === 'closed' || wgUnfinishedOf(row, wgType).length > 0
+        ? <span className="erp-dim">—</span>
+        : <Button size="xs" variant="outline" disabled={wgBusy}
+          onClick={() => generateFromWorkOrder('single', [Number(row.id)])}>单张生成</Button>),
     },
   ]
 
@@ -1391,6 +1403,18 @@ export default function InspectionsPage() {
   const detail = detailQuery.data
   const detailRow = detail && detail.row ? detail.row : null
   const detailClosed = detailRow ? guard.isClosed(detailRow.period) : false
+  const canEditInspection = Boolean(detailRow && allow({ statuses: ['draft'] }, detailRow))
+  const canStartDisposition = Boolean(detailRow && allow({
+    statuses: ['completed'],
+    when: (row) => Number(row.remaining_qty) > 0.004,
+  }, detailRow))
+  const openEightDReportId = detailRow && detailRow.status === 'completed' && Number(detailRow.open_8d_id) > 0
+    ? Number(detailRow.open_8d_id)
+    : 0
+  const canStartEightD = Boolean(detailRow && !openEightDReportId && allow({
+    statuses: ['completed'],
+    when: (row) => Number(row.unqualified_qty) > 0,
+  }, detailRow))
 
   // 检验报告打印纸面：与「打印检验单」一样替换整页内容，挂载后自动调起打印
   if (printReport) {
@@ -1421,12 +1445,13 @@ export default function InspectionsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="clipboard" onClick={openPurchaseGenerator} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能生成检验单' : '按采购订单行下推来料检验单'}>从采购订单生成来料检验</Button>
-            <Button icon="factory" onClick={openWorkGenerator} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能生成检验单' : '按生产订单下推过程 / 成品 / 首件 / 巡检检验单'}>从生产订单生成生产检验</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新建检验单' : '新建检验单'}>新建检验单</Button>
+            {canCreate ? (
+              <>
+                <Button icon="clipboard" onClick={openPurchaseGenerator}>从采购订单生成来料检验</Button>
+                <Button icon="factory" onClick={openWorkGenerator}>从生产订单生成生产检验</Button>
+                <Button icon="plus" variant="primary" onClick={openCreate}>新建检验单</Button>
+              </>
+            ) : null}
           </>
         )}
       />
@@ -1472,7 +1497,7 @@ export default function InspectionsPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的检验单"
           emptyDescription="从采购订单下推来料检验，或从生产订单下推过程 / 成品 / 首件 / 巡检检验；完成后录入合格与不合格数量。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建检验单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建检验单</Button> : undefined}
         />
       )}
 
@@ -1486,7 +1511,7 @@ export default function InspectionsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy} disabled={formClosed}>{form && form.id ? '保存修改' : '保存草稿'}</Button>
+            {canSaveForm ? <Button variant="primary" onClick={save} busy={busy}>{form && form.id ? '保存修改' : '保存草稿'}</Button> : null}
           </>
         )}
       >
@@ -1546,21 +1571,18 @@ export default function InspectionsPage() {
             {detailRow.status === 'completed' ? (
               <Button icon="clipboard" busy={reportLoading} onClick={() => openReport(detailRow)}>检验报告</Button>
             ) : null}
-            {detailRow.status === 'completed' && Number(detailRow.unqualified_qty) > 0 ? (
+            {openEightDReportId > 0 ? (
+              <Button icon="file-text" onClick={() => openEightDReport(openEightDReportId)}>查看 8D</Button>
+            ) : canStartEightD ? (
               <Button icon="file-text" busy={eightDBusy} onClick={() => startEightD(detailRow)}>发起 8D</Button>
             ) : null}
-            {detailRow.status !== 'completed' && !detailClosed && !guard.currentClosed ? (
-              completeForm ? null : <Button icon="edit" onClick={() => openEdit(detailRow)}>编辑检验单</Button>
-            ) : null}
-            {detailRow.status !== 'completed' && !detailClosed && !guard.currentClosed ? (
+            {canEditInspection && !completeForm ? <Button icon="edit" onClick={() => openEdit(detailRow)}>编辑检验单</Button> : null}
+            {canEditInspection ? (
               completeForm
                 ? <Button variant="primary" onClick={() => submitComplete(detailRow)} busy={completeBusy}>提交检验结果</Button>
                 : <Button icon="check-circle" variant="primary" onClick={() => openComplete(detailRow, detail && detail.standard)}>录入检验结果</Button>
             ) : null}
-            {detailRow.status === 'completed' && Number(detailRow.unqualified_qty) > 0 &&
-              detailRow.disposition_status !== 'done' && !guard.currentClosed && canWrite ? (
-                <Button icon="archive" onClick={() => startDisposition(detailRow, navigate, toast)}>发起处置</Button>
-              ) : null}
+            {canStartDisposition ? <Button icon="archive" onClick={() => startDisposition(detailRow, navigate, toast)}>发起处置</Button> : null}
           </>
         ) : null}
       >
@@ -1670,7 +1692,7 @@ export default function InspectionsPage() {
               </>
             ) : null}
 
-            {detailRow.status !== 'completed' ? (
+            {canEditInspection ? (
               <>
                 <div className="erp-divider" />
                 {completeForm ? (
@@ -1782,11 +1804,13 @@ export default function InspectionsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closePurchaseGenerator} disabled={pgBusy}>取消</Button>
-            <Button variant="primary" busy={pgBusy}
-              disabled={!pgOrder || !pgSelected.length || pgUnfinished.length > 0}
-              onClick={() => generateFromPurchaseOrder('batch', pgSelected)}>
-              {pgSelected.length ? '批量生成 ' + pgSelected.length + ' 张' : '批量生成检验单'}
-            </Button>
+            {pgUnfinished.length === 0 ? (
+              <Button variant="primary" busy={pgBusy}
+                disabled={!pgOrder || !pgSelected.length}
+                onClick={() => generateFromPurchaseOrder('batch', pgSelected)}>
+                {pgSelected.length ? '批量生成 ' + pgSelected.length + ' 张' : '批量生成检验单'}
+              </Button>
+            ) : null}
           </>
         )}
       >

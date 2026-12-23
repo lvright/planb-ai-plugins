@@ -201,48 +201,33 @@ function rotateMeshZ(mesh, degrees) {
   }
 }
 
-function decimateMesh(vertices, indices, maxTriangles) {
-  const triangleCount = Math.floor(indices.length / 3)
-  if (triangleCount <= maxTriangles) return { vertices, indices }
-  const step = Math.ceil(triangleCount / maxTriangles)
-  const resultVertices = []
-  const resultIndices = []
-  for (let triangle = 0; triangle < triangleCount; triangle += step) {
-    for (let corner = 0; corner < 3; corner += 1) {
-      const source = indices[triangle * 3 + corner]
-      const vertex = vertices[source]
-      if (!vertex) continue
-      resultIndices.push(resultVertices.length)
-      resultVertices.push(vertex)
-    }
-  }
-  return { vertices: resultVertices, indices: resultIndices }
-}
 
 function readProductMesh(meshPath, warnings) {
   if (!meshPath || typeof meshPath !== 'string') return null
   try {
     if (!fs.existsSync(meshPath)) {
-      warnings.push('产品网格文件不存在，预览用产品包围盒代替')
+      warnings.push('产品三维数据文件不存在，预览用产品外形近似代替')
       return null
     }
     const payload = JSON.parse(fs.readFileSync(meshPath, 'utf8'))
     if (!payload || payload.schema !== MESH_SCHEMA || !Array.isArray(payload.vertices) || !Array.isArray(payload.indices)) {
-      warnings.push('产品网格 schema 不符，预览用产品包围盒代替')
+      warnings.push('产品三维数据格式异常，预览用产品外形近似代替')
       return null
     }
     const vertices = []
     for (let index = 0; index + 2 < payload.vertices.length; index += 3) {
       vertices.push(vector(payload.vertices[index], payload.vertices[index + 1], payload.vertices[index + 2]))
     }
-    const indices = payload.indices.map((item) => Math.round(finiteNumber(item))).filter((item) => item >= 0 && item < vertices.length)
-    if (vertices.length < 3 || indices.length < 3) {
-      warnings.push('产品网格为空，预览用产品包围盒代替')
+    const indices = payload.indices
+    if (payload.vertices.length % 3 || !payload.vertices.every(Number.isFinite) ||
+        indices.length < 3 || indices.length % 3 || indices.length > MAX_PRODUCT_TRIANGLES * 3 ||
+        indices.some((item) => !Number.isInteger(item) || item < 0 || item >= vertices.length)) {
+      warnings.push('产品三维数据异常或面数超出预览上限，请重新分析产品')
       return null
     }
-    return decimateMesh(vertices, indices, MAX_PRODUCT_TRIANGLES)
+    return { vertices, indices }
   } catch (error) {
-    warnings.push('产品网格读取失败：' + (error instanceof Error ? error.message : String(error)))
+    warnings.push('产品三维数据读取失败，预览用产品外形近似代替')
     return null
   }
 }
@@ -364,14 +349,14 @@ function buildProductMesh(analysis, design, warnings) {
       mesh = extruded
       source = 'drawing-outline'
       if (Array.isArray(analysis.drawing.holes) && analysis.drawing.holes.length) {
-        warnings.push('纯 JavaScript 预览按实心板近似，2D 图纸的 ' + analysis.drawing.holes.length + ' 个圆孔未在预览网格中挖出')
+        warnings.push('示意预览按实心板近似，二维图纸的 ' + analysis.drawing.holes.length + ' 个圆孔未在预览网格中挖出')
       }
     }
   }
   if (!mesh) {
     mesh = boxMesh({ sx: sizeX, sy: sizeY, sz: sizeZ })
     source = 'bbox-box'
-    warnings.push('没有产品网格与图纸轮廓，预览用产品包围盒盒体代替')
+    warnings.push('没有产品网格与图纸轮廓，预览用产品外形近似代替')
   }
   const bounds = boundsOfMesh(mesh)
   if (bounds) {
@@ -700,7 +685,7 @@ export function buildPreviewMeshes({ analysis, design } = {}) {
   }
   const hasDesign = design && typeof design === 'object' && design.moldBase && typeof design.moldBase === 'object'
   if (!hasDesign) {
-    warnings.push('缺少完整模具设计数据，预览按产品包围盒生成简化模架')
+    warnings.push('缺少完整模具设计数据，预览按产品外形生成简化模架')
   }
   const productMeshInfo = buildProductMesh(analysis, design, warnings)
   const layout = buildPlateParts(hasDesign ? design : null, productSize, warnings)

@@ -1,53 +1,23 @@
-/**
- * PPT 版式与主题层：在 @office-kit/pptx 之上生成有设计感的 16:9 演示文稿。
- *
- * 引擎只提供 DrawingML 原子能力（形状、文本、表格、备注），这里负责网格、
- * 主题令牌、页眉页脚与几套固定版式。刻意不做自由排版：模型给结构化内容，
- * 版式由代码保证，避免“每页都像临时拼的”。
- *
- * 构建产物：host/pptx/pptx.bundle.cjs（scripts/build-pptx.mjs 生成），
- * 运行时不解析 npm 依赖。
- */
+// 所有文字、表格、图形与图表保留为可编辑对象。
 import {
-  createPresentation,
-  addSlide,
-  findSlideLayoutByType,
-  addSlideTextBox,
-  addSlideShape,
-  addSlideLine,
-  addSlideTable,
-  savePresentation,
-  setSlideBackground,
-  setCoreProperties,
-  setShapeFill,
-  setShapeNoStroke,
-  setShapeText,
-  setShapeTextFormat,
-  setShapeTextAnchor,
-  setShapeTextMargins,
-  setShapeTextAutoFit,
-  setShapeAlignment,
-  setShapeShadow,
-  getTableCells,
-  setTableCellFill,
-  setTableCellTextFormat,
-  setTableCellAlignment,
-  setTableCellAnchor,
-  setTableCellBorders,
-  setTableStyleId,
-  setParagraphLineSpacing,
-  appendSlideNotes,
-  inches,
-  asColor,
+  createPresentation, addSlide, findSlideLayoutByType, savePresentation, setCoreProperties,
+  addSlideTextBox, addSlideShape, addSlideTable, addSlideChart, setSlideSize,
+  setSlideBackground, setShapeFill, setShapeNoStroke,
+  setShapeText, setShapeTextFormat, setShapeTextAnchor, setShapeTextMargins,
+  setShapeTextAutoFit, setShapeAlignment, getTableCells,
+  setTableCellFill, setTableCellTextFormat, setTableCellAlignment, setTableCellAnchor,
+  setTableCellBorders, setTableStyleId, setTableCellMargins, appendSlideNotes, inches, asColor,
 } from '@office-kit/pptx'
+import {
+  SLIDE_W, SLIDE_H, MARGIN, CONTENT_W, TOP, BOTTOM, serial, fitSize, normalizeItems, planSlides, textOf, tablePages, lineCount,
+} from './layout.js'
+import { chartSpec } from './chart.js'
+import { compose, pageColors, pageSize } from './compose.js'
+import { drawElement } from './elements.js'
 
-const SLIDE_W = 13.333
-const SLIDE_H = 7.5
-const MARGIN = 0.75
-const CONTENT_W = SLIDE_W - MARGIN * 2
-const CONTENT_TOP = 2.02
-const FOOTER_Y = 6.98
 const TABLE_NO_STYLE = '{2D5ABB26-0587-4C30-8999-92F81FD0307C}'
+const RIGHT = SLIDE_W - MARGIN
+const HEIGHT = BOTTOM - TOP
 
 const THEMES = {
   consulting: {
@@ -58,7 +28,6 @@ const THEMES = {
     darkSoft: '#0E2648',
     canvas: '#FFFFFF',
     surface: '#F4F6F9',
-    surfaceAlt: '#EAF1FB',
     ink: '#0F172A',
     muted: '#5B6B7F',
     line: '#DCE4EE',
@@ -76,7 +45,6 @@ const THEMES = {
     darkSoft: '#0E1420',
     canvas: '#090B10',
     surface: '#11151F',
-    surfaceAlt: '#141B2B',
     ink: '#F3F6FC',
     muted: '#9AA8BD',
     line: '#1E2635',
@@ -94,7 +62,6 @@ const THEMES = {
     darkSoft: '#0E3540',
     canvas: '#FFFFFF',
     surface: '#F5F7FA',
-    surfaceAlt: '#E7F2F3',
     ink: '#111827',
     muted: '#5B6B7F',
     line: '#DDE5EA',
@@ -104,521 +71,357 @@ const THEMES = {
     onDark: '#FFFFFF',
     onDarkMuted: '#B7D3D9',
   },
+  industrial: {
+    id: 'industrial', label: '工业评审',
+    dark: '#102F36', darkAlt: '#23515B', darkSoft: '#19434B',
+    canvas: '#FAFAF6', surface: '#EEF2EF', ink: '#14363C', muted: '#496368', line: '#CFDAD6',
+    accent: '#B7430B', accentLight: '#FFA75B', accentSoft: '#FAEADA',
+    onDark: '#FFFFFF', onDarkMuted: '#C0DAD8',
+  },
 }
 
 function color(value) {
-  const resolved = asColor(String(value || ''))
-  if (!resolved) throw new Error('无效颜色：' + String(value))
-  return resolved
+  const result = asColor(value)
+  if (!result) throw new Error('无效颜色：' + value)
+  return result
 }
 
-function clamp(value, min, max, fallback) {
-  const number = Number(value)
-  if (!Number.isFinite(number)) return fallback
-  return Math.min(max, Math.max(min, number))
+function bounds(x, y, w, h) {
+  return { x: inches(x), y: inches(y), w: inches(w), h: inches(h) }
 }
 
-function textOf(value) {
-  return value === null || value === undefined ? '' : String(value)
-}
-
-function themeOf(spec, options) {
-  const requested = String((options && options.theme) || spec.theme || 'consulting')
-  return THEMES[requested] || THEMES.consulting
-}
-
-function titleSize(text, base) {
-  const length = textOf(text).length
-  if (length > 34) return base * 0.62
-  if (length > 26) return base * 0.72
-  if (length > 18) return base * 0.84
-  return base
-}
-
-function addText(slide, theme, options) {
-  const shape = addSlideTextBox(slide, {
-    x: inches(options.x),
-    y: inches(options.y),
-    w: inches(options.w),
-    h: inches(options.h),
-    text: '',
-    ...(options.name ? { name: options.name } : {}),
-  })
-  const value = textOf(options.text)
-  setShapeText(shape, value)
+function text(ctx, value, x, y, w, h, preferred, style = {}) {
+  const content = textOf(value)
+  if (!content) return
+  const shape = addSlideTextBox(ctx.slide, { ...bounds(x, y, w, h), text: '', name: style.name })
+  setShapeText(shape, content)
   setShapeTextFormat(shape, {
-    font: 'Arial',
-    fontEastAsian: 'Microsoft YaHei',
-    size: clamp(options.size, 6, 96, 14),
-    bold: Boolean(options.bold),
-    color: color(options.color || theme.ink),
-    ...(options.spacing ? { spc: Number(options.spacing) } : {}),
+    font: 'Arial', fontEastAsian: ctx.font, size: fitSize(content, w, h, preferred),
+    bold: Boolean(style.bold), color: color(style.color || ctx.theme.ink),
   })
-  setShapeAlignment(shape, options.align || 'left')
-  setShapeTextAnchor(shape, options.anchor || 'top')
+  setShapeAlignment(shape, style.align || 'left')
+  setShapeTextAnchor(shape, style.anchor || 'center')
   setShapeTextMargins(shape, { left: 0, right: 0, top: 0, bottom: 0 })
-  setShapeTextAutoFit(shape, 'none')
+  setShapeTextAutoFit(shape, 'normal')
   setShapeNoStroke(shape)
-  if (options.lineSpacing) {
-    const count = value.split('\n').length
-    for (let index = 0; index < count; index += 1) {
-      try { setParagraphLineSpacing(shape, index, { kind: 'pct', value: Number(options.lineSpacing) }) } catch { /* 段落不存在时忽略 */ }
-    }
-  }
-  return shape
 }
 
-function addShape(slide, theme, options) {
-  const shape = addSlideShape(slide, {
-    preset: options.preset || 'rect',
-    x: inches(options.x),
-    y: inches(options.y),
-    w: inches(options.w),
-    h: inches(options.h),
-    ...(options.text ? { text: options.text } : {}),
-    ...(options.textAnchor ? { textAnchor: options.textAnchor } : {}),
-  })
-  if (options.fill) setShapeFill(shape, color(options.fill))
-  if (options.line) {
-    setShapeNoStroke(shape)
-  } else {
-    setShapeNoStroke(shape)
-  }
-  if (options.shadow) {
-    setShapeShadow(shape, {
-      color: color(options.shadowColor || '#0F172A'),
-      opacity: options.shadowOpacity ?? 0.12,
-      blurEmu: options.shadowBlur ?? 120000,
-      offsetEmu: options.shadowOffset ?? 26000,
-    })
-  }
-  return shape
+function rect(ctx, x, y, w, h, fill, preset = 'rect') {
+  const shape = addSlideShape(ctx.slide, { preset, ...bounds(x, y, w, h) })
+  setShapeFill(shape, color(fill))
+  setShapeNoStroke(shape)
 }
 
-function addRule(slide, theme, options) {
-  return addShape(slide, theme, { preset: 'rect', ...options, h: options.h || 0.05 })
+function drawChrome(ctx, item) {
+  const { theme: t, spec, index, count } = ctx
+  const kicker = item.kicker || (item.type === 'agenda' ? '目录' : '')
+  const title = item.title || (item.type === 'agenda' ? '内容概览' : '')
+  text(ctx, kicker, MARGIN, 0.28, CONTENT_W - 2, 0.3, 12, { color: t.accent, bold: true, name: 'pb-kicker' })
+  text(ctx, item.part, RIGHT - 1.8, 0.28, 1.8, 0.3, 12, { color: t.accent, align: 'right', name: 'pb-part' })
+  const hasLabel = kicker || item.part
+  text(ctx, title, MARGIN, hasLabel ? 0.6 : 0.32, CONTENT_W, hasLabel ? 0.88 : 1.14, 31, { bold: true, name: 'pb-title' })
+  if (!spec.pageNumbers) return
+  rect(ctx, MARGIN, 6.94, CONTENT_W, 0.012, t.line)
+  rect(ctx, MARGIN, 6.94, CONTENT_W * (index + 1) / count, 0.018, t.accent)
+  text(ctx, spec.title, MARGIN, 7.02, CONTENT_W - 2, 0.28, 10, { color: t.muted, name: 'pb-footer' })
+  text(ctx, serial(index + 1) + '  /  ' + serial(count), RIGHT - 1.9, 7.02, 1.9, 0.28, 10,
+    { align: 'right', color: t.muted, name: 'pb-page' })
 }
 
-function addCircle(slide, theme, options) {
-  return addShape(slide, theme, { preset: 'ellipse', ...options })
+function picture(ctx, item, x, y, w, h) {
+  drawElement(ctx, { ...item, type: 'image', name: 'pb-image', alt: item.alt || item.caption || item.title || '插图' }, { x, y, w, h })
 }
 
-function addChrome(slide, theme, input) {
-  const kicker = textOf(input.kicker)
-  if (kicker) {
-    addText(slide, theme, {
-      x: MARGIN, y: 0.5, w: CONTENT_W, h: 0.3,
-      text: kicker, size: 10.5, bold: true, color: theme.accent, spacing: 120, name: 'pb-kicker',
-    })
+function drawDivider(ctx, item) {
+  const { theme: t, spec, size } = ctx
+  const cover = item.type === 'cover'
+  const closing = item.type === 'closing'
+  const title = item.title || (cover ? spec.title || '未命名演示文稿' : closing ? '谢谢' : '')
+  const subtitle = item.subtitle || (cover ? spec.subtitle : '')
+  const portrait = size.h > size.w
+  const inset = Math.min(0.85, size.w * 0.075)
+  const width = size.w * (item.image && !portrait ? 0.55 : 1) - 2 * inset
+  const height = size.h * (item.image && portrait ? 0.55 : 1)
+  const align = closing && !item.image ? 'center' : 'left'
+  const heading = [item.number, item.kicker || item.eyebrow].filter(Boolean).join('    ')
+  if (item.image) {
+    if (portrait) picture(ctx, item, 0, height, size.w, size.h - height)
+    else picture(ctx, item, size.w * 0.55, 0, size.w * 0.45, size.h)
   }
-  if (input.title) {
-    addText(slide, theme, {
-      x: MARGIN, y: 0.8, w: CONTENT_W, h: 0.82,
-      text: input.title, size: titleSize(input.title, 30), bold: true, color: theme.ink, name: 'pb-title',
-    })
-  }
-  addRule(slide, theme, { x: MARGIN, y: 1.62, w: 0.56, fill: theme.accent, h: 0.045 })
-  addShape(slide, theme, { preset: 'rect', x: MARGIN, y: FOOTER_Y, w: CONTENT_W, h: 0.008, fill: theme.line })
-  addText(slide, theme, {
-    x: MARGIN, y: FOOTER_Y + 0.12, w: 8.4, h: 0.24,
-    text: input.deckTitle, size: 9, color: theme.muted, name: 'pb-footer',
+  text(ctx, heading, inset, height * 0.09, width, height * 0.09, 17, { bold: true, color: t.accent, align })
+  text(ctx, title, inset, height * 0.21, width, height * 0.33, title.length <= 9 ? 70 : 54, {
+    bold: true, name: 'pb-title', align, anchor: subtitle ? 'bottom' : 'center',
   })
-  if (input.page) {
-    addText(slide, theme, {
-      x: 11.5, y: FOOTER_Y + 0.12, w: 1.08, h: 0.24,
-      text: String(input.page).padStart(2, '0'), size: 9, color: theme.muted, align: 'right', name: 'pb-page',
-    })
-  }
+  text(ctx, subtitle, inset, height * 0.59, width, height * 0.18, 22, { color: t.muted, align, anchor: 'top' })
+  const meta = normalizeItems(item.meta).map((entry) => [entry.title, entry.note].filter(Boolean).join(' · '))
+  const byline = meta.length ? meta : [spec.author, spec.date].filter(Boolean)
+  text(ctx, cover ? byline.join('    /    ') : item.contact, inset, height * 0.8, width, height * 0.14, 14, { color: t.accent, align })
 }
 
-function normalizeItems(value) {
-  if (!Array.isArray(value)) return []
-  return value.map((item) => {
-    if (item && typeof item === 'object') {
-      return {
-        title: textOf(item.title ?? item.text ?? item.label),
-        note: textOf(item.note ?? item.body ?? item.description),
-        value: textOf(item.value),
-      }
-    }
-    return { title: textOf(item), note: '', value: '' }
-  }).filter((item) => item.title || item.value)
-}
-
-function normalizeSlides(spec) {
-  const raw = Array.isArray(spec.slides) ? spec.slides : []
-  const deckTitle = textOf(spec.title)
-  if (!raw.length) return [{ type: 'cover', title: deckTitle || '未命名演示文稿', subtitle: textOf(spec.subtitle) }]
-  return raw.map((slide, index) => {
-    const item = slide && typeof slide === 'object' ? slide : { title: textOf(slide) }
-    let type = textOf(item.type)
-    if (!type) {
-      const layout = textOf(item.layout)
-      if (layout === 'cover' || layout === 'title') type = 'cover'
-      else if (layout === 'content' || layout === 'obj') type = 'bullets'
-      else type = index === 0 && !item.bullets ? 'cover' : 'bullets'
-    }
-    if (type === 'content') type = 'bullets'
-    return { ...item, type }
-  })
-}
-
-function drawCover(slide, theme, item, spec) {
-  setSlideBackground(slide, color(theme.dark))
-  addCircle(slide, theme, { x: 9.3, y: -1.5, w: 5.6, h: 5.6, fill: theme.darkAlt })
-  addCircle(slide, theme, { x: 11.2, y: 4.7, w: 3.9, h: 3.9, fill: theme.darkSoft })
-  addShape(slide, theme, { x: MARGIN, y: 0.7, w: 0.9, h: 0.09, fill: theme.accent })
-  const kicker = textOf(item.kicker || item.eyebrow || '')
-  if (kicker) {
-    addText(slide, theme, {
-      x: MARGIN, y: 1.02, w: 10.2, h: 0.32,
-      text: kicker, size: 11, bold: true, color: theme.accentLight, spacing: 180,
-    })
-  }
-  const title = textOf(item.title || spec.title || '未命名演示文稿')
-  addText(slide, theme, {
-    x: MARGIN, y: 2.0, w: 10.6, h: 1.75,
-    text: title, size: titleSize(title, 50), bold: true, color: theme.onDark, name: 'pb-title',
-  })
-  const subtitle = textOf(item.subtitle || spec.subtitle || '')
-  if (subtitle) {
-    addText(slide, theme, {
-      x: MARGIN + 0.03, y: 3.5, w: 10.2, h: 0.8,
-      text: subtitle, size: 22, color: theme.onDarkMuted,
-    })
-  }
-  addRule(slide, theme, { x: MARGIN + 0.03, y: 4.72, w: 7.2, h: 0.02, fill: theme.darkAlt })
-  const meta = normalizeItems(item.meta)
-  if (meta.length) {
-    meta.slice(0, 3).forEach((entry, index) => {
-      addText(slide, theme, {
-        x: MARGIN + 0.03, y: 4.95 + index * 0.34, w: 7, h: 0.3,
-        text: entry.note ? entry.title + ' · ' + entry.note : entry.title,
-        size: 12, color: theme.onDarkMuted,
-      })
-    })
-  } else {
-    const byline = textOf(spec.author || 'iuniva')
-    addText(slide, theme, { x: MARGIN + 0.03, y: 4.95, w: 6, h: 0.3, text: byline, size: 12, color: theme.onDarkMuted })
-    if (spec.date) {
-      addText(slide, theme, { x: MARGIN + 0.03, y: 5.29, w: 6, h: 0.3, text: textOf(spec.date), size: 12, color: theme.onDarkMuted })
-    }
-  }
-}
-
-function drawSection(slide, theme, item, spec, index) {
-  setSlideBackground(slide, color(theme.dark))
-  addCircle(slide, theme, { x: 9.9, y: 0.6, w: 3.2, h: 3.2, fill: theme.darkSoft })
-  const number = textOf(item.number || String(index).padStart(2, '0'))
-  addText(slide, theme, {
-    x: 9.0, y: 1.05, w: 3.5, h: 1.2, text: number, size: 96, bold: true,
-    color: theme.darkSoft, align: 'right',
-  })
-  addText(slide, theme, {
-    x: MARGIN, y: 2.24, w: 6, h: 0.3, text: 'PART ' + number, size: 10.5, bold: true,
-    color: theme.accentLight, spacing: 200,
-  })
-  if (item.kicker) {
-    addText(slide, theme, {
-      x: MARGIN, y: 2.5, w: 8, h: 0.3, text: textOf(item.kicker), size: 11, bold: true,
-      color: theme.accentLight, spacing: 160,
-    })
-  }
-  addRule(slide, theme, { x: MARGIN, y: 2.62, w: 0.9, h: 0.07, fill: theme.accent })
-  addText(slide, theme, {
-    x: MARGIN, y: 2.86, w: 8.4, h: 1.2, text: textOf(item.title), size: titleSize(item.title, 40),
-    bold: true, color: theme.onDark, name: 'pb-title',
-  })
-  if (item.subtitle) {
-    addText(slide, theme, {
-      x: MARGIN, y: 4.12, w: 7.8, h: 0.8, text: textOf(item.subtitle), size: 16, color: theme.onDarkMuted,
-    })
-  }
-}
-
-function drawAgenda(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || '目录', title: item.title || '内容概览', deckTitle, page: index + 1 })
-  const items = normalizeItems(item.items).slice(0, 6)
-  const columns = items.length >= 3 ? 2 : 1
-  const rows = Math.ceil(items.length / columns) || 1
-  const columnWidth = columns === 2 ? (CONTENT_W - 0.6) / 2 : CONTENT_W
-  const rowHeight = clamp(4.35 / Math.max(rows, 1), 1.05, 1.8, 1.2)
-  items.forEach((entry, itemIndex) => {
-    const column = itemIndex % columns
-    const row = Math.floor(itemIndex / columns)
-    const x = MARGIN + column * (columnWidth + 0.6)
-    const y = CONTENT_TOP + row * rowHeight
-    addText(slide, theme, {
-      x, y: y + 0.06, w: 0.62, h: 0.34, text: String(itemIndex + 1).padStart(2, '0'),
-      size: 14, bold: true, color: theme.accent, spacing: 80,
-    })
-    addText(slide, theme, {
-      x: x + 0.62, y: y + 0.02, w: columnWidth - 0.7, h: 0.4,
-      text: entry.title, size: 17, bold: true, color: theme.ink,
-    })
-    if (entry.note) {
-      addText(slide, theme, {
-        x: x + 0.62, y: y + 0.42, w: columnWidth - 0.7, h: 0.3,
-        text: entry.note, size: 10.5, color: theme.muted,
-      })
-    }
-    addShape(slide, theme, {
-      x: x, y: y + rowHeight - 0.12, w: columnWidth, h: 0.008, fill: theme.line,
-    })
-  })
-}
-
-function drawBullets(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, {
-    kicker: item.kicker || '', title: item.title || '', deckTitle, page: index + 1,
-  })
-  const bullets = normalizeItems(item.bullets || item.items)
-  const takeaway = textOf(item.takeaway)
-  const available = takeaway ? 3.15 : 4.5
-  const rowHeight = bullets.length ? Math.min(1.12, available / bullets.length) : 0.9
-  bullets.slice(0, 6).forEach((entry, bulletIndex) => {
-    const y = CONTENT_TOP + bulletIndex * rowHeight
-    addShape(slide, theme, {
-      x: MARGIN + 0.02, y: y + 0.14, w: 0.13, h: 0.13, fill: theme.accent,
-    })
-    addText(slide, theme, {
-      x: MARGIN + 0.34, y, w: CONTENT_W - 0.4, h: 0.5,
-      text: entry.title, size: entry.title.length > 34 ? 14 : rowHeight < 0.85 ? 15 : 16.5, bold: false, color: theme.ink,
-    })
-    if (entry.note) {
-      addText(slide, theme, {
-        x: MARGIN + 0.34, y: y + 0.44, w: CONTENT_W - 0.4, h: 0.3,
-        text: entry.note, size: 10.5, color: theme.muted,
-      })
-    }
-  })
+function drawList(ctx, item, x = MARGIN, width = CONTENT_W, y = TOP, height = HEIGHT) {
+  const { theme: t } = ctx
+  const agenda = item.type === 'agenda'
+  const narrow = item.type === 'image'
+  const takeaway = item.type === 'bullets' ? item.takeaway : ''
   if (takeaway) {
-    addShape(slide, theme, { x: MARGIN, y: 5.42, w: CONTENT_W, h: 1.12, fill: theme.accentSoft })
-    addText(slide, theme, {
-      x: MARGIN + 0.3, y: 5.6, w: 2.6, h: 0.3, text: 'KEY TAKEAWAY', size: 9.5, bold: true,
-      color: theme.accent, spacing: 160,
-    })
-    addText(slide, theme, {
-      x: MARGIN + 0.3, y: 5.88, w: CONTENT_W - 0.6, h: 0.5, text: takeaway, size: 13.5, bold: true,
-      color: theme.ink,
-    })
+    height -= 1.04
+    rect(ctx, x, BOTTOM - 0.88, width, 0.88, t.accentSoft)
+    rect(ctx, x, BOTTOM - 0.88, 0.055, 0.88, t.accent)
+    text(ctx, takeaway, x + 0.26, BOTTOM - 0.84, width - 0.48, 0.8, 17, { bold: true })
   }
-}
-
-function drawCards(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || '', title: item.title || '', deckTitle, page: index + 1 })
-  const cards = normalizeItems(item.cards).slice(0, 4)
-  const count = Math.max(1, cards.length)
-  const columns = count <= 4 ? count : 2
-  const rows = Math.ceil(count / columns)
-  const gap = 0.26
-  const width = (CONTENT_W - gap * (columns - 1)) / columns
-  const height = Math.min(3.1, (4.5 - gap * (rows - 1)) / rows)
-  cards.slice(0, 8).forEach((card, cardIndex) => {
-    const column = cardIndex % columns
-    const row = Math.floor(cardIndex / columns)
-    const x = MARGIN + column * (width + gap)
-    const y = CONTENT_TOP + row * (height + gap)
-    addShape(slide, theme, { x, y, w: width, h: height, fill: theme.surface, shadow: true })
-    addShape(slide, theme, { x, y, w: width, h: 0.06, fill: theme.accent })
-    addText(slide, theme, {
-      x: x + 0.28, y: y + 0.3, w: width - 0.5, h: 0.3,
-      text: String(cardIndex + 1).padStart(2, '0'), size: 11, bold: true, color: theme.accent, spacing: 100,
-    })
-    addText(slide, theme, {
-      x: x + 0.28, y: y + 0.64, w: width - 0.5, h: 0.46,
-      text: card.title, size: 18, bold: true, color: theme.ink,
-    })
-    if (card.note) {
-      addText(slide, theme, {
-        x: x + 0.28, y: y + 1.16, w: width - 0.5, h: height - 1.3,
-        text: card.note, size: 11.5, color: theme.muted, lineSpacing: 1.2,
-      })
-    }
+  const cols = agenda && item.entries.length >= 4 ? 2 : 1
+  const rows = Math.ceil(item.entries.length / cols) || 1
+  const colW = (width - (cols - 1) * 0.54) / cols
+  const rowH = Math.min(1.68, height / rows)
+  const inset = narrow ? 0.42 : 0.78
+  const start = y + (height - rowH * rows) / 2
+  item.entries.forEach((entry, i) => {
+    const left = x + (i % cols) * (colW + 0.54)
+    const top = start + Math.floor(i / cols) * rowH
+    if (i >= cols) rect(ctx, left, top, colW, 0.01, t.line)
+    const titleH = entry.note ? rowH * 0.46 : rowH - 0.09
+    const titleY = top + (entry.note ? 0.04 : 0.045)
+    text(ctx, serial(i + item.offset + 1), left, titleY, inset - 0.09, titleH,
+      narrow ? 12 : 18, { color: t.accent, bold: true })
+    text(ctx, entry.title, left + inset, titleY, colW - inset, titleH, narrow ? 16 : 21, { bold: Boolean(entry.note || agenda) })
+    if (entry.note) text(ctx, entry.note, left + inset, titleY + titleH, colW - inset, rowH - titleH - 0.08, narrow ? 13 : 15,
+      { color: t.muted, anchor: 'top' })
   })
 }
 
-function drawKpi(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || '', title: item.title || '', deckTitle, page: index + 1 })
-  const stats = normalizeItems(item.items).slice(0, 4)
-  const count = Math.max(1, stats.length)
-  const gap = 0.26
-  const width = (CONTENT_W - gap * (count - 1)) / count
-  stats.forEach((stat, statIndex) => {
-    const x = MARGIN + statIndex * (width + gap)
-    addShape(slide, theme, { x, y: 2.15, w: width, h: 3.0, fill: theme.surface, shadow: true })
-    addShape(slide, theme, { x: x + 0.28, y: 2.42, w: 0.4, h: 0.05, fill: theme.accent })
-    addText(slide, theme, {
-      x: x + 0.28, y: 2.62, w: width - 0.5, h: 0.95,
-      text: stat.value || stat.title, size: 44, bold: true, color: theme.accent,
-    })
-    addText(slide, theme, {
-      x: x + 0.28, y: 3.92, w: width - 0.5, h: 0.36,
-      text: stat.value ? stat.title : '', size: 13, bold: true, color: theme.ink,
-    })
-    if (stat.note) {
-      addText(slide, theme, {
-        x: x + 0.28, y: 4.32, w: width - 0.5, h: 0.6,
-        text: stat.note, size: 10, color: theme.muted, lineSpacing: 1.15,
-      })
-    }
+function drawCards(ctx, item) {
+  const t = ctx.theme
+  const count = item.entries.length
+  const cols = count === 4 ? 2 : count
+  const gap = 0.25
+  const width = (CONTENT_W + gap) / cols - gap
+  const height = count === 4 ? (HEIGHT - gap) / 2 : 3.64
+  item.entries.forEach((card, i) => {
+    const x = MARGIN + i % cols * (width + gap)
+    const y = TOP + (count === 4 ? Math.floor(i / cols) * (height + gap) : 0.46)
+    rect(ctx, x, y, width, height, t.surface)
+    rect(ctx, x, y, width, 0.045, t.accent)
+    text(ctx, serial(item.offset + i + 1), x + 0.24, y + 0.18, width - 0.48, 0.41, 16, { bold: true, color: t.accent })
+    text(ctx, card.title, x + 0.24, y + 0.62, width - 0.48, count === 4 ? 0.58 : 0.94, 23, { bold: true })
+    const body = count === 4 ? 1.25 : 1.68
+    text(ctx, card.note, x + 0.24, y + body, width - 0.48, height - body - 0.13, 16, { color: t.muted, anchor: 'top' })
   })
 }
 
-function drawTable(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || '', title: item.title || '', deckTitle, page: index + 1 })
-  const headers = Array.isArray(item.headers) ? item.headers.map(textOf) : []
-  const rows = Array.isArray(item.rows) ? item.rows.map((row) => (Array.isArray(row) ? row.map(textOf) : [textOf(row)])) : []
-  const all = headers.length ? [headers, ...rows] : rows
-  if (!all.length) {
-    addText(slide, theme, { x: MARGIN, y: 2.3, w: 8, h: 0.4, text: '（无表格数据）', size: 13, color: theme.muted })
-    return
+function drawKpi(ctx, item) {
+  const [main, ...others] = item.entries
+  if (!main) return
+  const t = ctx.theme
+  const width = !others.length ? CONTENT_W : others.length === 1 ? (CONTENT_W - 0.28) / 2 : 5.26
+  const align = 'center'
+  function featured(stat, x, primary) {
+    rect(ctx, x, TOP, width, HEIGHT, primary ? t.darkAlt : t.surface)
+    const left = x + 0.24
+    const span = width - 0.48
+    text(ctx, stat.value || stat.title, left, TOP + 0.74, span, 1.65, 68, { bold: true, align, color: primary ? t.onDark : t.accent })
+    if (stat.value) text(ctx, stat.title, left, TOP + 2.46, span, 0.68, 22, { bold: true, align, color: primary ? t.accentLight : t.ink })
+    text(ctx, stat.note, left, TOP + 3.24, span, 1.06, 15, { align, color: primary ? t.onDarkMuted : t.muted })
   }
-  const columns = all.reduce((max, row) => Math.max(max, row.length), 0)
-  const rowCount = all.length
-  const rowHeight = rowCount > 8 ? 0.4 : rowCount > 5 ? 0.46 : 0.52
-  const height = rowHeight * rowCount
-  const ratios = Array.isArray(item.widths) && item.widths.length === columns
-    ? item.widths.map((value) => Math.max(0.5, Number(value) || 1))
-    : new Array(columns).fill(1)
-  const ratioSum = ratios.reduce((sum, value) => sum + value, 0)
-  const widths = ratios.map((value) => Math.floor((CONTENT_W * value) / ratioSum))
-  widths[widths.length - 1] = CONTENT_W - widths.slice(0, -1).reduce((sum, value) => sum + value, 0)
-  const table = addSlideTable(slide, {
-    x: inches(MARGIN), y: inches(CONTENT_TOP), w: inches(CONTENT_W), h: inches(height),
-    rows: all,
-    colWidths: widths.map((value) => inches(value)),
-    rowHeights: new Array(rowCount).fill(inches(rowHeight)),
+  featured(main, MARGIN, true)
+  if (!others.length) return
+  if (others.length === 1) return featured(others[0], RIGHT - width, false)
+  const h = HEIGHT / others.length
+  const x = MARGIN + width + 0.53
+  others.forEach((stat, i) => {
+    const y = TOP + i * h
+    if (i) rect(ctx, x, y, RIGHT - x, 0.01, t.line)
+    text(ctx, stat.value || stat.title, x, y + 0.1, 2.64, h - 0.2, 34, { bold: true, color: t.accent })
+    const mid = y + h / 2
+    if (stat.value) text(ctx, stat.title, x + 2.82, mid - (stat.note ? 0.6 : 0.3), RIGHT - x - 2.82, 0.6, 18, { bold: true })
+    text(ctx, stat.note, x + 2.82, mid, RIGHT - x - 2.82, 0.66, 14, { color: t.muted })
+  })
+}
+
+function drawProcess(ctx, item) {
+  const t = ctx.theme
+  const gap = 0.28
+  const width = (CONTENT_W + gap) / item.entries.length - gap
+  const y = item.entries.some((step) => step.note) ? 2.3 : 3.02
+  item.entries.forEach((step, i) => {
+    const x = MARGIN + (width + gap) * i
+    const nodeX = x + (width - 0.74) / 2
+    if (i < item.entries.length - 1) rect(ctx, nodeX + 0.89, y + 0.26, width + gap - 1.04, 0.22, t.accent, 'rightArrow')
+    rect(ctx, nodeX, y, 0.74, 0.74, t.accent, 'ellipse')
+    text(ctx, serial(item.offset + i + 1), nodeX, y, 0.74, 0.74, 18, { align: 'center', bold: true, color: t.onDark })
+    text(ctx, step.title, x, y + 1.06, width, 0.87, 20, { bold: true, align: 'center' })
+    text(ctx, step.note, x, y + 2, width, 1.87, 15, { color: t.muted, anchor: 'top', align: 'center' })
+  })
+}
+
+function drawTable(ctx, item, x = MARGIN, y = TOP, w = CONTENT_W) {
+  const t = ctx.theme
+  const { rows, size, heights, widths, hasHeader } = item.table
+  const height = heights.reduce((sum, h) => sum + h, 0)
+  const table = addSlideTable(ctx.slide, {
+    ...bounds(x, y, w, height), rows,
+    colWidths: widths.map((w) => inches(w)), rowHeights: heights.map((h) => inches(h)),
     firstRow: false, bandRow: false,
   })
-  try { setTableStyleId(table, TABLE_NO_STYLE) } catch { /* 引擎版本差异时退回默认样式 */ }
-  const cells = getTableCells(table)
-  const headerSize = columns > 6 ? 10 : 11.5
-  const bodySize = rowCount > 8 ? 9.5 : columns > 6 ? 10 : 11
-  for (let row = 0; row < cells.length; row += 1) {
-    const isHeader = headers.length > 0 && row === 0
-    for (let column = 0; column < cells[row].length; column += 1) {
-      const cell = cells[row][column]
-      setTableCellFill(cell, color(isHeader ? theme.dark : row % 2 === 0 ? theme.surface : theme.canvas))
+  setTableStyleId(table, TABLE_NO_STYLE)
+  getTableCells(table).forEach((cells, i) => {
+    const header = hasHeader && i === 0
+    cells.forEach((cell, col) => {
+      setTableCellFill(cell, color(header ? t.darkAlt : i % 2 ? t.canvas : t.surface))
       setTableCellTextFormat(cell, {
-        font: 'Arial',
-        fontEastAsian: 'Microsoft YaHei',
-        size: isHeader ? headerSize : bodySize,
-        bold: isHeader,
-        color: color(isHeader ? '#FFFFFF' : theme.ink),
+        font: 'Arial', fontEastAsian: ctx.font, size, bold: header, color: color(header ? t.onDark : t.ink),
       })
-      setTableCellAlignment(cell, isHeader || column > 0 ? 'center' : 'left')
+      setTableCellMargins(cell, { left: inches(0.09), right: inches(0.09), top: inches(0.04), bottom: inches(0.04) })
+      setTableCellAlignment(cell, col ? 'center' : 'left')
       setTableCellAnchor(cell, 'center')
-      if (!isHeader) {
-        try {
-          setTableCellBorders(cell, { bottom: { color: theme.line, widthEmu: 6350 } })
-        } catch { /* 边框失败不影响可读性 */ }
+      setTableCellBorders(cell, { bottom: { color: color(t.line), widthEmu: 6350 } })
+    })
+  })
+  text(ctx, item.note, x, y + height + 0.1, w, 0.38, 12, { color: t.muted })
+}
+
+function drawVisual(ctx, item) {
+  const t = ctx.theme
+  const chart = item.type === 'chart'
+  const aside = !chart && item.entries.length
+  const w = aside ? 7.08 : CONTENT_W
+  const caption = item.caption || item.note
+  const h = HEIGHT - (caption ? 0.48 : 0) - (item.takeaway ? 0.9 : 0)
+  if (chart) {
+    addSlideChart(ctx.slide, { ...bounds(MARGIN, TOP, w, h), spec: chartSpec(item.chart, t, ctx.font), name: 'pb-chart' })
+  } else {
+    picture(ctx, item, MARGIN, TOP, w, h)
+    if (aside) drawList(ctx, item, MARGIN + w + 0.48, CONTENT_W - w - 0.48, TOP, h)
+  }
+  text(ctx, caption, MARGIN, TOP + h + 0.04, CONTENT_W, 0.4, 12, { color: t.muted })
+  if (item.takeaway) {
+    rect(ctx, MARGIN, BOTTOM - 0.77, CONTENT_W, 0.77, t.accentSoft)
+    text(ctx, item.takeaway, MARGIN + 0.2, BOTTOM - 0.77, CONTENT_W - 0.4, 0.77, 16, { bold: true })
+  }
+}
+
+function drawBlock(ctx, block, box) {
+  const { x, y, w, h } = box
+  const t = ctx.theme
+  if (block.type === 'chart') {
+    const chart = chartSpec(block.chart, t, ctx.font)
+    addSlideChart(ctx.slide, { ...bounds(x, y, w, h), spec: chart, name: block.name || 'pb-chart' })
+  } else if (block.type === 'table') {
+    if (!block.table) {
+      const pages = tablePages({ ...block, note: '' }, w, h)
+      if (pages.length !== 1) throw new Error('表格放不下，请扩大区域或使用自动分页')
+      block = pages[0]
+    }
+    drawTable(ctx, block, x, y, w)
+  } else drawElement(ctx, block, box)
+}
+
+function drawCanvas(ctx, item) {
+  if (!Array.isArray(item.elements) || !item.elements.length) throw new Error('自由画布需要至少一个元素')
+  const textBoxes = []
+  item.elements.forEach((el, i) => {
+    try {
+      const { x, y, w, h } = el
+      if (![x, y, w, h].every((v) => Number.isFinite(v) && v >= 0) ||
+          x + w > 100.00001 || y + h > 100.00001 || (el.type !== 'line' && (!w || !h))) {
+        throw new Error('元素超出页面或缺少位置尺寸，请按页面宽高的百分比调整')
       }
-    }
-  }
-  if (item.note) {
-    addText(slide, theme, {
-      x: MARGIN, y: Math.min(CONTENT_TOP + height + 0.18, 6.5), w: CONTENT_W, h: 0.3,
-      text: textOf(item.note), size: 9.5, color: theme.muted,
-    })
-  }
-}
-
-function drawProcess(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || '', title: item.title || '', deckTitle, page: index + 1 })
-  const steps = normalizeItems(item.steps).slice(0, 5)
-  const count = Math.max(1, steps.length)
-  const gap = 0.3
-  const width = (CONTENT_W - gap * (count - 1)) / count
-  if (count > 1) {
-    addSlideLine(slide, {
-      from: { x: inches(MARGIN + 0.4), y: inches(2.62) },
-      to: { x: inches(MARGIN + CONTENT_W - 0.4), y: inches(2.62) },
-      color: color(theme.line),
-      widthEmu: 19050,
-    })
-  }
-  steps.forEach((step, stepIndex) => {
-    const x = MARGIN + stepIndex * (width + gap)
-    addCircle(slide, theme, { x: x + 0.16, y: 2.34, w: 0.56, h: 0.56, fill: theme.accent })
-    addText(slide, theme, {
-      x: x + 0.16, y: 2.34, w: 0.56, h: 0.56, text: String(stepIndex + 1),
-      size: 14, bold: true, color: '#FFFFFF', align: 'center', anchor: 'center',
-    })
-    addText(slide, theme, {
-      x, y: 3.12, w: width, h: 0.4, text: step.title, size: 15, bold: true, color: theme.ink,
-    })
-    if (step.note) {
-      addText(slide, theme, {
-        x, y: 3.56, w: width, h: 1.5, text: step.note, size: 10.5, color: theme.muted, lineSpacing: 1.18,
-      })
+      if (el.type === 'text') {
+        const other = textBoxes.find((b) => Math.min(b.x + b.w, x + w) - Math.max(b.x, x) > 0.5 &&
+          Math.min(b.y + b.h, y + h) - Math.max(b.y, y) > 0.5)
+        if (other) ctx.warnings.push('第 ' + (ctx.index + 1) + ' 页第 ' + other.ordinal + ' 和第 ' + (i + 1) + ' 个文本框有交叠，请核对文字位置')
+        textBoxes.push({ x, y, w, h, ordinal: i + 1 })
+      }
+      drawBlock(ctx, el, { x: x * ctx.size.w / 100, y: y * ctx.size.h / 100, w: w * ctx.size.w / 100, h: h * ctx.size.h / 100 })
+    } catch (error) {
+      throw new Error('第 ' + (i + 1) + ' 个元素，' + error.message)
     }
   })
 }
 
-function drawClosing(slide, theme, item, spec) {
-  setSlideBackground(slide, color(theme.dark))
-  addCircle(slide, theme, { x: -1.2, y: 4.6, w: 4.2, h: 4.2, fill: theme.darkSoft })
-  addCircle(slide, theme, { x: 10.4, y: -1.4, w: 4.6, h: 4.6, fill: theme.darkAlt })
-  addRule(slide, theme, { x: MARGIN, y: 1.05, w: 0.9, h: 0.08, fill: theme.accent })
-  addText(slide, theme, {
-    x: MARGIN, y: 2.55, w: 10.4, h: 1.2, text: item.title || '谢谢', size: titleSize(item.title || '谢谢', 46),
-    bold: true, color: theme.onDark, name: 'pb-title',
-  })
-  if (item.subtitle) {
-    addText(slide, theme, {
-      x: MARGIN, y: 3.95, w: 10.4, h: 0.8, text: textOf(item.subtitle), size: 18, color: theme.onDarkMuted,
-    })
+function drawComposition(ctx, item) {
+  const { area, boxes, heading, top, subtitle, caption, foot } = item.composition
+  const t = ctx.theme
+  const { x: left, w: width } = area
+  text(ctx, item.kicker, left, 0.29, width, 0.39, 13, { bold: true, color: t.accent, name: 'pb-kicker' })
+  text(ctx, item.title, left, top, width, heading, 32, { bold: true, name: 'pb-title' })
+  text(ctx, item.subtitle, left, top + heading, width, subtitle, 17, { color: t.muted })
+  for (const box of boxes) {
+    const { block, x, y, w, h } = box
+    if (block.type === 'metric') {
+      const label = block.label ?? block.title
+      const note = block.text ?? block.note
+      const labelH = label ? lineCount(String(label), w, 18) * 0.365 : 0
+      const noteH = note ? lineCount(String(note), w, 15) * 0.305 : 0
+      const valueH = Math.min(2.2, h - labelH - noteH - 0.18)
+      const start = y + (h - valueH - labelH - noteH - 0.18) / 2
+      text(ctx, block.value, x, start, w, valueH, 78, { bold: true, color: block.color || t.accent })
+      text(ctx, label, x, start + valueH + 0.09, w, labelH, 18, { bold: true })
+      text(ctx, note, x, start + valueH + labelH + 0.18, w, noteH, 15, { color: t.muted })
+    } else if (block.type === 'text') {
+      const titleH = block.title ? lineCount(String(block.title), w, 22) * 0.45 : 0
+      const bodySize = block.size || (boxes.length === 1 ? 34 : 18)
+      const bodyH = block.text ? Math.min(h - titleH - (titleH ? 0.14 : 0), lineCount(block.text, w, bodySize) * bodySize * 1.46 / 72) : 0
+      const start = y + Math.max(0, (h - titleH - bodyH - 0.14) / 2)
+      text(ctx, block.title, x, start, w, titleH, 22, { bold: true, color: block.color || t.accent })
+      text(ctx, block.text, x, start + titleH + (titleH ? 0.14 : 0), w, bodyH, bodySize, { bold: block.bold, color: block.color, align: block.align })
+    } else drawBlock(ctx, block, box)
   }
-  if (item.contact) {
-    addText(slide, theme, {
-      x: MARGIN, y: 5.35, w: 10.4, h: 0.35, text: textOf(item.contact), size: 12, color: theme.onDarkMuted,
-    })
+  const captionH = caption ? lineCount(String(caption), width, 12) * 12 * 1.46 / 72 : 0
+  const base = area.y + area.h + 0.13
+  text(ctx, caption, left, base, width, captionH, 12, { color: t.muted })
+  if (item.takeaway) {
+    rect(ctx, left, base + captionH + 0.08, width, 0.015, t.line)
+    text(ctx, item.takeaway, left, base + captionH + 0.18, width, foot - captionH - 0.18, 17, { bold: true })
   }
+  const page = ctx.spec.pageNumbers ? (ctx.index + 1) + ' / ' + ctx.count : item.part
+  text(ctx, page, left, ctx.size.h - 0.47, width, 0.27, 11, { color: t.muted, align: 'right', name: 'pb-page' })
 }
 
-/**
- * 构建演示文稿。返回 Uint8Array（PPTX 字节）。
- * @param {object} spec
- * @param {object} options
- */
+const drawers = {
+  agenda: drawList, bullets: drawList, cards: drawCards, kpi: drawKpi, process: drawProcess,
+  table: drawTable, image: drawVisual, chart: drawVisual,
+}
+
 export async function renderDeck(spec, options = {}) {
-  const source = spec && typeof spec === 'object' ? spec : {}
-  const theme = themeOf(source, options)
-  const deckTitle = textOf(source.title || '演示文稿')
-  const slides = normalizeSlides(source)
-  if (source.autoCover !== false && source.title && slides[0] && slides[0].type !== 'cover' && slides[0].type !== 'section') {
-    slides.unshift({ type: 'cover', title: textOf(source.title), subtitle: textOf(source.subtitle) })
-  }
+  const requested = options.theme || spec.theme || 'consulting'
+  if (!Object.hasOwn(THEMES, requested)) throw new Error('未知 PPT 主题：' + requested)
+  const base = THEMES[requested]
+  const size = pageSize(spec.ratio)
+  const warnings = []
+  const author = textOf(spec.author || options.author || 'iuniva')
+  const wide = Math.abs(size.w - SLIDE_W) < 0.0001
+  const slides = planSlides(spec, (item) => compose(item, size), !wide)
   const presentation = createPresentation({ size: '16:9' })
+  if (!wide) setSlideSize(presentation, { width: inches(size.w), height: inches(size.h) })
   const stamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
-  try {
-    setCoreProperties(presentation, {
-      title: deckTitle,
-      subject: source.subtitle ? String(source.subtitle) : null,
-      creator: source.author ? String(source.author) : (options.author || 'iuniva'),
-      lastModifiedBy: source.author ? String(source.author) : (options.author || 'iuniva'),
-      created: stamp,
-      modified: stamp,
-    })
-  } catch { /* 元数据失败不影响正文 */ }
-  const blank = findSlideLayoutByType(presentation, 'blank')
+  setCoreProperties(presentation, {
+    title: textOf(spec.title || '演示文稿'), subject: spec.subtitle ? textOf(spec.subtitle) : null,
+    creator: author, lastModifiedBy: author, created: stamp, modified: stamp,
+  })
+  const layout = findSlideLayoutByType(presentation, 'blank')
   slides.forEach((item, index) => {
-    const slide = addSlide(presentation, { layout: blank })
-    setSlideBackground(slide, color(theme.canvas))
-    if (item.type === 'cover') drawCover(slide, theme, item, source)
-    else if (item.type === 'section') drawSection(slide, theme, item, source, index)
-    else if (item.type === 'agenda') drawAgenda(slide, theme, item, source, index, deckTitle)
-    else if (item.type === 'cards') drawCards(slide, theme, item, source, index, deckTitle)
-    else if (item.type === 'kpi') drawKpi(slide, theme, item, source, index, deckTitle)
-    else if (item.type === 'table') drawTable(slide, theme, item, source, index, deckTitle)
-    else if (item.type === 'process') drawProcess(slide, theme, item, source, index, deckTitle)
-    else if (item.type === 'closing') drawClosing(slide, theme, item, source)
-    else drawBullets(slide, theme, item, source, index, deckTitle)
-    if (item.notes) {
-      try { appendSlideNotes(slide, textOf(item.notes)) } catch { /* 备注写入失败不阻断生成 */ }
+    const slide = addSlide(presentation, { layout })
+    const theme = pageColors(base, item, spec)
+    const ctx = {
+      slide, theme, index, count: slides.length, spec, author, size, warnings,
+      readImage: options.readImage, font: item.font || spec.font || options.font || 'Microsoft YaHei',
+    }
+    try {
+      setSlideBackground(slide, color(theme.canvas))
+      if (item.type === 'canvas') drawCanvas(ctx, item)
+      else if (item.type === 'auto') drawComposition(ctx, item)
+      else if (['cover', 'section', 'closing'].includes(item.type)) drawDivider(ctx, item)
+      else {
+        if (!Object.hasOwn(drawers, item.type)) throw new Error('未知版式：' + item.type)
+        drawChrome(ctx, item)
+        drawers[item.type](ctx, item)
+      }
+      if (item.notes) appendSlideNotes(slide, textOf(item.notes))
+    } catch (error) {
+      throw new Error('幻灯片第 ' + (index + 1) + ' 页：' + error.message)
     }
   })
+  options.onPlan?.({ slides: slides.length, notes: slides.filter((page) => page.notes).length, warnings })
   return savePresentation(presentation)
 }
 

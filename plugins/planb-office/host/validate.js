@@ -61,19 +61,19 @@ function validatePackage(buffer) {
   try {
     entries = listZip(buffer)
     files = readZip(buffer)
-  } catch (error) {
-    return { ok: false, format: null, errors: [String(error && error.message ? error.message : error)], warnings, stats: { parts: 0 } }
+  } catch {
+    return { ok: false, format: null, errors: ['文件内容无法读取，可能已损坏或不是有效的 Office 文档'], warnings, stats: { parts: 0 } }
   }
   const names = entries.map((entry) => entry.name)
   const duplicates = names.filter((name, index) => names.indexOf(name) !== index)
-  if (duplicates.length) errors.push('ZIP 条目重复：' + Array.from(new Set(duplicates)).join('、'))
+  if (duplicates.length) errors.push('文件内部条目重复：' + Array.from(new Set(duplicates)).join('、'))
 
   const contentTypesRaw = files.get('[Content_Types].xml')
   let defaults = new Map()
   let overrides = new Map()
   let format = null
   if (!contentTypesRaw) {
-    errors.push('缺少 [Content_Types].xml')
+    errors.push('缺少内容类型声明')
   } else {
     try {
       const root = parseXml(contentTypesRaw.toString('utf8'), '[Content_Types].xml')
@@ -96,36 +96,36 @@ function validatePackage(buffer) {
         }
         if (format) break
       }
-    } catch (error) {
-      errors.push('[Content_Types].xml 解析失败：' + String(error.message || error))
+    } catch {
+      errors.push('内容类型声明无法读取')
     }
   }
 
   const rootRelsRaw = files.get('_rels/.rels')
   if (!rootRelsRaw) {
-    errors.push('缺少 _rels/.rels（包级关系）')
+    errors.push('缺少包级关联信息')
   } else {
     try {
       parseXml(rootRelsRaw.toString('utf8'), '_rels/.rels')
-    } catch (error) {
-      errors.push('_rels/.rels 解析失败：' + String(error.message || error))
+    } catch {
+      errors.push('包级关联信息无法读取')
     }
   }
 
   for (const part of overrides.keys()) {
-    if (!files.has(part)) errors.push('内容类型声明了不存在的部件：' + part)
+    if (!files.has(part)) errors.push('内容类型声明指向了不存在的内部文件：' + part)
   }
   for (const [name] of files) {
     if (name === '[Content_Types].xml') continue
     if (!contentTypeFor(name, defaults, overrides)) {
-      errors.push('部件未声明内容类型：' + name)
+      errors.push('内部文件缺少内容类型声明：' + name)
       continue
     }
     if (name.endsWith('.xml') || name.endsWith('.rels')) {
       try {
         parseXml(files.get(name).toString('utf8'), name)
-      } catch (error) {
-        errors.push('XML 解析失败：' + name + '（' + String(error.message || error) + '）')
+      } catch {
+        errors.push('内部文件内容无法读取：' + name)
       }
     }
   }
@@ -134,7 +134,7 @@ function validatePackage(buffer) {
     if (!name.endsWith('.rels')) continue
     const source = sourceOfRels(name)
     if (source === null) {
-      warnings.push('无法识别的 .rels 路径：' + name)
+      warnings.push('无法识别的内部关联路径：' + name)
       continue
     }
     let root
@@ -148,17 +148,17 @@ function validatePackage(buffer) {
       const id = attrOf(rel, 'Id') || ''
       const target = attrOf(rel, 'Target') || ''
       const mode = attrOf(rel, 'TargetMode')
-      if (!id) errors.push(name + '：关系缺少 Id')
-      if (seen.has(id)) errors.push(name + '：关系 Id 重复 ' + id)
+      if (!id) errors.push(name + '：关联关系缺少编号')
+      if (seen.has(id)) errors.push(name + '：关联关系编号重复 ' + id)
       seen.add(id)
       if (!target) {
-        errors.push(name + '：关系 ' + id + ' 缺少 Target')
+        errors.push(name + '：关联关系 ' + id + ' 缺少目标')
         continue
       }
       if (mode === 'External') continue
       const resolved = resolveTarget(dirOf(source), target)
       if (!resolved) continue
-      if (!files.has(resolved)) errors.push(name + '：关系目标不存在 ' + resolved)
+      if (!files.has(resolved)) errors.push(name + '：关联关系指向的目标不存在 ' + resolved)
     }
   }
 
@@ -166,23 +166,23 @@ function validatePackage(buffer) {
     const workbook = Array.from(overrides.keys()).find((part) => /spreadsheetml\.sheet\.main\+xml$/.test(overrides.get(part)))
     if (workbook) {
       const workbookRels = (dirOf(workbook) ? dirOf(workbook) + '/' : '') + '_rels/' + workbook.split('/').pop() + '.rels'
-      if (!files.has(workbookRels)) errors.push('工作簿缺少关系部件：' + workbookRels)
+      if (!files.has(workbookRels)) errors.push('工作簿缺少内部关联信息')
       else if (!Array.from(files.keys()).some((part) => /spreadsheetml\.worksheet\+xml$/.test(overrides.get(part) || ''))) {
-        errors.push('工作簿没有任何工作表部件')
+        errors.push('工作簿中没有任何工作表')
       }
     }
   }
   if (format === 'pptx') {
     const slides = Array.from(overrides.keys()).filter((part) => /presentationml\.slide\+xml$/.test(overrides.get(part) || ''))
-    if (!slides.length) errors.push('演示文稿没有任何幻灯片部件')
+    if (!slides.length) errors.push('演示文稿中没有任何幻灯片')
     const masters = Array.from(overrides.keys()).filter((part) => /presentationml\.slideMaster\+xml$/.test(overrides.get(part) || ''))
-    if (!masters.length) errors.push('演示文稿缺少幻灯片母版')
+    if (!masters.length) errors.push('演示文稿缺少幻灯片版式母版')
   }
   if (format === 'docx') {
     const document = Array.from(overrides.keys()).find((part) => /wordprocessingml\.document\.main\+xml$/.test(overrides.get(part) || ''))
-    if (document && !files.has(document)) errors.push('主文档部件缺失：' + document)
+    if (document && !files.has(document)) errors.push('主文档内容缺失')
   }
-  if (!format) warnings.push('未识别出 Word / Excel / PowerPoint 主部件内容类型')
+  if (!format) warnings.push('无法识别为 Word、Excel 或 PowerPoint 文档')
 
   return {
     ok: errors.length === 0,

@@ -7,7 +7,7 @@ import React from 'react'
 import { Icon } from './icons.jsx'
 import {
   formatAreaM2, formatCny, formatDays, formatHours, formatMm, formatNumber, formatPercent, formatSheets,
-  riskTone, severityLabel,
+  productDimensions, riskTone, severityLabel,
 } from './decode.js'
 
 export function Section({ title, sub, side, children, className = '' }) {
@@ -67,7 +67,7 @@ export function Table({ columns, rows, empty = '暂无数据', compact = false }
   )
 }
 
-const BOM_CATEGORY_LABELS = { board: '纸板', ink: '油墨', plate: '印版', die: '刀模', finishing: '整饰', packaging: '包装', consumable: '辅料' }
+export const BOM_CATEGORY_LABELS = { board: '承印材料', film: '薄膜', substrate: '承印材料', ink: '油墨', plate: '印版', die: '刀模', finishing: '整饰', packaging: '包装', consumable: '辅料' }
 
 export function BomTable({ scene }) {
   const rows = scene.bom || []
@@ -111,6 +111,7 @@ export function PrintingPanel({ scene }) {
   const finishing = printing.finishing || []
   const steps = printing.steps || []
   const qc = printing.qc || []
+  const roll = scene.imposition.roll
   return (
     <div className="fpack-stack">
       <div className="fpack-print-hero">
@@ -124,13 +125,13 @@ export function PrintingPanel({ scene }) {
         <div className="fpack-print-facts">
           <div><span>颜色</span><b>{colors.description || scene.spec.colorSummary || '—'}</b></div>
           <div><span>印版</span><b>{formatNumber(colors.plateCount || 0)} 块</b></div>
-          <div><span>印刷面</span><b>{formatNumber(printing.printSides || 1)} 面</b></div>
-          <div><span>过版纸</span><b>{formatSheets(printing.makeReady && printing.makeReady.sheets)}</b></div>
+          <div><span>印刷面</span><b>{formatNumber(printing.printSides || 1)} 面{roll ? (scene.spec.printSurface === 'reverse' ? ' · 里印' : ' · 表印') : ''}</b></div>
+          <div><span>{roll ? '调机用料' : '过版纸'}</span><b>{roll ? formatNumber(roll.setupLengthM, 2) + ' m' : formatSheets(printing.makeReady?.sheets)}</b></div>
         </div>
       </div>
       <div className="fpack-stat-grid">
-        <Stat label="印刷速度" value={(printing.press && printing.press.speedSheetsPerHour ? formatNumber(printing.press.speedSheetsPerHour) : '—') + ' 张/h'} sub={printing.press && printing.press.name} />
-        <Stat label="印刷工时" value={formatHours((printing.makeReady && printing.makeReady.hours || 0) + (printing.run && printing.run.hours || 0))} sub={'运行 ' + formatNumber(printing.run && printing.run.sheets, 0) + ' 张'} />
+        <Stat label="印刷速度" value={roll ? formatNumber(printing.press.speedMPerMinute, 1) + ' m/min' : (printing.press.speedSheetsPerHour ? formatNumber(printing.press.speedSheetsPerHour) + ' 张/h' : '—')} sub={printing.press.name} />
+        <Stat label="印刷工时" value={formatHours((printing.makeReady?.hours || 0) + (printing.run?.hours || 0))} sub={roll ? '总用料 ' + formatNumber(roll.grossLengthM, 2) + ' m' : '运行 ' + formatNumber(printing.run?.sheets, 0) + ' 张'} />
         <Stat label="油墨" value={formatNumber(printing.ink && printing.ink.grams, 0) + ' g'} sub={'覆盖 ' + formatPercent(printing.ink && printing.ink.coveragePct)} />
         <Stat label="损耗" value={formatPercent(printing.spoilagePct)} sub="含调机与专色放数" />
       </div>
@@ -244,11 +245,44 @@ export function QuotePanel({ scene }) {
   )
 }
 
+export function Preflight({ gate, compact = false }) {
+  if (!gate) return null
+  const { checks, label, blocked } = gate
+  const pending = checks.filter((item) => item.level !== 'pass')
+  const blocks = pending.filter((item) => item.level === 'block')
+  const rows = compact ? (blocks.length ? blocks : pending).slice(0, 2) : checks
+  return (
+    <Section title="生产预检" sub={blocks.length + ' 项阻断 · ' + (pending.length - blocks.length) + ' 项待复核'} side={<Pill tone={blocked ? 'is-danger' : 'is-warn'}>{label}</Pill>}>
+      <ul className="fpack-list">
+        {rows.map(({ code, level, title, detail }, index) => (
+          <li key={code + index}>
+            <Pill tone={level === 'block' ? 'is-danger' : level === 'pass' ? 'is-ok' : 'is-warn'}>{level === 'block' ? '阻断' : level === 'pass' ? '通过' : '复核'}</Pill>
+            <span><b>{title}</b>　{detail}</span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+export function RollSummary({ roll }) {
+  return <KeyValue rows={[
+    ['幅宽 × 版周', roll.webWidthMm + ' × ' + roll.repeatMm + ' mm'],
+    ['横向排数 × 纵向重复', roll.lanes + ' × ' + roll.rows],
+    ['道宽 / 节距', roll.laneWidthMm + ' / ' + Number(roll.pitchMm.toFixed(5)) + ' mm'],
+    ['单边修边', roll.trimEachMm + ' mm'],
+    ['净用量', formatNumber(roll.netLengthM, 2) + ' m'],
+    ['调机用料', formatNumber(roll.setupLengthM, 2) + ' m'],
+    ['含损耗总用量', formatNumber(roll.grossLengthM, 2) + ' m'],
+  ]} />
+}
+
 export function RiskPanel({ scene }) {
   const risks = scene.risks || []
   const counts = scene.stats || { riskHigh: 0, riskMedium: 0, riskLow: 0 }
   return (
     <div className="fpack-stack">
+      <Preflight gate={scene.preflight} />
       <div className="fpack-risk-summary">
         <Stat label="高风险" value={String(counts.riskHigh || 0)} tone="is-danger" />
         <Stat label="中风险" value={String(counts.riskMedium || 0)} tone="is-warn" />
@@ -301,15 +335,30 @@ export function SpecSummary({ scene }) {
   const spec = scene.spec || {}
   const box = scene.box || {}
   const dims = box.dimensions || {}
+  const flexible = spec.family === 'flexible'
+  const flat = spec.family === 'label' || spec.family === 'commercial'
+  const sealBack = spec.style === 'pillow' || spec.style === 'side-gusset'
+  const sizes = flexible ? [
+    ['袋宽 × 袋高', productDimensions(box)],
+    [sealBack ? '背封宽度' : '侧封宽度', spec.sealMm + ' mm'],
+    ['端封宽度', spec.endSealMm + ' mm'],
+    ...(spec.zipperOffsetMm ? [['拉链距袋口', spec.zipperOffsetMm + ' mm']] : []),
+    ...(spec.tearNotchMm ? [['易撕口距袋口', spec.tearNotchMm + ' mm']] : []),
+  ] : flat ? [
+    ['成品尺寸', productDimensions(box)],
+    ['出血 / 安全区', spec.bleedMm + ' / ' + spec.safeMm + ' mm'],
+  ] : [
+    ['尺寸基准', dims.sizeBasis === 'inside' ? '内尺寸输入 → 外尺寸刀模' : '外尺寸'],
+    ...(dims.sizeBasis === 'inside' ? [['输入内尺寸', formatMm(dims.inputLengthMm) + ' × ' + formatMm(dims.inputWidthMm) + ' × ' + formatMm(dims.inputDepthMm)]] : []),
+    ['外尺寸', productDimensions(box)],
+    ['内尺寸', formatMm(dims.innerLengthMm) + ' × ' + formatMm(dims.innerWidthMm) + ' × ' + formatMm(dims.innerDepthMm)],
+    ['外廓估算', dims.outerEnvelopeMm?.lengthMm ? formatMm(dims.outerEnvelopeMm.lengthMm) + ' × ' + formatMm(dims.outerEnvelopeMm.widthMm) + ' × ' + formatMm(dims.outerEnvelopeMm.depthMm) : '—'],
+  ]
   return (
     <KeyValue rows={[
-      ['盒型', spec.styleName + ' / ' + spec.styleCode],
-      ['尺寸基准', dims.sizeBasis === 'inside' ? '内尺寸输入 → 外尺寸刀模' : '外尺寸'],
-      ...(dims.sizeBasis === 'inside' ? [['输入内尺寸', formatMm(dims.inputLengthMm) + ' × ' + formatMm(dims.inputWidthMm) + ' × ' + formatMm(dims.inputDepthMm)]] : []),
-      ['外尺寸', formatMm(dims.lengthMm) + ' × ' + formatMm(dims.widthMm) + ' × ' + formatMm(dims.depthMm)],
-      ['内尺寸', formatMm(dims.innerLengthMm) + ' × ' + formatMm(dims.innerWidthMm) + ' × ' + formatMm(dims.innerDepthMm)],
-      ['外廓估算', dims.outerEnvelopeMm ? formatMm(dims.outerEnvelopeMm.lengthMm) + ' × ' + formatMm(dims.outerEnvelopeMm.widthMm) + ' × ' + formatMm(dims.outerEnvelopeMm.depthMm) : '—'],
-      ['纸板', spec.boardName + ' / ' + formatNumber(spec.boardThicknessMm, 2) + ' mm'],
+      ['品类', spec.styleName + ' / ' + spec.styleCode],
+      ...sizes,
+      ['材料', spec.boardName + ' / ' + spec.boardThicknessMm + ' mm'],
       ['克重', formatNumber(spec.boardGsm, 0) + ' g/m²'],
       ['订单量', formatNumber(spec.quantity, 0) + ' 件'],
       ['颜色', spec.colorSummary || '—'],

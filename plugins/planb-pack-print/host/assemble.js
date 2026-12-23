@@ -6,6 +6,7 @@
  */
 import * as catalogModule from './catalog.js'
 import { buildPrinting } from './printing.js'
+import { buildPreflight, stockText, sizeText } from './preflight.js'
 import { buildBom, buildProcessPlan, buildCost } from './cost.js'
 
 function number(value, fallback = 0) {
@@ -50,7 +51,7 @@ function buildRisks({ spec, box, imposition, printing, cost, process }) {
     risks.push(risk('high', 'grain-mismatch', '拼版纹向/楞向不满足', imposition.grainNote + '；折叠纸盒纹向应沿盒高方向，瓦楞楞向错误会显著降低堆码强度。', '调整盒型方向、开纸规格或与纸板供应商确认可用方向。'))
   }
   if (imposition.rotated) {
-    risks.push(risk('medium', 'rotated-layout', '盒型旋转 90° 拼版', '旋转拼版提高了 ups，但可能改变纹向/楞向与糊盒/模切送料方向。', '首批打样确认模切、糊盒与纹向；无必要关闭 allowRotate。'))
+    risks.push(risk('medium', 'rotated-layout', '盒型旋转 90° 拼版', '旋转拼版提高了每张出数，但可能改变纹向/楞向与糊盒/模切送料方向。', '首批打样确认模切、糊盒与纹向；无必要时关闭旋转拼版。'))
   }
   if (printing.spoilagePct >= 5) {
     risks.push(risk('medium', 'high-spoilage', '印刷损耗偏高', '当前估算损耗 ' + printing.spoilagePct + '%，颜色数、专色与大幅面会增加放数。', '增加放数或与印刷厂确认损耗口径。'))
@@ -64,14 +65,14 @@ function buildRisks({ spec, box, imposition, printing, cost, process }) {
   if (Number(box.board.caliperMm) >= 0.6 && spec.family === 'folding-carton') {
     risks.push(risk('high', 'thick-board', '纸板偏厚', '纸板 ' + box.board.caliperMm + ' mm 对插口/压痕间隙敏感，直接折可能爆色或插舌过紧。', '放大插口间隙、先压痕打样；必要时换低克重材料。'))
   }
-  if (Number(spec.depthMm) > 2 * Math.max(Number(spec.lengthMm), Number(spec.widthMm))) {
+  if (!imposition.roll && Number(spec.depthMm) > 2 * Math.max(Number(spec.lengthMm), Number(spec.widthMm))) {
     risks.push(risk('medium', 'tall-box', '盒型细高', '盒高 ' + spec.depthMm + ' mm 明显大于长宽，堆码与成型稳定性风险较高。', '做堆码/跌落测试或增加内部支撑。'))
   }
   if (Number(flat.widthMm) > 1200 || Number(flat.heightMm) > 1200) {
     risks.push(risk('medium', 'large-dieline', '展开尺寸较大', '展开 ' + flat.widthMm + '×' + flat.heightMm + ' mm，可能需要大幅面模切/糊盒设备。', '确认设备行程与刀模尺寸；必要时拆分结构。'))
   }
   if (Number(imposition.utilizationPct) < 55) {
-    risks.push(risk('medium', 'low-utilization', '拼版利用率偏低', '纸张利用率 ' + round(imposition.utilizationPct, 1) + '%，边料浪费推高单件成本。', '换开纸规格/旋转拼版/调整盒型尺寸或合并订单。'))
+    risks.push(risk('medium', 'low-utilization', '拼版利用率偏低', '材料利用率 ' + round(imposition.utilizationPct, 1) + '%，边料浪费推高单件成本。', '换开纸规格/旋转拼版/调整盒型尺寸或合并订单。'))
   }
   if (Number(cost.toolingPerUnitCny) > 0.25 * Number(cost.unitCny) && Number(spec.quantity) < 2000) {
     risks.push(risk('medium', 'tooling-heavy', '小批量工装摊销高', '一次性刀模/版费摊销 ' + round(cost.toolingPerUnitCny, 4) + ' 元/件，占总单件成本 ' + round((cost.toolingPerUnitCny / Math.max(0.0001, cost.unitCny)) * 100, 1) + '%。', '提高订单量、简化整饰或改用数码/无版工艺。'))
@@ -102,6 +103,7 @@ export function assemblePlan({ box, spec, imposition, catalog }) {
   const printing = buildPrinting({ box, spec, imposition, catalog: cat })
   const bom = buildBom({ box, spec, imposition, printing, catalog: cat })
   const process = buildProcessPlan({ box, spec, imposition, printing, catalog: cat })
+  const preflight = buildPreflight(spec, box, imposition, printing)
   const cost = buildCost({ box, spec, imposition, printing, bom, process, catalog: cat })
   const warnings = []
   for (const warning of printing.warnings || []) pushWarning(warnings, warning)
@@ -109,18 +111,19 @@ export function assemblePlan({ box, spec, imposition, catalog }) {
   for (const warning of box.warnings || []) pushWarning(warnings, warning)
   for (const warning of imposition.warnings || []) pushWarning(warnings, warning)
   const risks = buildRisks({ spec, box, imposition, printing, cost, process })
+  for (const item of preflight.checks.filter(c => c.level === 'block')) {
+    risks.unshift(risk('high', item.code, item.title, item.detail, '修正后重新预检，禁止直接投产。'))
+    pushWarning(warnings, '预检阻断 · ' + item.title + ' · ' + item.detail)
+  }
   const structure = box.structure || null
   const assumptions = [
-    structure
-      ? '结构模型：' + structure.standard + '（' + structure.source + '，尺寸基准 ' + (structure.dimensionBasis === 'inside' ? '内尺寸' : '外尺寸') + '）；特征参数由 data/structures.json 解析。'
-      : '盒型尺寸为外尺寸，按标称纸厚 ' + spec.boardThicknessMm + ' mm 估算成型与间隙。',
-    '输入尺寸按' + (spec.sizeBasis === 'inside' ? '内尺寸，已加回 2×纸厚换算为外尺寸刀模' : '外尺寸') + '；按标称纸厚 ' + spec.boardThicknessMm + ' mm 估算成型与间隙。',
-    '拼版按 ' + imposition.ups + ' ups / ' + imposition.printSheet.name + '，含出血 ' + spec.bleedMm + ' mm 与间距 ' + spec.gapMm + ' mm。',
+    sizeText(spec) + '，材料标称厚度 ' + spec.boardThicknessMm + ' mm。' + (spec.sizeBasis === 'inside' ? '已从内尺寸加回两侧纸厚。' : ''),
+    stockText(imposition) + '。出血 ' + spec.bleedMm + ' mm，间距 ' + spec.gapMm + ' mm。',
     '印刷方式为 ' + printing.methodName + '，颜色 ' + spec.colorSummary + '；价格为规则估算，不是供应商报价。',
     ...(Array.isArray(cost.assumptions) ? cost.assumptions : []),
   ]
   const summary = {
-    headline: spec.styleName + ' · ' + spec.lengthMm + '×' + spec.widthMm + '×' + spec.depthMm + ' mm · ' + spec.boardName + ' · ' + spec.quantity + ' 件',
+    headline: spec.styleName + ' · ' + sizeText(spec) + ' · ' + spec.boardName + ' · ' + spec.quantity + ' 件',
     styleName: spec.styleName,
     styleCode: spec.styleCode,
     family: spec.family,
@@ -141,6 +144,7 @@ export function assemblePlan({ box, spec, imposition, catalog }) {
     widthMm: spec.widthMm,
     depthMm: spec.depthMm,
     foldedSizeMm: box.fold.foldedBBox.size,
+    roll: imposition.roll,
     outerEnvelopeMm: box.dimensions && box.dimensions.outerEnvelopeMm || null,
     structureStandard: structure ? structure.standard : '',
     structureSource: structure ? structure.source : '',
@@ -153,15 +157,16 @@ export function assemblePlan({ box, spec, imposition, catalog }) {
     grainOk: imposition.grainOk,
   }
   const exportGuide = {
-    scene: '点击 .pack 在右侧打开预览；结构、拼版、工艺、报价都在一个 JSON 内。',
-    dieline: 'drawings/dieline.dxf 1:1 mm，交给刀模厂前需结构工程师复核。',
-    imposition: 'drawings/imposition.svg / .dxf 为拼版与标记示意；印刷机咬口/色标需按厂内标准调整。',
-    cutting: 'drawings/cutting.svg 为全张切纸示意，切纸刀数与顺序需按开料设备复核。',
-    model: '3d/box.obj / .stl 是折合状态三角网格，不是 STEP/B-Rep。',
-    quote: 'quote.md / quote.csv 为规则估算，正式报价需供应商确认。',
+    scene: '点击方案预览文件可在右侧查看包装印刷方案；结构、拼版、工艺与报价都集中在同一份方案中。',
+    dieline: '刀模展开图.dxf 为 1:1 图纸，交给刀模厂前需结构工程师复核。',
+    imposition: '拼版图.svg 与 拼版图.dxf 为拼版与标记示意；印刷机咬口、色标需按厂内标准调整。',
+    cutting: imposition.roll ? '开纸图.svg 为卷材分切位置，需核对卷向。' : '开纸图.svg 为全张切纸示意，切纸刀数与顺序需按开料设备复核。',
+    model: !box.mesh.triangleCount ? '平面方案仅提供二维图纸。' : '包装盒.obj 与 包装盒.stl 是折合状态三维模型，不含装配约束。',
+    quote: '报价单.md 与 报价明细.csv 为规则估算，正式报价需供应商确认。',
   }
   return {
     printing,
+    preflight,
     bom,
     process,
     cost,

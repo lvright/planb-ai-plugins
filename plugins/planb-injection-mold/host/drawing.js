@@ -274,6 +274,8 @@ function text(sheet, layer, x, y, value, size, options) {
     size: clamp(finite(size, 2.5), 1.2, 40),
     anchor: options && options.anchor ? options.anchor : 'start',
     bold: Boolean(options && options.bold),
+    movable: Boolean(options?.movable),
+    leaderEnd: options?.leaderEnd,
     rotate: finite(options && options.rotate, 0),
     color: options && options.color ? options.color : null,
   })
@@ -343,9 +345,10 @@ function leader(sheet, fromX, fromY, elbowX, elbowY, toX, toY, label) {
   sheet.stats.dims += 1
   line(sheet, 'DIM', fromX, fromY, elbowX, elbowY)
   line(sheet, 'DIM', elbowX, elbowY, toX, toY)
+  const leaderEnd = sheet.entities.at(-1)
   arrowHead(sheet, fromX, fromY, elbowX - fromX, elbowY - fromY, 1.5)
   const anchor = toX >= elbowX ? 'start' : 'end'
-  text(sheet, 'DIM', toX + (anchor === 'start' ? 0.6 : -0.6), toY - 0.8, label, 2.2, { anchor })
+  text(sheet, 'DIM', toX + (anchor === 'start' ? 0.6 : -0.6), toY - 0.8, label, 2.2, { anchor, leaderEnd })
 }
 
 function drawFrame(sheet) {
@@ -879,7 +882,7 @@ function drawMoldFootprintTop(sheet, design, mapper) {
     roundedRect(sheet, 'OUTLINE', r.x, r.y, r.w, r.h, Math.min(3, Math.min(r.w, r.h) / 5))
     line(sheet, 'CENTER', r.x - 4, r.y + r.h / 2, r.x + r.w + 4, r.y + r.h / 2)
     line(sheet, 'CENTER', r.x + r.w / 2, r.y - 4, r.x + r.w / 2, r.y + r.h + 4)
-    text(sheet, 'OUTLINE', r.x + r.w / 2, r.y + r.h / 2 + 1, instance.label, 2.2, { anchor: 'middle' })
+    text(sheet, 'OUTLINE', r.x + r.w / 2 - 5, r.y + r.h / 2 - 3, instance.label, 2.2, { anchor: 'middle', movable: true })
   }
   return { baseRect, insertRect }
 }
@@ -896,7 +899,7 @@ function drawSprueTop(sheet, design, mapper) {
     circle(sheet, 'CENTER', center[0], center[1], ringRadius)
     text(sheet, 'TEXT', center[0], center[1] - ringRadius - 2, '热流道 / 定位圈', 2.2, { anchor: 'middle' })
   } else {
-    text(sheet, 'TEXT', center[0] + 3, center[1] + 5, '主浇口', 2.2)
+    text(sheet, 'TEXT', center[0] + 3, center[1] + 5, '主浇口', 2.2, { movable: true })
   }
 }
 
@@ -931,7 +934,7 @@ function drawGatingTop(sheet, design, mapper) {
     const sideA = mapper.map(gateXMm - sign * 4, gateYMm + 1.3)
     const sideB = mapper.map(gateXMm - sign * 4, gateYMm - 1.3)
     polyline(sheet, 'GATE', [[gate[0], gate[1]], [sideA[0], sideA[1]], [sideB[0], sideB[1]]], true)
-    text(sheet, 'GATE', gate[0], gate[1] - 2.2, 'G', 1.9, { anchor: 'middle' })
+    text(sheet, 'GATE', gate[0] + 2.5, gate[1] - 2.2, 'G', 1.9, { anchor: 'middle', movable: true })
   }
 }
 
@@ -1018,7 +1021,7 @@ function drawSerpentineTop(sheet, mapper, config) {
   circle(sheet, 'COOLING', paper[0][0], paper[0][1], 1.2)
   circle(sheet, 'COOLING', paper[paper.length - 1][0], paper[paper.length - 1][1], 1.2)
   const label = toText(config.label, '')
-  if (label) text(sheet, 'COOLING', paper[0][0] - 2.2, paper[0][1] - 1.6, label, 2.1, { anchor: 'end' })
+  if (label) text(sheet, 'COOLING', paper[0][0] - 2.2, paper[0][1] - 1.6, label, 2.1, { anchor: 'end', movable: true })
 }
 
 /** 总装图俯视：模架外形、镶件、型腔排布、流道/浇口、水路、顶针、滑块与关键尺寸。 */
@@ -1113,7 +1116,7 @@ function drawSectionView(sheet, design, box) {
   const sprueHalf = 3
   line(sheet, 'GATE', cx - sprueHalf, stackTop, cx - 1, productTopY)
   line(sheet, 'GATE', cx + sprueHalf, stackTop, cx + 1, productTopY)
-  text(sheet, 'GATE', cx + 4, stackTop + 8, '浇口套', 2.2)
+  leader(sheet, cx + sprueHalf, stackTop + 1, cx + 9, stackTop - 6, cx + 17, stackTop - 6, '浇口套')
 
   const base = moldBaseOf(design)
   const guide = base.guide && typeof base.guide === 'object' ? base.guide : {}
@@ -1286,7 +1289,7 @@ function drawEjectorLayoutView(sheet, design, box) {
   pins.forEach((pin, index) => {
     const point = mapper.map(pin.xMm, pin.yMm)
     circle(sheet, 'EJECTOR', point[0], point[1], Math.max(0.8, (pin.diaMm / 2) * scale))
-    text(sheet, 'EJECTOR', point[0] + 1.6, point[1] - 1.4, 'EJ' + String(index + 1), 1.9)
+    text(sheet, 'EJECTOR', point[0] + 1.6, point[1] - 1.4, 'EJ' + String(index + 1), 1.9, { movable: true })
   })
   const springRadius = 2.1
   const base = moldBaseOf(design)
@@ -1309,14 +1312,14 @@ function drawEjectorLayoutView(sheet, design, box) {
     const offset = koCount === 1 ? 0 : (index === 0 ? -1 : 1) * koOffset
     const point = mapper.map(0, offset)
     circle(sheet, 'CENTER', point[0], point[1], Math.max(1.5, (koDia / 2) * scale))
-    text(sheet, 'TEXT', point[0] + 2, point[1] + 1, 'KO' + (index + 1), 2)
+    text(sheet, 'TEXT', point[0], point[1] + 1, 'KO' + (index + 1), 2, { anchor: 'middle', movable: true })
   }
   const ejectorPlate = design.ejection && design.ejection.pins && design.ejection.pins.length > 0
     ? { x: baseRect.x + 18, y: baseRect.y + 18, w: baseRect.w - 36, h: baseRect.h - 36 }
     : null
   if (ejectorPlate && ejectorPlate.w > 10 && ejectorPlate.h > 10) {
     rect(sheet, 'HIDDEN', ejectorPlate.x, ejectorPlate.y, ejectorPlate.w, ejectorPlate.h)
-    text(sheet, 'HIDDEN', ejectorPlate.x + 2, ejectorPlate.y + 4, '顶针板轮廓', 1.9)
+    text(sheet, 'HIDDEN', ejectorPlate.x + 2, ejectorPlate.y + 4, '顶针板轮廓', 1.9, { movable: true })
   }
   const pinXs = pins.map((pin) => pin.xMm)
   const pinYs = pins.map((pin) => pin.yMm)
@@ -1511,7 +1514,7 @@ function assemblyNotes(design, options, process, cost) {
     '顶针 Φ' + formatMm(pinSummary.diaMm) + '×' + formatMm(pinSummary.lengthMm) + ' mm 共 ' + formatMm(pinSummary.count, 0) + ' 支，复位弹簧 4 支，KO 孔 ' + formatMm(ejection.koHole && ejection.koHole.count, 0) + ' 个。',
     '模具总重约 ' + formatMm(designWeight(design)) + ' kg，吊装按吊环位置受力，禁止单点起吊。',
     '未注尺寸公差按 GB/T 1804-m，未注圆角 R1、未注倒角 C0.5；分型面与镶件拼合面贴合，装配后手动开合模 3 次无卡滞。',
-    '水路装配后按 1.0 MPa 保压 30 分钟无渗漏；试模 ' + formatMm(options && options.trialShots ? options.trialShots : 200, 0) + ' 模次，样件确认后按修模记录调整。',
+    '水路装配后按批准规程试压。试模 ' + formatMm(options && options.trialShots ? options.trialShots : 200, 0) + ' 模次，样件确认后按修模记录调整。',
     '所有价格为参考估算，正式报价以供应商核价为准；模具编号、日期与版本见图框标题栏。',
   ]
   if (process && Number.isFinite(Number(process.leadTimeDays))) {
@@ -1549,7 +1552,7 @@ function insertNotes(design, kind, options) {
   const notes = [
     '镶件材料 ' + toText(insert && insert.materialId, '-') + '（' + toText(insert && insert.materialName, '-') + '），硬度 ' + toText(insert && insert.hardnessHRC, '-') + '。',
     '镶件外形按产品尺寸每边放大 ' + formatMm((Math.max(0, finite(insert && insert.size && insert.size.xMm, product.widthMm) - product.widthMm)) / 2) + ' mm 以上，满足水路与螺钉沉孔布置。',
-    '冷却水道距型面约 ' + formatMm(cooling.distanceMm) + ' mm（1.5–2D），水道间距约 ' + formatMm(cooling.pitchMm) + ' mm（2.5–3D），水嘴按 1/4 或 3/8 英寸配置。',
+    '冷却水道距型面约 ' + formatMm(cooling.distanceMm) + ' mm（约 1.5–2 倍水路直径），水道间距约 ' + formatMm(cooling.pitchMm) + ' mm（约 2.5–3 倍直径），水嘴按 1/4 或 3/8 英寸配置。',
     '所有锐边倒钝，型面抛光按产品外观要求执行；热处理后精加工，防止变形。',
     '与模架配合面贴合，镶件装入后分型面等高，允许误差 ≤ 0.02 mm。',
     '未注尺寸公差按 GB/T 1804-m；型腔深度与产品壁厚相关，试模后按样件修正。',
@@ -1581,7 +1584,7 @@ function coolingNotes(design) {
   const notes = [
     '冷却水路共 ' + cooling.circuits.length + ' 回路，口径 Φ' + formatMm(cooling.diameterMm) + ' mm，总长约 ' + formatMm(cooling.totalLengthMm) + ' mm。',
     '水路距型面 ' + formatMm(cooling.distanceMm) + ' mm，水道间距 ' + formatMm(cooling.pitchMm) + ' mm；实际以模流分析结果为准。',
-    '进出水嘴按 1/4 或 3/8 英寸配置，水路装配后按 ' + toText(cooling.pressureTest, '1.0 MPa 保压 30 分钟') + ' 试压。',
+    '进出水嘴与接口螺纹按供应商图样核实。' + toText(cooling.pressureTest, '按批准规程逐回路试压') + '。',
     '型芯深腔采用隔水片/喷管结构时，需保证流量与排气，避免局部过热。',
     '水路标识与回路号一一对应，模具交付时附水路图与试压记录。',
   ]
@@ -1607,7 +1610,7 @@ function drawingMetaBase(design, options, prefix) {
 }
 
 function buildSheetOne(design, options, process, cost, metaBase) {
-  const sheet = createSheet({ id: '01-mold-assembly', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 })
+  const sheet = createSheet({ id: '01-模具总装图', title: '模具总装图', sheetSize: 'A1', widthMm: 841, heightMm: 594 })
   const notes = assemblyNotes(design, options, process, cost)
   prepareSheet(sheet, notes, '技术要求 / NOTES', 2.5)
   drawFrame(sheet)
@@ -1688,7 +1691,7 @@ function buildSheetOne(design, options, process, cost, metaBase) {
 }
 
 function buildSheetTwo(design, options, metaBase) {
-  const sheet = createSheet({ id: '02-cavity-insert', title: '型腔镶件图', sheetSize: 'A2', widthMm: 594, heightMm: 420 })
+  const sheet = createSheet({ id: '02-型腔镶件图', title: '型腔镶件图', sheetSize: 'A2', widthMm: 594, heightMm: 420 })
   const notes = insertNotes(design, 'cavity', options)
   prepareSheet(sheet, notes, '技术要求 / NOTES', 2.2)
   drawFrame(sheet)
@@ -1727,7 +1730,7 @@ function buildSheetTwo(design, options, metaBase) {
 }
 
 function buildSheetThree(design, options, metaBase) {
-  const sheet = createSheet({ id: '03-core-insert', title: '型芯镶件图', sheetSize: 'A2', widthMm: 594, heightMm: 420 })
+  const sheet = createSheet({ id: '03-型芯镶件图', title: '型芯镶件图', sheetSize: 'A2', widthMm: 594, heightMm: 420 })
   const notes = insertNotes(design, 'core', options)
   prepareSheet(sheet, notes, '技术要求 / NOTES', 2.2)
   drawFrame(sheet)
@@ -1766,7 +1769,7 @@ function buildSheetThree(design, options, metaBase) {
 }
 
 function buildSheetFour(design, options, metaBase) {
-  const sheet = createSheet({ id: '04-ejector-layout', title: '顶针布置图', sheetSize: 'A3', widthMm: 420, heightMm: 297 })
+  const sheet = createSheet({ id: '04-顶针布置图', title: '顶针布置图', sheetSize: 'A3', widthMm: 420, heightMm: 297 })
   const notes = ejectorNotes(design)
   prepareSheet(sheet, notes, '技术要求 / NOTES', 2.2)
   drawFrame(sheet)
@@ -1817,7 +1820,7 @@ function buildSheetFour(design, options, metaBase) {
 }
 
 function buildSheetFive(design, options, metaBase) {
-  const sheet = createSheet({ id: '05-cooling', title: '冷却水路图', sheetSize: 'A3', widthMm: 420, heightMm: 297 })
+  const sheet = createSheet({ id: '05-冷却水路图', title: '冷却水路图', sheetSize: 'A3', widthMm: 420, heightMm: 297 })
   const notes = coolingNotes(design)
   prepareSheet(sheet, notes, '技术要求 / NOTES', 2.1)
   drawFrame(sheet)
@@ -1858,7 +1861,7 @@ function buildSheetFive(design, options, metaBase) {
     ['回路总数', formatMm(cooling.circuits.length, 0) + ' 组'],
     ['冷却总长', formatMm(cooling.totalLengthMm) + ' mm'],
     ['距型面 / 间距', formatMm(cooling.distanceMm) + ' / ' + formatMm(cooling.pitchMm) + ' mm'],
-    ['试压要求', toText(cooling.pressureTest, '1.0 MPa 保压 30 分钟')],
+    ['试压要求', toText(cooling.pressureTest, '按批准规程逐回路试压')],
   ]
   const summaryY = content.y + coolingHeight + gap
   const summaryOptions = {
@@ -1923,7 +1926,7 @@ export function buildDrawings(input) {
     } catch (error) {
       warnings.push('第 ' + (index + 1) + ' 张图纸生成失败：' + (error && error.message ? error.message : String(error)))
       const fallback = createSheet({
-        id: ['01-mold-assembly', '02-cavity-insert', '03-core-insert', '04-ejector-layout', '05-cooling'][index],
+        id: ['01-模具总装图', '02-型腔镶件图', '03-型芯镶件图', '04-顶针布置图', '05-冷却水路图'][index],
         title: ['模具总装图', '型腔镶件图', '型芯镶件图', '顶针布置图', '冷却水路图'][index],
         sheetSize: ['A1', 'A2', 'A2', 'A3', 'A3'][index],
         widthMm: [841, 594, 594, 420, 420][index],
@@ -1935,6 +1938,7 @@ export function buildDrawings(input) {
       text(fallback, 'TEXT', fallback.frame.left + 10, fallback.frame.top + 20, '本张图纸生成失败，请检查设计数据', 3)
       sheet = fallback
     }
+    LAYOUT.placeSheetLabels(sheet)
     const dxf = dxfBuild(sheet)
     const svg = svgBuild(sheet)
     if (dxf.indexOf('EOF') < 0 || svg.indexOf('<svg') < 0) {

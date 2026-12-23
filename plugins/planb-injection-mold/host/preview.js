@@ -66,7 +66,7 @@ function partsWithMeshes(parts) {
     try {
       mesh = quantizeMesh(part.mesh)
     } catch (error) {
-      warnings.push('零件 ' + String(part.id || part.name) + ' 的网格无法量化，已从 3D 预览中跳过')
+      warnings.push('零件 ' + String(part.id || part.name) + ' 的三维数据异常，已从三维预览中跳过')
     }
     if (!mesh) continue
     out.push({
@@ -139,6 +139,12 @@ function costSlice(cost) {
   }
 }
 
+// 只移除路径指令两侧的空格，保留独立面法线、全部坐标和原始图纸文件。
+export function compactDrawing(svg) {
+  return String(svg || '').replace(/ d="([^"]*)"/g, (attr, path) =>
+    ' d="' + path.replace(/\s*([MLHVZ])\s*/g, '$1') + '"')
+}
+
 function drawingsSlice(drawings) {
   const out = []
   for (const sheet of Array.isArray(drawings) ? drawings : []) {
@@ -149,7 +155,7 @@ function drawingsSlice(drawings) {
       sheetSize: String(sheet.sheetSize || 'A3'),
       widthMm: Number(sheet.widthMm) || 420,
       heightMm: Number(sheet.heightMm) || 297,
-      svg: sheet.svg,
+      svg: compactDrawing(sheet.svg),
     })
   }
   return out
@@ -497,14 +503,14 @@ export function buildPreview(input) {
   const dropCategories = new Set(['screw', 'pin', 'cooling'])
   const keepParts = preview.parts.filter((part) => !dropCategories.has(part.category))
   if (keepParts.length > 0 && keepParts.length < preview.parts.length) {
-    warnings.push('预览体积超过 2 MB：已从 3D 预览中省略螺钉/销/水路小件，完整几何以 STEP 为准')
+    warnings.push('预览体积超过 2 MB：已从三维预览中省略螺钉、销与水路小件，完整几何以三维装配模型为准')
     preview = { ...preview, parts: keepParts }
     bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
   }
 
   // 2) 图纸只保留总装图
   if (bytes > MAX_PREVIEW_BYTES && preview.drawings.length > 1) {
-    warnings.push('预览体积超过 2 MB：2D 预览只内嵌总装图，其余图纸以 drawings/ 下的 DXF/SVG 文件为准')
+    warnings.push('预览体积超过 2 MB：二维预览只显示总装图，其余图纸见图纸目录中的二维图纸与矢量预览')
     preview = { ...preview, drawings: preview.drawings.slice(0, 1) }
     bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
   }
@@ -513,7 +519,7 @@ export function buildPreview(input) {
   if (bytes > MAX_PREVIEW_BYTES) {
     const withoutProduct = preview.parts.filter((part) => part.category !== 'product')
     if (withoutProduct.length !== preview.parts.length) {
-      warnings.push('预览体积超过 2 MB：3D 预览不内嵌产品网格，产品几何见 3D/STEP')
+      warnings.push('预览体积超过 2 MB：三维预览不内嵌产品网格，产品几何见三维装配模型')
       preview = { ...preview, parts: withoutProduct }
       bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
     }
@@ -521,7 +527,7 @@ export function buildPreview(input) {
 
   // 4) 表格是主信息，最后才裁工艺明细
   if (bytes > MAX_PREVIEW_BYTES && preview.process.length > 30) {
-    warnings.push('预览体积超过 2 MB：工艺表只内嵌前 30 道工序，完整工艺见 process.csv')
+    warnings.push('预览体积超过 2 MB：工艺表只显示前 30 道工序，完整工艺见工艺路线')
     preview = { ...preview, process: preview.process.slice(0, 30) }
     bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
   }

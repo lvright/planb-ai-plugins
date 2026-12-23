@@ -60,14 +60,14 @@ function toBuffer(entry) {
  * @returns {Buffer}
  */
 function writeZip(entries) {
-  if (!Array.isArray(entries) || entries.length === 0) throw new Error('ZIP 至少需要一个条目')
+  if (!Array.isArray(entries) || entries.length === 0) throw new Error('文件包至少需要一个条目')
   const { time, date } = dosDateTime()
   const locals = []
   const centrals = []
   let offset = 0
   for (const entry of entries) {
     const name = String(entry && entry.name ? entry.name : '')
-    if (!name || name.startsWith('/') || name.includes('..')) throw new Error('非法的 ZIP 条目名：' + name)
+    if (!name || name.startsWith('/') || name.includes('..')) throw new Error('文件内部条目名称不合法：' + name)
     const raw = toBuffer(entry.data)
     const crc = crc32(raw)
     let method = METHOD_DEFLATE
@@ -140,17 +140,17 @@ function findEocd(buffer) {
  * @returns {Array<{ name: string, method: number, compressedSize: number, size: number, crc: number, localOffset: number, flags: number }>}
  */
 function listZip(buffer) {
-  if (!Buffer.isBuffer(buffer)) throw new Error('ZIP 输入必须是 Buffer')
+  if (!Buffer.isBuffer(buffer)) throw new Error('文件内容格式不正确')
   const eocd = findEocd(buffer)
-  if (eocd < 0) throw new Error('不是有效的 ZIP：找不到中央目录结尾')
+  if (eocd < 0) throw new Error('文件已损坏或不是有效的 Office 文档')
   const count = buffer.readUInt16LE(eocd + 10)
   const centralOffset = buffer.readUInt32LE(eocd + 16)
-  if (centralOffset === ZIP64_MARKER || count === 0xffff) throw new Error('不支持 ZIP64 包')
+  if (centralOffset === ZIP64_MARKER || count === 0xffff) throw new Error('文件包体过大，当前不支持读取')
   const entries = []
   let offset = centralOffset
   for (let index = 0; index < count; index += 1) {
-    if (offset + 46 > buffer.length) throw new Error('ZIP 中央目录被截断')
-    if (buffer.readUInt32LE(offset) !== SIG_CENTRAL) throw new Error('ZIP 中央目录签名不匹配')
+    if (offset + 46 > buffer.length) throw new Error('文件目录信息不完整')
+    if (buffer.readUInt32LE(offset) !== SIG_CENTRAL) throw new Error('文件目录信息无法识别')
     const flags = buffer.readUInt16LE(offset + 8)
     const method = buffer.readUInt16LE(offset + 10)
     const crc = buffer.readUInt32LE(offset + 16)
@@ -162,7 +162,7 @@ function listZip(buffer) {
     const localOffset = buffer.readUInt32LE(offset + 42)
     const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength)
     if (compressedSize === ZIP64_MARKER || size === ZIP64_MARKER || localOffset === ZIP64_MARKER) {
-      throw new Error('不支持 ZIP64 条目：' + name)
+      throw new Error('文件内部条目过大，当前不支持读取：' + name)
     }
     entries.push({ name, method, compressedSize, size, crc, localOffset, flags })
     offset += 46 + nameLength + extraLength + commentLength
@@ -178,26 +178,26 @@ function readZip(buffer) {
   const out = new Map()
   const entries = listZip(buffer)
   const total = entries.reduce((sum, entry) => sum + entry.size, 0)
-  if (total > MAX_TOTAL_BYTES) throw new Error('ZIP 解压后总大小超过 ' + Math.round(MAX_TOTAL_BYTES / 1024 / 1024) + ' MB，已拒绝读取')
+  if (total > MAX_TOTAL_BYTES) throw new Error('文件解压后总大小超过 ' + Math.round(MAX_TOTAL_BYTES / 1024 / 1024) + ' MB，已拒绝读取')
   for (const entry of entries) {
-    if (entry.flags & 0x0001) throw new Error('ZIP 条目已加密，不支持：' + entry.name)
+    if (entry.flags & 0x0001) throw new Error('文件包含已加密内容，无法读取：' + entry.name)
     const header = entry.localOffset
     if (header + 30 > buffer.length || buffer.readUInt32LE(header) !== SIG_LOCAL) {
-      throw new Error('ZIP 本地文件头损坏：' + entry.name)
+      throw new Error('文件内部数据损坏：' + entry.name)
     }
     const nameLength = buffer.readUInt16LE(header + 26)
     const extraLength = buffer.readUInt16LE(header + 28)
     const start = header + 30 + nameLength + extraLength
     const end = start + entry.compressedSize
-    if (end > buffer.length) throw new Error('ZIP 条目被截断：' + entry.name)
-    if (entry.size > MAX_ENTRY_BYTES) throw new Error('ZIP 条目过大：' + entry.name)
+    if (end > buffer.length) throw new Error('文件内部数据不完整：' + entry.name)
+    if (entry.size > MAX_ENTRY_BYTES) throw new Error('文件内部条目过大：' + entry.name)
     const body = buffer.subarray(start, end)
     let data
     if (entry.method === METHOD_STORE) data = Buffer.from(body)
     else if (entry.method === METHOD_DEFLATE) data = zlib.inflateRawSync(body)
-    else throw new Error('不支持的 ZIP 压缩方法 ' + entry.method + '：' + entry.name)
-    if (data.length !== entry.size) throw new Error('ZIP 条目长度不符：' + entry.name)
-    if (crc32(data) !== entry.crc) throw new Error('ZIP 条目 CRC 校验失败：' + entry.name)
+    else throw new Error('文件使用了不支持的压缩方式，无法读取：' + entry.name)
+    if (data.length !== entry.size) throw new Error('文件内部数据长度不一致：' + entry.name)
+    if (crc32(data) !== entry.crc) throw new Error('文件内容校验失败，可能已损坏：' + entry.name)
     out.set(entry.name, data)
   }
   return out

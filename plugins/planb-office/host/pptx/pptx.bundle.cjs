@@ -117,13 +117,13 @@ var freb = function(eb, start) {
   for (var i = 0; i < 31; ++i) {
     b[i] = start += 1 << eb[i - 1];
   }
-  var r = new i32(b[30]);
+  var r2 = new i32(b[30]);
   for (var i = 1; i < 30; ++i) {
     for (var j = b[i]; j < b[i + 1]; ++j) {
-      r[j] = j - b[i] << 5 | i;
+      r2[j] = j - b[i] << 5 | i;
     }
   }
-  return { b, r };
+  return { b, r: r2 };
 };
 var _a = freb(fleb, 2);
 var fl = _a.b;
@@ -141,7 +141,7 @@ for (i = 0; i < 32768; ++i) {
 }
 var x;
 var i;
-var hMap = (function(cd, mb, r) {
+var hMap = (function(cd, mb, r2) {
   var s = cd.length;
   var i = 0;
   var l = new u16(mb);
@@ -154,7 +154,7 @@ var hMap = (function(cd, mb, r) {
     le[i] = le[i - 1] + l[i - 1] << 1;
   }
   var co;
-  if (r) {
+  if (r2) {
     co = new u16(1 << mb);
     var rvb = 15 - mb;
     for (i = 0; i < s; ++i) {
@@ -302,21 +302,21 @@ var inflt = function(dat, st, buf, dict) {
         var clb = max(clt), clbmsk = (1 << clb) - 1;
         var clm = hMap(clt, clb, 1);
         for (var i = 0; i < tl; ) {
-          var r = clm[bits(dat, pos, clbmsk)];
-          pos += r & 15;
-          var s = r >> 4;
+          var r2 = clm[bits(dat, pos, clbmsk)];
+          pos += r2 & 15;
+          var s = r2 >> 4;
           if (s < 16) {
             ldt[i++] = s;
           } else {
-            var c = 0, n = 0;
+            var c2 = 0, n = 0;
             if (s == 16)
-              n = 3 + bits(dat, pos, 3), pos += 2, c = ldt[i - 1];
+              n = 3 + bits(dat, pos, 3), pos += 2, c2 = ldt[i - 1];
             else if (s == 17)
               n = 3 + bits(dat, pos, 7), pos += 3;
             else if (s == 18)
               n = 11 + bits(dat, pos, 127), pos += 7;
             while (n--)
-              ldt[i++] = c;
+              ldt[i++] = c2;
           }
         }
         var lt = ldt.subarray(0, hLit), dt = ldt.subarray(hLit);
@@ -337,14 +337,14 @@ var inflt = function(dat, st, buf, dict) {
     var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
     var lpos = pos;
     for (; ; lpos = pos) {
-      var c = lm[bits16(dat, pos) & lms], sym = c >> 4;
-      pos += c & 15;
+      var c2 = lm[bits16(dat, pos) & lms], sym = c2 >> 4;
+      pos += c2 & 15;
       if (pos > tbts) {
         if (noSt)
           err(0);
         break;
       }
-      if (!c)
+      if (!c2)
         err(2);
       if (sym < 256)
         buf[bt++] = sym;
@@ -424,12 +424,12 @@ var hTree = function(d, mb) {
     return a.f - b.f;
   });
   t.push({ s: -1, f: 25001 });
-  var l = t[0], r = t[1], i0 = 0, i1 = 1, i2 = 2;
-  t[0] = { s: -1, f: l.f + r.f, l, r };
+  var l = t[0], r2 = t[1], i0 = 0, i1 = 1, i2 = 2;
+  t[0] = { s: -1, f: l.f + r2.f, l, r: r2 };
   while (i1 != s - 1) {
     l = t[t[i0].f < t[i2].f ? i0++ : i2++];
-    r = t[i0 != i1 && t[i0].f < t[i2].f ? i0++ : i2++];
-    t[i1++] = { s: -1, f: l.f + r.f, l, r };
+    r2 = t[i0 != i1 && t[i0].f < t[i2].f ? i0++ : i2++];
+    t[i1++] = { s: -1, f: l.f + r2.f, l, r: r2 };
   }
   var maxSym = t2[0].s;
   for (var i = 1; i < s; ++i) {
@@ -474,17 +474,17 @@ var hTree = function(d, mb) {
 var ln = function(n, l, d) {
   return n.s == -1 ? Math.max(ln(n.l, l, d + 1), ln(n.r, l, d + 1)) : l[n.s] = d;
 };
-var lc = function(c) {
-  var s = c.length;
-  while (s && !c[--s])
+var lc = function(c2) {
+  var s = c2.length;
+  while (s && !c2[--s])
     ;
   var cl = new u16(++s);
-  var cli = 0, cln = c[0], cls = 1;
+  var cli = 0, cln = c2[0], cls = 1;
   var w = function(v) {
     cl[cli++] = v;
   };
   for (var i = 1; i <= s; ++i) {
-    if (c[i] == cln && i != s)
+    if (c2[i] == cln && i != s)
       ++cls;
     else {
       if (!cln && cls > 2) {
@@ -504,7 +504,7 @@ var lc = function(c) {
       while (cls--)
         w(cln);
       cls = 1;
-      cln = c[i];
+      cln = c2[i];
     }
   }
   return { c: cl.subarray(0, cli), n: s };
@@ -602,7 +602,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
     if (pos)
       w[0] = st.r >> 3;
     var opt = deo[lvl - 1];
-    var n = opt >> 13, c = opt & 8191;
+    var n = opt >> 13, c2 = opt & 8191;
     var msk_1 = (1 << plvl) - 1;
     var prev = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
     var bs1_1 = Math.ceil(plvl / 3), bs2_1 = 2 * bs1_1;
@@ -627,7 +627,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
           for (var j = 0; j < 30; ++j)
             df[j] = 0;
         }
-        var l = 2, d = 0, ch_1 = c, dif = imod - pimod & 32767;
+        var l = 2, d = 0, ch_1 = c2, dif = imod - pimod & 32767;
         if (rem > 2 && hv == hsh(i - dif)) {
           var maxn = Math.min(n, rem) - 1;
           var maxd = Math.min(32767, i);
@@ -696,24 +696,24 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
 var crct = /* @__PURE__ */ (function() {
   var t = new Int32Array(256);
   for (var i = 0; i < 256; ++i) {
-    var c = i, k = 9;
+    var c2 = i, k = 9;
     while (--k)
-      c = (c & 1 && -306674912) ^ c >>> 1;
-    t[i] = c;
+      c2 = (c2 & 1 && -306674912) ^ c2 >>> 1;
+    t[i] = c2;
   }
   return t;
 })();
 var crc = function() {
-  var c = -1;
+  var c2 = -1;
   return {
     p: function(d) {
-      var cr = c;
+      var cr = c2;
       for (var i = 0; i < d.length; ++i)
         cr = crct[cr & 255 ^ d[i]] ^ cr >>> 8;
-      c = cr;
+      c2 = cr;
     },
     d: function() {
-      return ~c;
+      return ~c2;
     }
   };
 };
@@ -758,16 +758,16 @@ var Inflate = /* @__PURE__ */ (function() {
     if (dict)
       this.o.set(dict);
   }
-  Inflate2.prototype.e = function(c) {
+  Inflate2.prototype.e = function(c2) {
     if (!this.ondata)
       err(5);
     if (this.d)
       err(4);
     if (!this.p.length)
-      this.p = c;
-    else if (c.length) {
-      var n = new u8(this.p.length + c.length);
-      n.set(this.p), n.set(c, this.p.length), this.p = n;
+      this.p = c2;
+    else if (c2.length) {
+      var n = new u8(this.p.length + c2.length);
+      n.set(this.p), n.set(c2, this.p.length), this.p = n;
     }
   };
   Inflate2.prototype.c = function(final) {
@@ -808,19 +808,19 @@ try {
 } catch (e) {
 }
 var dutf8 = function(d) {
-  for (var r = "", i = 0; ; ) {
-    var c = d[i++];
-    var eb = (c > 127) + (c > 223) + (c > 239);
+  for (var r2 = "", i = 0; ; ) {
+    var c2 = d[i++];
+    var eb = (c2 > 127) + (c2 > 223) + (c2 > 239);
     if (i + eb > d.length)
-      return { s: r, r: slc(d, i - 1) };
+      return { s: r2, r: slc(d, i - 1) };
     if (!eb)
-      r += String.fromCharCode(c);
+      r2 += String.fromCharCode(c2);
     else if (eb == 3) {
-      c = ((c & 15) << 18 | (d[i++] & 63) << 12 | (d[i++] & 63) << 6 | d[i++] & 63) - 65536, r += String.fromCharCode(55296 | c >> 10, 56320 | c & 1023);
+      c2 = ((c2 & 15) << 18 | (d[i++] & 63) << 12 | (d[i++] & 63) << 6 | d[i++] & 63) - 65536, r2 += String.fromCharCode(55296 | c2 >> 10, 56320 | c2 & 1023);
     } else if (eb & 1)
-      r += String.fromCharCode((c & 31) << 6 | d[i++] & 63);
+      r2 += String.fromCharCode((c2 & 31) << 6 | d[i++] & 63);
     else
-      r += String.fromCharCode((c & 15) << 12 | (d[i++] & 63) << 6 | d[i++] & 63);
+      r2 += String.fromCharCode((c2 & 15) << 12 | (d[i++] & 63) << 6 | d[i++] & 63);
   }
 };
 function strToU8(str, latin1) {
@@ -844,29 +844,29 @@ function strToU8(str, latin1) {
       n.set(ar);
       ar = n;
     }
-    var c = str.charCodeAt(i);
-    if (c < 128 || latin1)
-      w(c);
-    else if (c < 2048)
-      w(192 | c >> 6), w(128 | c & 63);
-    else if (c > 55295 && c < 57344)
-      c = 65536 + (c & 1023 << 10) | str.charCodeAt(++i) & 1023, w(240 | c >> 18), w(128 | c >> 12 & 63), w(128 | c >> 6 & 63), w(128 | c & 63);
+    var c2 = str.charCodeAt(i);
+    if (c2 < 128 || latin1)
+      w(c2);
+    else if (c2 < 2048)
+      w(192 | c2 >> 6), w(128 | c2 & 63);
+    else if (c2 > 55295 && c2 < 57344)
+      c2 = 65536 + (c2 & 1023 << 10) | str.charCodeAt(++i) & 1023, w(240 | c2 >> 18), w(128 | c2 >> 12 & 63), w(128 | c2 >> 6 & 63), w(128 | c2 & 63);
     else
-      w(224 | c >> 12), w(128 | c >> 6 & 63), w(128 | c & 63);
+      w(224 | c2 >> 12), w(128 | c2 >> 6 & 63), w(128 | c2 & 63);
   }
   return slc(ar, 0, ai);
 }
 function strFromU8(dat, latin1) {
   if (latin1) {
-    var r = "";
+    var r2 = "";
     for (var i = 0; i < dat.length; i += 16384)
-      r += String.fromCharCode.apply(null, dat.subarray(i, i + 16384));
-    return r;
+      r2 += String.fromCharCode.apply(null, dat.subarray(i, i + 16384));
+    return r2;
   } else if (td) {
     return td.decode(dat);
   } else {
-    var _a2 = dutf8(dat), s = _a2.s, r = _a2.r;
-    if (r.length)
+    var _a2 = dutf8(dat), s = _a2.s, r2 = _a2.r;
+    if (r2.length)
       err(8);
     return s;
   }
@@ -883,22 +883,22 @@ var exfl = function(ex) {
   }
   return le;
 };
-var wzh = function(d, b, f, fn, u, c, ce, co) {
+var wzh = function(d, b, f, fn, u, c2, ce, co) {
   var fl2 = fn.length, ex = f.extra, col = co && co.length;
   var exl = exfl(ex);
   wbytes(d, b, ce != null ? 33639248 : 67324752), b += 4;
   if (ce != null)
     d[b++] = 20, d[b++] = f.os;
   d[b] = 20, b += 2;
-  d[b++] = f.flag << 1 | (c < 0 && 8), d[b++] = u && 8;
+  d[b++] = f.flag << 1 | (c2 < 0 && 8), d[b++] = u && 8;
   d[b++] = f.compression & 255, d[b++] = f.compression >> 8;
   var dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
   if (y < 0 || y > 119)
     err(10);
   wbytes(d, b, y << 25 | dt.getMonth() + 1 << 21 | dt.getDate() << 16 | dt.getHours() << 11 | dt.getMinutes() << 5 | dt.getSeconds() >> 1), b += 4;
-  if (c != -1) {
+  if (c2 != -1) {
     wbytes(d, b, f.crc);
-    wbytes(d, b + 4, c < 0 ? -c - 2 : c);
+    wbytes(d, b + 4, c2 < 0 ? -c2 - 2 : c2);
     wbytes(d, b + 8, f.size);
   }
   wbytes(d, b + 12, fl2);
@@ -922,23 +922,23 @@ var wzh = function(d, b, f, fn, u, c, ce, co) {
     d.set(co, b), b += col;
   return b;
 };
-var wzf = function(o, b, c, d, e) {
+var wzf = function(o, b, c2, d, e) {
   wbytes(o, b, 101010256);
-  wbytes(o, b + 8, c);
-  wbytes(o, b + 10, c);
+  wbytes(o, b + 8, c2);
+  wbytes(o, b + 10, c2);
   wbytes(o, b + 12, d);
   wbytes(o, b + 16, e);
 };
 function zipSync(data, opts) {
   if (!opts)
     opts = {};
-  var r = {};
+  var r2 = {};
   var files = [];
-  fltn(data, "", r, opts);
+  fltn(data, "", r2, opts);
   var o = 0;
   var tot = 0;
-  for (var fn in r) {
-    var _a2 = r[fn], file = _a2[0], p = _a2[1];
+  for (var fn in r2) {
+    var _a2 = r2[fn], file = _a2[0], p = _a2[1];
     var compression = p.level == 0 ? 0 : 8;
     var f = strToU8(fn), s = f.length;
     var com = p.comment, m2 = com && strToU8(com), ms = m2 && m2.length;
@@ -946,11 +946,11 @@ function zipSync(data, opts) {
     if (s > 65535)
       err(11);
     var d = compression ? deflateSync(file, p) : file, l = d.length;
-    var c = crc();
-    c.p(file);
+    var c2 = crc();
+    c2.p(file);
     files.push(mrg(p, {
       size: file.length,
-      crc: c.d(),
+      crc: c2.d(),
       c: d,
       f,
       m: m2,
@@ -1096,12 +1096,12 @@ var NS = {
 NS.contentTypes, NS.relationships, NS.officeDocRels, NS.pml, NS.dml, NS.diagram, NS.chart, NS.chartDrawing, NS.sml, NS.wml, NS.math, NS.mc, NS.a14, NS.a15, NS.a16, NS.p14, NS.p15, NS.p16, NS.p159, NS.xml;
 var isElement = (n) => n.kind === "element";
 var firstChildElement = (e, name2) => {
-  for (const c of e.children) if (isElement(c) && qnameEquals(c.name, name2)) return c;
+  for (const c2 of e.children) if (isElement(c2) && qnameEquals(c2.name, name2)) return c2;
   return null;
 };
 var allChildElements = (e, name2) => {
   const out = [];
-  for (const c of e.children) if (isElement(c) && qnameEquals(c.name, name2)) out.push(c);
+  for (const c2 of e.children) if (isElement(c2) && qnameEquals(c2.name, name2)) out.push(c2);
   return out;
 };
 var getAttr = (e, name2) => {
@@ -1111,9 +1111,9 @@ var getAttr = (e, name2) => {
 var getAttrValue = (e, name2) => getAttr(e, name2)?.value ?? null;
 var textContent = (e) => {
   let out = "";
-  for (const c of e.children) if (c.kind === "text") out += c.data;
-  else if (c.kind === "cdata") out += c.data;
-  else if (c.kind === "element") out += textContent(c);
+  for (const c2 of e.children) if (c2.kind === "text") out += c2.data;
+  else if (c2.kind === "cdata") out += c2.data;
+  else if (c2.kind === "element") out += textContent(c2);
   return out;
 };
 var ATTR_REQUIRES$2 = qname("", "Requires", "");
@@ -1142,16 +1142,16 @@ var XmlParseError = class extends Error {
     this.name = "XmlParseError";
   }
 };
-var isNameStartChar = (c) => {
-  const code = c.charCodeAt(0);
+var isNameStartChar = (c2) => {
+  const code = c2.charCodeAt(0);
   return code >= 65 && code <= 90 || code >= 97 && code <= 122 || code === 95 || code === 58;
 };
-var isNameChar = (c) => {
-  if (isNameStartChar(c)) return true;
-  const code = c.charCodeAt(0);
+var isNameChar = (c2) => {
+  if (isNameStartChar(c2)) return true;
+  const code = c2.charCodeAt(0);
   return code >= 48 && code <= 57 || code === 45 || code === 46;
 };
-var isWhitespace = (c) => c === " " || c === "	" || c === "\n" || c === "\r";
+var isWhitespace = (c2) => c2 === " " || c2 === "	" || c2 === "\n" || c2 === "\r";
 var lineColOf = (src, pos) => {
   let line = 1;
   let column = 1;
@@ -1323,9 +1323,9 @@ var parseCData = (cur) => {
 var skipDoctype = (cur) => {
   expect(cur, "<!DOCTYPE");
   while (cur.pos < cur.src.length) {
-    const c = cur.src[cur.pos];
-    if (c === "[") fail(cur, "DOCTYPE internal subset is not supported");
-    if (c === ">") {
+    const c2 = cur.src[cur.pos];
+    if (c2 === "[") fail(cur, "DOCTYPE internal subset is not supported");
+    if (c2 === ">") {
       cur.pos++;
       return;
     }
@@ -1444,25 +1444,25 @@ var parseXml = (src) => {
     epilog
   };
 };
-var rejectForbiddenChar = (c) => {
-  const control = c < 32 && c !== 9 && c !== 10 && c !== 13;
-  if (control || c >= 55296 && c <= 57343 || c === 65534 || c === 65535) {
-    const hex = c.toString(16).toUpperCase().padStart(4, "0");
-    throw new Error(`XML-illegal ${control ? "control character" : "character"} U+${hex} in text; strip ${control ? "control" : "illegal"} characters before authoring`);
+var rejectForbiddenChar = (c2) => {
+  const control = c2 < 32 && c2 !== 9 && c2 !== 10 && c2 !== 13;
+  if (control || c2 >= 55296 && c2 <= 57343 || c2 === 65534 || c2 === 65535) {
+    const hex2 = c2.toString(16).toUpperCase().padStart(4, "0");
+    throw new Error(`XML-illegal ${control ? "control character" : "character"} U+${hex2} in text; strip ${control ? "control" : "illegal"} characters before authoring`);
   }
 };
 var escapeAttr$1 = (s) => {
   let out = "";
   for (const char of s) {
-    const c = char.codePointAt(0);
-    rejectForbiddenChar(c);
-    if (c === 38) out += "&amp;";
-    else if (c === 60) out += "&lt;";
-    else if (c === 62) out += "&gt;";
-    else if (c === 34) out += "&quot;";
-    else if (c === 9) out += "&#9;";
-    else if (c === 10) out += "&#10;";
-    else if (c === 13) out += "&#13;";
+    const c2 = char.codePointAt(0);
+    rejectForbiddenChar(c2);
+    if (c2 === 38) out += "&amp;";
+    else if (c2 === 60) out += "&lt;";
+    else if (c2 === 62) out += "&gt;";
+    else if (c2 === 34) out += "&quot;";
+    else if (c2 === 9) out += "&#9;";
+    else if (c2 === 10) out += "&#10;";
+    else if (c2 === 13) out += "&#13;";
     else out += char;
   }
   return out;
@@ -1470,12 +1470,12 @@ var escapeAttr$1 = (s) => {
 var escapeText$1 = (s) => {
   let out = "";
   for (const char of s) {
-    const c = char.codePointAt(0);
-    rejectForbiddenChar(c);
-    if (c === 38) out += "&amp;";
-    else if (c === 60) out += "&lt;";
-    else if (c === 62) out += "&gt;";
-    else if (c === 13) out += "&#13;";
+    const c2 = char.codePointAt(0);
+    rejectForbiddenChar(c2);
+    if (c2 === 38) out += "&amp;";
+    else if (c2 === 60) out += "&lt;";
+    else if (c2 === 62) out += "&gt;";
+    else if (c2 === 13) out += "&#13;";
     else out += char;
   }
   return out;
@@ -2008,6 +2008,24 @@ var STRIKES = [
   "sngStrike",
   "dblStrike"
 ];
+var SLIDE_SIZE_TYPES = [
+  "screen4x3",
+  "letter",
+  "A4",
+  "35mm",
+  "overhead",
+  "banner",
+  "custom",
+  "ledger",
+  "A3",
+  "B4ISO",
+  "B5ISO",
+  "B4JIS",
+  "B5JIS",
+  "hagakiCard",
+  "screen16x9",
+  "screen16x10"
+];
 var TEXT_ANCHORS = {
   top: "t",
   center: "ctr",
@@ -2055,6 +2073,10 @@ var emuCoordinate32 = (v, field) => boundedInt(v, "coordinate32", field);
 var lineWidthEmu = (v, field) => boundedInt(v, "lineWidth", field);
 var fontSizeHundredthPt = (v, field) => boundedInt(v, "fontSize", field);
 var textPointSpacing = (v, field) => boundedInt(v, "textPoint", field);
+var overlapPercent = (v, field) => boundedInt(v, "overlap", field);
+var gapAmountPercent = (v, field) => boundedInt(v, "gapAmount", field);
+var holeSizePercent = (v, field) => boundedInt(v, "holeSize", field);
+var firstSliceAngle = (v, field) => boundedInt(v, "firstSliceAng", field);
 var GUID_RE = /^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$/;
 var normalizeGuid = (value, field) => {
   if (!GUID_RE.test(value)) throw new RangeError(`${field}: ${JSON.stringify(value)} is not a GUID of the form {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`);
@@ -2087,9 +2109,9 @@ var SCHEME_TOKENS = /* @__PURE__ */ new Set([
   "dk2"
 ]);
 var normalizeSrgbHex = (value) => {
-  const hex = value.startsWith("#") ? value.slice(1) : value;
-  if (/^[0-9A-Fa-f]{6}$/.test(hex)) return hex.toUpperCase();
-  if (/^[0-9A-Fa-f]{3}$/.test(hex)) return Array.from(hex, (ch) => ch + ch).join("").toUpperCase();
+  const hex2 = value.startsWith("#") ? value.slice(1) : value;
+  if (/^[0-9A-Fa-f]{6}$/.test(hex2)) return hex2.toUpperCase();
+  if (/^[0-9A-Fa-f]{3}$/.test(hex2)) return Array.from(hex2, (ch) => ch + ch).join("").toUpperCase();
   return null;
 };
 var parseColor = (value) => {
@@ -2099,12 +2121,13 @@ var parseColor = (value) => {
     token
   };
   if (value !== token) return null;
-  const hex = normalizeSrgbHex(value);
-  return hex === null ? null : {
+  const hex2 = normalizeSrgbHex(value);
+  return hex2 === null ? null : {
     kind: "srgb",
-    hex
+    hex: hex2
   };
 };
+var parseSrgbHex = (value) => normalizeSrgbHex(value);
 var buildColorElement = (value) => {
   const parsed = parseColor(value);
   if (parsed === null) throw new Error(`unrecognized color: ${value}`);
@@ -2119,16 +2142,16 @@ var editSolidColor = (previous, options) => {
     "alphaMod",
     "alphaOff"
   ].includes(element.name.localName);
-  const color2 = options.color === void 0 ? {
+  const color3 = options.color === void 0 ? {
     ...previous,
     children: [...previous.children]
   } : buildColorElement(options.color);
-  if (options.color !== void 0 && previous) color2.children = previous.children.filter((child) => child.kind === "element" && isAlpha(child));
+  if (options.color !== void 0 && previous) color3.children = previous.children.filter((child) => child.kind === "element" && isAlpha(child));
   if (options.opacity !== void 0) {
-    color2.children = color2.children.filter((child) => child.kind !== "element" || !isAlpha(child));
-    color2.children.push(elem(qname("a", "alpha", NS.dml), { attrs: [attr(ATTR_VAL$13, String(Math.round(options.opacity * 1e5)))] }));
+    color3.children = color3.children.filter((child) => child.kind !== "element" || !isAlpha(child));
+    color3.children.push(elem(qname("a", "alpha", NS.dml), { attrs: [attr(ATTR_VAL$13, String(Math.round(options.opacity * 1e5)))] }));
   }
-  return color2;
+  return color3;
 };
 var flags = /* @__PURE__ */ new Set([
   "comp",
@@ -2253,15 +2276,15 @@ var fixedAngle = (value, field) => {
 var optionalAttr = (name2, value) => value === void 0 ? [] : [attr(name2, value)];
 var effectInsertionIndex = (host) => {
   for (let i = 0; i < host.children.length; i++) {
-    const c = host.children[i];
-    if (c?.kind !== "element" || c.name.namespaceURI !== NS.dml) continue;
-    if (c.name.localName === "scene3d" || c.name.localName === "sp3d") return i;
-    if (c.name.localName === "extLst") return i;
+    const c2 = host.children[i];
+    if (c2?.kind !== "element" || c2.name.namespaceURI !== NS.dml) continue;
+    if (c2.name.localName === "scene3d" || c2.name.localName === "sp3d") return i;
+    if (c2.name.localName === "extLst") return i;
   }
   return host.children.length;
 };
 var removeEffectLst = (host) => {
-  host.children = host.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "effectLst"));
+  host.children = host.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "effectLst"));
 };
 var EFFECT_ORDER = [
   "blur",
@@ -2274,7 +2297,7 @@ var EFFECT_ORDER = [
   "softEdge"
 ];
 var effectLstOf = (host) => {
-  for (const c of host.children) if (c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "effectLst") return c;
+  for (const c2 of host.children) if (c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "effectLst") return c2;
   return null;
 };
 var putEffect = (host, effect, place = effectInsertionIndex) => {
@@ -2288,12 +2311,12 @@ var putEffect = (host, effect, place = effectInsertionIndex) => {
     return index === -1 ? EFFECT_ORDER.length : index;
   };
   const own = rank(effect.name.localName);
-  const kept = list.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === effect.name.localName));
+  const kept = list.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === effect.name.localName));
   let at = kept.length;
   for (let i = 0; i < kept.length; i++) {
-    const c = kept[i];
-    if (c?.kind !== "element" || c.name.namespaceURI !== NS.dml) continue;
-    if (rank(c.name.localName) > own) {
+    const c2 = kept[i];
+    if (c2?.kind !== "element" || c2.name.namespaceURI !== NS.dml) continue;
+    if (rank(c2.name.localName) > own) {
       at = i;
       break;
     }
@@ -2302,13 +2325,13 @@ var putEffect = (host, effect, place = effectInsertionIndex) => {
   list.children = kept;
 };
 var effectColor = (options, caller) => {
-  const { color: color2, colorTransforms, opacity } = options;
-  if (colorTransforms !== void 0 && color2 === void 0) throw new Error(`${caller}: colorTransforms requires color`);
-  const base = buildColorElement(color2 ?? "#000000");
+  const { color: color3, colorTransforms, opacity } = options;
+  if (colorTransforms !== void 0 && color3 === void 0) throw new Error(`${caller}: colorTransforms requires color`);
+  const base = buildColorElement(color3 ?? "#000000");
   const transforms = colorTransforms ?? [];
   base.children = buildColorTransforms(transforms);
   if (opacity !== void 0 && (colorTransforms === void 0 || opacity !== colorTransformOpacity(transforms))) {
-    base.children = base.children.filter((c) => !(c.kind === "element" && ALPHA_TRANSFORMS.has(c.name.localName)));
+    base.children = base.children.filter((c2) => !(c2.kind === "element" && ALPHA_TRANSFORMS.has(c2.name.localName)));
     if (opacity >= 0 && opacity < 1) base.children.push(elem(NAME_ALPHA, { attrs: [attr(ATTR_VAL$12, String(Math.round(opacity * PERCENTAGE_UNITS)))] }));
   }
   return base;
@@ -2392,7 +2415,7 @@ var setReflection = (host, options = {}, place) => {
 var removeEffect = (host, localName) => {
   const list = effectLstOf(host);
   if (list === null) return;
-  list.children = list.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === localName));
+  list.children = list.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === localName));
   if (list.children.length === 0) removeEffectLst(host);
 };
 var NAME_SOLID_FILL$6 = qname("a", "solidFill", NS.dml);
@@ -2418,25 +2441,29 @@ var FILL_CHOICE_LOCAL_NAMES = /* @__PURE__ */ new Set([
   "grpFill"
 ]);
 var removeAnyFill = (host) => {
-  host.children = host.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && FILL_CHOICE_LOCAL_NAMES.has(c.name.localName)));
+  host.children = host.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && FILL_CHOICE_LOCAL_NAMES.has(c2.name.localName)));
 };
 var fillInsertionIndex = (host) => {
   for (let i = 0; i < host.children.length; i++) {
-    const c = host.children[i];
-    if (c?.kind !== "element" || c.name.namespaceURI !== NS.dml) continue;
-    if (c.name.localName === "ln") return i;
-    if (c.name.localName === "effectLst" || c.name.localName === "effectDag") return i;
-    if (c.name.localName === "scene3d" || c.name.localName === "sp3d") return i;
-    if (c.name.localName === "extLst") return i;
+    const c2 = host.children[i];
+    if (c2?.kind !== "element" || c2.name.namespaceURI !== NS.dml) continue;
+    if (c2.name.localName === "ln") return i;
+    if (c2.name.localName === "effectLst" || c2.name.localName === "effectDag") return i;
+    if (c2.name.localName === "scene3d" || c2.name.localName === "sp3d") return i;
+    if (c2.name.localName === "extLst") return i;
   }
   return host.children.length;
 };
-var setSolidFill$1 = (host, color2) => {
+var setSolidFill$1 = (host, color3) => {
   const previous = firstChildElement(host, NAME_SOLID_FILL$6)?.children.find((child) => child.kind === "element");
-  const edited = typeof color2 === "string" ? buildColorElement(color2) : editSolidColor(previous, color2);
+  const edited = typeof color3 === "string" ? buildColorElement(color3) : editSolidColor(previous, color3);
   removeAnyFill(host);
   const fill = elem(NAME_SOLID_FILL$6, { children: [edited] });
   host.children.splice(fillInsertionIndex(host), 0, fill);
+};
+var setNoFill = (host) => {
+  removeAnyFill(host);
+  host.children.splice(fillInsertionIndex(host), 0, elem(NAME_NO_FILL$3));
 };
 var PATTERN_PRESETS = [
   "pct5",
@@ -2510,9 +2537,9 @@ var validateGradientFillOptions = (options, caller) => {
     if (stop.brightness !== void 0 && (!Number.isFinite(stop.brightness) || stop.brightness < -1 || stop.brightness > 1)) throw new RangeError("gradient stop brightness must be in [-1, 1]");
   }
   if (options.angleDeg !== void 0 && !Number.isFinite(options.angleDeg)) throw new RangeError("gradient angle must be finite");
-  const checkRect = (rect, label) => {
-    if (rect === void 0) return;
-    for (const value of Object.values(rect)) {
+  const checkRect = (rect2, label) => {
+    if (rect2 === void 0) return;
+    for (const value of Object.values(rect2)) {
       const wire = Math.round(value * 1e5);
       if (!Number.isFinite(value) || !Number.isFinite(wire) || wire < -(2 ** 31) || wire > 2 ** 31 - 1) throw new RangeError(`${label} inset must fit an OOXML percentage`);
     }
@@ -2539,7 +2566,7 @@ var setPatternFill = (host, options) => {
     pattFill.attrs = pattFill.attrs.filter((a) => a.name.localName !== "prst" || a.name.namespaceURI !== "");
     pattFill.attrs.push(attr(ATTR_PRST$5, preset));
   }
-  for (const [name2, color2, fallback, transforms] of [[
+  for (const [name2, color3, fallback, transforms] of [[
     NAME_FG_CLR,
     options.foreground,
     "accent1",
@@ -2551,9 +2578,9 @@ var setPatternFill = (host, options) => {
     options.backgroundTransforms
   ]]) {
     const current = firstChildElement(pattFill, name2);
-    if (color2 === void 0 && transforms === void 0 && previous) continue;
+    if (color3 === void 0 && transforms === void 0 && previous) continue;
     const currentColor = current?.children.find((child) => child.kind === "element" && child.name.namespaceURI === NS.dml);
-    const colorElement = color2 === void 0 && currentColor?.kind === "element" ? cloneElement$1(currentColor) : buildColorElement(color2 ?? fallback);
+    const colorElement = color3 === void 0 && currentColor?.kind === "element" ? cloneElement$1(currentColor) : buildColorElement(color3 ?? fallback);
     if (transforms !== void 0) colorElement.children = buildColorTransforms(transforms);
     const replacement = elem(name2, { children: [colorElement] });
     if (current) pattFill.children.splice(pattFill.children.indexOf(current), 1, replacement);
@@ -2572,24 +2599,24 @@ var buildGradientFill = (options, caller) => {
   if (options.stops.length < 2) throw new Error("gradient fill requires at least two stops");
   const stops = options.stops.map((s) => {
     if (!Number.isFinite(s.offset) || s.offset < 0 || s.offset > 1) throw new RangeError(`gradient stop offset must be in [0, 1], got ${s.offset}`);
-    let color2 = buildColorElement(s.color);
+    let color3 = buildColorElement(s.color);
     const transforms = s.colorTransforms ?? [];
-    color2.children = buildColorTransforms(transforms);
+    color3.children = buildColorTransforms(transforms);
     if (s.opacity !== void 0) {
       if (!Number.isFinite(s.opacity) || s.opacity < 0 || s.opacity > 1) throw new RangeError("gradient stop opacity must be in [0, 1]");
-      if (!s.colorTransforms || s.opacity !== colorTransformOpacity(transforms)) color2 = editSolidColor(color2, { opacity: s.opacity });
+      if (!s.colorTransforms || s.opacity !== colorTransformOpacity(transforms)) color3 = editSolidColor(color3, { opacity: s.opacity });
     }
     if (s.brightness !== void 0) {
       if (!Number.isFinite(s.brightness) || s.brightness < -1 || s.brightness > 1) throw new RangeError("gradient stop brightness must be in [-1, 1]");
       if (s.brightness !== colorTransformBrightness(transforms)) {
-        color2.children = color2.children.filter((child) => !(child.kind === "element" && child.name.namespaceURI === NS.dml && ["lumMod", "lumOff"].includes(child.name.localName)));
-        color2.children.push(elem(qname("a", "lumMod", NS.dml), { attrs: [attr(qname("", "val", ""), String(Math.round((1 - Math.abs(s.brightness)) * 1e5)))] }));
-        if (s.brightness > 0) color2.children.push(elem(qname("a", "lumOff", NS.dml), { attrs: [attr(qname("", "val", ""), String(Math.round(s.brightness * 1e5)))] }));
+        color3.children = color3.children.filter((child) => !(child.kind === "element" && child.name.namespaceURI === NS.dml && ["lumMod", "lumOff"].includes(child.name.localName)));
+        color3.children.push(elem(qname("a", "lumMod", NS.dml), { attrs: [attr(qname("", "val", ""), String(Math.round((1 - Math.abs(s.brightness)) * 1e5)))] }));
+        if (s.brightness > 0) color3.children.push(elem(qname("a", "lumOff", NS.dml), { attrs: [attr(qname("", "val", ""), String(Math.round(s.brightness * 1e5)))] }));
       }
     }
     return elem(NAME_GS, {
       attrs: [attr(ATTR_POS, String(Math.round(s.offset * 1e5)))],
-      children: [color2]
+      children: [color3]
     });
   });
   const pct = (n) => String(Math.round(n * 1e5));
@@ -2658,7 +2685,7 @@ var LN_CHILD_RANK = {
 var lnChildRank = (el) => el.name.namespaceURI === NS.dml ? LN_CHILD_RANK[el.name.localName] ?? 99 : 99;
 var insertLnChild = (ln2, el) => insertChildByRank(ln2, el, lnChildRank);
 var removeChildrenIn = (host, names) => {
-  host.children = host.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && names.has(c.name.localName)));
+  host.children = host.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && names.has(c2.name.localName)));
 };
 var ensureLn = (spPr) => firstChildElement(spPr, NAME_LN$2) ?? insertLn(spPr, elem(NAME_LN$2));
 var insertLn = (spPr, ln2) => {
@@ -2670,14 +2697,20 @@ var insertLn = (spPr, ln2) => {
     "extLst"
   ]);
   for (let i = 0; i < spPr.children.length; i++) {
-    const c = spPr.children[i];
-    if (c?.kind === "element" && c.name.namespaceURI === NS.dml && afterLn.has(c.name.localName)) {
+    const c2 = spPr.children[i];
+    if (c2?.kind === "element" && c2.name.namespaceURI === NS.dml && afterLn.has(c2.name.localName)) {
       spPr.children.splice(i, 0, ln2);
       return ln2;
     }
   }
   spPr.children.push(ln2);
   return ln2;
+};
+var setSolidStroke = (spPr, options) => {
+  const existing = firstChildElement(spPr, NAME_LN$2);
+  const ln2 = existing ?? elem(NAME_LN$2);
+  applyStroke(ln2, options);
+  if (!existing) insertLn(spPr, ln2);
 };
 var validateStrokeFill = (options, caller) => {
   if (options.fill === void 0) return;
@@ -2708,6 +2741,37 @@ var NAME_PRST_DASH = qname("a", "prstDash", NS.dml);
 var ATTR_VAL$11 = qname("", "val", "");
 var ATTR_TYPE$7 = qname("", "type", "");
 var ATTR_LEN = qname("", "len", "");
+var setStrokeArrow = (spPr, end, options) => {
+  oneOf(end, ["head", "tail"], "setShapeStrokeArrow: end");
+  oneOf(options.type, [
+    "none",
+    "triangle",
+    "stealth",
+    "diamond",
+    "oval",
+    "arrow"
+  ], "setShapeStrokeArrow: type");
+  if (options.width !== void 0) oneOf(options.width, [
+    "sm",
+    "med",
+    "lg"
+  ], "setShapeStrokeArrow: width");
+  if (options.length !== void 0) oneOf(options.length, [
+    "sm",
+    "med",
+    "lg"
+  ], "setShapeStrokeArrow: length");
+  const ln2 = ensureLn(spPr);
+  const localName = {
+    head: "headEnd",
+    tail: "tailEnd"
+  }[end];
+  ln2.children = ln2.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === localName));
+  const attrs = [attr(ATTR_TYPE$7, options.type)];
+  if (options.width !== void 0) attrs.push(attr(ATTR_W$3, options.width));
+  if (options.length !== void 0) attrs.push(attr(ATTR_LEN, options.length));
+  insertLnChild(ln2, elem(qname("a", localName, NS.dml), { attrs }));
+};
 var NS_ASK = "http://schemas.microsoft.com/office/drawing/2018/sketchyshapes";
 var NAME_EXT_LST$5 = qname("a", "extLst", NS.dml);
 var NAME_EXT$14 = qname("a", "ext", NS.dml);
@@ -2811,7 +2875,7 @@ var setTextFill = (rPr, fill, images) => {
   }
 };
 var setUnderlineFill = (rPr, value) => {
-  rPr.children = rPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && (c.name.localName === "uFillTx" || c.name.localName === "uFill")));
+  rPr.children = rPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && (c2.name.localName === "uFillTx" || c2.name.localName === "uFill")));
   insertChildByRank(rPr, value === null ? elem(NAME_U_FILL_TX) : (() => {
     const parsed = parseColor(value);
     if (parsed === null) throw new Error(`unrecognized underline color: ${value}`);
@@ -2819,22 +2883,22 @@ var setUnderlineFill = (rPr, value) => {
   })(), rprChildRank);
 };
 var setLatin = (rPr, font) => {
-  rPr.children = rPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "latin"));
+  rPr.children = rPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "latin"));
   if (font === null) return;
   insertChildByRank(rPr, elem(NAME_LATIN, { attrs: [attr(ATTR_TYPEFACE$3, font)] }), rprChildRank);
 };
 var setEastAsian = (rPr, font) => {
-  rPr.children = rPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "ea"));
+  rPr.children = rPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "ea"));
   if (font === null) return;
   insertChildByRank(rPr, elem(NAME_EA, { attrs: [attr(ATTR_TYPEFACE$3, font)] }), rprChildRank);
 };
 var setComplexScript = (rPr, font) => {
-  rPr.children = rPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "cs"));
+  rPr.children = rPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "cs"));
   if (font === null) return;
   insertChildByRank(rPr, elem(NAME_CS, { attrs: [attr(ATTR_TYPEFACE$3, font)] }), rprChildRank);
 };
 var setHighlight = (rPr, value) => {
-  rPr.children = rPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "highlight"));
+  rPr.children = rPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "highlight"));
   if (value === null) return;
   const parsed = parseColor(value);
   if (parsed === null) throw new Error(`unrecognized highlight color: ${value}`);
@@ -2936,22 +3000,22 @@ var applyValidatedRunFormat = (rPr, format, images) => {
 var rPrEffectPlacement = (rPr) => {
   const own = RPR_CHILD_RANK.effectLst;
   for (let i = 0; i < rPr.children.length; i++) {
-    const c = rPr.children[i];
-    if (c?.kind === "element" && rprChildRank(c) > own) return i;
+    const c2 = rPr.children[i];
+    if (c2?.kind === "element" && rprChildRank(c2) > own) return i;
   }
   return rPr.children.length;
 };
 var setRunOutline = (rPr, outline) => {
   const existing = firstChildElement(rPr, NAME_LN$1);
   if (outline === null) {
-    if (existing) rPr.children = rPr.children.filter((c) => c !== existing);
+    if (existing) rPr.children = rPr.children.filter((c2) => c2 !== existing);
     return;
   }
   const ln2 = existing ?? elem(NAME_LN$1);
   applyStroke(ln2, outline, "setShapeRunFormat: outline");
   if (outline.colorTransforms !== void 0) {
-    const color2 = firstChildElement(ln2, NAME_SOLID_FILL$4)?.children.find((child) => child.kind === "element");
-    if (color2?.kind === "element") color2.children = buildColorTransforms(outline.colorTransforms);
+    const color3 = firstChildElement(ln2, NAME_SOLID_FILL$4)?.children.find((child) => child.kind === "element");
+    if (color3?.kind === "element") color3.children = buildColorTransforms(outline.colorTransforms);
   }
   if (!existing) insertChildByRank(rPr, ln2, rprChildRank);
 };
@@ -2990,7 +3054,7 @@ var VISUAL_RUN_CHILDREN = /* @__PURE__ */ new Set([
 ]);
 var resetRunFormat = (properties) => {
   properties.attrs = properties.attrs.filter((a) => a.name.namespaceURI !== "" || !VISUAL_RUN_ATTRIBUTES.has(a.name.localName));
-  properties.children = properties.children.filter((c) => c.kind !== "element" || c.name.namespaceURI !== NS.dml || !VISUAL_RUN_CHILDREN.has(c.name.localName));
+  properties.children = properties.children.filter((c2) => c2.kind !== "element" || c2.name.namespaceURI !== NS.dml || !VISUAL_RUN_CHILDREN.has(c2.name.localName));
 };
 var resetTextBodyRunFormats = (node) => {
   if (node.name.namespaceURI === NS.dml && [
@@ -3018,12 +3082,12 @@ var applyValidatedFormatToAllRuns = (txBody, format, reset = false, images) => {
     const end = existingEnd ?? elem(qname("a", "endParaRPr", NS.dml));
     applyValidatedRunFormat(end, format, images);
     if (!existingEnd && (end.attrs.length || end.children.length)) p.children.push(end);
-    for (const r of p.children) {
-      if (r.kind !== "element" || r.name.namespaceURI !== NS.dml || r.name.localName !== "r") continue;
-      let rPr = firstChildElement(r, NAME_RPR$7);
+    for (const r2 of p.children) {
+      if (r2.kind !== "element" || r2.name.namespaceURI !== NS.dml || r2.name.localName !== "r") continue;
+      let rPr = firstChildElement(r2, NAME_RPR$7);
       if (rPr === null) {
         rPr = elem(NAME_RPR$7);
-        r.children.unshift(rPr);
+        r2.children.unshift(rPr);
       }
       applyValidatedRunFormat(rPr, format, images);
     }
@@ -3035,6 +3099,9 @@ var applyValidatedFormatToAllRuns = (txBody, format, reset = false, images) => {
     }
   }
 };
+var MATH_FONT = "Cambria Math";
+var DEFAULT_ACCENT$1 = "\u0302";
+var DEFAULT_NARY_OPERATOR$1 = "\u222B";
 var m$1 = (localName) => qname("m", localName, NS.math);
 var NAME_VAL$2 = m$1("val");
 var NAME_A_RPR$3 = qname("a", "rPr", NS.dml);
@@ -3046,6 +3113,222 @@ var NAME_CHOICE$1 = qname("mc", "Choice", NS.mc);
 var NAME_FALLBACK$1 = qname("mc", "Fallback", NS.mc);
 var ATTR_REQUIRES$1 = qname("", "Requires", "");
 var ATTR_XML_SPACE = qname("xml", "space", NS.xml);
+var STY_BY_STYLE = {
+  plain: "p",
+  bold: "b",
+  italic: "i",
+  boldItalic: "bi"
+};
+var FRACTION_TOKEN = {
+  skewed: "skw",
+  linear: "lin",
+  noBar: "noBar"
+};
+var valElement = (localName, value) => elem(m$1(localName), { attrs: [attr(NAME_VAL$2, value)] });
+var textElement = (name2, value) => elem(name2, {
+  attrs: /^\s|\s$/.test(value) ? [attr(ATTR_XML_SPACE, "preserve")] : [],
+  children: [text(value)]
+});
+var runElement = (node, ctx) => {
+  const rPr = elem(NAME_A_RPR$3);
+  applyRunFormat(rPr, {
+    font: MATH_FONT,
+    ...ctx.format,
+    ...node.format
+  }, ctx.caller, ctx.images);
+  return elem(m$1("r"), { children: [
+    ...node.style === void 0 ? [] : [elem(m$1("rPr"), { children: [valElement("sty", STY_BY_STYLE[node.style])] })],
+    rPr,
+    textElement(m$1("t"), node.text)
+  ] });
+};
+var arg = (localName, nodes, ctx) => elem(m$1(localName), { children: nodes.map((node) => nodeElement(node, ctx)) });
+var props = (localName, children) => children.length === 0 ? [] : [elem(m$1(localName), { children })];
+var nodeElement = (node, ctx) => {
+  switch (node.kind) {
+    case "text":
+      return runElement(node, ctx);
+    case "fraction":
+      return elem(m$1("f"), { children: [
+        ...props("fPr", node.type === void 0 || node.type === "bar" ? [] : [valElement("type", FRACTION_TOKEN[node.type])]),
+        arg("num", node.numerator, ctx),
+        arg("den", node.denominator, ctx)
+      ] });
+    case "subscript":
+      return elem(m$1("sSub"), { children: [arg("e", node.base, ctx), arg("sub", node.sub, ctx)] });
+    case "superscript":
+      return elem(m$1("sSup"), { children: [arg("e", node.base, ctx), arg("sup", node.sup, ctx)] });
+    case "subSuperscript":
+      return elem(m$1("sSubSup"), { children: [
+        arg("e", node.base, ctx),
+        arg("sub", node.sub, ctx),
+        arg("sup", node.sup, ctx)
+      ] });
+    case "radical": {
+      const degree = node.degree ?? [];
+      return elem(m$1("rad"), { children: [
+        ...props("radPr", degree.length === 0 ? [valElement("degHide", "1")] : []),
+        arg("deg", degree, ctx),
+        arg("e", node.body, ctx)
+      ] });
+    }
+    case "nary": {
+      const hiddenSub = node.sub === void 0 || node.sub === null;
+      const hiddenSup = node.sup === void 0 || node.sup === null;
+      return elem(m$1("nary"), { children: [
+        ...props("naryPr", [
+          ...node.operator === void 0 || node.operator === DEFAULT_NARY_OPERATOR$1 ? [] : [valElement("chr", node.operator)],
+          ...node.limitLocation === void 0 ? [] : [valElement("limLoc", node.limitLocation === "underOver" ? "undOvr" : "subSup")],
+          ...hiddenSub ? [valElement("subHide", "1")] : [],
+          ...hiddenSup ? [valElement("supHide", "1")] : []
+        ]),
+        arg("sub", node.sub ?? [], ctx),
+        arg("sup", node.sup ?? [], ctx),
+        arg("e", node.body, ctx)
+      ] });
+    }
+    case "delimiter":
+      return elem(m$1("d"), { children: [...props("dPr", [
+        ...node.open === void 0 ? [] : [valElement("begChr", node.open)],
+        ...node.separator === void 0 ? [] : [valElement("sepChr", node.separator)],
+        ...node.close === void 0 ? [] : [valElement("endChr", node.close)]
+      ]), ...node.items.map((item) => arg("e", item, ctx))] });
+    case "matrix": {
+      const columns = node.rows[0]?.length ?? 0;
+      return elem(m$1("m"), { children: [elem(m$1("mPr"), { children: [elem(m$1("mcs"), { children: [elem(m$1("mc"), { children: [elem(m$1("mcPr"), { children: [valElement("count", String(columns)), valElement("mcJc", "center")] })] })] })] }), ...node.rows.map((row) => elem(m$1("mr"), { children: row.map((cell) => arg("e", cell, ctx)) }))] });
+    }
+    case "accent":
+      return elem(m$1("acc"), { children: [...props("accPr", node.accent === void 0 || node.accent === DEFAULT_ACCENT$1 ? [] : [valElement("chr", node.accent)]), arg("e", node.body, ctx)] });
+    case "function":
+      return elem(m$1("func"), { children: [arg("fName", node.name, ctx), arg("e", node.body, ctx)] });
+    case "lowerLimit":
+    case "upperLimit":
+      return elem(m$1(node.kind === "lowerLimit" ? "limLow" : "limUpp"), { children: [arg("e", node.base, ctx), arg("lim", node.limit, ctx)] });
+  }
+};
+var ATOM = /^(?:[\p{L}\p{M}\p{N}.]+|.)$/u;
+var group = (s) => ATOM.test(s) ? s : `(${s})`;
+var linear = (nodes) => nodes.map(linearNode).join("");
+var linearNode = (node) => {
+  switch (node.kind) {
+    case "text":
+      return node.text;
+    case "fraction":
+      return `${group(linear(node.numerator))}/${group(linear(node.denominator))}`;
+    case "subscript":
+      return `${group(linear(node.base))}_${group(linear(node.sub))}`;
+    case "superscript":
+      return `${group(linear(node.base))}^${group(linear(node.sup))}`;
+    case "subSuperscript":
+      return `${group(linear(node.base))}_${group(linear(node.sub))}^${group(linear(node.sup))}`;
+    case "radical": {
+      const degree = node.degree ? linear(node.degree) : "";
+      return degree === "" ? `\u221A${group(linear(node.body))}` : `\u221A(${degree}&${linear(node.body)})`;
+    }
+    case "nary": {
+      const sub = node.sub ? `_${group(linear(node.sub))}` : "";
+      const sup = node.sup ? `^${group(linear(node.sup))}` : "";
+      return `${node.operator ?? DEFAULT_NARY_OPERATOR$1}${sub}${sup} ${linear(node.body)}`;
+    }
+    case "delimiter":
+      return `${node.open ?? "("}${node.items.map(linear).join(node.separator ?? "|")}${node.close ?? ")"}`;
+    case "matrix":
+      return `[${node.rows.map((row) => row.map(linear).join(", ")).join("; ")}]`;
+    case "accent":
+      return `${group(linear(node.body))}${node.accent ?? DEFAULT_ACCENT$1}`;
+    case "function":
+      return `${linear(node.name)} ${linear(node.body)}`;
+    case "lowerLimit":
+      return `${linear(node.base)}_${group(linear(node.limit))}`;
+    case "upperLimit":
+      return `${linear(node.base)}^${group(linear(node.limit))}`;
+  }
+};
+var validate = (nodes, caller) => {
+  for (const node of nodes) switch (node.kind) {
+    case "text":
+      break;
+    case "fraction":
+      validate(node.numerator, caller);
+      validate(node.denominator, caller);
+      break;
+    case "subscript":
+      validate(node.base, caller);
+      validate(node.sub, caller);
+      break;
+    case "superscript":
+      validate(node.base, caller);
+      validate(node.sup, caller);
+      break;
+    case "subSuperscript":
+      validate(node.base, caller);
+      validate(node.sub, caller);
+      validate(node.sup, caller);
+      break;
+    case "radical":
+      validate(node.degree ?? [], caller);
+      validate(node.body, caller);
+      break;
+    case "nary":
+      validate(node.sub ?? [], caller);
+      validate(node.sup ?? [], caller);
+      validate(node.body, caller);
+      break;
+    case "delimiter":
+      if (node.items.length === 0) throw new RangeError(`${caller}: a delimiter needs at least one item`);
+      for (const item of node.items) validate(item, caller);
+      break;
+    case "matrix": {
+      const columns = node.rows[0]?.length ?? 0;
+      if (columns === 0) throw new RangeError(`${caller}: a matrix needs at least one cell`);
+      for (const row of node.rows) {
+        if (row.length !== columns) throw new RangeError(`${caller}: every matrix row needs ${columns} cells`);
+        for (const cell of row) validate(cell, caller);
+      }
+      break;
+    }
+    case "accent":
+      validate(node.body, caller);
+      break;
+    case "function":
+      validate(node.name, caller);
+      validate(node.body, caller);
+      break;
+    case "lowerLimit":
+    case "upperLimit":
+      validate(node.base, caller);
+      validate(node.limit, caller);
+      break;
+    default:
+      throw new TypeError(`${caller}: unknown math node kind ${JSON.stringify(node.kind)}`);
+  }
+};
+var buildEquation = (spec, caller, images) => {
+  validate(spec.equation, caller);
+  const ctx = {
+    format: spec.format,
+    caller,
+    images
+  };
+  const oMath = elem(m$1("oMath"), { children: spec.equation.map((node) => nodeElement(node, ctx)) });
+  const zone = elem(NAME_A14_M, { children: [spec.display === true ? elem(m$1("oMathPara"), {
+    prefixDecls: /* @__PURE__ */ new Map([["m", NS.math]]),
+    children: [oMath]
+  }) : {
+    ...oMath,
+    prefixDecls: /* @__PURE__ */ new Map([["m", NS.math]])
+  }] });
+  const fallbackPr = elem(NAME_A_RPR$3);
+  if (spec.format !== void 0) applyRunFormat(fallbackPr, spec.format, caller, images);
+  return elem(NAME_ALTERNATE_CONTENT$1, {
+    prefixDecls: /* @__PURE__ */ new Map([["mc", NS.mc]]),
+    children: [elem(NAME_CHOICE$1, {
+      attrs: [attr(ATTR_REQUIRES$1, "a14")],
+      prefixDecls: /* @__PURE__ */ new Map([["a14", NS.a14]]),
+      children: [zone]
+    }), elem(NAME_FALLBACK$1, { children: [elem(NAME_A_R$1, { children: [fallbackPr, textElement(NAME_A_T$1, linear(spec.equation))] })] })]
+  });
+};
 var NAME_BU_CHAR = qname("a", "buChar", NS.dml);
 var NAME_BU_AUTO_NUM = qname("a", "buAutoNum", NS.dml);
 var NAME_BU_NONE$1 = qname("a", "buNone", NS.dml);
@@ -3060,6 +3343,7 @@ var NAME_RPR$6 = qname("a", "rPr", NS.dml);
 var NAME_PPR$1 = qname("a", "pPr", NS.dml);
 var NAME_END_PARA_RPR = qname("a", "endParaRPr", NS.dml);
 var NAME_BR = qname("a", "br", NS.dml);
+var RUN_LINE_BREAK = /\r?\n/;
 NS.xml;
 var cloneAttrs = (attrs) => attrs.map((a) => attr(a.name, a.value));
 var cloneElement = (e) => elem(e.name, {
@@ -3107,7 +3391,7 @@ var findFirstParagraphProperties = (txBody) => {
   return firstChildElement(firstP, NAME_PPR$1);
 };
 var removeAllParagraphs = (txBody) => {
-  txBody.children = txBody.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "p"));
+  txBody.children = txBody.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "p"));
 };
 var normalizeBulletStyle = (s, caller) => {
   if (typeof s === "string") oneOf(s, [
@@ -3242,7 +3526,7 @@ var applyNormalizedBullet = (paragraph, style) => {
     pPr = elem(NAME_PPR_FOR_BULLET);
     paragraph.children.unshift(pPr);
   }
-  pPr.children = pPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && (c.name.localName === "buChar" || c.name.localName === "buAutoNum" || c.name.localName === "buNone" || c.name.localName === "buFont")));
+  pPr.children = pPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && (c2.name.localName === "buChar" || c2.name.localName === "buAutoNum" || c2.name.localName === "buNone" || c2.name.localName === "buFont")));
   if (style.kind !== "none") {
     const lvl = Number.parseInt(pPr.attrs.find((a) => a.name.localName === "lvl")?.value ?? "0", 10);
     const { marL, indent } = bulletIndentForLevel(Number.isFinite(lvl) ? lvl : 0, paragraphSizePt(paragraph));
@@ -3272,6 +3556,51 @@ var setTextBody = (txBody, value, bullets, newlines = "paragraph") => {
     txBody.children.push(p);
   }
 };
+var buildTextBodyParagraphs = (paragraphs, caller = "setShapeParagraphs", images) => {
+  if (paragraphs.length === 0) throw new Error("setTextBodyParagraphs: at least one paragraph is required");
+  const build = (embedder) => {
+    const built = [];
+    for (const para of paragraphs) {
+      const children = [];
+      if (para.align !== void 0) children.push(elem(NAME_PPR$1, { attrs: [attr(ATTR_ALGN, alignToken(para.align, caller))] }));
+      for (const run2 of para.runs) {
+        if ("equation" in run2) {
+          children.push(buildEquation(run2, caller, embedder));
+          continue;
+        }
+        const rPr = elem(NAME_RPR$6);
+        if (run2.format !== void 0) applyRunFormat(rPr, run2.format, caller, embedder);
+        const lines = run2.text.split(RUN_LINE_BREAK);
+        lines.forEach((line, index) => {
+          if (index > 0) children.push(elem(NAME_BR, { children: [cloneElement(rPr)] }));
+          if (line.length > 0 || lines.length === 1) {
+            const t = elem(NAME_T$5, { children: line.length > 0 ? [text(line)] : [] });
+            children.push(elem(NAME_R$4, { children: [cloneElement(rPr), t] }));
+          }
+        });
+      }
+      if (para.endFormat !== void 0) {
+        const endParaRPr = elem(NAME_END_PARA_RPR);
+        applyRunFormat(endParaRPr, para.endFormat, caller, embedder);
+        children.push(endParaRPr);
+      }
+      built.push(elem(NAME_P$5, { children }));
+    }
+    return built;
+  };
+  if (images) build({
+    check: images.check,
+    embed: () => ""
+  });
+  return build(images);
+};
+var replaceTextBodyParagraphs = (txBody, built) => {
+  removeAllParagraphs(txBody);
+  txBody.children.push(...built);
+};
+var setTextBodyParagraphs = (txBody, paragraphs, images) => {
+  replaceTextBodyParagraphs(txBody, buildTextBodyParagraphs(paragraphs, void 0, images));
+};
 var dml = (local) => qname("a", local, NS.dml);
 var NAME_SCENE_3D = dml("scene3d");
 var NAME_SP_3D = dml("sp3d");
@@ -3296,6 +3625,8 @@ var BODY_PR_CHILD_RANK = {
   extLst: 4
 };
 var bodyPrChildRank = (el) => el.name.namespaceURI === NS.dml ? BODY_PR_CHILD_RANK[el.name.localName] ?? 99 : 99;
+var GeomEvalError = class extends Error {
+};
 var ATTR_NAME$18 = qname("", "name", "");
 var ATTR_FMLA$1 = qname("", "fmla", "");
 var ATTR_X$11 = qname("", "x", "");
@@ -3316,6 +3647,21659 @@ var NAME_AV_LST$5 = qname("a", "avLst", NS.dml);
 var NAME_GD_LST = qname("a", "gdLst", NS.dml);
 var NAME_PATH_LST = qname("a", "pathLst", NS.dml);
 var NAME_RECT = qname("a", "rect", NS.dml);
+var FULL_TURN_60K = 216e5;
+var toRadians = (sixtyThousandthsDeg) => sixtyThousandthsDeg / 6e4 * (Math.PI / 180);
+var NUMERIC_TOKEN = /^-?\d+(?:\.\d+)?$/;
+var builtinGuides = (w, h) => {
+  const ss = Math.min(w, h);
+  const cd4 = FULL_TURN_60K / 4;
+  const cd8 = FULL_TURN_60K / 8;
+  return /* @__PURE__ */ new Map([
+    ["w", w],
+    ["h", h],
+    ["ss", ss],
+    ["ls", Math.max(w, h)],
+    ["hc", w / 2],
+    ["vc", h / 2],
+    ["t", 0],
+    ["l", 0],
+    ["b", h],
+    ["r", w],
+    ["wd2", w / 2],
+    ["wd3", w / 3],
+    ["wd4", w / 4],
+    ["wd5", w / 5],
+    ["wd6", w / 6],
+    ["wd8", w / 8],
+    ["wd10", w / 10],
+    ["wd12", w / 12],
+    ["wd32", w / 32],
+    ["hd2", h / 2],
+    ["hd3", h / 3],
+    ["hd4", h / 4],
+    ["hd5", h / 5],
+    ["hd6", h / 6],
+    ["hd8", h / 8],
+    ["hd10", h / 10],
+    ["ssd2", ss / 2],
+    ["ssd4", ss / 4],
+    ["ssd6", ss / 6],
+    ["ssd8", ss / 8],
+    ["ssd16", ss / 16],
+    ["ssd32", ss / 32],
+    ["cd2", FULL_TURN_60K / 2],
+    ["cd4", cd4],
+    ["cd6", FULL_TURN_60K / 6],
+    ["cd8", cd8],
+    ["3cd4", 3 * cd4],
+    ["3cd8", 3 * cd8],
+    ["5cd8", 5 * cd8],
+    ["7cd8", 7 * cd8]
+  ]);
+};
+var resolveToken = (token, guides) => {
+  if (NUMERIC_TOKEN.test(token)) return Number.parseFloat(token);
+  const v = guides.get(token);
+  if (v === void 0) throw new GeomEvalError(`unresolved guide reference: ${token}`);
+  return v;
+};
+var evalFormula = (fmla, guides) => {
+  const parts = fmla.trim().split(/\s+/);
+  const op = parts[0];
+  const a = (i) => resolveToken(parts[i + 1] ?? "", guides);
+  const div = (num, den) => den === 0 ? 0 : num / den;
+  switch (op) {
+    case "val":
+      return a(0);
+    case "*/":
+      return div(a(0) * a(1), a(2));
+    case "+-":
+      return a(0) + a(1) - a(2);
+    case "+/":
+      return div(a(0) + a(1), a(2));
+    case "?:":
+      return a(0) > 0 ? a(1) : a(2);
+    case "abs":
+      return Math.abs(a(0));
+    case "sqrt":
+      return Math.sqrt(a(0));
+    case "max":
+      return Math.max(a(0), a(1));
+    case "min":
+      return Math.min(a(0), a(1));
+    case "mod":
+      return Math.sqrt(a(0) * a(0) + a(1) * a(1) + a(2) * a(2));
+    case "pin": {
+      const lo = a(0);
+      const v = a(1);
+      const hi = a(2);
+      return v < lo ? lo : v > hi ? hi : v;
+    }
+    case "sin":
+      return a(0) * Math.sin(toRadians(a(1)));
+    case "cos":
+      return a(0) * Math.cos(toRadians(a(1)));
+    case "tan":
+      return a(0) * Math.tan(toRadians(a(1)));
+    case "at2":
+      return Math.atan2(a(1), a(0)) * 180 / Math.PI * 6e4;
+    case "cat2":
+      return a(0) * Math.cos(Math.atan2(a(2), a(1)));
+    case "sat2":
+      return a(0) * Math.sin(Math.atan2(a(2), a(1)));
+    default:
+      throw new GeomEvalError(`unknown fmla operator: ${op}`);
+  }
+};
+var PRESET_GEOMETRY = {
+  accentBorderCallout1: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 112500"],
+      ["adj4", "val -38333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"]
+    ],
+    paths: [
+      { commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ] },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "t"
+          ],
+          ["Z"],
+          [
+            "L",
+            "x1",
+            "b"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [[
+          "M",
+          "x1",
+          "y1"
+        ], [
+          "L",
+          "x2",
+          "y2"
+        ]],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  accentBorderCallout2: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 112500"],
+      ["adj6", "val -46667"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"]
+    ],
+    paths: [
+      { commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ] },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "t"
+          ],
+          ["Z"],
+          [
+            "L",
+            "x1",
+            "b"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x3",
+            "y3"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  accentBorderCallout3: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 100000"],
+      ["adj6", "val -16667"],
+      ["adj7", "val 112963"],
+      ["adj8", "val -8333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"],
+      ["y4", "*/ h adj7 100000"],
+      ["x4", "*/ w adj8 100000"]
+    ],
+    paths: [
+      { commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ] },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "t"
+          ],
+          ["Z"],
+          [
+            "L",
+            "x1",
+            "b"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x3",
+            "y3"
+          ],
+          [
+            "L",
+            "x4",
+            "y4"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  accentCallout1: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 112500"],
+      ["adj4", "val -38333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "t"
+          ],
+          ["Z"],
+          [
+            "L",
+            "x1",
+            "b"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [[
+          "M",
+          "x1",
+          "y1"
+        ], [
+          "L",
+          "x2",
+          "y2"
+        ]],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  accentCallout2: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 112500"],
+      ["adj6", "val -46667"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "t"
+          ],
+          ["Z"],
+          [
+            "L",
+            "x1",
+            "b"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x3",
+            "y3"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  accentCallout3: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 100000"],
+      ["adj6", "val -16667"],
+      ["adj7", "val 112963"],
+      ["adj8", "val -8333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"],
+      ["y4", "*/ h adj7 100000"],
+      ["x4", "*/ w adj8 100000"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "t"
+          ],
+          ["Z"],
+          [
+            "L",
+            "x1",
+            "b"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x3",
+            "y3"
+          ],
+          [
+            "L",
+            "x4",
+            "y4"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonBackPrevious: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g11",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonBeginning: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 1 8"],
+      ["g15", "*/ g13 1 4"],
+      ["g16", "+- g11 g14 0"],
+      ["g17", "+- g11 g15 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g17",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g16",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          [
+            "L",
+            "g16",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g17",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g16",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          [
+            "L",
+            "g16",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g17",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g16",
+            "g9"
+          ],
+          [
+            "L",
+            "g16",
+            "g10"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonBlank: {
+    av: [],
+    gd: [],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonDocument: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["dx1", "*/ ss 9 32"],
+      ["g11", "+- hc 0 dx1"],
+      ["g12", "+- hc dx1 0"],
+      ["g13", "*/ ss 3 16"],
+      ["g14", "+- g12 0 g13"],
+      ["g15", "+- g9 g13 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g14",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g15"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g14",
+            "g9"
+          ],
+          [
+            "L",
+            "g14",
+            "g15"
+          ],
+          [
+            "L",
+            "g12",
+            "g15"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g14",
+            "g9"
+          ],
+          [
+            "L",
+            "g14",
+            "g15"
+          ],
+          [
+            "L",
+            "g12",
+            "g15"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g14",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g15"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g12",
+            "g15"
+          ],
+          [
+            "L",
+            "g14",
+            "g15"
+          ],
+          [
+            "L",
+            "g14",
+            "g9"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonEnd: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 3 4"],
+      ["g15", "*/ g13 7 8"],
+      ["g16", "+- g11 g14 0"],
+      ["g17", "+- g11 g15 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g16",
+            "vc"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g17",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          [
+            "L",
+            "g17",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g16",
+            "vc"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g17",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          [
+            "L",
+            "g17",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g16",
+            "vc"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g17",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g9"
+          ],
+          [
+            "L",
+            "g12",
+            "g10"
+          ],
+          [
+            "L",
+            "g17",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonForwardNext: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g12",
+            "vc"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g12",
+            "vc"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g12",
+            "vc"
+          ],
+          [
+            "L",
+            "g11",
+            "g10"
+          ],
+          [
+            "L",
+            "g11",
+            "g9"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonHelp: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g11", "+- hc 0 dx2"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 1 7"],
+      ["g15", "*/ g13 3 14"],
+      ["g16", "*/ g13 2 7"],
+      ["g19", "*/ g13 3 7"],
+      ["g20", "*/ g13 4 7"],
+      ["g21", "*/ g13 17 28"],
+      ["g23", "*/ g13 21 28"],
+      ["g24", "*/ g13 11 14"],
+      ["g27", "+- g9 g16 0"],
+      ["g29", "+- g9 g21 0"],
+      ["g30", "+- g9 g23 0"],
+      ["g31", "+- g9 g24 0"],
+      ["g33", "+- g11 g15 0"],
+      ["g36", "+- g11 g19 0"],
+      ["g37", "+- g11 g20 0"],
+      ["g41", "*/ g13 1 14"],
+      ["g42", "*/ g13 3 28"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g33",
+            "g27"
+          ],
+          [
+            "A",
+            "g16",
+            "g16",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "A",
+            "g14",
+            "g15",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "g41",
+            "g42",
+            "3cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "g37",
+            "g30"
+          ],
+          [
+            "L",
+            "g36",
+            "g30"
+          ],
+          [
+            "L",
+            "g36",
+            "g29"
+          ],
+          [
+            "A",
+            "g14",
+            "g15",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "A",
+            "g41",
+            "g42",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "A",
+            "g14",
+            "g14",
+            "0",
+            "-10800000"
+          ],
+          ["Z"],
+          [
+            "M",
+            "hc",
+            "g31"
+          ],
+          [
+            "A",
+            "g42",
+            "g42",
+            "3cd4",
+            "21600000"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g33",
+            "g27"
+          ],
+          [
+            "A",
+            "g16",
+            "g16",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "A",
+            "g14",
+            "g15",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "g41",
+            "g42",
+            "3cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "g37",
+            "g30"
+          ],
+          [
+            "L",
+            "g36",
+            "g30"
+          ],
+          [
+            "L",
+            "g36",
+            "g29"
+          ],
+          [
+            "A",
+            "g14",
+            "g15",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "A",
+            "g41",
+            "g42",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "A",
+            "g14",
+            "g14",
+            "0",
+            "-10800000"
+          ],
+          ["Z"],
+          [
+            "M",
+            "hc",
+            "g31"
+          ],
+          [
+            "A",
+            "g42",
+            "g42",
+            "3cd4",
+            "21600000"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g33",
+            "g27"
+          ],
+          [
+            "A",
+            "g16",
+            "g16",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "A",
+            "g14",
+            "g15",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "g41",
+            "g42",
+            "3cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "g37",
+            "g30"
+          ],
+          [
+            "L",
+            "g36",
+            "g30"
+          ],
+          [
+            "L",
+            "g36",
+            "g29"
+          ],
+          [
+            "A",
+            "g14",
+            "g15",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "A",
+            "g41",
+            "g42",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "A",
+            "g14",
+            "g14",
+            "0",
+            "-10800000"
+          ],
+          ["Z"],
+          [
+            "M",
+            "hc",
+            "g31"
+          ],
+          [
+            "A",
+            "g42",
+            "g42",
+            "3cd4",
+            "21600000"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonHome: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 1 16"],
+      ["g15", "*/ g13 1 8"],
+      ["g16", "*/ g13 3 16"],
+      ["g17", "*/ g13 5 16"],
+      ["g18", "*/ g13 7 16"],
+      ["g19", "*/ g13 9 16"],
+      ["g20", "*/ g13 11 16"],
+      ["g21", "*/ g13 3 4"],
+      ["g22", "*/ g13 13 16"],
+      ["g23", "*/ g13 7 8"],
+      ["g24", "+- g9 g14 0"],
+      ["g25", "+- g9 g16 0"],
+      ["g26", "+- g9 g17 0"],
+      ["g27", "+- g9 g21 0"],
+      ["g28", "+- g11 g15 0"],
+      ["g29", "+- g11 g18 0"],
+      ["g30", "+- g11 g19 0"],
+      ["g31", "+- g11 g20 0"],
+      ["g32", "+- g11 g22 0"],
+      ["g33", "+- g11 g23 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "hc",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "vc"
+          ],
+          [
+            "L",
+            "g28",
+            "vc"
+          ],
+          [
+            "L",
+            "g28",
+            "g10"
+          ],
+          [
+            "L",
+            "g33",
+            "g10"
+          ],
+          [
+            "L",
+            "g33",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "vc"
+          ],
+          [
+            "L",
+            "g32",
+            "g26"
+          ],
+          [
+            "L",
+            "g32",
+            "g24"
+          ],
+          [
+            "L",
+            "g31",
+            "g24"
+          ],
+          [
+            "L",
+            "g31",
+            "g25"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g32",
+            "g26"
+          ],
+          [
+            "L",
+            "g32",
+            "g24"
+          ],
+          [
+            "L",
+            "g31",
+            "g24"
+          ],
+          [
+            "L",
+            "g31",
+            "g25"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g28",
+            "vc"
+          ],
+          [
+            "L",
+            "g28",
+            "g10"
+          ],
+          [
+            "L",
+            "g29",
+            "g10"
+          ],
+          [
+            "L",
+            "g29",
+            "g27"
+          ],
+          [
+            "L",
+            "g30",
+            "g27"
+          ],
+          [
+            "L",
+            "g30",
+            "g10"
+          ],
+          [
+            "L",
+            "g33",
+            "g10"
+          ],
+          [
+            "L",
+            "g33",
+            "vc"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "hc",
+            "g9"
+          ],
+          [
+            "L",
+            "g11",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "vc"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g29",
+            "g27"
+          ],
+          [
+            "L",
+            "g30",
+            "g27"
+          ],
+          [
+            "L",
+            "g30",
+            "g10"
+          ],
+          [
+            "L",
+            "g29",
+            "g10"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "hc",
+            "g9"
+          ],
+          [
+            "L",
+            "g31",
+            "g25"
+          ],
+          [
+            "L",
+            "g31",
+            "g24"
+          ],
+          [
+            "L",
+            "g32",
+            "g24"
+          ],
+          [
+            "L",
+            "g32",
+            "g26"
+          ],
+          [
+            "L",
+            "g12",
+            "vc"
+          ],
+          [
+            "L",
+            "g33",
+            "vc"
+          ],
+          [
+            "L",
+            "g33",
+            "g10"
+          ],
+          [
+            "L",
+            "g28",
+            "g10"
+          ],
+          [
+            "L",
+            "g28",
+            "vc"
+          ],
+          [
+            "L",
+            "g11",
+            "vc"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g31",
+            "g25"
+          ],
+          [
+            "L",
+            "g32",
+            "g26"
+          ],
+          [
+            "M",
+            "g33",
+            "vc"
+          ],
+          [
+            "L",
+            "g28",
+            "vc"
+          ],
+          [
+            "M",
+            "g29",
+            "g10"
+          ],
+          [
+            "L",
+            "g29",
+            "g27"
+          ],
+          [
+            "L",
+            "g30",
+            "g27"
+          ],
+          [
+            "L",
+            "g30",
+            "g10"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonInformation: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g11", "+- hc 0 dx2"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 1 32"],
+      ["g17", "*/ g13 5 16"],
+      ["g18", "*/ g13 3 8"],
+      ["g19", "*/ g13 13 32"],
+      ["g20", "*/ g13 19 32"],
+      ["g22", "*/ g13 11 16"],
+      ["g23", "*/ g13 13 16"],
+      ["g24", "*/ g13 7 8"],
+      ["g25", "+- g9 g14 0"],
+      ["g28", "+- g9 g17 0"],
+      ["g29", "+- g9 g18 0"],
+      ["g30", "+- g9 g23 0"],
+      ["g31", "+- g9 g24 0"],
+      ["g32", "+- g11 g17 0"],
+      ["g34", "+- g11 g19 0"],
+      ["g35", "+- g11 g20 0"],
+      ["g37", "+- g11 g22 0"],
+      ["g38", "*/ g13 3 32"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "hc",
+            "g9"
+          ],
+          [
+            "A",
+            "dx2",
+            "dx2",
+            "3cd4",
+            "21600000"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "hc",
+            "g9"
+          ],
+          [
+            "A",
+            "dx2",
+            "dx2",
+            "3cd4",
+            "21600000"
+          ],
+          ["Z"],
+          [
+            "M",
+            "hc",
+            "g25"
+          ],
+          [
+            "A",
+            "g38",
+            "g38",
+            "3cd4",
+            "21600000"
+          ],
+          [
+            "M",
+            "g32",
+            "g28"
+          ],
+          [
+            "L",
+            "g32",
+            "g29"
+          ],
+          [
+            "L",
+            "g34",
+            "g29"
+          ],
+          [
+            "L",
+            "g34",
+            "g30"
+          ],
+          [
+            "L",
+            "g32",
+            "g30"
+          ],
+          [
+            "L",
+            "g32",
+            "g31"
+          ],
+          [
+            "L",
+            "g37",
+            "g31"
+          ],
+          [
+            "L",
+            "g37",
+            "g30"
+          ],
+          [
+            "L",
+            "g35",
+            "g30"
+          ],
+          [
+            "L",
+            "g35",
+            "g28"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "hc",
+            "g25"
+          ],
+          [
+            "A",
+            "g38",
+            "g38",
+            "3cd4",
+            "21600000"
+          ],
+          [
+            "M",
+            "g32",
+            "g28"
+          ],
+          [
+            "L",
+            "g35",
+            "g28"
+          ],
+          [
+            "L",
+            "g35",
+            "g30"
+          ],
+          [
+            "L",
+            "g37",
+            "g30"
+          ],
+          [
+            "L",
+            "g37",
+            "g31"
+          ],
+          [
+            "L",
+            "g32",
+            "g31"
+          ],
+          [
+            "L",
+            "g32",
+            "g30"
+          ],
+          [
+            "L",
+            "g34",
+            "g30"
+          ],
+          [
+            "L",
+            "g34",
+            "g29"
+          ],
+          [
+            "L",
+            "g32",
+            "g29"
+          ],
+          ["Z"]
+        ],
+        fill: "lighten",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "hc",
+            "g9"
+          ],
+          [
+            "A",
+            "dx2",
+            "dx2",
+            "3cd4",
+            "21600000"
+          ],
+          ["Z"],
+          [
+            "M",
+            "hc",
+            "g25"
+          ],
+          [
+            "A",
+            "g38",
+            "g38",
+            "3cd4",
+            "21600000"
+          ],
+          [
+            "M",
+            "g32",
+            "g28"
+          ],
+          [
+            "L",
+            "g35",
+            "g28"
+          ],
+          [
+            "L",
+            "g35",
+            "g30"
+          ],
+          [
+            "L",
+            "g37",
+            "g30"
+          ],
+          [
+            "L",
+            "g37",
+            "g31"
+          ],
+          [
+            "L",
+            "g32",
+            "g31"
+          ],
+          [
+            "L",
+            "g32",
+            "g30"
+          ],
+          [
+            "L",
+            "g34",
+            "g30"
+          ],
+          [
+            "L",
+            "g34",
+            "g29"
+          ],
+          [
+            "L",
+            "g32",
+            "g29"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonMovie: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 1455 21600"],
+      ["g15", "*/ g13 1905 21600"],
+      ["g16", "*/ g13 2325 21600"],
+      ["g17", "*/ g13 16155 21600"],
+      ["g18", "*/ g13 17010 21600"],
+      ["g19", "*/ g13 19335 21600"],
+      ["g20", "*/ g13 19725 21600"],
+      ["g21", "*/ g13 20595 21600"],
+      ["g22", "*/ g13 5280 21600"],
+      ["g23", "*/ g13 5730 21600"],
+      ["g24", "*/ g13 6630 21600"],
+      ["g25", "*/ g13 7492 21600"],
+      ["g26", "*/ g13 9067 21600"],
+      ["g27", "*/ g13 9555 21600"],
+      ["g28", "*/ g13 13342 21600"],
+      ["g29", "*/ g13 14580 21600"],
+      ["g30", "*/ g13 15592 21600"],
+      ["g31", "+- g11 g14 0"],
+      ["g32", "+- g11 g15 0"],
+      ["g33", "+- g11 g16 0"],
+      ["g34", "+- g11 g17 0"],
+      ["g35", "+- g11 g18 0"],
+      ["g36", "+- g11 g19 0"],
+      ["g37", "+- g11 g20 0"],
+      ["g38", "+- g11 g21 0"],
+      ["g39", "+- g9 g22 0"],
+      ["g40", "+- g9 g23 0"],
+      ["g41", "+- g9 g24 0"],
+      ["g42", "+- g9 g25 0"],
+      ["g43", "+- g9 g26 0"],
+      ["g44", "+- g9 g27 0"],
+      ["g45", "+- g9 g28 0"],
+      ["g46", "+- g9 g29 0"],
+      ["g47", "+- g9 g30 0"],
+      ["g48", "+- g9 g31 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g11",
+            "g39"
+          ],
+          [
+            "L",
+            "g11",
+            "g44"
+          ],
+          [
+            "L",
+            "g31",
+            "g44"
+          ],
+          [
+            "L",
+            "g32",
+            "g43"
+          ],
+          [
+            "L",
+            "g33",
+            "g43"
+          ],
+          [
+            "L",
+            "g33",
+            "g47"
+          ],
+          [
+            "L",
+            "g35",
+            "g47"
+          ],
+          [
+            "L",
+            "g35",
+            "g45"
+          ],
+          [
+            "L",
+            "g36",
+            "g45"
+          ],
+          [
+            "L",
+            "g38",
+            "g46"
+          ],
+          [
+            "L",
+            "g12",
+            "g46"
+          ],
+          [
+            "L",
+            "g12",
+            "g41"
+          ],
+          [
+            "L",
+            "g38",
+            "g41"
+          ],
+          [
+            "L",
+            "g37",
+            "g42"
+          ],
+          [
+            "L",
+            "g35",
+            "g42"
+          ],
+          [
+            "L",
+            "g35",
+            "g41"
+          ],
+          [
+            "L",
+            "g34",
+            "g40"
+          ],
+          [
+            "L",
+            "g32",
+            "g40"
+          ],
+          [
+            "L",
+            "g31",
+            "g39"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "g39"
+          ],
+          [
+            "L",
+            "g11",
+            "g44"
+          ],
+          [
+            "L",
+            "g31",
+            "g44"
+          ],
+          [
+            "L",
+            "g32",
+            "g43"
+          ],
+          [
+            "L",
+            "g33",
+            "g43"
+          ],
+          [
+            "L",
+            "g33",
+            "g47"
+          ],
+          [
+            "L",
+            "g35",
+            "g47"
+          ],
+          [
+            "L",
+            "g35",
+            "g45"
+          ],
+          [
+            "L",
+            "g36",
+            "g45"
+          ],
+          [
+            "L",
+            "g38",
+            "g46"
+          ],
+          [
+            "L",
+            "g12",
+            "g46"
+          ],
+          [
+            "L",
+            "g12",
+            "g41"
+          ],
+          [
+            "L",
+            "g38",
+            "g41"
+          ],
+          [
+            "L",
+            "g37",
+            "g42"
+          ],
+          [
+            "L",
+            "g35",
+            "g42"
+          ],
+          [
+            "L",
+            "g35",
+            "g41"
+          ],
+          [
+            "L",
+            "g34",
+            "g40"
+          ],
+          [
+            "L",
+            "g32",
+            "g40"
+          ],
+          [
+            "L",
+            "g31",
+            "g39"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "g39"
+          ],
+          [
+            "L",
+            "g31",
+            "g39"
+          ],
+          [
+            "L",
+            "g32",
+            "g40"
+          ],
+          [
+            "L",
+            "g34",
+            "g40"
+          ],
+          [
+            "L",
+            "g35",
+            "g41"
+          ],
+          [
+            "L",
+            "g35",
+            "g42"
+          ],
+          [
+            "L",
+            "g37",
+            "g42"
+          ],
+          [
+            "L",
+            "g38",
+            "g41"
+          ],
+          [
+            "L",
+            "g12",
+            "g41"
+          ],
+          [
+            "L",
+            "g12",
+            "g46"
+          ],
+          [
+            "L",
+            "g38",
+            "g46"
+          ],
+          [
+            "L",
+            "g36",
+            "g45"
+          ],
+          [
+            "L",
+            "g35",
+            "g45"
+          ],
+          [
+            "L",
+            "g35",
+            "g47"
+          ],
+          [
+            "L",
+            "g33",
+            "g47"
+          ],
+          [
+            "L",
+            "g33",
+            "g43"
+          ],
+          [
+            "L",
+            "g32",
+            "g43"
+          ],
+          [
+            "L",
+            "g31",
+            "g44"
+          ],
+          [
+            "L",
+            "g11",
+            "g44"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonReturn: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 7 8"],
+      ["g15", "*/ g13 3 4"],
+      ["g16", "*/ g13 5 8"],
+      ["g17", "*/ g13 3 8"],
+      ["g18", "*/ g13 1 4"],
+      ["g19", "+- g9 g15 0"],
+      ["g20", "+- g9 g16 0"],
+      ["g21", "+- g9 g18 0"],
+      ["g22", "+- g11 g14 0"],
+      ["g23", "+- g11 g15 0"],
+      ["g24", "+- g11 g16 0"],
+      ["g25", "+- g11 g17 0"],
+      ["g26", "+- g11 g18 0"],
+      ["g27", "*/ g13 1 8"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g12",
+            "g21"
+          ],
+          [
+            "L",
+            "g23",
+            "g9"
+          ],
+          [
+            "L",
+            "hc",
+            "g21"
+          ],
+          [
+            "L",
+            "g24",
+            "g21"
+          ],
+          [
+            "L",
+            "g24",
+            "g20"
+          ],
+          [
+            "A",
+            "g27",
+            "g27",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "g25",
+            "g19"
+          ],
+          [
+            "A",
+            "g27",
+            "g27",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "g26",
+            "g21"
+          ],
+          [
+            "L",
+            "g11",
+            "g21"
+          ],
+          [
+            "L",
+            "g11",
+            "g20"
+          ],
+          [
+            "A",
+            "g17",
+            "g17",
+            "cd2",
+            "-5400000"
+          ],
+          [
+            "L",
+            "hc",
+            "g10"
+          ],
+          [
+            "A",
+            "g17",
+            "g17",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "g22",
+            "g21"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g12",
+            "g21"
+          ],
+          [
+            "L",
+            "g23",
+            "g9"
+          ],
+          [
+            "L",
+            "hc",
+            "g21"
+          ],
+          [
+            "L",
+            "g24",
+            "g21"
+          ],
+          [
+            "L",
+            "g24",
+            "g20"
+          ],
+          [
+            "A",
+            "g27",
+            "g27",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "g25",
+            "g19"
+          ],
+          [
+            "A",
+            "g27",
+            "g27",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "g26",
+            "g21"
+          ],
+          [
+            "L",
+            "g11",
+            "g21"
+          ],
+          [
+            "L",
+            "g11",
+            "g20"
+          ],
+          [
+            "A",
+            "g17",
+            "g17",
+            "cd2",
+            "-5400000"
+          ],
+          [
+            "L",
+            "hc",
+            "g10"
+          ],
+          [
+            "A",
+            "g17",
+            "g17",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "g22",
+            "g21"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g12",
+            "g21"
+          ],
+          [
+            "L",
+            "g22",
+            "g21"
+          ],
+          [
+            "L",
+            "g22",
+            "g20"
+          ],
+          [
+            "A",
+            "g17",
+            "g17",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "g25",
+            "g10"
+          ],
+          [
+            "A",
+            "g17",
+            "g17",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "g11",
+            "g21"
+          ],
+          [
+            "L",
+            "g26",
+            "g21"
+          ],
+          [
+            "L",
+            "g26",
+            "g20"
+          ],
+          [
+            "A",
+            "g27",
+            "g27",
+            "cd2",
+            "-5400000"
+          ],
+          [
+            "L",
+            "hc",
+            "g19"
+          ],
+          [
+            "A",
+            "g27",
+            "g27",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "g24",
+            "g21"
+          ],
+          [
+            "L",
+            "hc",
+            "g21"
+          ],
+          [
+            "L",
+            "g23",
+            "g9"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  actionButtonSound: {
+    av: [],
+    gd: [
+      ["dx2", "*/ ss 3 8"],
+      ["g9", "+- vc 0 dx2"],
+      ["g10", "+- vc dx2 0"],
+      ["g11", "+- hc 0 dx2"],
+      ["g12", "+- hc dx2 0"],
+      ["g13", "*/ ss 3 4"],
+      ["g14", "*/ g13 1 8"],
+      ["g15", "*/ g13 5 16"],
+      ["g16", "*/ g13 5 8"],
+      ["g17", "*/ g13 11 16"],
+      ["g18", "*/ g13 3 4"],
+      ["g19", "*/ g13 7 8"],
+      ["g20", "+- g9 g14 0"],
+      ["g21", "+- g9 g15 0"],
+      ["g22", "+- g9 g17 0"],
+      ["g23", "+- g9 g19 0"],
+      ["g24", "+- g11 g15 0"],
+      ["g25", "+- g11 g16 0"],
+      ["g26", "+- g11 g18 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g11",
+            "g21"
+          ],
+          [
+            "L",
+            "g11",
+            "g22"
+          ],
+          [
+            "L",
+            "g24",
+            "g22"
+          ],
+          [
+            "L",
+            "g25",
+            "g10"
+          ],
+          [
+            "L",
+            "g25",
+            "g9"
+          ],
+          [
+            "L",
+            "g24",
+            "g21"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "g21"
+          ],
+          [
+            "L",
+            "g11",
+            "g22"
+          ],
+          [
+            "L",
+            "g24",
+            "g22"
+          ],
+          [
+            "L",
+            "g25",
+            "g10"
+          ],
+          [
+            "L",
+            "g25",
+            "g9"
+          ],
+          [
+            "L",
+            "g24",
+            "g21"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "g11",
+            "g21"
+          ],
+          [
+            "L",
+            "g24",
+            "g21"
+          ],
+          [
+            "L",
+            "g25",
+            "g9"
+          ],
+          [
+            "L",
+            "g25",
+            "g10"
+          ],
+          [
+            "L",
+            "g24",
+            "g22"
+          ],
+          [
+            "L",
+            "g11",
+            "g22"
+          ],
+          ["Z"],
+          [
+            "M",
+            "g26",
+            "g21"
+          ],
+          [
+            "L",
+            "g12",
+            "g20"
+          ],
+          [
+            "M",
+            "g26",
+            "vc"
+          ],
+          [
+            "L",
+            "g12",
+            "vc"
+          ],
+          [
+            "M",
+            "g26",
+            "g22"
+          ],
+          [
+            "L",
+            "g12",
+            "g23"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  arc: {
+    av: [["adj1", "val 16200000"], ["adj2", "val 0"]],
+    gd: [
+      ["stAng", "pin 0 adj1 21599999"],
+      ["enAng", "pin 0 adj2 21599999"],
+      ["sw11", "+- enAng 0 stAng"],
+      ["sw12", "+- sw11 21600000 0"],
+      ["swAng", "?: sw11 sw11 sw12"],
+      ["wt1", "sin wd2 stAng"],
+      ["ht1", "cos hd2 stAng"],
+      ["dx1", "cat2 wd2 ht1 wt1"],
+      ["dy1", "sat2 hd2 ht1 wt1"],
+      ["wt2", "sin wd2 enAng"],
+      ["ht2", "cos hd2 enAng"],
+      ["dx2", "cat2 wd2 ht2 wt2"],
+      ["dy2", "sat2 hd2 ht2 wt2"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- vc dy1 0"],
+      ["x2", "+- hc dx2 0"],
+      ["y2", "+- vc dy2 0"],
+      ["sw0", "+- 21600000 0 stAng"],
+      ["da1", "+- swAng 0 sw0"],
+      ["g1", "max x1 x2"],
+      ["ir", "?: da1 r g1"],
+      ["sw1", "+- cd4 0 stAng"],
+      ["sw2", "+- 27000000 0 stAng"],
+      ["sw3", "?: sw1 sw1 sw2"],
+      ["da2", "+- swAng 0 sw3"],
+      ["g5", "max y1 y2"],
+      ["ib", "?: da2 b g5"],
+      ["sw4", "+- cd2 0 stAng"],
+      ["sw5", "+- 32400000 0 stAng"],
+      ["sw6", "?: sw4 sw4 sw5"],
+      ["da3", "+- swAng 0 sw6"],
+      ["g9", "min x1 x2"],
+      ["il", "?: da3 l g9"],
+      ["sw7", "+- 3cd4 0 stAng"],
+      ["sw8", "+- 37800000 0 stAng"],
+      ["sw9", "?: sw7 sw7 sw8"],
+      ["da4", "+- swAng 0 sw9"],
+      ["g13", "min y1 y2"],
+      ["it", "?: da4 t g13"],
+      ["cang1", "+- stAng 0 cd4"],
+      ["cang2", "+- enAng cd4 0"],
+      ["cang3", "+/ cang1 cang2 2"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "x1",
+          "y1"
+        ],
+        [
+          "A",
+          "wd2",
+          "hd2",
+          "stAng",
+          "swAng"
+        ],
+        [
+          "L",
+          "hc",
+          "vc"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [[
+        "M",
+        "x1",
+        "y1"
+      ], [
+        "A",
+        "wd2",
+        "hd2",
+        "stAng",
+        "swAng"
+      ]],
+      fill: "none"
+    }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  bentArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 43750"]
+    ],
+    gd: [
+      ["a2", "pin 0 adj2 50000"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["a3", "pin 0 adj3 50000"],
+      ["th", "*/ ss a1 100000"],
+      ["aw2", "*/ ss a2 100000"],
+      ["th2", "*/ th 1 2"],
+      ["dh2", "+- aw2 0 th2"],
+      ["ah", "*/ ss a3 100000"],
+      ["bw", "+- r 0 ah"],
+      ["bh", "+- b 0 dh2"],
+      ["bs", "min bw bh"],
+      ["maxAdj4", "*/ 100000 bs ss"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["bd", "*/ ss a4 100000"],
+      ["bd3", "+- bd 0 th"],
+      ["bd2", "max bd3 0"],
+      ["x3", "+- th bd2 0"],
+      ["x4", "+- r 0 ah"],
+      ["y3", "+- dh2 th 0"],
+      ["y4", "+- y3 dh2 0"],
+      ["y5", "+- dh2 bd 0"],
+      ["y6", "+- y3 bd2 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "y5"
+      ],
+      [
+        "A",
+        "bd",
+        "bd",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "L",
+        "x4",
+        "dh2"
+      ],
+      [
+        "L",
+        "x4",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "aw2"
+      ],
+      [
+        "L",
+        "x4",
+        "y4"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "A",
+        "bd2",
+        "bd2",
+        "3cd4",
+        "-5400000"
+      ],
+      [
+        "L",
+        "th",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  bentConnector2: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  bentConnector3: {
+    av: [["adj1", "val 50000"]],
+    gd: [["x1", "*/ w adj1 100000"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "x1",
+          "t"
+        ],
+        [
+          "L",
+          "x1",
+          "b"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  bentConnector4: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["x1", "*/ w adj1 100000"],
+      ["x2", "+/ x1 r 2"],
+      ["y2", "*/ h adj2 100000"],
+      ["y1", "+/ t y2 2"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "x1",
+          "t"
+        ],
+        [
+          "L",
+          "x1",
+          "y2"
+        ],
+        [
+          "L",
+          "r",
+          "y2"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  bentConnector5: {
+    av: [
+      ["adj1", "val 50000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 50000"]
+    ],
+    gd: [
+      ["x1", "*/ w adj1 100000"],
+      ["x3", "*/ w adj3 100000"],
+      ["x2", "+/ x1 x3 2"],
+      ["y2", "*/ h adj2 100000"],
+      ["y1", "+/ t y2 2"],
+      ["y3", "+/ b y2 2"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "x1",
+          "t"
+        ],
+        [
+          "L",
+          "x1",
+          "y2"
+        ],
+        [
+          "L",
+          "x3",
+          "y2"
+        ],
+        [
+          "L",
+          "x3",
+          "b"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  bentUpArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["a2", "pin 0 adj2 50000"],
+      ["a3", "pin 0 adj3 50000"],
+      ["y1", "*/ ss a3 100000"],
+      ["dx1", "*/ ss a2 50000"],
+      ["x1", "+- r 0 dx1"],
+      ["dx3", "*/ ss a2 100000"],
+      ["x3", "+- r 0 dx3"],
+      ["dx2", "*/ ss a1 200000"],
+      ["x2", "+- x3 0 dx2"],
+      ["x4", "+- x3 dx2 0"],
+      ["dy2", "*/ ss a1 100000"],
+      ["y2", "+- b 0 dy2"],
+      ["x0", "*/ x4 1 2"],
+      ["y3", "+/ y2 b 2"],
+      ["y15", "+/ y1 b 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "y1"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "x4",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "y2",
+      "x4",
+      "b"
+    ]
+  },
+  bevel: {
+    av: [["adj", "val 12500"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["y2", "+- b 0 x1"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "x1"
+          ],
+          [
+            "L",
+            "x2",
+            "x1"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x1",
+            "y2"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "x2",
+            "x1"
+          ],
+          [
+            "L",
+            "x1",
+            "x1"
+          ],
+          ["Z"]
+        ],
+        fill: "lightenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "b"
+          ],
+          [
+            "L",
+            "x1",
+            "y2"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "x1",
+            "x1"
+          ],
+          [
+            "L",
+            "x1",
+            "y2"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "lighten",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x2",
+            "x1"
+          ],
+          ["Z"]
+        ],
+        fill: "darken",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x1",
+            "x1"
+          ],
+          [
+            "L",
+            "x2",
+            "x1"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x1",
+            "y2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "x1",
+            "x1"
+          ],
+          [
+            "M",
+            "l",
+            "b"
+          ],
+          [
+            "L",
+            "x1",
+            "y2"
+          ],
+          [
+            "M",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "x2",
+            "x1"
+          ],
+          [
+            "M",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "x2",
+            "y2"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "x1",
+      "x1",
+      "x2",
+      "y2"
+    ]
+  },
+  blockArc: {
+    av: [
+      ["adj1", "val 10800000"],
+      ["adj2", "val 0"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["stAng", "pin 0 adj1 21599999"],
+      ["istAng", "pin 0 adj2 21599999"],
+      ["a3", "pin 0 adj3 50000"],
+      ["sw11", "+- istAng 0 stAng"],
+      ["sw12", "+- sw11 21600000 0"],
+      ["swAng", "?: sw11 sw11 sw12"],
+      ["iswAng", "+- 0 0 swAng"],
+      ["wt1", "sin wd2 stAng"],
+      ["ht1", "cos hd2 stAng"],
+      ["wt3", "sin wd2 istAng"],
+      ["ht3", "cos hd2 istAng"],
+      ["dx1", "cat2 wd2 ht1 wt1"],
+      ["dy1", "sat2 hd2 ht1 wt1"],
+      ["dx3", "cat2 wd2 ht3 wt3"],
+      ["dy3", "sat2 hd2 ht3 wt3"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- vc dy1 0"],
+      ["x3", "+- hc dx3 0"],
+      ["y3", "+- vc dy3 0"],
+      ["dr", "*/ ss a3 100000"],
+      ["iwd2", "+- wd2 0 dr"],
+      ["ihd2", "+- hd2 0 dr"],
+      ["wt2", "sin iwd2 istAng"],
+      ["ht2", "cos ihd2 istAng"],
+      ["wt4", "sin iwd2 stAng"],
+      ["ht4", "cos ihd2 stAng"],
+      ["dx2", "cat2 iwd2 ht2 wt2"],
+      ["dy2", "sat2 ihd2 ht2 wt2"],
+      ["dx4", "cat2 iwd2 ht4 wt4"],
+      ["dy4", "sat2 ihd2 ht4 wt4"],
+      ["x2", "+- hc dx2 0"],
+      ["y2", "+- vc dy2 0"],
+      ["x4", "+- hc dx4 0"],
+      ["y4", "+- vc dy4 0"],
+      ["sw0", "+- 21600000 0 stAng"],
+      ["da1", "+- swAng 0 sw0"],
+      ["g1", "max x1 x2"],
+      ["g2", "max x3 x4"],
+      ["g3", "max g1 g2"],
+      ["ir", "?: da1 r g3"],
+      ["sw1", "+- cd4 0 stAng"],
+      ["sw2", "+- 27000000 0 stAng"],
+      ["sw3", "?: sw1 sw1 sw2"],
+      ["da2", "+- swAng 0 sw3"],
+      ["g5", "max y1 y2"],
+      ["g6", "max y3 y4"],
+      ["g7", "max g5 g6"],
+      ["ib", "?: da2 b g7"],
+      ["sw4", "+- cd2 0 stAng"],
+      ["sw5", "+- 32400000 0 stAng"],
+      ["sw6", "?: sw4 sw4 sw5"],
+      ["da3", "+- swAng 0 sw6"],
+      ["g9", "min x1 x2"],
+      ["g10", "min x3 x4"],
+      ["g11", "min g9 g10"],
+      ["il", "?: da3 l g11"],
+      ["sw7", "+- 3cd4 0 stAng"],
+      ["sw8", "+- 37800000 0 stAng"],
+      ["sw9", "?: sw7 sw7 sw8"],
+      ["da4", "+- swAng 0 sw9"],
+      ["g13", "min y1 y2"],
+      ["g14", "min y3 y4"],
+      ["g15", "min g13 g14"],
+      ["it", "?: da4 t g15"],
+      ["x5", "+/ x1 x4 2"],
+      ["y5", "+/ y1 y4 2"],
+      ["x6", "+/ x3 x2 2"],
+      ["y6", "+/ y3 y2 2"],
+      ["cang1", "+- stAng 0 cd4"],
+      ["cang2", "+- istAng cd4 0"],
+      ["cang3", "+/ cang1 cang2 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "stAng",
+        "swAng"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "A",
+        "iwd2",
+        "ihd2",
+        "istAng",
+        "iswAng"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  borderCallout1: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 112500"],
+      ["adj4", "val -38333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }, {
+      commands: [[
+        "M",
+        "x1",
+        "y1"
+      ], [
+        "L",
+        "x2",
+        "y2"
+      ]],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  borderCallout2: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 112500"],
+      ["adj6", "val -46667"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }, {
+      commands: [
+        [
+          "M",
+          "x1",
+          "y1"
+        ],
+        [
+          "L",
+          "x2",
+          "y2"
+        ],
+        [
+          "L",
+          "x3",
+          "y3"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  borderCallout3: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 100000"],
+      ["adj6", "val -16667"],
+      ["adj7", "val 112963"],
+      ["adj8", "val -8333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"],
+      ["y4", "*/ h adj7 100000"],
+      ["x4", "*/ w adj8 100000"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }, {
+      commands: [
+        [
+          "M",
+          "x1",
+          "y1"
+        ],
+        [
+          "L",
+          "x2",
+          "y2"
+        ],
+        [
+          "L",
+          "x3",
+          "y3"
+        ],
+        [
+          "L",
+          "x4",
+          "y4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  bracePair: {
+    av: [["adj", "val 8333"]],
+    gd: [
+      ["a", "pin 0 adj 25000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "*/ ss a 50000"],
+      ["x3", "+- r 0 x2"],
+      ["x4", "+- r 0 x1"],
+      ["y2", "+- vc 0 x1"],
+      ["y3", "+- vc x1 0"],
+      ["y4", "+- b 0 x1"],
+      ["it", "*/ x1 29289 100000"],
+      ["il", "+- x1 it 0"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 it"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "x2",
+          "b"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "x1",
+          "y3"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "0",
+          "-5400000"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "x1",
+          "x1"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd2",
+          "cd4"
+        ],
+        [
+          "L",
+          "x3",
+          "t"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "x4",
+          "y2"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd2",
+          "-5400000"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "3cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "x4",
+          "y4"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "0",
+          "cd4"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "x2",
+          "b"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "x1",
+          "y3"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "0",
+          "-5400000"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "x1",
+          "x1"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd2",
+          "cd4"
+        ],
+        [
+          "M",
+          "x3",
+          "t"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "x4",
+          "y2"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd2",
+          "-5400000"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "3cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "x4",
+          "y4"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "0",
+          "cd4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  bracketPair: {
+    av: [["adj", "val 16667"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["y2", "+- b 0 x1"],
+      ["il", "*/ x1 29289 100000"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 il"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "x1"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd2",
+          "cd4"
+        ],
+        [
+          "L",
+          "x2",
+          "t"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "r",
+          "y2"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "0",
+          "cd4"
+        ],
+        [
+          "L",
+          "x1",
+          "b"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd4",
+          "cd4"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "x1",
+          "b"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "l",
+          "x1"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "cd2",
+          "cd4"
+        ],
+        [
+          "M",
+          "x2",
+          "t"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "r",
+          "y2"
+        ],
+        [
+          "A",
+          "x1",
+          "x1",
+          "0",
+          "cd4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  callout1: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 112500"],
+      ["adj4", "val -38333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [[
+        "M",
+        "x1",
+        "y1"
+      ], [
+        "L",
+        "x2",
+        "y2"
+      ]],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  callout2: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 112500"],
+      ["adj6", "val -46667"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "x1",
+          "y1"
+        ],
+        [
+          "L",
+          "x2",
+          "y2"
+        ],
+        [
+          "L",
+          "x3",
+          "y3"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  callout3: {
+    av: [
+      ["adj1", "val 18750"],
+      ["adj2", "val -8333"],
+      ["adj3", "val 18750"],
+      ["adj4", "val -16667"],
+      ["adj5", "val 100000"],
+      ["adj6", "val -16667"],
+      ["adj7", "val 112963"],
+      ["adj8", "val -8333"]
+    ],
+    gd: [
+      ["y1", "*/ h adj1 100000"],
+      ["x1", "*/ w adj2 100000"],
+      ["y2", "*/ h adj3 100000"],
+      ["x2", "*/ w adj4 100000"],
+      ["y3", "*/ h adj5 100000"],
+      ["x3", "*/ w adj6 100000"],
+      ["y4", "*/ h adj7 100000"],
+      ["x4", "*/ w adj8 100000"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "x1",
+          "y1"
+        ],
+        [
+          "L",
+          "x2",
+          "y2"
+        ],
+        [
+          "L",
+          "x3",
+          "y3"
+        ],
+        [
+          "L",
+          "x4",
+          "y4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  can: {
+    av: [["adj", "val 25000"]],
+    gd: [
+      ["maxAdj", "*/ 50000 h ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["y1", "*/ ss a 200000"],
+      ["y2", "+- y1 y1 0"],
+      ["y3", "+- b 0 y1"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "y1"
+          ],
+          [
+            "A",
+            "wd2",
+            "y1",
+            "cd2",
+            "-10800000"
+          ],
+          [
+            "L",
+            "r",
+            "y3"
+          ],
+          [
+            "A",
+            "wd2",
+            "y1",
+            "0",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "y1"
+          ],
+          [
+            "A",
+            "wd2",
+            "y1",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "A",
+            "wd2",
+            "y1",
+            "0",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        fill: "lighten",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "r",
+            "y1"
+          ],
+          [
+            "A",
+            "wd2",
+            "y1",
+            "0",
+            "cd2"
+          ],
+          [
+            "A",
+            "wd2",
+            "y1",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "L",
+            "r",
+            "y3"
+          ],
+          [
+            "A",
+            "wd2",
+            "y1",
+            "0",
+            "cd2"
+          ],
+          [
+            "L",
+            "l",
+            "y1"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "y2",
+      "r",
+      "y3"
+    ]
+  },
+  chartPlus: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "5",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "10"
+        ],
+        [
+          "M",
+          "0",
+          "5"
+        ],
+        [
+          "L",
+          "10",
+          "5"
+        ]
+      ],
+      w: 10,
+      h: 10,
+      fill: "none"
+    }, {
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "0",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "0"
+        ],
+        ["Z"]
+      ],
+      w: 10,
+      h: 10,
+      stroke: false
+    }]
+  },
+  chartStar: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "10",
+          "10"
+        ],
+        [
+          "M",
+          "0",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "0"
+        ],
+        [
+          "M",
+          "5",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "10"
+        ]
+      ],
+      w: 10,
+      h: 10,
+      fill: "none"
+    }, {
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "0",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "0"
+        ],
+        ["Z"]
+      ],
+      w: 10,
+      h: 10,
+      stroke: false
+    }]
+  },
+  chartX: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "10",
+          "10"
+        ],
+        [
+          "M",
+          "0",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "0"
+        ]
+      ],
+      w: 10,
+      h: 10,
+      fill: "none"
+    }, {
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "0",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "10"
+        ],
+        [
+          "L",
+          "10",
+          "0"
+        ],
+        ["Z"]
+      ],
+      w: 10,
+      h: 10,
+      stroke: false
+    }]
+  },
+  chevron: {
+    av: [["adj", "val 50000"]],
+    gd: [
+      ["maxAdj", "*/ 100000 w ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["x3", "*/ x2 1 2"],
+      ["dx", "+- x2 0 x1"],
+      ["il", "?: dx x1 l"],
+      ["ir", "?: dx x2 r"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "vc"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "t",
+      "ir",
+      "b"
+    ]
+  },
+  chord: {
+    av: [["adj1", "val 2700000"], ["adj2", "val 16200000"]],
+    gd: [
+      ["stAng", "pin 0 adj1 21599999"],
+      ["enAng", "pin 0 adj2 21599999"],
+      ["sw1", "+- enAng 0 stAng"],
+      ["sw2", "+- sw1 21600000 0"],
+      ["swAng", "?: sw1 sw1 sw2"],
+      ["wt1", "sin wd2 stAng"],
+      ["ht1", "cos hd2 stAng"],
+      ["dx1", "cat2 wd2 ht1 wt1"],
+      ["dy1", "sat2 hd2 ht1 wt1"],
+      ["wt2", "sin wd2 enAng"],
+      ["ht2", "cos hd2 enAng"],
+      ["dx2", "cat2 wd2 ht2 wt2"],
+      ["dy2", "sat2 hd2 ht2 wt2"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- vc dy1 0"],
+      ["x2", "+- hc dx2 0"],
+      ["y2", "+- vc dy2 0"],
+      ["x3", "+/ x1 x2 2"],
+      ["y3", "+/ y1 y2 2"],
+      ["midAng0", "*/ swAng 1 2"],
+      ["midAng", "+- stAng midAng0 cd2"],
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "stAng",
+        "swAng"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  circularArrow: {
+    av: [
+      ["adj1", "val 12500"],
+      ["adj2", "val 1142319"],
+      ["adj3", "val 20457681"],
+      ["adj4", "val 10800000"],
+      ["adj5", "val 12500"]
+    ],
+    gd: [
+      ["a5", "pin 0 adj5 25000"],
+      ["maxAdj1", "*/ a5 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["enAng", "pin 1 adj3 21599999"],
+      ["stAng", "pin 0 adj4 21599999"],
+      ["th", "*/ ss a1 100000"],
+      ["thh", "*/ ss a5 100000"],
+      ["th2", "*/ th 1 2"],
+      ["rw1", "+- wd2 th2 thh"],
+      ["rh1", "+- hd2 th2 thh"],
+      ["rw2", "+- rw1 0 th"],
+      ["rh2", "+- rh1 0 th"],
+      ["rw3", "+- rw2 th2 0"],
+      ["rh3", "+- rh2 th2 0"],
+      ["wtH", "sin rw3 enAng"],
+      ["htH", "cos rh3 enAng"],
+      ["dxH", "cat2 rw3 htH wtH"],
+      ["dyH", "sat2 rh3 htH wtH"],
+      ["xH", "+- hc dxH 0"],
+      ["yH", "+- vc dyH 0"],
+      ["rI", "min rw2 rh2"],
+      ["u1", "*/ dxH dxH 1"],
+      ["u2", "*/ dyH dyH 1"],
+      ["u3", "*/ rI rI 1"],
+      ["u4", "+- u1 0 u3"],
+      ["u5", "+- u2 0 u3"],
+      ["u6", "*/ u4 u5 u1"],
+      ["u7", "*/ u6 1 u2"],
+      ["u8", "+- 1 0 u7"],
+      ["u9", "sqrt u8"],
+      ["u10", "*/ u4 1 dxH"],
+      ["u11", "*/ u10 1 dyH"],
+      ["u12", "+/ 1 u9 u11"],
+      ["u13", "at2 1 u12"],
+      ["u14", "+- u13 21600000 0"],
+      ["u15", "?: u13 u13 u14"],
+      ["u16", "+- u15 0 enAng"],
+      ["u17", "+- u16 21600000 0"],
+      ["u18", "?: u16 u16 u17"],
+      ["u19", "+- u18 0 cd2"],
+      ["u20", "+- u18 0 21600000"],
+      ["u21", "?: u19 u20 u18"],
+      ["maxAng", "abs u21"],
+      ["aAng", "pin 0 adj2 maxAng"],
+      ["ptAng", "+- enAng aAng 0"],
+      ["wtA", "sin rw3 ptAng"],
+      ["htA", "cos rh3 ptAng"],
+      ["dxA", "cat2 rw3 htA wtA"],
+      ["dyA", "sat2 rh3 htA wtA"],
+      ["xA", "+- hc dxA 0"],
+      ["yA", "+- vc dyA 0"],
+      ["wtE", "sin rw1 stAng"],
+      ["htE", "cos rh1 stAng"],
+      ["dxE", "cat2 rw1 htE wtE"],
+      ["dyE", "sat2 rh1 htE wtE"],
+      ["xE", "+- hc dxE 0"],
+      ["yE", "+- vc dyE 0"],
+      ["dxG", "cos thh ptAng"],
+      ["dyG", "sin thh ptAng"],
+      ["xG", "+- xH dxG 0"],
+      ["yG", "+- yH dyG 0"],
+      ["dxB", "cos thh ptAng"],
+      ["dyB", "sin thh ptAng"],
+      ["xB", "+- xH 0 dxB 0"],
+      ["yB", "+- yH 0 dyB 0"],
+      ["sx1", "+- xB 0 hc"],
+      ["sy1", "+- yB 0 vc"],
+      ["sx2", "+- xG 0 hc"],
+      ["sy2", "+- yG 0 vc"],
+      ["rO", "min rw1 rh1"],
+      ["x1O", "*/ sx1 rO rw1"],
+      ["y1O", "*/ sy1 rO rh1"],
+      ["x2O", "*/ sx2 rO rw1"],
+      ["y2O", "*/ sy2 rO rh1"],
+      ["dxO", "+- x2O 0 x1O"],
+      ["dyO", "+- y2O 0 y1O"],
+      ["dO", "mod dxO dyO 0"],
+      ["q1", "*/ x1O y2O 1"],
+      ["q2", "*/ x2O y1O 1"],
+      ["DO", "+- q1 0 q2"],
+      ["q3", "*/ rO rO 1"],
+      ["q4", "*/ dO dO 1"],
+      ["q5", "*/ q3 q4 1"],
+      ["q6", "*/ DO DO 1"],
+      ["q7", "+- q5 0 q6"],
+      ["q8", "max q7 0"],
+      ["sdelO", "sqrt q8"],
+      ["ndyO", "*/ dyO -1 1"],
+      ["sdyO", "?: ndyO -1 1"],
+      ["q9", "*/ sdyO dxO 1"],
+      ["q10", "*/ q9 sdelO 1"],
+      ["q11", "*/ DO dyO 1"],
+      ["dxF1", "+/ q11 q10 q4"],
+      ["q12", "+- q11 0 q10"],
+      ["dxF2", "*/ q12 1 q4"],
+      ["adyO", "abs dyO"],
+      ["q13", "*/ adyO sdelO 1"],
+      ["q14", "*/ DO dxO -1"],
+      ["dyF1", "+/ q14 q13 q4"],
+      ["q15", "+- q14 0 q13"],
+      ["dyF2", "*/ q15 1 q4"],
+      ["q16", "+- x2O 0 dxF1"],
+      ["q17", "+- x2O 0 dxF2"],
+      ["q18", "+- y2O 0 dyF1"],
+      ["q19", "+- y2O 0 dyF2"],
+      ["q20", "mod q16 q18 0"],
+      ["q21", "mod q17 q19 0"],
+      ["q22", "+- q21 0 q20"],
+      ["dxF", "?: q22 dxF1 dxF2"],
+      ["dyF", "?: q22 dyF1 dyF2"],
+      ["sdxF", "*/ dxF rw1 rO"],
+      ["sdyF", "*/ dyF rh1 rO"],
+      ["xF", "+- hc sdxF 0"],
+      ["yF", "+- vc sdyF 0"],
+      ["x1I", "*/ sx1 rI rw2"],
+      ["y1I", "*/ sy1 rI rh2"],
+      ["x2I", "*/ sx2 rI rw2"],
+      ["y2I", "*/ sy2 rI rh2"],
+      ["dxI", "+- x2I 0 x1I"],
+      ["dyI", "+- y2I 0 y1I"],
+      ["dI", "mod dxI dyI 0"],
+      ["v1", "*/ x1I y2I 1"],
+      ["v2", "*/ x2I y1I 1"],
+      ["DI", "+- v1 0 v2"],
+      ["v3", "*/ rI rI 1"],
+      ["v4", "*/ dI dI 1"],
+      ["v5", "*/ v3 v4 1"],
+      ["v6", "*/ DI DI 1"],
+      ["v7", "+- v5 0 v6"],
+      ["v8", "max v7 0"],
+      ["sdelI", "sqrt v8"],
+      ["v9", "*/ sdyO dxI 1"],
+      ["v10", "*/ v9 sdelI 1"],
+      ["v11", "*/ DI dyI 1"],
+      ["dxC1", "+/ v11 v10 v4"],
+      ["v12", "+- v11 0 v10"],
+      ["dxC2", "*/ v12 1 v4"],
+      ["adyI", "abs dyI"],
+      ["v13", "*/ adyI sdelI 1"],
+      ["v14", "*/ DI dxI -1"],
+      ["dyC1", "+/ v14 v13 v4"],
+      ["v15", "+- v14 0 v13"],
+      ["dyC2", "*/ v15 1 v4"],
+      ["v16", "+- x1I 0 dxC1"],
+      ["v17", "+- x1I 0 dxC2"],
+      ["v18", "+- y1I 0 dyC1"],
+      ["v19", "+- y1I 0 dyC2"],
+      ["v20", "mod v16 v18 0"],
+      ["v21", "mod v17 v19 0"],
+      ["v22", "+- v21 0 v20"],
+      ["dxC", "?: v22 dxC1 dxC2"],
+      ["dyC", "?: v22 dyC1 dyC2"],
+      ["sdxC", "*/ dxC rw2 rI"],
+      ["sdyC", "*/ dyC rh2 rI"],
+      ["xC", "+- hc sdxC 0"],
+      ["yC", "+- vc sdyC 0"],
+      ["ist0", "at2 sdxC sdyC"],
+      ["ist1", "+- ist0 21600000 0"],
+      ["istAng", "?: ist0 ist0 ist1"],
+      ["isw1", "+- stAng 0 istAng"],
+      ["isw2", "+- isw1 0 21600000"],
+      ["iswAng", "?: isw1 isw2 isw1"],
+      ["p1", "+- xF 0 xC"],
+      ["p2", "+- yF 0 yC"],
+      ["p3", "mod p1 p2 0"],
+      ["p4", "*/ p3 1 2"],
+      ["p5", "+- p4 0 thh"],
+      ["xGp", "?: p5 xF xG"],
+      ["yGp", "?: p5 yF yG"],
+      ["xBp", "?: p5 xC xB"],
+      ["yBp", "?: p5 yC yB"],
+      ["en0", "at2 sdxF sdyF"],
+      ["en1", "+- en0 21600000 0"],
+      ["en2", "?: en0 en0 en1"],
+      ["sw0", "+- en2 0 stAng"],
+      ["sw1", "+- sw0 21600000 0"],
+      ["swAng", "?: sw0 sw0 sw1"],
+      ["wtI", "sin rw3 stAng"],
+      ["htI", "cos rh3 stAng"],
+      ["dxI", "cat2 rw3 htI wtI"],
+      ["dyI", "sat2 rh3 htI wtI"],
+      ["xI", "+- hc dxI 0"],
+      ["yI", "+- vc dyI 0"],
+      ["aI", "+- stAng 0 cd4"],
+      ["aA", "+- ptAng cd4 0"],
+      ["aB", "+- ptAng cd2 0"],
+      ["idx", "cos rw1 2700000"],
+      ["idy", "sin rh1 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "xE",
+        "yE"
+      ],
+      [
+        "A",
+        "rw1",
+        "rh1",
+        "stAng",
+        "swAng"
+      ],
+      [
+        "L",
+        "xGp",
+        "yGp"
+      ],
+      [
+        "L",
+        "xA",
+        "yA"
+      ],
+      [
+        "L",
+        "xBp",
+        "yBp"
+      ],
+      [
+        "L",
+        "xC",
+        "yC"
+      ],
+      [
+        "A",
+        "rw2",
+        "rh2",
+        "istAng",
+        "iswAng"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  cloud: {
+    av: [],
+    gd: [
+      ["il", "*/ w 2977 21600"],
+      ["it", "*/ h 3262 21600"],
+      ["ir", "*/ w 17087 21600"],
+      ["ib", "*/ h 17337 21600"],
+      ["g27", "*/ w 67 21600"],
+      ["g28", "*/ h 21577 21600"],
+      ["g29", "*/ w 21582 21600"],
+      ["g30", "*/ h 1235 21600"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "3900",
+          "14370"
+        ],
+        [
+          "A",
+          "6753",
+          "9190",
+          "-11429249",
+          "7426832"
+        ],
+        [
+          "A",
+          "5333",
+          "7267",
+          "-8646143",
+          "5396714"
+        ],
+        [
+          "A",
+          "4365",
+          "5945",
+          "-8748475",
+          "5983381"
+        ],
+        [
+          "A",
+          "4857",
+          "6595",
+          "-7859164",
+          "7034504"
+        ],
+        [
+          "A",
+          "5333",
+          "7273",
+          "-4722533",
+          "6541615"
+        ],
+        [
+          "A",
+          "6775",
+          "9220",
+          "-2776035",
+          "7816140"
+        ],
+        [
+          "A",
+          "5785",
+          "7867",
+          "37501",
+          "6842000"
+        ],
+        [
+          "A",
+          "6752",
+          "9215",
+          "1347096",
+          "6910353"
+        ],
+        [
+          "A",
+          "7720",
+          "10543",
+          "3974558",
+          "4542661"
+        ],
+        [
+          "A",
+          "4360",
+          "5918",
+          "-16496525",
+          "8804134"
+        ],
+        [
+          "A",
+          "4345",
+          "5945",
+          "-14809710",
+          "9151131"
+        ],
+        ["Z"]
+      ],
+      w: 43200,
+      h: 43200
+    }, {
+      commands: [
+        [
+          "M",
+          "4693",
+          "26177"
+        ],
+        [
+          "A",
+          "4345",
+          "5945",
+          "5204520",
+          "1585770"
+        ],
+        [
+          "M",
+          "6928",
+          "34899"
+        ],
+        [
+          "A",
+          "4360",
+          "5918",
+          "4416628",
+          "686848"
+        ],
+        [
+          "M",
+          "16478",
+          "39090"
+        ],
+        [
+          "A",
+          "6752",
+          "9215",
+          "8257449",
+          "844866"
+        ],
+        [
+          "M",
+          "28827",
+          "34751"
+        ],
+        [
+          "A",
+          "6752",
+          "9215",
+          "387196",
+          "959901"
+        ],
+        [
+          "M",
+          "34129",
+          "22954"
+        ],
+        [
+          "A",
+          "5785",
+          "7867",
+          "-4217541",
+          "4255042"
+        ],
+        [
+          "M",
+          "41798",
+          "15354"
+        ],
+        [
+          "A",
+          "5333",
+          "7273",
+          "1819082",
+          "1665090"
+        ],
+        [
+          "M",
+          "38324",
+          "5426"
+        ],
+        [
+          "A",
+          "4857",
+          "6595",
+          "-824660",
+          "891534"
+        ],
+        [
+          "M",
+          "29078",
+          "3952"
+        ],
+        [
+          "A",
+          "4857",
+          "6595",
+          "-8950887",
+          "1091722"
+        ],
+        [
+          "M",
+          "22141",
+          "4720"
+        ],
+        [
+          "A",
+          "4365",
+          "5945",
+          "-9809656",
+          "1061181"
+        ],
+        [
+          "M",
+          "14000",
+          "5192"
+        ],
+        [
+          "A",
+          "6753",
+          "9190",
+          "-4002417",
+          "739161"
+        ],
+        [
+          "M",
+          "4127",
+          "15789"
+        ],
+        [
+          "A",
+          "6753",
+          "9190",
+          "9459261",
+          "711490"
+        ]
+      ],
+      w: 43200,
+      h: 43200,
+      fill: "none"
+    }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  cloudCallout: {
+    av: [["adj1", "val -20833"], ["adj2", "val 62500"]],
+    gd: [
+      ["dxPos", "*/ w adj1 100000"],
+      ["dyPos", "*/ h adj2 100000"],
+      ["xPos", "+- hc dxPos 0"],
+      ["yPos", "+- vc dyPos 0"],
+      ["ht", "cat2 hd2 dxPos dyPos"],
+      ["wt", "sat2 wd2 dxPos dyPos"],
+      ["g2", "cat2 wd2 ht wt"],
+      ["g3", "sat2 hd2 ht wt"],
+      ["g4", "+- hc g2 0"],
+      ["g5", "+- vc g3 0"],
+      ["g6", "+- g4 0 xPos"],
+      ["g7", "+- g5 0 yPos"],
+      ["g8", "mod g6 g7 0"],
+      ["g9", "*/ ss 6600 21600"],
+      ["g10", "+- g8 0 g9"],
+      ["g11", "*/ g10 1 3"],
+      ["g12", "*/ ss 1800 21600"],
+      ["g13", "+- g11 g12 0"],
+      ["g14", "*/ g13 g6 g8"],
+      ["g15", "*/ g13 g7 g8"],
+      ["g16", "+- g14 xPos 0"],
+      ["g17", "+- g15 yPos 0"],
+      ["g18", "*/ ss 4800 21600"],
+      ["g19", "*/ g11 2 1"],
+      ["g20", "+- g18 g19 0"],
+      ["g21", "*/ g20 g6 g8"],
+      ["g22", "*/ g20 g7 g8"],
+      ["g23", "+- g21 xPos 0"],
+      ["g24", "+- g22 yPos 0"],
+      ["g25", "*/ ss 1200 21600"],
+      ["g26", "*/ ss 600 21600"],
+      ["x23", "+- xPos g26 0"],
+      ["x24", "+- g16 g25 0"],
+      ["x25", "+- g23 g12 0"],
+      ["il", "*/ w 2977 21600"],
+      ["it", "*/ h 3262 21600"],
+      ["ir", "*/ w 17087 21600"],
+      ["ib", "*/ h 17337 21600"],
+      ["g27", "*/ w 67 21600"],
+      ["g28", "*/ h 21577 21600"],
+      ["g29", "*/ w 21582 21600"],
+      ["g30", "*/ h 1235 21600"],
+      ["pang", "at2 dxPos dyPos"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "3900",
+            "14370"
+          ],
+          [
+            "A",
+            "6753",
+            "9190",
+            "-11429249",
+            "7426832"
+          ],
+          [
+            "A",
+            "5333",
+            "7267",
+            "-8646143",
+            "5396714"
+          ],
+          [
+            "A",
+            "4365",
+            "5945",
+            "-8748475",
+            "5983381"
+          ],
+          [
+            "A",
+            "4857",
+            "6595",
+            "-7859164",
+            "7034504"
+          ],
+          [
+            "A",
+            "5333",
+            "7273",
+            "-4722533",
+            "6541615"
+          ],
+          [
+            "A",
+            "6775",
+            "9220",
+            "-2776035",
+            "7816140"
+          ],
+          [
+            "A",
+            "5785",
+            "7867",
+            "37501",
+            "6842000"
+          ],
+          [
+            "A",
+            "6752",
+            "9215",
+            "1347096",
+            "6910353"
+          ],
+          [
+            "A",
+            "7720",
+            "10543",
+            "3974558",
+            "4542661"
+          ],
+          [
+            "A",
+            "4360",
+            "5918",
+            "-16496525",
+            "8804134"
+          ],
+          [
+            "A",
+            "4345",
+            "5945",
+            "-14809710",
+            "9151131"
+          ],
+          ["Z"]
+        ],
+        w: 43200,
+        h: 43200
+      },
+      { commands: [
+        [
+          "M",
+          "x23",
+          "yPos"
+        ],
+        [
+          "A",
+          "g26",
+          "g26",
+          "0",
+          "21600000"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "x24",
+          "g17"
+        ],
+        [
+          "A",
+          "g25",
+          "g25",
+          "0",
+          "21600000"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "x25",
+          "g24"
+        ],
+        [
+          "A",
+          "g12",
+          "g12",
+          "0",
+          "21600000"
+        ],
+        ["Z"]
+      ] },
+      {
+        commands: [
+          [
+            "M",
+            "4693",
+            "26177"
+          ],
+          [
+            "A",
+            "4345",
+            "5945",
+            "5204520",
+            "1585770"
+          ],
+          [
+            "M",
+            "6928",
+            "34899"
+          ],
+          [
+            "A",
+            "4360",
+            "5918",
+            "4416628",
+            "686848"
+          ],
+          [
+            "M",
+            "16478",
+            "39090"
+          ],
+          [
+            "A",
+            "6752",
+            "9215",
+            "8257449",
+            "844866"
+          ],
+          [
+            "M",
+            "28827",
+            "34751"
+          ],
+          [
+            "A",
+            "6752",
+            "9215",
+            "387196",
+            "959901"
+          ],
+          [
+            "M",
+            "34129",
+            "22954"
+          ],
+          [
+            "A",
+            "5785",
+            "7867",
+            "-4217541",
+            "4255042"
+          ],
+          [
+            "M",
+            "41798",
+            "15354"
+          ],
+          [
+            "A",
+            "5333",
+            "7273",
+            "1819082",
+            "1665090"
+          ],
+          [
+            "M",
+            "38324",
+            "5426"
+          ],
+          [
+            "A",
+            "4857",
+            "6595",
+            "-824660",
+            "891534"
+          ],
+          [
+            "M",
+            "29078",
+            "3952"
+          ],
+          [
+            "A",
+            "4857",
+            "6595",
+            "-8950887",
+            "1091722"
+          ],
+          [
+            "M",
+            "22141",
+            "4720"
+          ],
+          [
+            "A",
+            "4365",
+            "5945",
+            "-9809656",
+            "1061181"
+          ],
+          [
+            "M",
+            "14000",
+            "5192"
+          ],
+          [
+            "A",
+            "6753",
+            "9190",
+            "-4002417",
+            "739161"
+          ],
+          [
+            "M",
+            "4127",
+            "15789"
+          ],
+          [
+            "A",
+            "6753",
+            "9190",
+            "9459261",
+            "711490"
+          ]
+        ],
+        w: 43200,
+        h: 43200,
+        fill: "none"
+      }
+    ],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  corner: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj1", "*/ 100000 h ss"],
+      ["maxAdj2", "*/ 100000 w ss"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["x1", "*/ ss a2 100000"],
+      ["dy1", "*/ ss a1 100000"],
+      ["y1", "+- b 0 dy1"],
+      ["cx1", "*/ x1 1 2"],
+      ["cy1", "+/ y1 b 2"],
+      ["d", "+- w 0 h"],
+      ["it", "?: d y1 t"],
+      ["ir", "?: d r x1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "it",
+      "ir",
+      "b"
+    ]
+  },
+  cornerTabs: {
+    av: [],
+    gd: [
+      ["md", "mod w h 0"],
+      ["dx", "*/ 1 md 20"],
+      ["y1", "+- 0 b dx"],
+      ["x1", "+- 0 r dx"]
+    ],
+    paths: [
+      { commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "dx",
+          "t"
+        ],
+        [
+          "L",
+          "l",
+          "dx"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "l",
+          "y1"
+        ],
+        [
+          "L",
+          "dx",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "x1",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "dx"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "r",
+          "y1"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "x1",
+          "b"
+        ],
+        ["Z"]
+      ] }
+    ],
+    rect: [
+      "dx",
+      "dx",
+      "x1",
+      "y1"
+    ]
+  },
+  cube: {
+    av: [["adj", "val 25000"]],
+    gd: [
+      ["a", "pin 0 adj 100000"],
+      ["y1", "*/ ss a 100000"],
+      ["y4", "+- b 0 y1"],
+      ["y2", "*/ y4 1 2"],
+      ["y3", "+/ y1 b 2"],
+      ["x4", "+- r 0 y1"],
+      ["x2", "*/ x4 1 2"],
+      ["x3", "+/ y1 r 2"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "y1"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x4",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "y4"
+          ],
+          [
+            "L",
+            "x4",
+            "b"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "y1"
+          ],
+          [
+            "L",
+            "y1",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          ["Z"]
+        ],
+        fill: "lightenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "y1"
+          ],
+          [
+            "L",
+            "y1",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "y4"
+          ],
+          [
+            "L",
+            "x4",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "l",
+            "y1"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "M",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x4",
+            "b"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "y1",
+      "x4",
+      "b"
+    ]
+  },
+  curvedConnector2: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [[
+        "M",
+        "l",
+        "t"
+      ], [
+        "C",
+        "wd2",
+        "t",
+        "r",
+        "hd2",
+        "r",
+        "b"
+      ]],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  curvedConnector3: {
+    av: [["adj1", "val 50000"]],
+    gd: [
+      ["x2", "*/ w adj1 100000"],
+      ["x1", "+/ l x2 2"],
+      ["x3", "+/ r x2 2"],
+      ["y3", "*/ h 3 4"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "C",
+          "x1",
+          "t",
+          "x2",
+          "hd4",
+          "x2",
+          "vc"
+        ],
+        [
+          "C",
+          "x2",
+          "y3",
+          "x3",
+          "b",
+          "r",
+          "b"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  curvedConnector4: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["x2", "*/ w adj1 100000"],
+      ["x1", "+/ l x2 2"],
+      ["x3", "+/ r x2 2"],
+      ["x4", "+/ x2 x3 2"],
+      ["x5", "+/ x3 r 2"],
+      ["y4", "*/ h adj2 100000"],
+      ["y1", "+/ t y4 2"],
+      ["y2", "+/ t y1 2"],
+      ["y3", "+/ y1 y4 2"],
+      ["y5", "+/ b y4 2"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "C",
+          "x1",
+          "t",
+          "x2",
+          "y2",
+          "x2",
+          "y1"
+        ],
+        [
+          "C",
+          "x2",
+          "y3",
+          "x4",
+          "y4",
+          "x3",
+          "y4"
+        ],
+        [
+          "C",
+          "x5",
+          "y4",
+          "r",
+          "y5",
+          "r",
+          "b"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  curvedConnector5: {
+    av: [
+      ["adj1", "val 50000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 50000"]
+    ],
+    gd: [
+      ["x3", "*/ w adj1 100000"],
+      ["x6", "*/ w adj3 100000"],
+      ["x1", "+/ x3 x6 2"],
+      ["x2", "+/ l x3 2"],
+      ["x4", "+/ x3 x1 2"],
+      ["x5", "+/ x6 x1 2"],
+      ["x7", "+/ x6 r 2"],
+      ["y4", "*/ h adj2 100000"],
+      ["y1", "+/ t y4 2"],
+      ["y2", "+/ t y1 2"],
+      ["y3", "+/ y1 y4 2"],
+      ["y5", "+/ b y4 2"],
+      ["y6", "+/ y5 y4 2"],
+      ["y7", "+/ y5 b 2"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "C",
+          "x2",
+          "t",
+          "x3",
+          "y2",
+          "x3",
+          "y1"
+        ],
+        [
+          "C",
+          "x3",
+          "y3",
+          "x4",
+          "y4",
+          "x1",
+          "y4"
+        ],
+        [
+          "C",
+          "x5",
+          "y4",
+          "x6",
+          "y6",
+          "x6",
+          "y5"
+        ],
+        [
+          "C",
+          "x6",
+          "y7",
+          "x7",
+          "b",
+          "r",
+          "b"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  curvedDownArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 w ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["a1", "pin 0 adj1 100000"],
+      ["th", "*/ ss a1 100000"],
+      ["aw", "*/ ss a2 100000"],
+      ["q1", "+/ th aw 4"],
+      ["wR", "+- wd2 0 q1"],
+      ["q7", "*/ wR 2 1"],
+      ["q8", "*/ q7 q7 1"],
+      ["q9", "*/ th th 1"],
+      ["q10", "+- q8 0 q9"],
+      ["q11", "sqrt q10"],
+      ["idy", "*/ q11 h q7"],
+      ["maxAdj3", "*/ 100000 idy ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["ah", "*/ ss adj3 100000"],
+      ["x3", "+- wR th 0"],
+      ["q2", "*/ h h 1"],
+      ["q3", "*/ ah ah 1"],
+      ["q4", "+- q2 0 q3"],
+      ["q5", "sqrt q4"],
+      ["dx", "*/ q5 wR h"],
+      ["x5", "+- wR dx 0"],
+      ["x7", "+- x3 dx 0"],
+      ["q6", "+- aw 0 th"],
+      ["dh", "*/ q6 1 2"],
+      ["x4", "+- x5 0 dh"],
+      ["x8", "+- x7 dh 0"],
+      ["aw2", "*/ aw 1 2"],
+      ["x6", "+- r 0 aw2"],
+      ["y1", "+- b 0 ah"],
+      ["swAng", "at2 ah dx"],
+      ["mswAng", "+- 0 0 swAng"],
+      ["iy", "+- b 0 idy"],
+      ["ix", "+/ wR x3 2"],
+      ["q12", "*/ th 1 2"],
+      ["dang2", "at2 idy q12"],
+      ["stAng", "+- 3cd4 swAng 0"],
+      ["stAng2", "+- 3cd4 0 dang2"],
+      ["swAng2", "+- dang2 0 cd4"],
+      ["swAng3", "+- cd4 dang2 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "x6",
+            "b"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x5",
+            "y1"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng",
+            "mswAng"
+          ],
+          [
+            "L",
+            "x3",
+            "t"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "3cd4",
+            "swAng"
+          ],
+          [
+            "L",
+            "x8",
+            "y1"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "ix",
+            "iy"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng2",
+            "swAng2"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "cd2",
+            "swAng3"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "ix",
+            "iy"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng2",
+            "swAng2"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "L",
+            "x3",
+            "t"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "3cd4",
+            "swAng"
+          ],
+          [
+            "L",
+            "x8",
+            "y1"
+          ],
+          [
+            "L",
+            "x6",
+            "b"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x5",
+            "y1"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng",
+            "mswAng"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  curvedLeftArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 h ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["a1", "pin 0 adj1 a2"],
+      ["th", "*/ ss a1 100000"],
+      ["aw", "*/ ss a2 100000"],
+      ["q1", "+/ th aw 4"],
+      ["hR", "+- hd2 0 q1"],
+      ["q7", "*/ hR 2 1"],
+      ["q8", "*/ q7 q7 1"],
+      ["q9", "*/ th th 1"],
+      ["q10", "+- q8 0 q9"],
+      ["q11", "sqrt q10"],
+      ["idx", "*/ q11 w q7"],
+      ["maxAdj3", "*/ 100000 idx ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["ah", "*/ ss a3 100000"],
+      ["y3", "+- hR th 0"],
+      ["q2", "*/ w w 1"],
+      ["q3", "*/ ah ah 1"],
+      ["q4", "+- q2 0 q3"],
+      ["q5", "sqrt q4"],
+      ["dy", "*/ q5 hR w"],
+      ["y5", "+- hR dy 0"],
+      ["y7", "+- y3 dy 0"],
+      ["q6", "+- aw 0 th"],
+      ["dh", "*/ q6 1 2"],
+      ["y4", "+- y5 0 dh"],
+      ["y8", "+- y7 dh 0"],
+      ["aw2", "*/ aw 1 2"],
+      ["y6", "+- b 0 aw2"],
+      ["x1", "+- l ah 0"],
+      ["swAng", "at2 ah dy"],
+      ["mswAng", "+- 0 0 swAng"],
+      ["ix", "+- l idx 0"],
+      ["iy", "+/ hR y3 2"],
+      ["q12", "*/ th 1 2"],
+      ["dang2", "at2 idx q12"],
+      ["swAng2", "+- dang2 0 swAng"],
+      ["swAng3", "+- swAng dang2 0"],
+      ["stAng3", "+- 0 0 dang2"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "y6"
+          ],
+          [
+            "L",
+            "x1",
+            "y4"
+          ],
+          [
+            "L",
+            "x1",
+            "y5"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "swAng",
+            "swAng2"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "stAng3",
+            "swAng3"
+          ],
+          [
+            "L",
+            "x1",
+            "y8"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "r",
+            "y3"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "0",
+            "-5400000"
+          ],
+          [
+            "L",
+            "l",
+            "t"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "3cd4",
+            "cd4"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "r",
+            "y3"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "0",
+            "-5400000"
+          ],
+          [
+            "L",
+            "l",
+            "t"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "3cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "r",
+            "y3"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "0",
+            "swAng"
+          ],
+          [
+            "L",
+            "x1",
+            "y8"
+          ],
+          [
+            "L",
+            "l",
+            "y6"
+          ],
+          [
+            "L",
+            "x1",
+            "y4"
+          ],
+          [
+            "L",
+            "x1",
+            "y5"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "swAng",
+            "swAng2"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  curvedRightArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 h ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["a1", "pin 0 adj1 a2"],
+      ["th", "*/ ss a1 100000"],
+      ["aw", "*/ ss a2 100000"],
+      ["q1", "+/ th aw 4"],
+      ["hR", "+- hd2 0 q1"],
+      ["q7", "*/ hR 2 1"],
+      ["q8", "*/ q7 q7 1"],
+      ["q9", "*/ th th 1"],
+      ["q10", "+- q8 0 q9"],
+      ["q11", "sqrt q10"],
+      ["idx", "*/ q11 w q7"],
+      ["maxAdj3", "*/ 100000 idx ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["ah", "*/ ss a3 100000"],
+      ["y3", "+- hR th 0"],
+      ["q2", "*/ w w 1"],
+      ["q3", "*/ ah ah 1"],
+      ["q4", "+- q2 0 q3"],
+      ["q5", "sqrt q4"],
+      ["dy", "*/ q5 hR w"],
+      ["y5", "+- hR dy 0"],
+      ["y7", "+- y3 dy 0"],
+      ["q6", "+- aw 0 th"],
+      ["dh", "*/ q6 1 2"],
+      ["y4", "+- y5 0 dh"],
+      ["y8", "+- y7 dh 0"],
+      ["aw2", "*/ aw 1 2"],
+      ["y6", "+- b 0 aw2"],
+      ["x1", "+- r 0 ah"],
+      ["swAng", "at2 ah dy"],
+      ["stAng", "+- cd2 0 swAng"],
+      ["mswAng", "+- 0 0 swAng"],
+      ["ix", "+- r 0 idx"],
+      ["iy", "+/ hR y3 2"],
+      ["q12", "*/ th 1 2"],
+      ["dang2", "at2 idx q12"],
+      ["swAng2", "+- dang2 0 cd4"],
+      ["swAng3", "+- cd4 dang2 0"],
+      ["stAng3", "+- cd2 0 dang2"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "hR"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "cd2",
+            "mswAng"
+          ],
+          [
+            "L",
+            "x1",
+            "y4"
+          ],
+          [
+            "L",
+            "r",
+            "y6"
+          ],
+          [
+            "L",
+            "x1",
+            "y8"
+          ],
+          [
+            "L",
+            "x1",
+            "y7"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "stAng",
+            "swAng"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "r",
+            "th"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "3cd4",
+            "swAng2"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "stAng3",
+            "swAng3"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "hR"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "cd2",
+            "mswAng"
+          ],
+          [
+            "L",
+            "x1",
+            "y4"
+          ],
+          [
+            "L",
+            "r",
+            "y6"
+          ],
+          [
+            "L",
+            "x1",
+            "y8"
+          ],
+          [
+            "L",
+            "x1",
+            "y7"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "stAng",
+            "swAng"
+          ],
+          [
+            "L",
+            "l",
+            "hR"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "L",
+            "r",
+            "th"
+          ],
+          [
+            "A",
+            "w",
+            "hR",
+            "3cd4",
+            "swAng2"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  curvedUpArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 w ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["a1", "pin 0 adj1 100000"],
+      ["th", "*/ ss a1 100000"],
+      ["aw", "*/ ss a2 100000"],
+      ["q1", "+/ th aw 4"],
+      ["wR", "+- wd2 0 q1"],
+      ["q7", "*/ wR 2 1"],
+      ["q8", "*/ q7 q7 1"],
+      ["q9", "*/ th th 1"],
+      ["q10", "+- q8 0 q9"],
+      ["q11", "sqrt q10"],
+      ["idy", "*/ q11 h q7"],
+      ["maxAdj3", "*/ 100000 idy ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["ah", "*/ ss adj3 100000"],
+      ["x3", "+- wR th 0"],
+      ["q2", "*/ h h 1"],
+      ["q3", "*/ ah ah 1"],
+      ["q4", "+- q2 0 q3"],
+      ["q5", "sqrt q4"],
+      ["dx", "*/ q5 wR h"],
+      ["x5", "+- wR dx 0"],
+      ["x7", "+- x3 dx 0"],
+      ["q6", "+- aw 0 th"],
+      ["dh", "*/ q6 1 2"],
+      ["x4", "+- x5 0 dh"],
+      ["x8", "+- x7 dh 0"],
+      ["aw2", "*/ aw 1 2"],
+      ["x6", "+- r 0 aw2"],
+      ["y1", "+- t ah 0"],
+      ["swAng", "at2 ah dx"],
+      ["mswAng", "+- 0 0 swAng"],
+      ["iy", "+- t idy 0"],
+      ["ix", "+/ wR x3 2"],
+      ["q12", "*/ th 1 2"],
+      ["dang2", "at2 idy q12"],
+      ["swAng2", "+- dang2 0 swAng"],
+      ["mswAng2", "+- 0 0 swAng2"],
+      ["stAng3", "+- cd4 0 swAng"],
+      ["swAng3", "+- swAng dang2 0"],
+      ["stAng2", "+- cd4 0 dang2"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "x6",
+            "t"
+          ],
+          [
+            "L",
+            "x8",
+            "y1"
+          ],
+          [
+            "L",
+            "x7",
+            "y1"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng3",
+            "swAng3"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng2",
+            "swAng2"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "wR",
+            "b"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "th",
+            "t"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "cd2",
+            "-5400000"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "ix",
+            "iy"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng2",
+            "swAng2"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x6",
+            "t"
+          ],
+          [
+            "L",
+            "x8",
+            "y1"
+          ],
+          [
+            "L",
+            "x7",
+            "y1"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "stAng3",
+            "swAng"
+          ],
+          [
+            "L",
+            "wR",
+            "b"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "th",
+            "t"
+          ],
+          [
+            "A",
+            "wR",
+            "h",
+            "cd2",
+            "-5400000"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  decagon: {
+    av: [["vf", "val 105146"]],
+    gd: [
+      ["shd2", "*/ hd2 vf 100000"],
+      ["dx1", "cos wd2 2160000"],
+      ["dx2", "cos wd2 4320000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["dy1", "sin shd2 4320000"],
+      ["dy2", "sin shd2 2160000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"],
+      ["y4", "+- vc dy1 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "x4",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "x2",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y2",
+      "x4",
+      "y3"
+    ]
+  },
+  diagStripe: {
+    av: [["adj", "val 50000"]],
+    gd: [
+      ["a", "pin 0 adj 100000"],
+      ["x2", "*/ w a 100000"],
+      ["x1", "*/ x2 1 2"],
+      ["x3", "+/ x2 r 2"],
+      ["y2", "*/ h a 100000"],
+      ["y1", "*/ y2 1 2"],
+      ["y3", "+/ y2 b 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "x3",
+      "y3"
+    ]
+  },
+  diamond: {
+    av: [],
+    gd: [["ir", "*/ w 3 4"], ["ib", "*/ h 3 4"]],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "wd4",
+      "hd4",
+      "ir",
+      "ib"
+    ]
+  },
+  dodecagon: {
+    av: [],
+    gd: [
+      ["x1", "*/ w 2894 21600"],
+      ["x2", "*/ w 7906 21600"],
+      ["x3", "*/ w 13694 21600"],
+      ["x4", "*/ w 18706 21600"],
+      ["y1", "*/ h 2894 21600"],
+      ["y2", "*/ h 7906 21600"],
+      ["y3", "*/ h 13694 21600"],
+      ["y4", "*/ h 18706 21600"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x3",
+        "t"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "y3"
+      ],
+      [
+        "L",
+        "x4",
+        "y4"
+      ],
+      [
+        "L",
+        "x3",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      [
+        "L",
+        "l",
+        "y3"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x4",
+      "y4"
+    ]
+  },
+  donut: {
+    av: [["adj", "val 25000"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dr", "*/ ss a 100000"],
+      ["iwd2", "+- wd2 0 dr"],
+      ["ihd2", "+- hd2 0 dr"],
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "0",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd4",
+        "cd4"
+      ],
+      ["Z"],
+      [
+        "M",
+        "dr",
+        "vc"
+      ],
+      [
+        "A",
+        "iwd2",
+        "ihd2",
+        "cd2",
+        "-5400000"
+      ],
+      [
+        "A",
+        "iwd2",
+        "ihd2",
+        "cd4",
+        "-5400000"
+      ],
+      [
+        "A",
+        "iwd2",
+        "ihd2",
+        "0",
+        "-5400000"
+      ],
+      [
+        "A",
+        "iwd2",
+        "ihd2",
+        "3cd4",
+        "-5400000"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  doubleWave: {
+    av: [["adj1", "val 6250"], ["adj2", "val 0"]],
+    gd: [
+      ["a1", "pin 0 adj1 12500"],
+      ["a2", "pin -10000 adj2 10000"],
+      ["y1", "*/ h a1 100000"],
+      ["dy2", "*/ y1 10 3"],
+      ["y2", "+- y1 0 dy2"],
+      ["y3", "+- y1 dy2 0"],
+      ["y4", "+- b 0 y1"],
+      ["y5", "+- y4 0 dy2"],
+      ["y6", "+- y4 dy2 0"],
+      ["dx1", "*/ w a2 100000"],
+      ["of2", "*/ w a2 50000"],
+      ["x1", "abs dx1"],
+      ["dx2", "?: of2 0 of2"],
+      ["x2", "+- l 0 dx2"],
+      ["dx8", "?: of2 of2 0"],
+      ["x8", "+- r 0 dx8"],
+      ["dx3", "+/ dx2 x8 6"],
+      ["x3", "+- x2 dx3 0"],
+      ["dx4", "+/ dx2 x8 3"],
+      ["x4", "+- x2 dx4 0"],
+      ["x5", "+/ x2 x8 2"],
+      ["x6", "+- x5 dx3 0"],
+      ["x7", "+/ x6 x8 2"],
+      ["x9", "+- l dx8 0"],
+      ["x15", "+- r dx2 0"],
+      ["x10", "+- x9 dx3 0"],
+      ["x11", "+- x9 dx4 0"],
+      ["x12", "+/ x9 x15 2"],
+      ["x13", "+- x12 dx3 0"],
+      ["x14", "+/ x13 x15 2"],
+      ["x16", "+- r 0 x1"],
+      ["xAdj", "+- hc dx1 0"],
+      ["il", "max x2 x9"],
+      ["ir", "min x8 x15"],
+      ["it", "*/ h a1 50000"],
+      ["ib", "+- b 0 it"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x2",
+        "y1"
+      ],
+      [
+        "C",
+        "x3",
+        "y2",
+        "x4",
+        "y3",
+        "x5",
+        "y1"
+      ],
+      [
+        "C",
+        "x6",
+        "y2",
+        "x7",
+        "y3",
+        "x8",
+        "y1"
+      ],
+      [
+        "L",
+        "x15",
+        "y4"
+      ],
+      [
+        "C",
+        "x14",
+        "y6",
+        "x13",
+        "y5",
+        "x12",
+        "y4"
+      ],
+      [
+        "C",
+        "x11",
+        "y6",
+        "x10",
+        "y5",
+        "x9",
+        "y4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  downArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 100000 h ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["dy1", "*/ ss a2 100000"],
+      ["y1", "+- b 0 dy1"],
+      ["dx1", "*/ w a1 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc dx1 0"],
+      ["dy2", "*/ x1 dy1 wd2"],
+      ["y2", "+- y1 dy2 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "y1"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "t",
+      "x2",
+      "y2"
+    ]
+  },
+  downArrowCallout: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 64977"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 w ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "*/ 100000 h ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q2", "*/ a3 ss h"],
+      ["maxAdj4", "+- 100000 0 q2"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["dx1", "*/ ss a2 100000"],
+      ["dx2", "*/ ss a1 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["dy3", "*/ ss a3 100000"],
+      ["y3", "+- b 0 dy3"],
+      ["y2", "*/ h a4 100000"],
+      ["y1", "*/ y2 1 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "y2"
+    ]
+  },
+  ellipse: {
+    av: [],
+    gd: [
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "0",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd4",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  ellipseRibbon: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 12500"]
+    ],
+    gd: [
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 25000 adj2 75000"],
+      ["q10", "+- 100000 0 a1"],
+      ["q11", "*/ q10 1 2"],
+      ["q12", "+- a1 0 q11"],
+      ["minAdj3", "max 0 q12"],
+      ["a3", "pin minAdj3 adj3 a1"],
+      ["dx2", "*/ w a2 200000"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- x2 wd8 0"],
+      ["x4", "+- r 0 x3"],
+      ["x5", "+- r 0 x2"],
+      ["x6", "+- r 0 wd8"],
+      ["dy1", "*/ h a3 100000"],
+      ["f1", "*/ 4 dy1 w"],
+      ["q1", "*/ x3 x3 w"],
+      ["q2", "+- x3 0 q1"],
+      ["y1", "*/ f1 q2 1"],
+      ["cx1", "*/ x3 1 2"],
+      ["cy1", "*/ f1 cx1 1"],
+      ["cx2", "+- r 0 cx1"],
+      ["q1", "*/ h a1 100000"],
+      ["dy3", "+- q1 0 dy1"],
+      ["q3", "*/ x2 x2 w"],
+      ["q4", "+- x2 0 q3"],
+      ["q5", "*/ f1 q4 1"],
+      ["y3", "+- q5 dy3 0"],
+      ["q6", "+- dy1 dy3 y3"],
+      ["q7", "+- q6 dy1 0"],
+      ["cy3", "+- q7 dy3 0"],
+      ["rh", "+- b 0 q1"],
+      ["q8", "*/ dy1 14 16"],
+      ["y2", "+/ q8 rh 2"],
+      ["y5", "+- q5 rh 0"],
+      ["y6", "+- y3 rh 0"],
+      ["cx4", "*/ x2 1 2"],
+      ["q9", "*/ f1 cx4 1"],
+      ["cy4", "+- q9 rh 0"],
+      ["cx5", "+- r 0 cx4"],
+      ["cy6", "+- cy3 rh 0"],
+      ["y7", "+- y1 dy3 0"],
+      ["cy7", "+- q1 q1 y7"],
+      ["y8", "+- b 0 dy1"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "Q",
+            "cx1",
+            "cy1",
+            "x3",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y3"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy3",
+            "x5",
+            "y3"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "Q",
+            "cx2",
+            "cy1",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "x6",
+            "y2"
+          ],
+          [
+            "L",
+            "r",
+            "rh"
+          ],
+          [
+            "Q",
+            "cx5",
+            "cy4",
+            "x5",
+            "y5"
+          ],
+          [
+            "L",
+            "x5",
+            "y6"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy6",
+            "x2",
+            "y6"
+          ],
+          [
+            "L",
+            "x2",
+            "y5"
+          ],
+          [
+            "Q",
+            "cx4",
+            "cy4",
+            "l",
+            "rh"
+          ],
+          [
+            "L",
+            "wd8",
+            "y2"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x3",
+            "y7"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y3"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy3",
+            "x5",
+            "y3"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x4",
+            "y7"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy7",
+            "x3",
+            "y7"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "Q",
+            "cx1",
+            "cy1",
+            "x3",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y3"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy3",
+            "x5",
+            "y3"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "Q",
+            "cx2",
+            "cy1",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "x6",
+            "y2"
+          ],
+          [
+            "L",
+            "r",
+            "rh"
+          ],
+          [
+            "Q",
+            "cx5",
+            "cy4",
+            "x5",
+            "y5"
+          ],
+          [
+            "L",
+            "x5",
+            "y6"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy6",
+            "x2",
+            "y6"
+          ],
+          [
+            "L",
+            "x2",
+            "y5"
+          ],
+          [
+            "Q",
+            "cx4",
+            "cy4",
+            "l",
+            "rh"
+          ],
+          [
+            "L",
+            "wd8",
+            "y2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x2",
+            "y5"
+          ],
+          [
+            "L",
+            "x2",
+            "y3"
+          ],
+          [
+            "M",
+            "x5",
+            "y3"
+          ],
+          [
+            "L",
+            "x5",
+            "y5"
+          ],
+          [
+            "M",
+            "x3",
+            "y1"
+          ],
+          [
+            "L",
+            "x3",
+            "y7"
+          ],
+          [
+            "M",
+            "x4",
+            "y7"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "x2",
+      "q1",
+      "x5",
+      "y6"
+    ]
+  },
+  ellipseRibbon2: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 12500"]
+    ],
+    gd: [
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 25000 adj2 75000"],
+      ["q10", "+- 100000 0 a1"],
+      ["q11", "*/ q10 1 2"],
+      ["q12", "+- a1 0 q11"],
+      ["minAdj3", "max 0 q12"],
+      ["a3", "pin minAdj3 adj3 a1"],
+      ["dx2", "*/ w a2 200000"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- x2 wd8 0"],
+      ["x4", "+- r 0 x3"],
+      ["x5", "+- r 0 x2"],
+      ["x6", "+- r 0 wd8"],
+      ["dy1", "*/ h a3 100000"],
+      ["f1", "*/ 4 dy1 w"],
+      ["q1", "*/ x3 x3 w"],
+      ["q2", "+- x3 0 q1"],
+      ["u1", "*/ f1 q2 1"],
+      ["y1", "+- b 0 u1"],
+      ["cx1", "*/ x3 1 2"],
+      ["cu1", "*/ f1 cx1 1"],
+      ["cy1", "+- b 0 cu1"],
+      ["cx2", "+- r 0 cx1"],
+      ["q1", "*/ h a1 100000"],
+      ["dy3", "+- q1 0 dy1"],
+      ["q3", "*/ x2 x2 w"],
+      ["q4", "+- x2 0 q3"],
+      ["q5", "*/ f1 q4 1"],
+      ["u3", "+- q5 dy3 0"],
+      ["y3", "+- b 0 u3"],
+      ["q6", "+- dy1 dy3 u3"],
+      ["q7", "+- q6 dy1 0"],
+      ["cu3", "+- q7 dy3 0"],
+      ["cy3", "+- b 0 cu3"],
+      ["rh", "+- b 0 q1"],
+      ["q8", "*/ dy1 14 16"],
+      ["u2", "+/ q8 rh 2"],
+      ["y2", "+- b 0 u2"],
+      ["u5", "+- q5 rh 0"],
+      ["y5", "+- b 0 u5"],
+      ["u6", "+- u3 rh 0"],
+      ["y6", "+- b 0 u6"],
+      ["cx4", "*/ x2 1 2"],
+      ["q9", "*/ f1 cx4 1"],
+      ["cu4", "+- q9 rh 0"],
+      ["cy4", "+- b 0 cu4"],
+      ["cx5", "+- r 0 cx4"],
+      ["cu6", "+- cu3 rh 0"],
+      ["cy6", "+- b 0 cu6"],
+      ["u7", "+- u1 dy3 0"],
+      ["y7", "+- b 0 u7"],
+      ["cu7", "+- q1 q1 u7"],
+      ["cy7", "+- b 0 cu7"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "b"
+          ],
+          [
+            "Q",
+            "cx1",
+            "cy1",
+            "x3",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y3"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy3",
+            "x5",
+            "y3"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "Q",
+            "cx2",
+            "cy1",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "x6",
+            "y2"
+          ],
+          [
+            "L",
+            "r",
+            "q1"
+          ],
+          [
+            "Q",
+            "cx5",
+            "cy4",
+            "x5",
+            "y5"
+          ],
+          [
+            "L",
+            "x5",
+            "y6"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy6",
+            "x2",
+            "y6"
+          ],
+          [
+            "L",
+            "x2",
+            "y5"
+          ],
+          [
+            "Q",
+            "cx4",
+            "cy4",
+            "l",
+            "q1"
+          ],
+          [
+            "L",
+            "wd8",
+            "y2"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x3",
+            "y7"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "L",
+            "x2",
+            "y3"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy3",
+            "x5",
+            "y3"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x4",
+            "y7"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy7",
+            "x3",
+            "y7"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "b"
+          ],
+          [
+            "L",
+            "wd8",
+            "y2"
+          ],
+          [
+            "L",
+            "l",
+            "q1"
+          ],
+          [
+            "Q",
+            "cx4",
+            "cy4",
+            "x2",
+            "y5"
+          ],
+          [
+            "L",
+            "x2",
+            "y6"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy6",
+            "x5",
+            "y6"
+          ],
+          [
+            "L",
+            "x5",
+            "y5"
+          ],
+          [
+            "Q",
+            "cx5",
+            "cy4",
+            "r",
+            "q1"
+          ],
+          [
+            "L",
+            "x6",
+            "y2"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "Q",
+            "cx2",
+            "cy1",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x5",
+            "y3"
+          ],
+          [
+            "Q",
+            "hc",
+            "cy3",
+            "x2",
+            "y3"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "Q",
+            "cx1",
+            "cy1",
+            "l",
+            "b"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x2",
+            "y3"
+          ],
+          [
+            "L",
+            "x2",
+            "y5"
+          ],
+          [
+            "M",
+            "x5",
+            "y5"
+          ],
+          [
+            "L",
+            "x5",
+            "y3"
+          ],
+          [
+            "M",
+            "x3",
+            "y7"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "M",
+            "x4",
+            "y1"
+          ],
+          [
+            "L",
+            "x4",
+            "y7"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "x2",
+      "y6",
+      "x5",
+      "rh"
+    ]
+  },
+  flowChartAlternateProcess: {
+    av: [],
+    gd: [
+      ["x2", "+- r 0 ssd6"],
+      ["y2", "+- b 0 ssd6"],
+      ["il", "*/ ssd6 29289 100000"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "ssd6"
+      ],
+      [
+        "A",
+        "ssd6",
+        "ssd6",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "A",
+        "ssd6",
+        "ssd6",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "A",
+        "ssd6",
+        "ssd6",
+        "0",
+        "cd4"
+      ],
+      [
+        "L",
+        "ssd6",
+        "b"
+      ],
+      [
+        "A",
+        "ssd6",
+        "ssd6",
+        "cd4",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartCollate: {
+    av: [],
+    gd: [["ir", "*/ w 3 4"], ["ib", "*/ h 3 4"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "2",
+          "0"
+        ],
+        [
+          "L",
+          "1",
+          "1"
+        ],
+        [
+          "L",
+          "2",
+          "2"
+        ],
+        [
+          "L",
+          "0",
+          "2"
+        ],
+        [
+          "L",
+          "1",
+          "1"
+        ],
+        ["Z"]
+      ],
+      w: 2,
+      h: 2
+    }],
+    rect: [
+      "wd4",
+      "hd4",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartConnector: {
+    av: [],
+    gd: [
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "0",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd4",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartDecision: {
+    av: [],
+    gd: [["ir", "*/ w 3 4"], ["ib", "*/ h 3 4"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "1"
+        ],
+        [
+          "L",
+          "1",
+          "0"
+        ],
+        [
+          "L",
+          "2",
+          "1"
+        ],
+        [
+          "L",
+          "1",
+          "2"
+        ],
+        ["Z"]
+      ],
+      w: 2,
+      h: 2
+    }],
+    rect: [
+      "wd4",
+      "hd4",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartDelay: {
+    av: [],
+    gd: [
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "3cd4",
+        "cd2"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartDisplay: {
+    av: [],
+    gd: [["x2", "*/ w 5 6"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "3"
+        ],
+        [
+          "L",
+          "1",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "0"
+        ],
+        [
+          "A",
+          "1",
+          "3",
+          "3cd4",
+          "cd2"
+        ],
+        [
+          "L",
+          "1",
+          "6"
+        ],
+        ["Z"]
+      ],
+      w: 6,
+      h: 6
+    }],
+    rect: [
+      "wd6",
+      "t",
+      "x2",
+      "b"
+    ]
+  },
+  flowChartDocument: {
+    av: [],
+    gd: [["y1", "*/ h 17322 21600"], ["y2", "*/ h 20172 21600"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "21600",
+          "0"
+        ],
+        [
+          "L",
+          "21600",
+          "17322"
+        ],
+        [
+          "C",
+          "10800",
+          "17322",
+          "10800",
+          "23922",
+          "0",
+          "20172"
+        ],
+        ["Z"]
+      ],
+      w: 21600,
+      h: 21600
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "y1"
+    ]
+  },
+  flowChartExtract: {
+    av: [],
+    gd: [["x2", "*/ w 3 4"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "2"
+        ],
+        [
+          "L",
+          "1",
+          "0"
+        ],
+        [
+          "L",
+          "2",
+          "2"
+        ],
+        ["Z"]
+      ],
+      w: 2,
+      h: 2
+    }],
+    rect: [
+      "wd4",
+      "vc",
+      "x2",
+      "b"
+    ]
+  },
+  flowChartInputOutput: {
+    av: [],
+    gd: [
+      ["x3", "*/ w 2 5"],
+      ["x4", "*/ w 3 5"],
+      ["x5", "*/ w 4 5"],
+      ["x6", "*/ w 9 10"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "5"
+        ],
+        [
+          "L",
+          "1",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "0"
+        ],
+        [
+          "L",
+          "4",
+          "5"
+        ],
+        ["Z"]
+      ],
+      w: 5,
+      h: 5
+    }],
+    rect: [
+      "wd5",
+      "t",
+      "x5",
+      "b"
+    ]
+  },
+  flowChartInternalStorage: {
+    av: [],
+    gd: [],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "1"
+          ],
+          [
+            "L",
+            "0",
+            "1"
+          ],
+          ["Z"]
+        ],
+        w: 1,
+        h: 1,
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "8"
+          ],
+          [
+            "M",
+            "0",
+            "1"
+          ],
+          [
+            "L",
+            "8",
+            "1"
+          ]
+        ],
+        w: 8,
+        h: 8,
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "1"
+          ],
+          [
+            "L",
+            "0",
+            "1"
+          ],
+          ["Z"]
+        ],
+        w: 1,
+        h: 1,
+        fill: "none"
+      }
+    ],
+    rect: [
+      "wd8",
+      "hd8",
+      "r",
+      "b"
+    ]
+  },
+  flowChartMagneticDisk: {
+    av: [],
+    gd: [["y3", "*/ h 5 6"]],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "1"
+          ],
+          [
+            "A",
+            "3",
+            "1",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "L",
+            "6",
+            "5"
+          ],
+          [
+            "A",
+            "3",
+            "1",
+            "0",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        w: 6,
+        h: 6,
+        stroke: false
+      },
+      {
+        commands: [[
+          "M",
+          "6",
+          "1"
+        ], [
+          "A",
+          "3",
+          "1",
+          "0",
+          "cd2"
+        ]],
+        w: 6,
+        h: 6,
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "1"
+          ],
+          [
+            "A",
+            "3",
+            "1",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "L",
+            "6",
+            "5"
+          ],
+          [
+            "A",
+            "3",
+            "1",
+            "0",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        w: 6,
+        h: 6,
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "hd3",
+      "r",
+      "y3"
+    ]
+  },
+  flowChartMagneticDrum: {
+    av: [],
+    gd: [["x2", "*/ w 2 3"]],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "5",
+            "0"
+          ],
+          [
+            "A",
+            "1",
+            "3",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "1",
+            "6"
+          ],
+          [
+            "A",
+            "1",
+            "3",
+            "cd4",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        w: 6,
+        h: 6,
+        stroke: false
+      },
+      {
+        commands: [[
+          "M",
+          "5",
+          "6"
+        ], [
+          "A",
+          "1",
+          "3",
+          "cd4",
+          "cd2"
+        ]],
+        w: 6,
+        h: 6,
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "5",
+            "0"
+          ],
+          [
+            "A",
+            "1",
+            "3",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "1",
+            "6"
+          ],
+          [
+            "A",
+            "1",
+            "3",
+            "cd4",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        w: 6,
+        h: 6,
+        fill: "none"
+      }
+    ],
+    rect: [
+      "wd6",
+      "t",
+      "x2",
+      "b"
+    ]
+  },
+  flowChartMagneticTape: {
+    av: [],
+    gd: [
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"],
+      ["ang1", "at2 w h"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "hc",
+        "b"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd4",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "0",
+        "ang1"
+      ],
+      [
+        "L",
+        "r",
+        "ib"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartManualInput: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "1"
+        ],
+        [
+          "L",
+          "5",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "5"
+        ],
+        [
+          "L",
+          "0",
+          "5"
+        ],
+        ["Z"]
+      ],
+      w: 5,
+      h: 5
+    }],
+    rect: [
+      "l",
+      "hd5",
+      "r",
+      "b"
+    ]
+  },
+  flowChartManualOperation: {
+    av: [],
+    gd: [["x3", "*/ w 4 5"], ["x4", "*/ w 9 10"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "0"
+        ],
+        [
+          "L",
+          "4",
+          "5"
+        ],
+        [
+          "L",
+          "1",
+          "5"
+        ],
+        ["Z"]
+      ],
+      w: 5,
+      h: 5
+    }],
+    rect: [
+      "wd5",
+      "t",
+      "x3",
+      "b"
+    ]
+  },
+  flowChartMerge: {
+    av: [],
+    gd: [["x2", "*/ w 3 4"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "2",
+          "0"
+        ],
+        [
+          "L",
+          "1",
+          "2"
+        ],
+        ["Z"]
+      ],
+      w: 2,
+      h: 2
+    }],
+    rect: [
+      "wd4",
+      "t",
+      "x2",
+      "vc"
+    ]
+  },
+  flowChartMultidocument: {
+    av: [],
+    gd: [
+      ["y2", "*/ h 3675 21600"],
+      ["y8", "*/ h 20782 21600"],
+      ["x3", "*/ w 9298 21600"],
+      ["x4", "*/ w 12286 21600"],
+      ["x5", "*/ w 18595 21600"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "20782"
+          ],
+          [
+            "C",
+            "9298",
+            "23542",
+            "9298",
+            "18022",
+            "18595",
+            "18022"
+          ],
+          [
+            "L",
+            "18595",
+            "3675"
+          ],
+          [
+            "L",
+            "0",
+            "3675"
+          ],
+          ["Z"],
+          [
+            "M",
+            "1532",
+            "3675"
+          ],
+          [
+            "L",
+            "1532",
+            "1815"
+          ],
+          [
+            "L",
+            "20000",
+            "1815"
+          ],
+          [
+            "L",
+            "20000",
+            "16252"
+          ],
+          [
+            "C",
+            "19298",
+            "16252",
+            "18595",
+            "16352",
+            "18595",
+            "16352"
+          ],
+          [
+            "L",
+            "18595",
+            "3675"
+          ],
+          ["Z"],
+          [
+            "M",
+            "2972",
+            "1815"
+          ],
+          [
+            "L",
+            "2972",
+            "0"
+          ],
+          [
+            "L",
+            "21600",
+            "0"
+          ],
+          [
+            "L",
+            "21600",
+            "14392"
+          ],
+          [
+            "C",
+            "20800",
+            "14392",
+            "20000",
+            "14467",
+            "20000",
+            "14467"
+          ],
+          [
+            "L",
+            "20000",
+            "1815"
+          ],
+          ["Z"]
+        ],
+        w: 21600,
+        h: 21600,
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "3675"
+          ],
+          [
+            "L",
+            "18595",
+            "3675"
+          ],
+          [
+            "L",
+            "18595",
+            "18022"
+          ],
+          [
+            "C",
+            "9298",
+            "18022",
+            "9298",
+            "23542",
+            "0",
+            "20782"
+          ],
+          ["Z"],
+          [
+            "M",
+            "1532",
+            "3675"
+          ],
+          [
+            "L",
+            "1532",
+            "1815"
+          ],
+          [
+            "L",
+            "20000",
+            "1815"
+          ],
+          [
+            "L",
+            "20000",
+            "16252"
+          ],
+          [
+            "C",
+            "19298",
+            "16252",
+            "18595",
+            "16352",
+            "18595",
+            "16352"
+          ],
+          [
+            "M",
+            "2972",
+            "1815"
+          ],
+          [
+            "L",
+            "2972",
+            "0"
+          ],
+          [
+            "L",
+            "21600",
+            "0"
+          ],
+          [
+            "L",
+            "21600",
+            "14392"
+          ],
+          [
+            "C",
+            "20800",
+            "14392",
+            "20000",
+            "14467",
+            "20000",
+            "14467"
+          ]
+        ],
+        w: 21600,
+        h: 21600,
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "20782"
+          ],
+          [
+            "C",
+            "9298",
+            "23542",
+            "9298",
+            "18022",
+            "18595",
+            "18022"
+          ],
+          [
+            "L",
+            "18595",
+            "16352"
+          ],
+          [
+            "C",
+            "18595",
+            "16352",
+            "19298",
+            "16252",
+            "20000",
+            "16252"
+          ],
+          [
+            "L",
+            "20000",
+            "14467"
+          ],
+          [
+            "C",
+            "20000",
+            "14467",
+            "20800",
+            "14392",
+            "21600",
+            "14392"
+          ],
+          [
+            "L",
+            "21600",
+            "0"
+          ],
+          [
+            "L",
+            "2972",
+            "0"
+          ],
+          [
+            "L",
+            "2972",
+            "1815"
+          ],
+          [
+            "L",
+            "1532",
+            "1815"
+          ],
+          [
+            "L",
+            "1532",
+            "3675"
+          ],
+          [
+            "L",
+            "0",
+            "3675"
+          ],
+          ["Z"]
+        ],
+        w: 21600,
+        h: 21600,
+        fill: "none",
+        stroke: false
+      }
+    ],
+    rect: [
+      "l",
+      "y2",
+      "x5",
+      "y8"
+    ]
+  },
+  flowChartOfflineStorage: {
+    av: [],
+    gd: [["x4", "*/ w 3 4"]],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "0"
+          ],
+          [
+            "L",
+            "2",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "2"
+          ],
+          ["Z"]
+        ],
+        w: 2,
+        h: 2,
+        stroke: false
+      },
+      {
+        commands: [[
+          "M",
+          "2",
+          "4"
+        ], [
+          "L",
+          "3",
+          "4"
+        ]],
+        w: 5,
+        h: 5,
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "0"
+          ],
+          [
+            "L",
+            "2",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "2"
+          ],
+          ["Z"]
+        ],
+        w: 2,
+        h: 2,
+        fill: "none"
+      }
+    ],
+    rect: [
+      "wd4",
+      "t",
+      "x4",
+      "vc"
+    ]
+  },
+  flowChartOffpageConnector: {
+    av: [],
+    gd: [["y1", "*/ h 4 5"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "10",
+          "0"
+        ],
+        [
+          "L",
+          "10",
+          "8"
+        ],
+        [
+          "L",
+          "5",
+          "10"
+        ],
+        [
+          "L",
+          "0",
+          "8"
+        ],
+        ["Z"]
+      ],
+      w: 10,
+      h: 10
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "y1"
+    ]
+  },
+  flowChartOnlineStorage: {
+    av: [],
+    gd: [["x2", "*/ w 5 6"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "1",
+          "0"
+        ],
+        [
+          "L",
+          "6",
+          "0"
+        ],
+        [
+          "A",
+          "1",
+          "3",
+          "3cd4",
+          "-10800000"
+        ],
+        [
+          "L",
+          "1",
+          "6"
+        ],
+        [
+          "A",
+          "1",
+          "3",
+          "cd4",
+          "cd2"
+        ],
+        ["Z"]
+      ],
+      w: 6,
+      h: 6
+    }],
+    rect: [
+      "wd6",
+      "t",
+      "x2",
+      "b"
+    ]
+  },
+  flowChartOr: {
+    av: [],
+    gd: [
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "vc"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "3cd4",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd4",
+            "cd4"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "hc",
+            "t"
+          ],
+          [
+            "L",
+            "hc",
+            "b"
+          ],
+          [
+            "M",
+            "l",
+            "vc"
+          ],
+          [
+            "L",
+            "r",
+            "vc"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "vc"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "3cd4",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd4",
+            "cd4"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartPredefinedProcess: {
+    av: [],
+    gd: [["x2", "*/ w 7 8"]],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "1"
+          ],
+          [
+            "L",
+            "0",
+            "1"
+          ],
+          ["Z"]
+        ],
+        w: 1,
+        h: 1,
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "8"
+          ],
+          [
+            "M",
+            "7",
+            "0"
+          ],
+          [
+            "L",
+            "7",
+            "8"
+          ]
+        ],
+        w: 8,
+        h: 8,
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "1",
+            "1"
+          ],
+          [
+            "L",
+            "0",
+            "1"
+          ],
+          ["Z"]
+        ],
+        w: 1,
+        h: 1,
+        fill: "none"
+      }
+    ],
+    rect: [
+      "wd8",
+      "t",
+      "x2",
+      "b"
+    ]
+  },
+  flowChartPreparation: {
+    av: [],
+    gd: [["x2", "*/ w 4 5"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "5"
+        ],
+        [
+          "L",
+          "2",
+          "0"
+        ],
+        [
+          "L",
+          "8",
+          "0"
+        ],
+        [
+          "L",
+          "10",
+          "5"
+        ],
+        [
+          "L",
+          "8",
+          "10"
+        ],
+        [
+          "L",
+          "2",
+          "10"
+        ],
+        ["Z"]
+      ],
+      w: 10,
+      h: 10
+    }],
+    rect: [
+      "wd5",
+      "t",
+      "x2",
+      "b"
+    ]
+  },
+  flowChartProcess: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "0"
+        ],
+        [
+          "L",
+          "1",
+          "0"
+        ],
+        [
+          "L",
+          "1",
+          "1"
+        ],
+        [
+          "L",
+          "0",
+          "1"
+        ],
+        ["Z"]
+      ],
+      w: 1,
+      h: 1
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  flowChartPunchedCard: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "1"
+        ],
+        [
+          "L",
+          "1",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "0"
+        ],
+        [
+          "L",
+          "5",
+          "5"
+        ],
+        [
+          "L",
+          "0",
+          "5"
+        ],
+        ["Z"]
+      ],
+      w: 5,
+      h: 5
+    }],
+    rect: [
+      "l",
+      "hd5",
+      "r",
+      "b"
+    ]
+  },
+  flowChartPunchedTape: {
+    av: [],
+    gd: [["y2", "*/ h 9 10"], ["ib", "*/ h 4 5"]],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "0",
+          "2"
+        ],
+        [
+          "A",
+          "5",
+          "2",
+          "cd2",
+          "-10800000"
+        ],
+        [
+          "A",
+          "5",
+          "2",
+          "cd2",
+          "cd2"
+        ],
+        [
+          "L",
+          "20",
+          "18"
+        ],
+        [
+          "A",
+          "5",
+          "2",
+          "0",
+          "-10800000"
+        ],
+        [
+          "A",
+          "5",
+          "2",
+          "0",
+          "cd2"
+        ],
+        ["Z"]
+      ],
+      w: 20,
+      h: 20
+    }],
+    rect: [
+      "l",
+      "hd5",
+      "r",
+      "ib"
+    ]
+  },
+  flowChartSort: {
+    av: [],
+    gd: [["ir", "*/ w 3 4"], ["ib", "*/ h 3 4"]],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "1"
+          ],
+          [
+            "L",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "2",
+            "1"
+          ],
+          [
+            "L",
+            "1",
+            "2"
+          ],
+          ["Z"]
+        ],
+        w: 2,
+        h: 2,
+        stroke: false
+      },
+      {
+        commands: [[
+          "M",
+          "0",
+          "1"
+        ], [
+          "L",
+          "2",
+          "1"
+        ]],
+        w: 2,
+        h: 2,
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "0",
+            "1"
+          ],
+          [
+            "L",
+            "1",
+            "0"
+          ],
+          [
+            "L",
+            "2",
+            "1"
+          ],
+          [
+            "L",
+            "1",
+            "2"
+          ],
+          ["Z"]
+        ],
+        w: 2,
+        h: 2,
+        fill: "none"
+      }
+    ],
+    rect: [
+      "wd4",
+      "hd4",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartSummingJunction: {
+    av: [],
+    gd: [
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "vc"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "3cd4",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd4",
+            "cd4"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "il",
+            "it"
+          ],
+          [
+            "L",
+            "ir",
+            "ib"
+          ],
+          [
+            "M",
+            "ir",
+            "it"
+          ],
+          [
+            "L",
+            "il",
+            "ib"
+          ]
+        ],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "vc"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "3cd4",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd4",
+            "cd4"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  flowChartTerminator: {
+    av: [],
+    gd: [
+      ["il", "*/ w 1018 21600"],
+      ["ir", "*/ w 20582 21600"],
+      ["it", "*/ h 3163 21600"],
+      ["ib", "*/ h 18437 21600"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "3475",
+          "0"
+        ],
+        [
+          "L",
+          "18125",
+          "0"
+        ],
+        [
+          "A",
+          "3475",
+          "10800",
+          "3cd4",
+          "cd2"
+        ],
+        [
+          "L",
+          "3475",
+          "21600"
+        ],
+        [
+          "A",
+          "3475",
+          "10800",
+          "cd4",
+          "cd2"
+        ],
+        ["Z"]
+      ],
+      w: 21600,
+      h: 21600
+    }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  foldedCorner: {
+    av: [["adj", "val 16667"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dy2", "*/ ss a 100000"],
+      ["dy1", "*/ dy2 1 5"],
+      ["x1", "+- r 0 dy2"],
+      ["x2", "+- x1 dy1 0"],
+      ["y2", "+- b 0 dy2"],
+      ["y1", "+- y2 dy1 0"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "y2"
+          ],
+          [
+            "L",
+            "x1",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "b"
+          ],
+          [
+            "L",
+            "x2",
+            "y1"
+          ],
+          [
+            "L",
+            "r",
+            "y2"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x1",
+            "b"
+          ],
+          [
+            "L",
+            "x2",
+            "y1"
+          ],
+          [
+            "L",
+            "r",
+            "y2"
+          ],
+          [
+            "L",
+            "x1",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "b"
+          ],
+          [
+            "L",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "r",
+            "y2"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "y2"
+    ]
+  },
+  frame: {
+    av: [["adj1", "val 12500"]],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["x1", "*/ ss a1 100000"],
+      ["x4", "+- r 0 x1"],
+      ["y4", "+- b 0 x1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x1",
+        "x1"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      [
+        "L",
+        "x4",
+        "y4"
+      ],
+      [
+        "L",
+        "x4",
+        "x1"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "x1",
+      "x4",
+      "y4"
+    ]
+  },
+  funnel: {
+    av: [],
+    gd: [
+      ["d", "*/ ss 1 20"],
+      ["rw2", "+- wd2 0 d"],
+      ["rh2", "+- hd4 0 d"],
+      ["t1", "cos wd2 480000"],
+      ["t2", "sin hd4 480000"],
+      ["da", "at2 t1 t2"],
+      ["2da", "*/ da 2 1"],
+      ["stAng1", "+- cd2 0 da"],
+      ["swAng1", "+- cd2 2da 0"],
+      ["swAng3", "+- cd2 0 2da"],
+      ["rw3", "*/ wd2 1 4"],
+      ["rh3", "*/ hd4 1 4"],
+      ["ct1", "cos hd4 stAng1"],
+      ["st1", "sin wd2 stAng1"],
+      ["m1", "mod ct1 st1 0"],
+      ["n1", "*/ wd2 hd4 m1"],
+      ["dx1", "cos n1 stAng1"],
+      ["dy1", "sin n1 stAng1"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- hd4 dy1 0"],
+      ["ct3", "cos rh3 da"],
+      ["st3", "sin rw3 da"],
+      ["m3", "mod ct3 st3 0"],
+      ["n3", "*/ rw3 rh3 m3"],
+      ["dx3", "cos n3 da"],
+      ["dy3", "sin n3 da"],
+      ["x3", "+- hc dx3 0"],
+      ["vc3", "+- b 0 rh3"],
+      ["y2", "+- vc3 dy3 0"],
+      ["x2", "+- wd2 0 rw2"],
+      ["cd", "*/ cd2 2 1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd4",
+        "stAng1",
+        "swAng1"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "A",
+        "rw3",
+        "rh3",
+        "da",
+        "swAng3"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x2",
+        "hd4"
+      ],
+      [
+        "A",
+        "rw2",
+        "rh2",
+        "cd2",
+        "-21600000"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  gear6: {
+    av: [["adj1", "val 15000"], ["adj2", "val 3526"]],
+    gd: [
+      ["a1", "pin 0 adj1 20000"],
+      ["a2", "pin 0 adj2 5358"],
+      ["th", "*/ ss a1 100000"],
+      ["lFD", "*/ ss a2 100000"],
+      ["th2", "*/ th 1 2"],
+      ["l2", "*/ lFD 1 2"],
+      ["l3", "+- th2 l2 0"],
+      ["rh", "+- hd2 0 th"],
+      ["rw", "+- wd2 0 th"],
+      ["dr", "+- rw 0 rh"],
+      ["maxr", "?: dr rh rw"],
+      ["ha", "at2 maxr l3"],
+      ["aA1", "+- 19800000 0 ha"],
+      ["aD1", "+- 19800000 ha 0"],
+      ["ta11", "cos rw aA1"],
+      ["ta12", "sin rh aA1"],
+      ["bA1", "at2 ta11 ta12"],
+      ["cta1", "cos rh bA1"],
+      ["sta1", "sin rw bA1"],
+      ["ma1", "mod cta1 sta1 0"],
+      ["na1", "*/ rw rh ma1"],
+      ["dxa1", "cos na1 bA1"],
+      ["dya1", "sin na1 bA1"],
+      ["xA1", "+- hc dxa1 0"],
+      ["yA1", "+- vc dya1 0"],
+      ["td11", "cos rw aD1"],
+      ["td12", "sin rh aD1"],
+      ["bD1", "at2 td11 td12"],
+      ["ctd1", "cos rh bD1"],
+      ["std1", "sin rw bD1"],
+      ["md1", "mod ctd1 std1 0"],
+      ["nd1", "*/ rw rh md1"],
+      ["dxd1", "cos nd1 bD1"],
+      ["dyd1", "sin nd1 bD1"],
+      ["xD1", "+- hc dxd1 0"],
+      ["yD1", "+- vc dyd1 0"],
+      ["xAD1", "+- xA1 0 xD1"],
+      ["yAD1", "+- yA1 0 yD1"],
+      ["lAD1", "mod xAD1 yAD1 0"],
+      ["a1", "at2 yAD1 xAD1"],
+      ["dxF1", "sin lFD a1"],
+      ["dyF1", "cos lFD a1"],
+      ["xF1", "+- xD1 dxF1 0"],
+      ["yF1", "+- yD1 dyF1 0"],
+      ["xE1", "+- xA1 0 dxF1"],
+      ["yE1", "+- yA1 0 dyF1"],
+      ["yC1t", "sin th a1"],
+      ["xC1t", "cos th a1"],
+      ["yC1", "+- yF1 yC1t 0"],
+      ["xC1", "+- xF1 0 xC1t"],
+      ["yB1", "+- yE1 yC1t 0"],
+      ["xB1", "+- xE1 0 xC1t"],
+      ["aD6", "+- 3cd4 ha 0"],
+      ["td61", "cos rw aD6"],
+      ["td62", "sin rh aD6"],
+      ["bD6", "at2 td61 td62"],
+      ["ctd6", "cos rh bD6"],
+      ["std6", "sin rw bD6"],
+      ["md6", "mod ctd6 std6 0"],
+      ["nd6", "*/ rw rh md6"],
+      ["dxd6", "cos nd6 bD6"],
+      ["dyd6", "sin nd6 bD6"],
+      ["xD6", "+- hc dxd6 0"],
+      ["yD6", "+- vc dyd6 0"],
+      ["xA6", "+- hc 0 dxd6"],
+      ["xF6", "+- xD6 0 lFD"],
+      ["xE6", "+- xA6 lFD 0"],
+      ["yC6", "+- yD6 0 th"],
+      ["swAng1", "+- bA1 0 bD6"],
+      ["aA2", "+- 1800000 0 ha"],
+      ["aD2", "+- 1800000 ha 0"],
+      ["ta21", "cos rw aA2"],
+      ["ta22", "sin rh aA2"],
+      ["bA2", "at2 ta21 ta22"],
+      ["yA2", "+- h 0 yD1"],
+      ["td21", "cos rw aD2"],
+      ["td22", "sin rh aD2"],
+      ["bD2", "at2 td21 td22"],
+      ["yD2", "+- h 0 yA1"],
+      ["yC2", "+- h 0 yB1"],
+      ["yB2", "+- h 0 yC1"],
+      ["xB2", "val xC1"],
+      ["swAng2", "+- bA2 0 bD1"],
+      ["aD3", "+- cd4 ha 0"],
+      ["td31", "cos rw aD3"],
+      ["td32", "sin rh aD3"],
+      ["bD3", "at2 td31 td32"],
+      ["yD3", "+- h 0 yD6"],
+      ["yB3", "+- h 0 yC6"],
+      ["aD4", "+- 9000000 ha 0"],
+      ["td41", "cos rw aD4"],
+      ["td42", "sin rh aD4"],
+      ["bD4", "at2 td41 td42"],
+      ["xD4", "+- w 0 xD1"],
+      ["xC4", "+- w 0 xC1"],
+      ["xB4", "+- w 0 xB1"],
+      ["aD5", "+- 12600000 ha 0"],
+      ["td51", "cos rw aD5"],
+      ["td52", "sin rh aD5"],
+      ["bD5", "at2 td51 td52"],
+      ["xD5", "+- w 0 xA1"],
+      ["xC5", "+- w 0 xB1"],
+      ["xB5", "+- w 0 xC1"],
+      ["xCxn1", "+/ xB1 xC1 2"],
+      ["yCxn1", "+/ yB1 yC1 2"],
+      ["yCxn2", "+- b 0 yCxn1"],
+      ["xCxn4", "+/ r 0 xCxn1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "xA1",
+        "yA1"
+      ],
+      [
+        "L",
+        "xB1",
+        "yB1"
+      ],
+      [
+        "L",
+        "xC1",
+        "yC1"
+      ],
+      [
+        "L",
+        "xD1",
+        "yD1"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD1",
+        "swAng2"
+      ],
+      [
+        "L",
+        "xC1",
+        "yB2"
+      ],
+      [
+        "L",
+        "xB1",
+        "yC2"
+      ],
+      [
+        "L",
+        "xA1",
+        "yD2"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD2",
+        "swAng1"
+      ],
+      [
+        "L",
+        "xF6",
+        "yB3"
+      ],
+      [
+        "L",
+        "xE6",
+        "yB3"
+      ],
+      [
+        "L",
+        "xA6",
+        "yD3"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD3",
+        "swAng1"
+      ],
+      [
+        "L",
+        "xB4",
+        "yC2"
+      ],
+      [
+        "L",
+        "xC4",
+        "yB2"
+      ],
+      [
+        "L",
+        "xD4",
+        "yA2"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD4",
+        "swAng2"
+      ],
+      [
+        "L",
+        "xB5",
+        "yC1"
+      ],
+      [
+        "L",
+        "xC5",
+        "yB1"
+      ],
+      [
+        "L",
+        "xD5",
+        "yA1"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD5",
+        "swAng1"
+      ],
+      [
+        "L",
+        "xE6",
+        "yC6"
+      ],
+      [
+        "L",
+        "xF6",
+        "yC6"
+      ],
+      [
+        "L",
+        "xD6",
+        "yD6"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD6",
+        "swAng1"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "xD5",
+      "yA1",
+      "xA1",
+      "yD2"
+    ]
+  },
+  gear9: {
+    av: [["adj1", "val 10000"], ["adj2", "val 1763"]],
+    gd: [
+      ["a1", "pin 0 adj1 20000"],
+      ["a2", "pin 0 adj2 2679"],
+      ["th", "*/ ss a1 100000"],
+      ["lFD", "*/ ss a2 100000"],
+      ["th2", "*/ th 1 2"],
+      ["l2", "*/ lFD 1 2"],
+      ["l3", "+- th2 l2 0"],
+      ["rh", "+- hd2 0 th"],
+      ["rw", "+- wd2 0 th"],
+      ["dr", "+- rw 0 rh"],
+      ["maxr", "?: dr rh rw"],
+      ["ha", "at2 maxr l3"],
+      ["aA1", "+- 18600000 0 ha"],
+      ["aD1", "+- 18600000 ha 0"],
+      ["ta11", "cos rw aA1"],
+      ["ta12", "sin rh aA1"],
+      ["bA1", "at2 ta11 ta12"],
+      ["cta1", "cos rh bA1"],
+      ["sta1", "sin rw bA1"],
+      ["ma1", "mod cta1 sta1 0"],
+      ["na1", "*/ rw rh ma1"],
+      ["dxa1", "cos na1 bA1"],
+      ["dya1", "sin na1 bA1"],
+      ["xA1", "+- hc dxa1 0"],
+      ["yA1", "+- vc dya1 0"],
+      ["td11", "cos rw aD1"],
+      ["td12", "sin rh aD1"],
+      ["bD1", "at2 td11 td12"],
+      ["ctd1", "cos rh bD1"],
+      ["std1", "sin rw bD1"],
+      ["md1", "mod ctd1 std1 0"],
+      ["nd1", "*/ rw rh md1"],
+      ["dxd1", "cos nd1 bD1"],
+      ["dyd1", "sin nd1 bD1"],
+      ["xD1", "+- hc dxd1 0"],
+      ["yD1", "+- vc dyd1 0"],
+      ["xAD1", "+- xA1 0 xD1"],
+      ["yAD1", "+- yA1 0 yD1"],
+      ["lAD1", "mod xAD1 yAD1 0"],
+      ["a1", "at2 yAD1 xAD1"],
+      ["dxF1", "sin lFD a1"],
+      ["dyF1", "cos lFD a1"],
+      ["xF1", "+- xD1 dxF1 0"],
+      ["yF1", "+- yD1 dyF1 0"],
+      ["xE1", "+- xA1 0 dxF1"],
+      ["yE1", "+- yA1 0 dyF1"],
+      ["yC1t", "sin th a1"],
+      ["xC1t", "cos th a1"],
+      ["yC1", "+- yF1 yC1t 0"],
+      ["xC1", "+- xF1 0 xC1t"],
+      ["yB1", "+- yE1 yC1t 0"],
+      ["xB1", "+- xE1 0 xC1t"],
+      ["aA2", "+- 21000000 0 ha"],
+      ["aD2", "+- 21000000 ha 0"],
+      ["ta21", "cos rw aA2"],
+      ["ta22", "sin rh aA2"],
+      ["bA2", "at2 ta21 ta22"],
+      ["cta2", "cos rh bA2"],
+      ["sta2", "sin rw bA2"],
+      ["ma2", "mod cta2 sta2 0"],
+      ["na2", "*/ rw rh ma2"],
+      ["dxa2", "cos na2 bA2"],
+      ["dya2", "sin na2 bA2"],
+      ["xA2", "+- hc dxa2 0"],
+      ["yA2", "+- vc dya2 0"],
+      ["td21", "cos rw aD2"],
+      ["td22", "sin rh aD2"],
+      ["bD2", "at2 td21 td22"],
+      ["ctd2", "cos rh bD2"],
+      ["std2", "sin rw bD2"],
+      ["md2", "mod ctd2 std2 0"],
+      ["nd2", "*/ rw rh md2"],
+      ["dxd2", "cos nd2 bD2"],
+      ["dyd2", "sin nd2 bD2"],
+      ["xD2", "+- hc dxd2 0"],
+      ["yD2", "+- vc dyd2 0"],
+      ["xAD2", "+- xA2 0 xD2"],
+      ["yAD2", "+- yA2 0 yD2"],
+      ["lAD2", "mod xAD2 yAD2 0"],
+      ["a2", "at2 yAD2 xAD2"],
+      ["dxF2", "sin lFD a2"],
+      ["dyF2", "cos lFD a2"],
+      ["xF2", "+- xD2 dxF2 0"],
+      ["yF2", "+- yD2 dyF2 0"],
+      ["xE2", "+- xA2 0 dxF2"],
+      ["yE2", "+- yA2 0 dyF2"],
+      ["yC2t", "sin th a2"],
+      ["xC2t", "cos th a2"],
+      ["yC2", "+- yF2 yC2t 0"],
+      ["xC2", "+- xF2 0 xC2t"],
+      ["yB2", "+- yE2 yC2t 0"],
+      ["xB2", "+- xE2 0 xC2t"],
+      ["swAng1", "+- bA2 0 bD1"],
+      ["aA3", "+- 1800000 0 ha"],
+      ["aD3", "+- 1800000 ha 0"],
+      ["ta31", "cos rw aA3"],
+      ["ta32", "sin rh aA3"],
+      ["bA3", "at2 ta31 ta32"],
+      ["cta3", "cos rh bA3"],
+      ["sta3", "sin rw bA3"],
+      ["ma3", "mod cta3 sta3 0"],
+      ["na3", "*/ rw rh ma3"],
+      ["dxa3", "cos na3 bA3"],
+      ["dya3", "sin na3 bA3"],
+      ["xA3", "+- hc dxa3 0"],
+      ["yA3", "+- vc dya3 0"],
+      ["td31", "cos rw aD3"],
+      ["td32", "sin rh aD3"],
+      ["bD3", "at2 td31 td32"],
+      ["ctd3", "cos rh bD3"],
+      ["std3", "sin rw bD3"],
+      ["md3", "mod ctd3 std3 0"],
+      ["nd3", "*/ rw rh md3"],
+      ["dxd3", "cos nd3 bD3"],
+      ["dyd3", "sin nd3 bD3"],
+      ["xD3", "+- hc dxd3 0"],
+      ["yD3", "+- vc dyd3 0"],
+      ["xAD3", "+- xA3 0 xD3"],
+      ["yAD3", "+- yA3 0 yD3"],
+      ["lAD3", "mod xAD3 yAD3 0"],
+      ["a3", "at2 yAD3 xAD3"],
+      ["dxF3", "sin lFD a3"],
+      ["dyF3", "cos lFD a3"],
+      ["xF3", "+- xD3 dxF3 0"],
+      ["yF3", "+- yD3 dyF3 0"],
+      ["xE3", "+- xA3 0 dxF3"],
+      ["yE3", "+- yA3 0 dyF3"],
+      ["yC3t", "sin th a3"],
+      ["xC3t", "cos th a3"],
+      ["yC3", "+- yF3 yC3t 0"],
+      ["xC3", "+- xF3 0 xC3t"],
+      ["yB3", "+- yE3 yC3t 0"],
+      ["xB3", "+- xE3 0 xC3t"],
+      ["swAng2", "+- bA3 0 bD2"],
+      ["aA4", "+- 4200000 0 ha"],
+      ["aD4", "+- 4200000 ha 0"],
+      ["ta41", "cos rw aA4"],
+      ["ta42", "sin rh aA4"],
+      ["bA4", "at2 ta41 ta42"],
+      ["cta4", "cos rh bA4"],
+      ["sta4", "sin rw bA4"],
+      ["ma4", "mod cta4 sta4 0"],
+      ["na4", "*/ rw rh ma4"],
+      ["dxa4", "cos na4 bA4"],
+      ["dya4", "sin na4 bA4"],
+      ["xA4", "+- hc dxa4 0"],
+      ["yA4", "+- vc dya4 0"],
+      ["td41", "cos rw aD4"],
+      ["td42", "sin rh aD4"],
+      ["bD4", "at2 td41 td42"],
+      ["ctd4", "cos rh bD4"],
+      ["std4", "sin rw bD4"],
+      ["md4", "mod ctd4 std4 0"],
+      ["nd4", "*/ rw rh md4"],
+      ["dxd4", "cos nd4 bD4"],
+      ["dyd4", "sin nd4 bD4"],
+      ["xD4", "+- hc dxd4 0"],
+      ["yD4", "+- vc dyd4 0"],
+      ["xAD4", "+- xA4 0 xD4"],
+      ["yAD4", "+- yA4 0 yD4"],
+      ["lAD4", "mod xAD4 yAD4 0"],
+      ["a4", "at2 yAD4 xAD4"],
+      ["dxF4", "sin lFD a4"],
+      ["dyF4", "cos lFD a4"],
+      ["xF4", "+- xD4 dxF4 0"],
+      ["yF4", "+- yD4 dyF4 0"],
+      ["xE4", "+- xA4 0 dxF4"],
+      ["yE4", "+- yA4 0 dyF4"],
+      ["yC4t", "sin th a4"],
+      ["xC4t", "cos th a4"],
+      ["yC4", "+- yF4 yC4t 0"],
+      ["xC4", "+- xF4 0 xC4t"],
+      ["yB4", "+- yE4 yC4t 0"],
+      ["xB4", "+- xE4 0 xC4t"],
+      ["swAng3", "+- bA4 0 bD3"],
+      ["aA5", "+- 6600000 0 ha"],
+      ["aD5", "+- 6600000 ha 0"],
+      ["ta51", "cos rw aA5"],
+      ["ta52", "sin rh aA5"],
+      ["bA5", "at2 ta51 ta52"],
+      ["td51", "cos rw aD5"],
+      ["td52", "sin rh aD5"],
+      ["bD5", "at2 td51 td52"],
+      ["xD5", "+- w 0 xA4"],
+      ["xC5", "+- w 0 xB4"],
+      ["xB5", "+- w 0 xC4"],
+      ["swAng4", "+- bA5 0 bD4"],
+      ["aD6", "+- 9000000 ha 0"],
+      ["td61", "cos rw aD6"],
+      ["td62", "sin rh aD6"],
+      ["bD6", "at2 td61 td62"],
+      ["xD6", "+- w 0 xA3"],
+      ["xC6", "+- w 0 xB3"],
+      ["xB6", "+- w 0 xC3"],
+      ["aD7", "+- 11400000 ha 0"],
+      ["td71", "cos rw aD7"],
+      ["td72", "sin rh aD7"],
+      ["bD7", "at2 td71 td72"],
+      ["xD7", "+- w 0 xA2"],
+      ["xC7", "+- w 0 xB2"],
+      ["xB7", "+- w 0 xC2"],
+      ["aD8", "+- 13800000 ha 0"],
+      ["td81", "cos rw aD8"],
+      ["td82", "sin rh aD8"],
+      ["bD8", "at2 td81 td82"],
+      ["xA8", "+- w 0 xD1"],
+      ["xD8", "+- w 0 xA1"],
+      ["xC8", "+- w 0 xB1"],
+      ["xB8", "+- w 0 xC1"],
+      ["aA9", "+- 3cd4 0 ha"],
+      ["aD9", "+- 3cd4 ha 0"],
+      ["td91", "cos rw aD9"],
+      ["td92", "sin rh aD9"],
+      ["bD9", "at2 td91 td92"],
+      ["ctd9", "cos rh bD9"],
+      ["std9", "sin rw bD9"],
+      ["md9", "mod ctd9 std9 0"],
+      ["nd9", "*/ rw rh md9"],
+      ["dxd9", "cos nd9 bD9"],
+      ["dyd9", "sin nd9 bD9"],
+      ["xD9", "+- hc dxd9 0"],
+      ["yD9", "+- vc dyd9 0"],
+      ["ta91", "cos rw aA9"],
+      ["ta92", "sin rh aA9"],
+      ["bA9", "at2 ta91 ta92"],
+      ["xA9", "+- hc 0 dxd9"],
+      ["xF9", "+- xD9 0 lFD"],
+      ["xE9", "+- xA9 lFD 0"],
+      ["yC9", "+- yD9 0 th"],
+      ["swAng5", "+- bA9 0 bD8"],
+      ["xCxn1", "+/ xB1 xC1 2"],
+      ["yCxn1", "+/ yB1 yC1 2"],
+      ["xCxn2", "+/ xB2 xC2 2"],
+      ["yCxn2", "+/ yB2 yC2 2"],
+      ["xCxn3", "+/ xB3 xC3 2"],
+      ["yCxn3", "+/ yB3 yC3 2"],
+      ["xCxn4", "+/ xB4 xC4 2"],
+      ["yCxn4", "+/ yB4 yC4 2"],
+      ["xCxn5", "+/ r 0 xCxn4"],
+      ["xCxn6", "+/ r 0 xCxn3"],
+      ["xCxn7", "+/ r 0 xCxn2"],
+      ["xCxn8", "+/ r 0 xCxn1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "xA1",
+        "yA1"
+      ],
+      [
+        "L",
+        "xB1",
+        "yB1"
+      ],
+      [
+        "L",
+        "xC1",
+        "yC1"
+      ],
+      [
+        "L",
+        "xD1",
+        "yD1"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD1",
+        "swAng1"
+      ],
+      [
+        "L",
+        "xB2",
+        "yB2"
+      ],
+      [
+        "L",
+        "xC2",
+        "yC2"
+      ],
+      [
+        "L",
+        "xD2",
+        "yD2"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD2",
+        "swAng2"
+      ],
+      [
+        "L",
+        "xB3",
+        "yB3"
+      ],
+      [
+        "L",
+        "xC3",
+        "yC3"
+      ],
+      [
+        "L",
+        "xD3",
+        "yD3"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD3",
+        "swAng3"
+      ],
+      [
+        "L",
+        "xB4",
+        "yB4"
+      ],
+      [
+        "L",
+        "xC4",
+        "yC4"
+      ],
+      [
+        "L",
+        "xD4",
+        "yD4"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD4",
+        "swAng4"
+      ],
+      [
+        "L",
+        "xB5",
+        "yC4"
+      ],
+      [
+        "L",
+        "xC5",
+        "yB4"
+      ],
+      [
+        "L",
+        "xD5",
+        "yA4"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD5",
+        "swAng3"
+      ],
+      [
+        "L",
+        "xB6",
+        "yC3"
+      ],
+      [
+        "L",
+        "xC6",
+        "yB3"
+      ],
+      [
+        "L",
+        "xD6",
+        "yA3"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD6",
+        "swAng2"
+      ],
+      [
+        "L",
+        "xB7",
+        "yC2"
+      ],
+      [
+        "L",
+        "xC7",
+        "yB2"
+      ],
+      [
+        "L",
+        "xD7",
+        "yA2"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD7",
+        "swAng1"
+      ],
+      [
+        "L",
+        "xB8",
+        "yC1"
+      ],
+      [
+        "L",
+        "xC8",
+        "yB1"
+      ],
+      [
+        "L",
+        "xD8",
+        "yA1"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD8",
+        "swAng5"
+      ],
+      [
+        "L",
+        "xE9",
+        "yC9"
+      ],
+      [
+        "L",
+        "xF9",
+        "yC9"
+      ],
+      [
+        "L",
+        "xD9",
+        "yD9"
+      ],
+      [
+        "A",
+        "rw",
+        "rh",
+        "bD9",
+        "swAng5"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "xA8",
+      "yD1",
+      "xD1",
+      "yD3"
+    ]
+  },
+  halfFrame: {
+    av: [["adj1", "val 33333"], ["adj2", "val 33333"]],
+    gd: [
+      ["maxAdj2", "*/ 100000 w ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["x1", "*/ ss a2 100000"],
+      ["g1", "*/ h x1 w"],
+      ["g2", "+- h 0 g1"],
+      ["maxAdj1", "*/ 100000 g2 ss"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["y1", "*/ ss a1 100000"],
+      ["dx2", "*/ y1 w h"],
+      ["x2", "+- r 0 dx2"],
+      ["dy2", "*/ x1 h w"],
+      ["y2", "+- b 0 dy2"],
+      ["cx1", "*/ x1 1 2"],
+      ["cy1", "+/ y2 b 2"],
+      ["cx2", "+/ x2 r 2"],
+      ["cy2", "*/ y1 1 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  heart: {
+    av: [],
+    gd: [
+      ["dx1", "*/ w 49 48"],
+      ["dx2", "*/ w 10 48"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["y1", "+- t 0 hd3"],
+      ["il", "*/ w 1 6"],
+      ["ir", "*/ w 5 6"],
+      ["ib", "*/ h 2 3"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "hc",
+        "hd4"
+      ],
+      [
+        "C",
+        "x3",
+        "y1",
+        "x4",
+        "hd4",
+        "hc",
+        "b"
+      ],
+      [
+        "C",
+        "x1",
+        "hd4",
+        "x2",
+        "y1",
+        "hc",
+        "hd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "hd4",
+      "ir",
+      "ib"
+    ]
+  },
+  heptagon: {
+    av: [["hf", "val 102572"], ["vf", "val 105210"]],
+    gd: [
+      ["swd2", "*/ wd2 hf 100000"],
+      ["shd2", "*/ hd2 vf 100000"],
+      ["svc", "*/ vc  vf 100000"],
+      ["dx1", "*/ swd2 97493 100000"],
+      ["dx2", "*/ swd2 78183 100000"],
+      ["dx3", "*/ swd2 43388 100000"],
+      ["dy1", "*/ shd2 62349 100000"],
+      ["dy2", "*/ shd2 22252 100000"],
+      ["dy3", "*/ shd2 90097 100000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc 0 dx3"],
+      ["x4", "+- hc dx3 0"],
+      ["x5", "+- hc dx2 0"],
+      ["x6", "+- hc dx1 0"],
+      ["y1", "+- svc 0 dy1"],
+      ["y2", "+- svc dy2 0"],
+      ["y3", "+- svc dy3 0"],
+      ["ib", "+- b 0 y1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x5",
+        "y1"
+      ],
+      [
+        "L",
+        "x6",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x2",
+      "y1",
+      "x5",
+      "ib"
+    ]
+  },
+  hexagon: {
+    av: [["adj", "val 25000"], ["vf", "val 115470"]],
+    gd: [
+      ["maxAdj", "*/ 50000 w ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["shd2", "*/ hd2 vf 100000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["dy1", "sin shd2 3600000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc dy1 0"],
+      ["q1", "*/ maxAdj -1 2"],
+      ["q2", "+- a q1 0"],
+      ["q3", "?: q2 4 2"],
+      ["q4", "?: q2 3 2"],
+      ["q5", "?: q2 q1 0"],
+      ["q6", "+/ a q5 q1"],
+      ["q7", "*/ q6 q4 -1"],
+      ["q8", "+- q3 q7 0"],
+      ["il", "*/ w q8 24"],
+      ["it", "*/ h q8 24"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 it"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  homePlate: {
+    av: [["adj", "val 50000"]],
+    gd: [
+      ["maxAdj", "*/ 100000 w ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["dx1", "*/ ss a 100000"],
+      ["x1", "+- r 0 dx1"],
+      ["ir", "+/ x1 r 2"],
+      ["x2", "*/ x1 1 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "ir",
+      "b"
+    ]
+  },
+  horizontalScroll: {
+    av: [["adj", "val 12500"]],
+    gd: [
+      ["a", "pin 0 adj 25000"],
+      ["ch", "*/ ss a 100000"],
+      ["ch2", "*/ ch 1 2"],
+      ["ch4", "*/ ch 1 4"],
+      ["y3", "+- ch ch2 0"],
+      ["y4", "+- ch ch 0"],
+      ["y6", "+- b 0 ch"],
+      ["y7", "+- b 0 ch2"],
+      ["y5", "+- y6 0 ch2"],
+      ["x3", "+- r 0 ch"],
+      ["x4", "+- r 0 ch2"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "r",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "x4",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "0",
+            "cd2"
+          ],
+          [
+            "L",
+            "x3",
+            "ch"
+          ],
+          [
+            "L",
+            "ch2",
+            "ch"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "3cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "l",
+            "y7"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd2",
+            "-10800000"
+          ],
+          [
+            "L",
+            "ch",
+            "y6"
+          ],
+          [
+            "L",
+            "x4",
+            "y6"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "-5400000"
+          ],
+          ["Z"],
+          [
+            "M",
+            "ch2",
+            "y4"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "0",
+            "-10800000"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "ch2",
+            "y4"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "0",
+            "-10800000"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x4",
+            "ch"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "-16200000"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "cd2",
+            "-10800000"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "y3"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "L",
+            "x3",
+            "ch"
+          ],
+          [
+            "L",
+            "x3",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "L",
+            "r",
+            "y5"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "ch",
+            "y6"
+          ],
+          [
+            "L",
+            "ch",
+            "y7"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x3",
+            "ch"
+          ],
+          [
+            "L",
+            "x4",
+            "ch"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "M",
+            "x4",
+            "ch"
+          ],
+          [
+            "L",
+            "x4",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "0",
+            "cd2"
+          ],
+          [
+            "M",
+            "ch2",
+            "y4"
+          ],
+          [
+            "L",
+            "ch2",
+            "y3"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "cd2",
+            "cd2"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd2"
+          ],
+          [
+            "M",
+            "ch",
+            "y3"
+          ],
+          [
+            "L",
+            "ch",
+            "y6"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "ch",
+      "ch",
+      "x4",
+      "y6"
+    ]
+  },
+  irregularSeal1: {
+    av: [],
+    gd: [
+      ["x5", "*/ w 4627 21600"],
+      ["x12", "*/ w 8485 21600"],
+      ["x21", "*/ w 16702 21600"],
+      ["x24", "*/ w 14522 21600"],
+      ["y3", "*/ h 6320 21600"],
+      ["y6", "*/ h 8615 21600"],
+      ["y9", "*/ h 13937 21600"],
+      ["y18", "*/ h 13290 21600"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "10800",
+          "5800"
+        ],
+        [
+          "L",
+          "14522",
+          "0"
+        ],
+        [
+          "L",
+          "14155",
+          "5325"
+        ],
+        [
+          "L",
+          "18380",
+          "4457"
+        ],
+        [
+          "L",
+          "16702",
+          "7315"
+        ],
+        [
+          "L",
+          "21097",
+          "8137"
+        ],
+        [
+          "L",
+          "17607",
+          "10475"
+        ],
+        [
+          "L",
+          "21600",
+          "13290"
+        ],
+        [
+          "L",
+          "16837",
+          "12942"
+        ],
+        [
+          "L",
+          "18145",
+          "18095"
+        ],
+        [
+          "L",
+          "14020",
+          "14457"
+        ],
+        [
+          "L",
+          "13247",
+          "19737"
+        ],
+        [
+          "L",
+          "10532",
+          "14935"
+        ],
+        [
+          "L",
+          "8485",
+          "21600"
+        ],
+        [
+          "L",
+          "7715",
+          "15627"
+        ],
+        [
+          "L",
+          "4762",
+          "17617"
+        ],
+        [
+          "L",
+          "5667",
+          "13937"
+        ],
+        [
+          "L",
+          "135",
+          "14587"
+        ],
+        [
+          "L",
+          "3722",
+          "11775"
+        ],
+        [
+          "L",
+          "0",
+          "8615"
+        ],
+        [
+          "L",
+          "4627",
+          "7617"
+        ],
+        [
+          "L",
+          "370",
+          "2295"
+        ],
+        [
+          "L",
+          "7312",
+          "6320"
+        ],
+        [
+          "L",
+          "8352",
+          "2295"
+        ],
+        ["Z"]
+      ],
+      w: 21600,
+      h: 21600
+    }],
+    rect: [
+      "x5",
+      "y3",
+      "x21",
+      "y9"
+    ]
+  },
+  irregularSeal2: {
+    av: [],
+    gd: [
+      ["x2", "*/ w 9722 21600"],
+      ["x5", "*/ w 5372 21600"],
+      ["x16", "*/ w 11612 21600"],
+      ["x19", "*/ w 14640 21600"],
+      ["y2", "*/ h 1887 21600"],
+      ["y3", "*/ h 6382 21600"],
+      ["y8", "*/ h 12877 21600"],
+      ["y14", "*/ h 19712 21600"],
+      ["y16", "*/ h 18842 21600"],
+      ["y17", "*/ h 15935 21600"],
+      ["y24", "*/ h 6645 21600"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "11462",
+          "4342"
+        ],
+        [
+          "L",
+          "14790",
+          "0"
+        ],
+        [
+          "L",
+          "14525",
+          "5777"
+        ],
+        [
+          "L",
+          "18007",
+          "3172"
+        ],
+        [
+          "L",
+          "16380",
+          "6532"
+        ],
+        [
+          "L",
+          "21600",
+          "6645"
+        ],
+        [
+          "L",
+          "16985",
+          "9402"
+        ],
+        [
+          "L",
+          "18270",
+          "11290"
+        ],
+        [
+          "L",
+          "16380",
+          "12310"
+        ],
+        [
+          "L",
+          "18877",
+          "15632"
+        ],
+        [
+          "L",
+          "14640",
+          "14350"
+        ],
+        [
+          "L",
+          "14942",
+          "17370"
+        ],
+        [
+          "L",
+          "12180",
+          "15935"
+        ],
+        [
+          "L",
+          "11612",
+          "18842"
+        ],
+        [
+          "L",
+          "9872",
+          "17370"
+        ],
+        [
+          "L",
+          "8700",
+          "19712"
+        ],
+        [
+          "L",
+          "7527",
+          "18125"
+        ],
+        [
+          "L",
+          "4917",
+          "21600"
+        ],
+        [
+          "L",
+          "4805",
+          "18240"
+        ],
+        [
+          "L",
+          "1285",
+          "17825"
+        ],
+        [
+          "L",
+          "3330",
+          "15370"
+        ],
+        [
+          "L",
+          "0",
+          "12877"
+        ],
+        [
+          "L",
+          "3935",
+          "11592"
+        ],
+        [
+          "L",
+          "1172",
+          "8270"
+        ],
+        [
+          "L",
+          "5372",
+          "7817"
+        ],
+        [
+          "L",
+          "4502",
+          "3625"
+        ],
+        [
+          "L",
+          "8550",
+          "6382"
+        ],
+        [
+          "L",
+          "9722",
+          "1887"
+        ],
+        ["Z"]
+      ],
+      w: 21600,
+      h: 21600
+    }],
+    rect: [
+      "x5",
+      "y3",
+      "x19",
+      "y17"
+    ]
+  },
+  leftArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 100000 w ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["dx2", "*/ ss a2 100000"],
+      ["x2", "+- l dx2 0"],
+      ["dy1", "*/ h a1 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc dy1 0"],
+      ["dx1", "*/ y1 dx2 hd2"],
+      ["x1", "+- x2  0 dx1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "r",
+      "y2"
+    ]
+  },
+  leftArrowCallout: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 64977"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 h ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "*/ 100000 w ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q2", "*/ a3 ss w"],
+      ["maxAdj4", "+- 100000 0 q2"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["dy1", "*/ ss a2 100000"],
+      ["dy2", "*/ ss a1 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"],
+      ["y4", "+- vc dy1 0"],
+      ["x1", "*/ ss a3 100000"],
+      ["dx2", "*/ w a4 100000"],
+      ["x2", "+- r 0 dx2"],
+      ["x3", "+/ x2 r 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x2",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  leftBrace: {
+    av: [["adj1", "val 8333"], ["adj2", "val 50000"]],
+    gd: [
+      ["a2", "pin 0 adj2 100000"],
+      ["q1", "+- 100000 0 a2"],
+      ["q2", "min q1 a2"],
+      ["q3", "*/ q2 1 2"],
+      ["maxAdj1", "*/ q3 h ss"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["y1", "*/ ss a1 100000"],
+      ["y3", "*/ h a2 100000"],
+      ["y4", "+- y3 y1 0"],
+      ["dx1", "cos wd2 2700000"],
+      ["dy1", "sin y1 2700000"],
+      ["il", "+- r 0 dx1"],
+      ["it", "+- y1 0 dy1"],
+      ["ib", "+- b dy1 y1"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "r",
+          "b"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "hc",
+          "y4"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "0",
+          "-5400000"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "hc",
+          "y1"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd2",
+          "cd4"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "r",
+          "b"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "hc",
+          "y4"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "0",
+          "-5400000"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "hc",
+          "y1"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd2",
+          "cd4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "il",
+      "it",
+      "r",
+      "ib"
+    ]
+  },
+  leftBracket: {
+    av: [["adj", "val 8333"]],
+    gd: [
+      ["maxAdj", "*/ 50000 h ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["y1", "*/ ss a 100000"],
+      ["y2", "+- b 0 y1"],
+      ["dx1", "cos w 2700000"],
+      ["dy1", "sin y1 2700000"],
+      ["il", "+- r 0 dx1"],
+      ["it", "+- y1 0 dy1"],
+      ["ib", "+- b dy1 y1"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "r",
+          "b"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "l",
+          "y1"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "cd2",
+          "cd4"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "r",
+          "b"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "l",
+          "y1"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "cd2",
+          "cd4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "il",
+      "it",
+      "r",
+      "ib"
+    ]
+  },
+  leftCircularArrow: {
+    av: [
+      ["adj1", "val 12500"],
+      ["adj2", "val -1142319"],
+      ["adj3", "val 1142319"],
+      ["adj4", "val 10800000"],
+      ["adj5", "val 12500"]
+    ],
+    gd: [
+      ["a5", "pin 0 adj5 25000"],
+      ["maxAdj1", "*/ a5 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["enAng", "pin 1 adj3 21599999"],
+      ["stAng", "pin 0 adj4 21599999"],
+      ["th", "*/ ss a1 100000"],
+      ["thh", "*/ ss a5 100000"],
+      ["th2", "*/ th 1 2"],
+      ["rw1", "+- wd2 th2 thh"],
+      ["rh1", "+- hd2 th2 thh"],
+      ["rw2", "+- rw1 0 th"],
+      ["rh2", "+- rh1 0 th"],
+      ["rw3", "+- rw2 th2 0"],
+      ["rh3", "+- rh2 th2 0"],
+      ["wtH", "sin rw3 enAng"],
+      ["htH", "cos rh3 enAng"],
+      ["dxH", "cat2 rw3 htH wtH"],
+      ["dyH", "sat2 rh3 htH wtH"],
+      ["xH", "+- hc dxH 0"],
+      ["yH", "+- vc dyH 0"],
+      ["rI", "min rw2 rh2"],
+      ["u1", "*/ dxH dxH 1"],
+      ["u2", "*/ dyH dyH 1"],
+      ["u3", "*/ rI rI 1"],
+      ["u4", "+- u1 0 u3"],
+      ["u5", "+- u2 0 u3"],
+      ["u6", "*/ u4 u5 u1"],
+      ["u7", "*/ u6 1 u2"],
+      ["u8", "+- 1 0 u7"],
+      ["u9", "sqrt u8"],
+      ["u10", "*/ u4 1 dxH"],
+      ["u11", "*/ u10 1 dyH"],
+      ["u12", "+/ 1 u9 u11"],
+      ["u13", "at2 1 u12"],
+      ["u14", "+- u13 21600000 0"],
+      ["u15", "?: u13 u13 u14"],
+      ["u16", "+- u15 0 enAng"],
+      ["u17", "+- u16 21600000 0"],
+      ["u18", "?: u16 u16 u17"],
+      ["u19", "+- u18 0 cd2"],
+      ["u20", "+- u18 0 21600000"],
+      ["u21", "?: u19 u20 u18"],
+      ["u22", "abs u21"],
+      ["minAng", "*/ u22 -1 1"],
+      ["u23", "abs adj2"],
+      ["a2", "*/ u23 -1 1"],
+      ["aAng", "pin minAng a2 0"],
+      ["ptAng", "+- enAng aAng 0"],
+      ["wtA", "sin rw3 ptAng"],
+      ["htA", "cos rh3 ptAng"],
+      ["dxA", "cat2 rw3 htA wtA"],
+      ["dyA", "sat2 rh3 htA wtA"],
+      ["xA", "+- hc dxA 0"],
+      ["yA", "+- vc dyA 0"],
+      ["wtE", "sin rw1 stAng"],
+      ["htE", "cos rh1 stAng"],
+      ["dxE", "cat2 rw1 htE wtE"],
+      ["dyE", "sat2 rh1 htE wtE"],
+      ["xE", "+- hc dxE 0"],
+      ["yE", "+- vc dyE 0"],
+      ["wtD", "sin rw2 stAng"],
+      ["htD", "cos rh2 stAng"],
+      ["dxD", "cat2 rw2 htD wtD"],
+      ["dyD", "sat2 rh2 htD wtD"],
+      ["xD", "+- hc dxD 0"],
+      ["yD", "+- vc dyD 0"],
+      ["dxG", "cos thh ptAng"],
+      ["dyG", "sin thh ptAng"],
+      ["xG", "+- xH dxG 0"],
+      ["yG", "+- yH dyG 0"],
+      ["dxB", "cos thh ptAng"],
+      ["dyB", "sin thh ptAng"],
+      ["xB", "+- xH 0 dxB 0"],
+      ["yB", "+- yH 0 dyB 0"],
+      ["sx1", "+- xB 0 hc"],
+      ["sy1", "+- yB 0 vc"],
+      ["sx2", "+- xG 0 hc"],
+      ["sy2", "+- yG 0 vc"],
+      ["rO", "min rw1 rh1"],
+      ["x1O", "*/ sx1 rO rw1"],
+      ["y1O", "*/ sy1 rO rh1"],
+      ["x2O", "*/ sx2 rO rw1"],
+      ["y2O", "*/ sy2 rO rh1"],
+      ["dxO", "+- x2O 0 x1O"],
+      ["dyO", "+- y2O 0 y1O"],
+      ["dO", "mod dxO dyO 0"],
+      ["q1", "*/ x1O y2O 1"],
+      ["q2", "*/ x2O y1O 1"],
+      ["DO", "+- q1 0 q2"],
+      ["q3", "*/ rO rO 1"],
+      ["q4", "*/ dO dO 1"],
+      ["q5", "*/ q3 q4 1"],
+      ["q6", "*/ DO DO 1"],
+      ["q7", "+- q5 0 q6"],
+      ["q8", "max q7 0"],
+      ["sdelO", "sqrt q8"],
+      ["ndyO", "*/ dyO -1 1"],
+      ["sdyO", "?: ndyO -1 1"],
+      ["q9", "*/ sdyO dxO 1"],
+      ["q10", "*/ q9 sdelO 1"],
+      ["q11", "*/ DO dyO 1"],
+      ["dxF1", "+/ q11 q10 q4"],
+      ["q12", "+- q11 0 q10"],
+      ["dxF2", "*/ q12 1 q4"],
+      ["adyO", "abs dyO"],
+      ["q13", "*/ adyO sdelO 1"],
+      ["q14", "*/ DO dxO -1"],
+      ["dyF1", "+/ q14 q13 q4"],
+      ["q15", "+- q14 0 q13"],
+      ["dyF2", "*/ q15 1 q4"],
+      ["q16", "+- x2O 0 dxF1"],
+      ["q17", "+- x2O 0 dxF2"],
+      ["q18", "+- y2O 0 dyF1"],
+      ["q19", "+- y2O 0 dyF2"],
+      ["q20", "mod q16 q18 0"],
+      ["q21", "mod q17 q19 0"],
+      ["q22", "+- q21 0 q20"],
+      ["dxF", "?: q22 dxF1 dxF2"],
+      ["dyF", "?: q22 dyF1 dyF2"],
+      ["sdxF", "*/ dxF rw1 rO"],
+      ["sdyF", "*/ dyF rh1 rO"],
+      ["xF", "+- hc sdxF 0"],
+      ["yF", "+- vc sdyF 0"],
+      ["x1I", "*/ sx1 rI rw2"],
+      ["y1I", "*/ sy1 rI rh2"],
+      ["x2I", "*/ sx2 rI rw2"],
+      ["y2I", "*/ sy2 rI rh2"],
+      ["dxI", "+- x2I 0 x1I"],
+      ["dyI", "+- y2I 0 y1I"],
+      ["dI", "mod dxI dyI 0"],
+      ["v1", "*/ x1I y2I 1"],
+      ["v2", "*/ x2I y1I 1"],
+      ["DI", "+- v1 0 v2"],
+      ["v3", "*/ rI rI 1"],
+      ["v4", "*/ dI dI 1"],
+      ["v5", "*/ v3 v4 1"],
+      ["v6", "*/ DI DI 1"],
+      ["v7", "+- v5 0 v6"],
+      ["v8", "max v7 0"],
+      ["sdelI", "sqrt v8"],
+      ["v9", "*/ sdyO dxI 1"],
+      ["v10", "*/ v9 sdelI 1"],
+      ["v11", "*/ DI dyI 1"],
+      ["dxC1", "+/ v11 v10 v4"],
+      ["v12", "+- v11 0 v10"],
+      ["dxC2", "*/ v12 1 v4"],
+      ["adyI", "abs dyI"],
+      ["v13", "*/ adyI sdelI 1"],
+      ["v14", "*/ DI dxI -1"],
+      ["dyC1", "+/ v14 v13 v4"],
+      ["v15", "+- v14 0 v13"],
+      ["dyC2", "*/ v15 1 v4"],
+      ["v16", "+- x1I 0 dxC1"],
+      ["v17", "+- x1I 0 dxC2"],
+      ["v18", "+- y1I 0 dyC1"],
+      ["v19", "+- y1I 0 dyC2"],
+      ["v20", "mod v16 v18 0"],
+      ["v21", "mod v17 v19 0"],
+      ["v22", "+- v21 0 v20"],
+      ["dxC", "?: v22 dxC1 dxC2"],
+      ["dyC", "?: v22 dyC1 dyC2"],
+      ["sdxC", "*/ dxC rw2 rI"],
+      ["sdyC", "*/ dyC rh2 rI"],
+      ["xC", "+- hc sdxC 0"],
+      ["yC", "+- vc sdyC 0"],
+      ["ist0", "at2 sdxC sdyC"],
+      ["ist1", "+- ist0 21600000 0"],
+      ["istAng0", "?: ist0 ist0 ist1"],
+      ["isw1", "+- stAng 0 istAng0"],
+      ["isw2", "+- isw1 21600000 0"],
+      ["iswAng0", "?: isw1 isw1 isw2"],
+      ["istAng", "+- istAng0 iswAng0 0"],
+      ["iswAng", "+- 0 0 iswAng0"],
+      ["p1", "+- xF 0 xC"],
+      ["p2", "+- yF 0 yC"],
+      ["p3", "mod p1 p2 0"],
+      ["p4", "*/ p3 1 2"],
+      ["p5", "+- p4 0 thh"],
+      ["xGp", "?: p5 xF xG"],
+      ["yGp", "?: p5 yF yG"],
+      ["xBp", "?: p5 xC xB"],
+      ["yBp", "?: p5 yC yB"],
+      ["en0", "at2 sdxF sdyF"],
+      ["en1", "+- en0 21600000 0"],
+      ["en2", "?: en0 en0 en1"],
+      ["sw0", "+- en2 0 stAng"],
+      ["sw1", "+- sw0 0 21600000"],
+      ["swAng", "?: sw0 sw1 sw0"],
+      ["stAng0", "+- stAng swAng 0"],
+      ["swAng0", "+- 0 0 swAng"],
+      ["wtI", "sin rw3 stAng"],
+      ["htI", "cos rh3 stAng"],
+      ["dxI", "cat2 rw3 htI wtI"],
+      ["dyI", "sat2 rh3 htI wtI"],
+      ["xI", "+- hc dxI 0"],
+      ["yI", "+- vc dyI 0"],
+      ["aI", "+- stAng cd4 0"],
+      ["aA", "+- ptAng 0 cd4"],
+      ["aB", "+- ptAng cd2 0"],
+      ["idx", "cos rw1 2700000"],
+      ["idy", "sin rh1 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "xE",
+        "yE"
+      ],
+      [
+        "L",
+        "xD",
+        "yD"
+      ],
+      [
+        "A",
+        "rw2",
+        "rh2",
+        "istAng",
+        "iswAng"
+      ],
+      [
+        "L",
+        "xBp",
+        "yBp"
+      ],
+      [
+        "L",
+        "xA",
+        "yA"
+      ],
+      [
+        "L",
+        "xGp",
+        "yGp"
+      ],
+      [
+        "L",
+        "xF",
+        "yF"
+      ],
+      [
+        "A",
+        "rw1",
+        "rh1",
+        "stAng0",
+        "swAng0"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  leftRightArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 50000 w ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["x2", "*/ ss a2 100000"],
+      ["x3", "+- r 0 x2"],
+      ["dy", "*/ h a1 200000"],
+      ["y1", "+- vc 0 dy"],
+      ["y2", "+- vc dy 0"],
+      ["dx1", "*/ y1 x2 hd2"],
+      ["x1", "+- x2 0 dx1"],
+      ["x4", "+- x3 dx1 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x3",
+        "b"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x4",
+      "y2"
+    ]
+  },
+  leftRightArrowCallout: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 48123"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 h ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "*/ 50000 w ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q2", "*/ a3 ss wd2"],
+      ["maxAdj4", "+- 100000 0 q2"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["dy1", "*/ ss a2 100000"],
+      ["dy2", "*/ ss a1 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"],
+      ["y4", "+- vc dy1 0"],
+      ["x1", "*/ ss a3 100000"],
+      ["x4", "+- r 0 x1"],
+      ["dx2", "*/ w a4 200000"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x3",
+        "t"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x4",
+        "y4"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x2",
+      "t",
+      "x3",
+      "b"
+    ]
+  },
+  leftRightCircularArrow: {
+    av: [
+      ["adj1", "val 12500"],
+      ["adj2", "val 1142319"],
+      ["adj3", "val 20457681"],
+      ["adj4", "val 11942319"],
+      ["adj5", "val 12500"]
+    ],
+    gd: [
+      ["a5", "pin 0 adj5 25000"],
+      ["maxAdj1", "*/ a5 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["enAng", "pin 1 adj3 21599999"],
+      ["stAng", "pin 0 adj4 21599999"],
+      ["th", "*/ ss a1 100000"],
+      ["thh", "*/ ss a5 100000"],
+      ["th2", "*/ th 1 2"],
+      ["rw1", "+- wd2 th2 thh"],
+      ["rh1", "+- hd2 th2 thh"],
+      ["rw2", "+- rw1 0 th"],
+      ["rh2", "+- rh1 0 th"],
+      ["rw3", "+- rw2 th2 0"],
+      ["rh3", "+- rh2 th2 0"],
+      ["wtH", "sin rw3 enAng"],
+      ["htH", "cos rh3 enAng"],
+      ["dxH", "cat2 rw3 htH wtH"],
+      ["dyH", "sat2 rh3 htH wtH"],
+      ["xH", "+- hc dxH 0"],
+      ["yH", "+- vc dyH 0"],
+      ["rI", "min rw2 rh2"],
+      ["u1", "*/ dxH dxH 1"],
+      ["u2", "*/ dyH dyH 1"],
+      ["u3", "*/ rI rI 1"],
+      ["u4", "+- u1 0 u3"],
+      ["u5", "+- u2 0 u3"],
+      ["u6", "*/ u4 u5 u1"],
+      ["u7", "*/ u6 1 u2"],
+      ["u8", "+- 1 0 u7"],
+      ["u9", "sqrt u8"],
+      ["u10", "*/ u4 1 dxH"],
+      ["u11", "*/ u10 1 dyH"],
+      ["u12", "+/ 1 u9 u11"],
+      ["u13", "at2 1 u12"],
+      ["u14", "+- u13 21600000 0"],
+      ["u15", "?: u13 u13 u14"],
+      ["u16", "+- u15 0 enAng"],
+      ["u17", "+- u16 21600000 0"],
+      ["u18", "?: u16 u16 u17"],
+      ["u19", "+- u18 0 cd2"],
+      ["u20", "+- u18 0 21600000"],
+      ["u21", "?: u19 u20 u18"],
+      ["maxAng", "abs u21"],
+      ["aAng", "pin 0 adj2 maxAng"],
+      ["ptAng", "+- enAng aAng 0"],
+      ["wtA", "sin rw3 ptAng"],
+      ["htA", "cos rh3 ptAng"],
+      ["dxA", "cat2 rw3 htA wtA"],
+      ["dyA", "sat2 rh3 htA wtA"],
+      ["xA", "+- hc dxA 0"],
+      ["yA", "+- vc dyA 0"],
+      ["dxG", "cos thh ptAng"],
+      ["dyG", "sin thh ptAng"],
+      ["xG", "+- xH dxG 0"],
+      ["yG", "+- yH dyG 0"],
+      ["dxB", "cos thh ptAng"],
+      ["dyB", "sin thh ptAng"],
+      ["xB", "+- xH 0 dxB 0"],
+      ["yB", "+- yH 0 dyB 0"],
+      ["sx1", "+- xB 0 hc"],
+      ["sy1", "+- yB 0 vc"],
+      ["sx2", "+- xG 0 hc"],
+      ["sy2", "+- yG 0 vc"],
+      ["rO", "min rw1 rh1"],
+      ["x1O", "*/ sx1 rO rw1"],
+      ["y1O", "*/ sy1 rO rh1"],
+      ["x2O", "*/ sx2 rO rw1"],
+      ["y2O", "*/ sy2 rO rh1"],
+      ["dxO", "+- x2O 0 x1O"],
+      ["dyO", "+- y2O 0 y1O"],
+      ["dO", "mod dxO dyO 0"],
+      ["q1", "*/ x1O y2O 1"],
+      ["q2", "*/ x2O y1O 1"],
+      ["DO", "+- q1 0 q2"],
+      ["q3", "*/ rO rO 1"],
+      ["q4", "*/ dO dO 1"],
+      ["q5", "*/ q3 q4 1"],
+      ["q6", "*/ DO DO 1"],
+      ["q7", "+- q5 0 q6"],
+      ["q8", "max q7 0"],
+      ["sdelO", "sqrt q8"],
+      ["ndyO", "*/ dyO -1 1"],
+      ["sdyO", "?: ndyO -1 1"],
+      ["q9", "*/ sdyO dxO 1"],
+      ["q10", "*/ q9 sdelO 1"],
+      ["q11", "*/ DO dyO 1"],
+      ["dxF1", "+/ q11 q10 q4"],
+      ["q12", "+- q11 0 q10"],
+      ["dxF2", "*/ q12 1 q4"],
+      ["adyO", "abs dyO"],
+      ["q13", "*/ adyO sdelO 1"],
+      ["q14", "*/ DO dxO -1"],
+      ["dyF1", "+/ q14 q13 q4"],
+      ["q15", "+- q14 0 q13"],
+      ["dyF2", "*/ q15 1 q4"],
+      ["q16", "+- x2O 0 dxF1"],
+      ["q17", "+- x2O 0 dxF2"],
+      ["q18", "+- y2O 0 dyF1"],
+      ["q19", "+- y2O 0 dyF2"],
+      ["q20", "mod q16 q18 0"],
+      ["q21", "mod q17 q19 0"],
+      ["q22", "+- q21 0 q20"],
+      ["dxF", "?: q22 dxF1 dxF2"],
+      ["dyF", "?: q22 dyF1 dyF2"],
+      ["sdxF", "*/ dxF rw1 rO"],
+      ["sdyF", "*/ dyF rh1 rO"],
+      ["xF", "+- hc sdxF 0"],
+      ["yF", "+- vc sdyF 0"],
+      ["x1I", "*/ sx1 rI rw2"],
+      ["y1I", "*/ sy1 rI rh2"],
+      ["x2I", "*/ sx2 rI rw2"],
+      ["y2I", "*/ sy2 rI rh2"],
+      ["dxI", "+- x2I 0 x1I"],
+      ["dyI", "+- y2I 0 y1I"],
+      ["dI", "mod dxI dyI 0"],
+      ["v1", "*/ x1I y2I 1"],
+      ["v2", "*/ x2I y1I 1"],
+      ["DI", "+- v1 0 v2"],
+      ["v3", "*/ rI rI 1"],
+      ["v4", "*/ dI dI 1"],
+      ["v5", "*/ v3 v4 1"],
+      ["v6", "*/ DI DI 1"],
+      ["v7", "+- v5 0 v6"],
+      ["v8", "max v7 0"],
+      ["sdelI", "sqrt v8"],
+      ["v9", "*/ sdyO dxI 1"],
+      ["v10", "*/ v9 sdelI 1"],
+      ["v11", "*/ DI dyI 1"],
+      ["dxC1", "+/ v11 v10 v4"],
+      ["v12", "+- v11 0 v10"],
+      ["dxC2", "*/ v12 1 v4"],
+      ["adyI", "abs dyI"],
+      ["v13", "*/ adyI sdelI 1"],
+      ["v14", "*/ DI dxI -1"],
+      ["dyC1", "+/ v14 v13 v4"],
+      ["v15", "+- v14 0 v13"],
+      ["dyC2", "*/ v15 1 v4"],
+      ["v16", "+- x1I 0 dxC1"],
+      ["v17", "+- x1I 0 dxC2"],
+      ["v18", "+- y1I 0 dyC1"],
+      ["v19", "+- y1I 0 dyC2"],
+      ["v20", "mod v16 v18 0"],
+      ["v21", "mod v17 v19 0"],
+      ["v22", "+- v21 0 v20"],
+      ["dxC", "?: v22 dxC1 dxC2"],
+      ["dyC", "?: v22 dyC1 dyC2"],
+      ["sdxC", "*/ dxC rw2 rI"],
+      ["sdyC", "*/ dyC rh2 rI"],
+      ["xC", "+- hc sdxC 0"],
+      ["yC", "+- vc sdyC 0"],
+      ["wtI", "sin rw3 stAng"],
+      ["htI", "cos rh3 stAng"],
+      ["dxI", "cat2 rw3 htI wtI"],
+      ["dyI", "sat2 rh3 htI wtI"],
+      ["xI", "+- hc dxI 0"],
+      ["yI", "+- vc dyI 0"],
+      ["lptAng", "+- stAng 0 aAng"],
+      ["wtL", "sin rw3 lptAng"],
+      ["htL", "cos rh3 lptAng"],
+      ["dxL", "cat2 rw3 htL wtL"],
+      ["dyL", "sat2 rh3 htL wtL"],
+      ["xL", "+- hc dxL 0"],
+      ["yL", "+- vc dyL 0"],
+      ["dxK", "cos thh lptAng"],
+      ["dyK", "sin thh lptAng"],
+      ["xK", "+- xI dxK 0"],
+      ["yK", "+- yI dyK 0"],
+      ["dxJ", "cos thh lptAng"],
+      ["dyJ", "sin thh lptAng"],
+      ["xJ", "+- xI 0 dxJ 0"],
+      ["yJ", "+- yI 0 dyJ 0"],
+      ["p1", "+- xF 0 xC"],
+      ["p2", "+- yF 0 yC"],
+      ["p3", "mod p1 p2 0"],
+      ["p4", "*/ p3 1 2"],
+      ["p5", "+- p4 0 thh"],
+      ["xGp", "?: p5 xF xG"],
+      ["yGp", "?: p5 yF yG"],
+      ["xBp", "?: p5 xC xB"],
+      ["yBp", "?: p5 yC yB"],
+      ["en0", "at2 sdxF sdyF"],
+      ["en1", "+- en0 21600000 0"],
+      ["en2", "?: en0 en0 en1"],
+      ["od0", "+- en2 0 enAng"],
+      ["od1", "+- od0 21600000 0"],
+      ["od2", "?: od0 od0 od1"],
+      ["st0", "+- stAng 0 od2"],
+      ["st1", "+- st0 21600000 0"],
+      ["st2", "?: st0 st0 st1"],
+      ["sw0", "+- en2 0 st2"],
+      ["sw1", "+- sw0 21600000 0"],
+      ["swAng", "?: sw0 sw0 sw1"],
+      ["ist0", "at2 sdxC sdyC"],
+      ["ist1", "+- ist0 21600000 0"],
+      ["istAng", "?: ist0 ist0 ist1"],
+      ["id0", "+- istAng 0 enAng"],
+      ["id1", "+- id0 0 21600000"],
+      ["id2", "?: id0 id1 id0"],
+      ["ien0", "+- stAng 0 id2"],
+      ["ien1", "+- ien0 0 21600000"],
+      ["ien2", "?: ien1 ien1 ien0"],
+      ["isw1", "+- ien2 0 istAng"],
+      ["isw2", "+- isw1 0 21600000"],
+      ["iswAng", "?: isw1 isw2 isw1"],
+      ["wtE", "sin rw1 st2"],
+      ["htE", "cos rh1 st2"],
+      ["dxE", "cat2 rw1 htE wtE"],
+      ["dyE", "sat2 rh1 htE wtE"],
+      ["xE", "+- hc dxE 0"],
+      ["yE", "+- vc dyE 0"],
+      ["wtD", "sin rw2 ien2"],
+      ["htD", "cos rh2 ien2"],
+      ["dxD", "cat2 rw2 htD wtD"],
+      ["dyD", "sat2 rh2 htD wtD"],
+      ["xD", "+- hc dxD 0"],
+      ["yD", "+- vc dyD 0"],
+      ["xKp", "?: p5 xE xK"],
+      ["yKp", "?: p5 yE yK"],
+      ["xJp", "?: p5 xD xJ"],
+      ["yJp", "?: p5 yD yJ"],
+      ["aL", "+- lptAng 0 cd4"],
+      ["aA", "+- ptAng cd4 0"],
+      ["aB", "+- ptAng cd2 0"],
+      ["aJ", "+- lptAng cd2 0"],
+      ["idx", "cos rw1 2700000"],
+      ["idy", "sin rh1 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "xL",
+        "yL"
+      ],
+      [
+        "L",
+        "xKp",
+        "yKp"
+      ],
+      [
+        "L",
+        "xE",
+        "yE"
+      ],
+      [
+        "A",
+        "rw1",
+        "rh1",
+        "st2",
+        "swAng"
+      ],
+      [
+        "L",
+        "xGp",
+        "yGp"
+      ],
+      [
+        "L",
+        "xA",
+        "yA"
+      ],
+      [
+        "L",
+        "xBp",
+        "yBp"
+      ],
+      [
+        "L",
+        "xC",
+        "yC"
+      ],
+      [
+        "A",
+        "rw2",
+        "rh2",
+        "istAng",
+        "iswAng"
+      ],
+      [
+        "L",
+        "xJp",
+        "yJp"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  leftRightRibbon: {
+    av: [
+      ["adj1", "val 50000"],
+      ["adj2", "val 50000"],
+      ["adj3", "val 16667"]
+    ],
+    gd: [
+      ["a3", "pin 0 adj3 33333"],
+      ["maxAdj1", "+- 100000 0 a3"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["w1", "+- wd2 0 wd32"],
+      ["maxAdj2", "*/ 100000 w1 ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["x1", "*/ ss a2 100000"],
+      ["x4", "+- r 0 x1"],
+      ["dy1", "*/ h a1 200000"],
+      ["dy2", "*/ h a3 -200000"],
+      ["ly1", "+- vc dy2 dy1"],
+      ["ry4", "+- vc dy1 dy2"],
+      ["ly2", "+- ly1 dy1 0"],
+      ["ry3", "+- b 0 ly2"],
+      ["ly4", "*/ ly2 2 1"],
+      ["ry1", "+- b 0 ly4"],
+      ["ly3", "+- ly4 0 ly1"],
+      ["ry2", "+- b 0 ly3"],
+      ["hR", "*/ a3 ss 400000"],
+      ["x2", "+- hc 0 wd32"],
+      ["x3", "+- hc wd32 0"],
+      ["y1", "+- ly1 hR 0"],
+      ["y2", "+- ry2 0 hR"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "ly2"
+          ],
+          [
+            "L",
+            "x1",
+            "t"
+          ],
+          [
+            "L",
+            "x1",
+            "ly1"
+          ],
+          [
+            "L",
+            "hc",
+            "ly1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x4",
+            "ry2"
+          ],
+          [
+            "L",
+            "x4",
+            "ry1"
+          ],
+          [
+            "L",
+            "r",
+            "ry3"
+          ],
+          [
+            "L",
+            "x4",
+            "b"
+          ],
+          [
+            "L",
+            "x4",
+            "ry4"
+          ],
+          [
+            "L",
+            "hc",
+            "ry4"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "x2",
+            "ly3"
+          ],
+          [
+            "L",
+            "x1",
+            "ly3"
+          ],
+          [
+            "L",
+            "x1",
+            "ly4"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x3",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x3",
+            "ry2"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "ly2"
+          ],
+          [
+            "L",
+            "x1",
+            "t"
+          ],
+          [
+            "L",
+            "x1",
+            "ly1"
+          ],
+          [
+            "L",
+            "hc",
+            "ly1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x4",
+            "ry2"
+          ],
+          [
+            "L",
+            "x4",
+            "ry1"
+          ],
+          [
+            "L",
+            "r",
+            "ry3"
+          ],
+          [
+            "L",
+            "x4",
+            "b"
+          ],
+          [
+            "L",
+            "x4",
+            "ry4"
+          ],
+          [
+            "L",
+            "hc",
+            "ry4"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "x2",
+            "ly3"
+          ],
+          [
+            "L",
+            "x1",
+            "ly3"
+          ],
+          [
+            "L",
+            "x1",
+            "ly4"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x3",
+            "y1"
+          ],
+          [
+            "L",
+            "x3",
+            "ry2"
+          ],
+          [
+            "M",
+            "x2",
+            "y2"
+          ],
+          [
+            "L",
+            "x2",
+            "ly3"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "x1",
+      "ly1",
+      "x4",
+      "ry4"
+    ]
+  },
+  leftRightUpArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["a2", "pin 0 adj2 50000"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["q1", "+- 100000 0 maxAdj1"],
+      ["maxAdj3", "*/ q1 1 2"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["x1", "*/ ss a3 100000"],
+      ["dx2", "*/ ss a2 100000"],
+      ["x2", "+- hc 0 dx2"],
+      ["x5", "+- hc dx2 0"],
+      ["dx3", "*/ ss a1 200000"],
+      ["x3", "+- hc 0 dx3"],
+      ["x4", "+- hc dx3 0"],
+      ["x6", "+- r 0 x1"],
+      ["dy2", "*/ ss a2 50000"],
+      ["y2", "+- b 0 dy2"],
+      ["y4", "+- b 0 dx2"],
+      ["y3", "+- y4 0 dx3"],
+      ["y5", "+- y4 dx3 0"],
+      ["il", "*/ dx3 x1 dx2"],
+      ["ir", "+- r 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "x1"
+      ],
+      [
+        "L",
+        "x2",
+        "x1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x5",
+        "x1"
+      ],
+      [
+        "L",
+        "x4",
+        "x1"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x6",
+        "y3"
+      ],
+      [
+        "L",
+        "x6",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "y4"
+      ],
+      [
+        "L",
+        "x6",
+        "b"
+      ],
+      [
+        "L",
+        "x6",
+        "y5"
+      ],
+      [
+        "L",
+        "x1",
+        "y5"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "y3",
+      "ir",
+      "y5"
+    ]
+  },
+  leftUpArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"]
+    ],
+    gd: [
+      ["a2", "pin 0 adj2 50000"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "+- 100000 0 maxAdj1"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["x1", "*/ ss a3 100000"],
+      ["dx2", "*/ ss a2 50000"],
+      ["x2", "+- r 0 dx2"],
+      ["y2", "+- b 0 dx2"],
+      ["dx4", "*/ ss a2 100000"],
+      ["x4", "+- r 0 dx4"],
+      ["y4", "+- b 0 dx4"],
+      ["dx3", "*/ ss a1 200000"],
+      ["x3", "+- x4 0 dx3"],
+      ["x5", "+- x4 dx3 0"],
+      ["y3", "+- y4 0 dx3"],
+      ["y5", "+- y4 dx3 0"],
+      ["il", "*/ dx3 x1 dx4"],
+      ["cx1", "+/ x1 x5 2"],
+      ["cy1", "+/ x1 y5 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "x1"
+      ],
+      [
+        "L",
+        "x2",
+        "x1"
+      ],
+      [
+        "L",
+        "x4",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "x1"
+      ],
+      [
+        "L",
+        "x5",
+        "x1"
+      ],
+      [
+        "L",
+        "x5",
+        "y5"
+      ],
+      [
+        "L",
+        "x1",
+        "y5"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "y3",
+      "x4",
+      "y5"
+    ]
+  },
+  lightningBolt: {
+    av: [],
+    gd: [
+      ["x1", "*/ w 5022 21600"],
+      ["x3", "*/ w 8472 21600"],
+      ["x4", "*/ w 8757 21600"],
+      ["x5", "*/ w 10012 21600"],
+      ["x8", "*/ w 12860 21600"],
+      ["x9", "*/ w 13917 21600"],
+      ["x11", "*/ w 16577 21600"],
+      ["y1", "*/ h 3890 21600"],
+      ["y2", "*/ h 6080 21600"],
+      ["y4", "*/ h 7437 21600"],
+      ["y6", "*/ h 9705 21600"],
+      ["y7", "*/ h 12007 21600"],
+      ["y10", "*/ h 14277 21600"],
+      ["y11", "*/ h 14915 21600"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "8472",
+          "0"
+        ],
+        [
+          "L",
+          "12860",
+          "6080"
+        ],
+        [
+          "L",
+          "11050",
+          "6797"
+        ],
+        [
+          "L",
+          "16577",
+          "12007"
+        ],
+        [
+          "L",
+          "14767",
+          "12877"
+        ],
+        [
+          "L",
+          "21600",
+          "21600"
+        ],
+        [
+          "L",
+          "10012",
+          "14915"
+        ],
+        [
+          "L",
+          "12222",
+          "13987"
+        ],
+        [
+          "L",
+          "5022",
+          "9705"
+        ],
+        [
+          "L",
+          "7602",
+          "8382"
+        ],
+        [
+          "L",
+          "0",
+          "3890"
+        ],
+        ["Z"]
+      ],
+      w: 21600,
+      h: 21600
+    }],
+    rect: [
+      "x4",
+      "y4",
+      "x9",
+      "y10"
+    ]
+  },
+  line: {
+    av: [],
+    gd: [],
+    paths: [{ commands: [[
+      "M",
+      "l",
+      "t"
+    ], [
+      "L",
+      "r",
+      "b"
+    ]] }]
+  },
+  lineInv: {
+    av: [],
+    gd: [],
+    paths: [{ commands: [[
+      "M",
+      "l",
+      "b"
+    ], [
+      "L",
+      "r",
+      "t"
+    ]] }]
+  },
+  mathDivide: {
+    av: [
+      ["adj1", "val 23520"],
+      ["adj2", "val 5880"],
+      ["adj3", "val 11760"]
+    ],
+    gd: [
+      ["a1", "pin 1000 adj1 36745"],
+      ["ma1", "+- 0 0 a1"],
+      ["ma3h", "+/ 73490 ma1 4"],
+      ["ma3w", "*/ 36745 w h"],
+      ["maxAdj3", "min ma3h ma3w"],
+      ["a3", "pin 1000 adj3 maxAdj3"],
+      ["m4a3", "*/ -4 a3 1"],
+      ["maxAdj2", "+- 73490 m4a3 a1"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["dy1", "*/ h a1 200000"],
+      ["yg", "*/ h a2 100000"],
+      ["rad", "*/ h a3 100000"],
+      ["dx1", "*/ w 73490 200000"],
+      ["y3", "+- vc 0 dy1"],
+      ["y4", "+- vc dy1 0"],
+      ["a", "+- yg rad 0"],
+      ["y2", "+- y3 0 a"],
+      ["y1", "+- y2 0 rad"],
+      ["y5", "+- b 0 y1"],
+      ["x1", "+- hc 0 dx1"],
+      ["x3", "+- hc dx1 0"],
+      ["x2", "+- hc 0 rad"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "hc",
+        "y1"
+      ],
+      [
+        "A",
+        "rad",
+        "rad",
+        "3cd4",
+        "21600000"
+      ],
+      ["Z"],
+      [
+        "M",
+        "hc",
+        "y5"
+      ],
+      [
+        "A",
+        "rad",
+        "rad",
+        "cd4",
+        "21600000"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y3",
+      "x3",
+      "y4"
+    ]
+  },
+  mathEqual: {
+    av: [["adj1", "val 23520"], ["adj2", "val 11760"]],
+    gd: [
+      ["a1", "pin 0 adj1 36745"],
+      ["2a1", "*/ a1 2 1"],
+      ["mAdj2", "+- 100000 0 2a1"],
+      ["a2", "pin 0 adj2 mAdj2"],
+      ["dy1", "*/ h a1 100000"],
+      ["dy2", "*/ h a2 200000"],
+      ["dx1", "*/ w 73490 200000"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"],
+      ["y1", "+- y2 0 dy1"],
+      ["y4", "+- y3 dy1 0"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc dx1 0"],
+      ["yC1", "+/ y1 y2 2"],
+      ["yC2", "+/ y3 y4 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "x2",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x2",
+      "y4"
+    ]
+  },
+  mathMinus: {
+    av: [["adj1", "val 23520"]],
+    gd: [
+      ["a1", "pin 0 adj1 100000"],
+      ["dy1", "*/ h a1 200000"],
+      ["dx1", "*/ w 73490 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc dy1 0"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc dx1 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x2",
+      "y2"
+    ]
+  },
+  mathMultiply: {
+    av: [["adj1", "val 23520"]],
+    gd: [
+      ["a1", "pin 0 adj1 51965"],
+      ["th", "*/ ss a1 100000"],
+      ["a", "at2 w h"],
+      ["sa", "sin 1 a"],
+      ["ca", "cos 1 a"],
+      ["ta", "tan 1 a"],
+      ["dl", "mod w h 0"],
+      ["rw", "*/ dl 51965 100000"],
+      ["lM", "+- dl 0 rw"],
+      ["xM", "*/ ca lM 2"],
+      ["yM", "*/ sa lM 2"],
+      ["dxAM", "*/ sa th 2"],
+      ["dyAM", "*/ ca th 2"],
+      ["xA", "+- xM 0 dxAM"],
+      ["yA", "+- yM dyAM 0"],
+      ["xB", "+- xM dxAM 0"],
+      ["yB", "+- yM 0 dyAM"],
+      ["xBC", "+- hc 0 xB"],
+      ["yBC", "*/ xBC ta 1"],
+      ["yC", "+- yBC yB 0"],
+      ["xD", "+- r 0 xB"],
+      ["xE", "+- r 0 xA"],
+      ["yFE", "+- vc 0 yA"],
+      ["xFE", "*/ yFE 1 ta"],
+      ["xF", "+- xE 0 xFE"],
+      ["xL", "+- xA xFE 0"],
+      ["yG", "+- b 0 yA"],
+      ["yH", "+- b 0 yB"],
+      ["yI", "+- b 0 yC"],
+      ["xC2", "+- r 0 xM"],
+      ["yC3", "+- b 0 yM"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "xA",
+        "yA"
+      ],
+      [
+        "L",
+        "xB",
+        "yB"
+      ],
+      [
+        "L",
+        "hc",
+        "yC"
+      ],
+      [
+        "L",
+        "xD",
+        "yB"
+      ],
+      [
+        "L",
+        "xE",
+        "yA"
+      ],
+      [
+        "L",
+        "xF",
+        "vc"
+      ],
+      [
+        "L",
+        "xE",
+        "yG"
+      ],
+      [
+        "L",
+        "xD",
+        "yH"
+      ],
+      [
+        "L",
+        "hc",
+        "yI"
+      ],
+      [
+        "L",
+        "xB",
+        "yH"
+      ],
+      [
+        "L",
+        "xA",
+        "yG"
+      ],
+      [
+        "L",
+        "xL",
+        "vc"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "xA",
+      "yB",
+      "xE",
+      "yH"
+    ]
+  },
+  mathNotEqual: {
+    av: [
+      ["adj1", "val 23520"],
+      ["adj2", "val 6600000"],
+      ["adj3", "val 11760"]
+    ],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["crAng", "pin 4200000 adj2 6600000"],
+      ["2a1", "*/ a1 2 1"],
+      ["maxAdj3", "+- 100000 0 2a1"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["dy1", "*/ h a1 100000"],
+      ["dy2", "*/ h a3 200000"],
+      ["dx1", "*/ w 73490 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x8", "+- hc dx1 0"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"],
+      ["y1", "+- y2 0 dy1"],
+      ["y4", "+- y3 dy1 0"],
+      ["cadj2", "+- crAng 0 cd4"],
+      ["xadj2", "tan hd2 cadj2"],
+      ["len", "mod xadj2 hd2 0"],
+      ["bhw", "*/ len dy1 hd2"],
+      ["bhw2", "*/ bhw 1 2"],
+      ["x7", "+- hc xadj2 bhw2"],
+      ["dx67", "*/ xadj2 y1 hd2"],
+      ["x6", "+- x7 0 dx67"],
+      ["dx57", "*/ xadj2 y2 hd2"],
+      ["x5", "+- x7 0 dx57"],
+      ["dx47", "*/ xadj2 y3 hd2"],
+      ["x4", "+- x7 0 dx47"],
+      ["dx37", "*/ xadj2 y4 hd2"],
+      ["x3", "+- x7 0 dx37"],
+      ["dx27", "*/ xadj2 2 1"],
+      ["x2", "+- x7 0 dx27"],
+      ["rx7", "+- x7 bhw 0"],
+      ["rx6", "+- x6 bhw 0"],
+      ["rx5", "+- x5 bhw 0"],
+      ["rx4", "+- x4 bhw 0"],
+      ["rx3", "+- x3 bhw 0"],
+      ["rx2", "+- x2 bhw 0"],
+      ["dx7", "*/ dy1 hd2 len"],
+      ["rxt", "+- x7 dx7 0"],
+      ["lxt", "+- rx7 0 dx7"],
+      ["rx", "?: cadj2 rxt rx7"],
+      ["lx", "?: cadj2 x7 lxt"],
+      ["dy3", "*/ dy1 xadj2 len"],
+      ["dy4", "+- 0 0 dy3"],
+      ["ry", "?: cadj2 dy3 t"],
+      ["ly", "?: cadj2 t dy4"],
+      ["dlx", "+- w 0 rx"],
+      ["drx", "+- w 0 lx"],
+      ["dly", "+- h 0 ry"],
+      ["dry", "+- h 0 ly"],
+      ["xC1", "+/ rx lx 2"],
+      ["xC2", "+/ drx dlx 2"],
+      ["yC1", "+/ ry ly 2"],
+      ["yC2", "+/ y1 y2 2"],
+      ["yC3", "+/ y3 y4 2"],
+      ["yC4", "+/ dry dly 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x6",
+        "y1"
+      ],
+      [
+        "L",
+        "lx",
+        "ly"
+      ],
+      [
+        "L",
+        "rx",
+        "ry"
+      ],
+      [
+        "L",
+        "rx6",
+        "y1"
+      ],
+      [
+        "L",
+        "x8",
+        "y1"
+      ],
+      [
+        "L",
+        "x8",
+        "y2"
+      ],
+      [
+        "L",
+        "rx5",
+        "y2"
+      ],
+      [
+        "L",
+        "rx4",
+        "y3"
+      ],
+      [
+        "L",
+        "x8",
+        "y3"
+      ],
+      [
+        "L",
+        "x8",
+        "y4"
+      ],
+      [
+        "L",
+        "rx3",
+        "y4"
+      ],
+      [
+        "L",
+        "drx",
+        "dry"
+      ],
+      [
+        "L",
+        "dlx",
+        "dly"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x5",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x8",
+      "y4"
+    ]
+  },
+  mathPlus: {
+    av: [["adj1", "val 23520"]],
+    gd: [
+      ["a1", "pin 0 adj1 73490"],
+      ["dx1", "*/ w 73490 200000"],
+      ["dy1", "*/ h 73490 200000"],
+      ["dx2", "*/ ss a1 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dx2"],
+      ["y3", "+- vc dx2 0"],
+      ["y4", "+- vc dy1 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "x2",
+        "y4"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y2",
+      "x4",
+      "y3"
+    ]
+  },
+  moon: {
+    av: [["adj", "val 50000"]],
+    gd: [
+      ["a", "pin 0 adj 87500"],
+      ["g0", "*/ ss a 100000"],
+      ["g0w", "*/ g0 w ss"],
+      ["g1", "+- ss 0 g0"],
+      ["g2", "*/ g0 g0 g1"],
+      ["g3", "*/ ss ss g1"],
+      ["g4", "*/ g3 2 1"],
+      ["g5", "+- g4 0 g2"],
+      ["g6", "+- g5 0 g0"],
+      ["g6w", "*/ g6 w ss"],
+      ["g7", "*/ g5 1 2"],
+      ["g8", "+- g7 0 g0"],
+      ["dy1", "*/ g8 hd2 ss"],
+      ["g10h", "+- vc 0 dy1"],
+      ["g11h", "+- vc dy1 0"],
+      ["g12", "*/ g0 9598 32768"],
+      ["g12w", "*/ g12 w ss"],
+      ["g13", "+- ss 0 g12"],
+      ["q1", "*/ ss ss 1"],
+      ["q2", "*/ g13 g13 1"],
+      ["q3", "+- q1 0 q2"],
+      ["q4", "sqrt q3"],
+      ["dy4", "*/ q4 hd2 ss"],
+      ["g15h", "+- vc 0 dy4"],
+      ["g16h", "+- vc dy4 0"],
+      ["g17w", "+- g6w 0 g0w"],
+      ["g18w", "*/ g17w 1 2"],
+      ["dx2p", "+- g0w g18w w"],
+      ["dx2", "*/ dx2p -1 1"],
+      ["dy2", "*/ hd2 -1 1"],
+      ["stAng1", "at2 dx2 dy2"],
+      ["enAngp1", "at2 dx2 hd2"],
+      ["enAng1", "+- enAngp1 0 21600000"],
+      ["swAng1", "+- enAng1 0 stAng1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "r",
+        "b"
+      ],
+      [
+        "A",
+        "w",
+        "hd2",
+        "cd4",
+        "cd2"
+      ],
+      [
+        "A",
+        "g18w",
+        "dy1",
+        "stAng1",
+        "swAng1"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "g12w",
+      "g15h",
+      "g0w",
+      "g16h"
+    ]
+  },
+  nonIsoscelesTrapezoid: {
+    av: [["adj1", "val 25000"], ["adj2", "val 25000"]],
+    gd: [
+      ["maxAdj", "*/ 50000 w ss"],
+      ["a1", "pin 0 adj1 maxAdj"],
+      ["a2", "pin 0 adj2 maxAdj"],
+      ["x1", "*/ ss a1 200000"],
+      ["x2", "*/ ss a1 100000"],
+      ["dx3", "*/ ss a2 100000"],
+      ["x3", "+- r 0 dx3"],
+      ["x4", "+/ r x3 2"],
+      ["il", "*/ wd3 a1 maxAdj"],
+      ["adjm", "max a1 a2"],
+      ["it", "*/ hd3 adjm maxAdj"],
+      ["irt", "*/ wd3 a2 maxAdj"],
+      ["ir", "+- r 0 irt"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x3",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "b"
+    ]
+  },
+  noSmoking: {
+    av: [["adj", "val 18750"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dr", "*/ ss a 100000"],
+      ["iwd2", "+- wd2 0 dr"],
+      ["ihd2", "+- hd2 0 dr"],
+      ["ang", "at2 w h"],
+      ["ct", "cos ihd2 ang"],
+      ["st", "sin iwd2 ang"],
+      ["m", "mod ct st 0"],
+      ["n", "*/ iwd2 ihd2 m"],
+      ["drd2", "*/ dr 1 2"],
+      ["dang", "at2 n drd2"],
+      ["2dang", "*/ dang 2 1"],
+      ["swAng", "+- -10800000 2dang 0"],
+      ["t3", "at2 w h"],
+      ["stAng1", "+- t3 0 dang"],
+      ["stAng2", "+- stAng1 0 cd2"],
+      ["ct1", "cos ihd2 stAng1"],
+      ["st1", "sin iwd2 stAng1"],
+      ["m1", "mod ct1 st1 0"],
+      ["n1", "*/ iwd2 ihd2 m1"],
+      ["dx1", "cos n1 stAng1"],
+      ["dy1", "sin n1 stAng1"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- vc dy1 0"],
+      ["x2", "+- hc 0 dx1"],
+      ["y2", "+- vc 0 dy1"],
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "0",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd4",
+        "cd4"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "A",
+        "iwd2",
+        "ihd2",
+        "stAng1",
+        "swAng"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x2",
+        "y2"
+      ],
+      [
+        "A",
+        "iwd2",
+        "ihd2",
+        "stAng2",
+        "swAng"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  notchedRightArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 100000 w ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["dx2", "*/ ss a2 100000"],
+      ["x2", "+- r 0 dx2"],
+      ["dy1", "*/ h a1 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc dy1 0"],
+      ["x1", "*/ dy1 dx2 hd2"],
+      ["x3", "+- r 0 x1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "vc"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x3",
+      "y2"
+    ]
+  },
+  octagon: {
+    av: [["adj", "val 29289"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["y2", "+- b 0 x1"],
+      ["il", "*/ x1 1 2"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "x1"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "x1"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  parallelogram: {
+    av: [["adj", "val 25000"]],
+    gd: [
+      ["maxAdj", "*/ 100000 w ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["x1", "*/ ss a 200000"],
+      ["x2", "*/ ss a 100000"],
+      ["x6", "+- r 0 x1"],
+      ["x5", "+- r 0 x2"],
+      ["x3", "*/ x5 1 2"],
+      ["x4", "+- r 0 x3"],
+      ["il", "*/ wd2 a maxAdj"],
+      ["q1", "*/ 5 a maxAdj"],
+      ["q2", "+/ 1 q1 12"],
+      ["il", "*/ q2 w 1"],
+      ["it", "*/ q2 h 1"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 it"],
+      ["q3", "*/ h hc x2"],
+      ["y1", "pin 0 q3 h"],
+      ["y2", "+- b 0 y1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "x5",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  pentagon: {
+    av: [["hf", "val 105146"], ["vf", "val 110557"]],
+    gd: [
+      ["swd2", "*/ wd2 hf 100000"],
+      ["shd2", "*/ hd2 vf 100000"],
+      ["svc", "*/ vc  vf 100000"],
+      ["dx1", "cos swd2 1080000"],
+      ["dx2", "cos swd2 18360000"],
+      ["dy1", "sin shd2 1080000"],
+      ["dy2", "sin shd2 18360000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["y1", "+- svc 0 dy1"],
+      ["y2", "+- svc 0 dy2"],
+      ["it", "*/ y1 dx2 dx1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x2",
+      "it",
+      "x3",
+      "y2"
+    ]
+  },
+  pie: {
+    av: [["adj1", "val 0"], ["adj2", "val 16200000"]],
+    gd: [
+      ["stAng", "pin 0 adj1 21599999"],
+      ["enAng", "pin 0 adj2 21599999"],
+      ["sw1", "+- enAng 0 stAng"],
+      ["sw2", "+- sw1 21600000 0"],
+      ["swAng", "?: sw1 sw1 sw2"],
+      ["wt1", "sin wd2 stAng"],
+      ["ht1", "cos hd2 stAng"],
+      ["dx1", "cat2 wd2 ht1 wt1"],
+      ["dy1", "sat2 hd2 ht1 wt1"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- vc dy1 0"],
+      ["wt2", "sin wd2 enAng"],
+      ["ht2", "cos hd2 enAng"],
+      ["dx2", "cat2 wd2 ht2 wt2"],
+      ["dy2", "sat2 hd2 ht2 wt2"],
+      ["x2", "+- hc dx2 0"],
+      ["y2", "+- vc dy2 0"],
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "stAng",
+        "swAng"
+      ],
+      [
+        "L",
+        "hc",
+        "vc"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "ir",
+      "it",
+      "ib"
+    ]
+  },
+  pieWedge: {
+    av: [],
+    gd: [
+      ["g1", "cos w 13500000"],
+      ["g2", "sin h 13500000"],
+      ["x1", "+- r g1 0"],
+      ["y1", "+- b g2 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "A",
+        "w",
+        "h",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "r",
+      "b"
+    ]
+  },
+  plaque: {
+    av: [["adj", "val 16667"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["y2", "+- b 0 x1"],
+      ["il", "*/ x1 70711 100000"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "x1"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "cd4",
+        "-5400000"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "cd2",
+        "-5400000"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "3cd4",
+        "-5400000"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "0",
+        "-5400000"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  plaqueTabs: {
+    av: [],
+    gd: [
+      ["md", "mod w h 0"],
+      ["dx", "*/ 1 md 20"],
+      ["y1", "+- 0 b dx"],
+      ["x1", "+- 0 r dx"]
+    ],
+    paths: [
+      { commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "dx",
+          "t"
+        ],
+        [
+          "A",
+          "dx",
+          "dx",
+          "0",
+          "cd4"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "l",
+          "y1"
+        ],
+        [
+          "A",
+          "dx",
+          "dx",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "dx"
+        ],
+        [
+          "A",
+          "dx",
+          "dx",
+          "cd4",
+          "cd4"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "x1",
+          "b"
+        ],
+        [
+          "A",
+          "dx",
+          "dx",
+          "cd2",
+          "cd4"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        ["Z"]
+      ] }
+    ],
+    rect: [
+      "dx",
+      "dx",
+      "x1",
+      "y1"
+    ]
+  },
+  plus: {
+    av: [["adj", "val 25000"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["y2", "+- b 0 x1"],
+      ["d", "+- w 0 h"],
+      ["il", "?: d l x1"],
+      ["ir", "?: d r x2"],
+      ["it", "?: d x1 t"],
+      ["ib", "?: d y2 b"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "x1"
+      ],
+      [
+        "L",
+        "x1",
+        "x1"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "x1"
+      ],
+      [
+        "L",
+        "r",
+        "x1"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  quadArrow: {
+    av: [
+      ["adj1", "val 22500"],
+      ["adj2", "val 22500"],
+      ["adj3", "val 22500"]
+    ],
+    gd: [
+      ["a2", "pin 0 adj2 50000"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["q1", "+- 100000 0 maxAdj1"],
+      ["maxAdj3", "*/ q1 1 2"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["x1", "*/ ss a3 100000"],
+      ["dx2", "*/ ss a2 100000"],
+      ["x2", "+- hc 0 dx2"],
+      ["x5", "+- hc dx2 0"],
+      ["dx3", "*/ ss a1 200000"],
+      ["x3", "+- hc 0 dx3"],
+      ["x4", "+- hc dx3 0"],
+      ["x6", "+- r 0 x1"],
+      ["y2", "+- vc 0 dx2"],
+      ["y5", "+- vc dx2 0"],
+      ["y3", "+- vc 0 dx3"],
+      ["y4", "+- vc dx3 0"],
+      ["y6", "+- b 0 x1"],
+      ["il", "*/ dx3 x1 dx2"],
+      ["ir", "+- r 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "x1"
+      ],
+      [
+        "L",
+        "x2",
+        "x1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x5",
+        "x1"
+      ],
+      [
+        "L",
+        "x4",
+        "x1"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "x6",
+        "y3"
+      ],
+      [
+        "L",
+        "x6",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x6",
+        "y5"
+      ],
+      [
+        "L",
+        "x6",
+        "y4"
+      ],
+      [
+        "L",
+        "x4",
+        "y4"
+      ],
+      [
+        "L",
+        "x4",
+        "y6"
+      ],
+      [
+        "L",
+        "x5",
+        "y6"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "y6"
+      ],
+      [
+        "L",
+        "x3",
+        "y6"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      [
+        "L",
+        "x1",
+        "y5"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "y3",
+      "ir",
+      "y4"
+    ]
+  },
+  quadArrowCallout: {
+    av: [
+      ["adj1", "val 18515"],
+      ["adj2", "val 18515"],
+      ["adj3", "val 18515"],
+      ["adj4", "val 48123"]
+    ],
+    gd: [
+      ["a2", "pin 0 adj2 50000"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "+- 50000 0 a2"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q2", "*/ a3 2 1"],
+      ["maxAdj4", "+- 100000 0 q2"],
+      ["a4", "pin a1 adj4 maxAdj4"],
+      ["dx2", "*/ ss a2 100000"],
+      ["dx3", "*/ ss a1 200000"],
+      ["ah", "*/ ss a3 100000"],
+      ["dx1", "*/ w a4 200000"],
+      ["dy1", "*/ h a4 200000"],
+      ["x8", "+- r 0 ah"],
+      ["x2", "+- hc 0 dx1"],
+      ["x7", "+- hc dx1 0"],
+      ["x3", "+- hc 0 dx2"],
+      ["x6", "+- hc dx2 0"],
+      ["x4", "+- hc 0 dx3"],
+      ["x5", "+- hc dx3 0"],
+      ["y8", "+- b 0 ah"],
+      ["y2", "+- vc 0 dy1"],
+      ["y7", "+- vc dy1 0"],
+      ["y3", "+- vc 0 dx2"],
+      ["y6", "+- vc dx2 0"],
+      ["y4", "+- vc 0 dx3"],
+      ["y5", "+- vc dx3 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "ah",
+        "y3"
+      ],
+      [
+        "L",
+        "ah",
+        "y4"
+      ],
+      [
+        "L",
+        "x2",
+        "y4"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "ah"
+      ],
+      [
+        "L",
+        "x3",
+        "ah"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x6",
+        "ah"
+      ],
+      [
+        "L",
+        "x5",
+        "ah"
+      ],
+      [
+        "L",
+        "x5",
+        "y2"
+      ],
+      [
+        "L",
+        "x7",
+        "y2"
+      ],
+      [
+        "L",
+        "x7",
+        "y4"
+      ],
+      [
+        "L",
+        "x8",
+        "y4"
+      ],
+      [
+        "L",
+        "x8",
+        "y3"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x8",
+        "y6"
+      ],
+      [
+        "L",
+        "x8",
+        "y5"
+      ],
+      [
+        "L",
+        "x7",
+        "y5"
+      ],
+      [
+        "L",
+        "x7",
+        "y7"
+      ],
+      [
+        "L",
+        "x5",
+        "y7"
+      ],
+      [
+        "L",
+        "x5",
+        "y8"
+      ],
+      [
+        "L",
+        "x6",
+        "y8"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "x3",
+        "y8"
+      ],
+      [
+        "L",
+        "x4",
+        "y8"
+      ],
+      [
+        "L",
+        "x4",
+        "y7"
+      ],
+      [
+        "L",
+        "x2",
+        "y7"
+      ],
+      [
+        "L",
+        "x2",
+        "y5"
+      ],
+      [
+        "L",
+        "ah",
+        "y5"
+      ],
+      [
+        "L",
+        "ah",
+        "y6"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x2",
+      "y2",
+      "x7",
+      "y7"
+    ]
+  },
+  rect: {
+    av: [],
+    gd: [],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  ribbon: {
+    av: [["adj1", "val 16667"], ["adj2", "val 50000"]],
+    gd: [
+      ["a1", "pin 0 adj1 33333"],
+      ["a2", "pin 25000 adj2 75000"],
+      ["x10", "+- r 0 wd8"],
+      ["dx2", "*/ w a2 200000"],
+      ["x2", "+- hc 0 dx2"],
+      ["x9", "+- hc dx2 0"],
+      ["x3", "+- x2 wd32 0"],
+      ["x8", "+- x9 0 wd32"],
+      ["x5", "+- x2 wd8 0"],
+      ["x6", "+- x9 0 wd8"],
+      ["x4", "+- x5 0 wd32"],
+      ["x7", "+- x6 wd32 0"],
+      ["y1", "*/ h a1 200000"],
+      ["y2", "*/ h a1 100000"],
+      ["y4", "+- b 0 y2"],
+      ["y3", "*/ y4 1 2"],
+      ["hR", "*/ h a1 400000"],
+      ["y5", "+- b 0 hR"],
+      ["y6", "+- y2 0 hR"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "x4",
+            "t"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x8",
+            "y2"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x7",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "x10",
+            "y3"
+          ],
+          [
+            "L",
+            "r",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "y5"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "x3",
+            "b"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "x2",
+            "y4"
+          ],
+          [
+            "L",
+            "l",
+            "y4"
+          ],
+          [
+            "L",
+            "wd8",
+            "y3"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x5",
+            "hR"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x5",
+            "y2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x6",
+            "hR"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd2",
+            "-5400000"
+          ],
+          [
+            "L",
+            "x8",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x6",
+            "y2"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "t"
+          ],
+          [
+            "L",
+            "x4",
+            "t"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x8",
+            "y2"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x7",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "r",
+            "t"
+          ],
+          [
+            "L",
+            "x10",
+            "y3"
+          ],
+          [
+            "L",
+            "r",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "y5"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "x3",
+            "b"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "x2",
+            "y4"
+          ],
+          [
+            "L",
+            "l",
+            "y4"
+          ],
+          [
+            "L",
+            "wd8",
+            "y3"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x5",
+            "hR"
+          ],
+          [
+            "L",
+            "x5",
+            "y2"
+          ],
+          [
+            "M",
+            "x6",
+            "y2"
+          ],
+          [
+            "L",
+            "x6",
+            "hR"
+          ],
+          [
+            "M",
+            "x2",
+            "y4"
+          ],
+          [
+            "L",
+            "x2",
+            "y6"
+          ],
+          [
+            "M",
+            "x9",
+            "y6"
+          ],
+          [
+            "L",
+            "x9",
+            "y4"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "x2",
+      "y2",
+      "x9",
+      "b"
+    ]
+  },
+  ribbon2: {
+    av: [["adj1", "val 16667"], ["adj2", "val 50000"]],
+    gd: [
+      ["a1", "pin 0 adj1 33333"],
+      ["a2", "pin 25000 adj2 75000"],
+      ["x10", "+- r 0 wd8"],
+      ["dx2", "*/ w a2 200000"],
+      ["x2", "+- hc 0 dx2"],
+      ["x9", "+- hc dx2 0"],
+      ["x3", "+- x2 wd32 0"],
+      ["x8", "+- x9 0 wd32"],
+      ["x5", "+- x2 wd8 0"],
+      ["x6", "+- x9 0 wd8"],
+      ["x4", "+- x5 0 wd32"],
+      ["x7", "+- x6 wd32 0"],
+      ["dy1", "*/ h a1 200000"],
+      ["y1", "+- b 0 dy1"],
+      ["dy2", "*/ h a1 100000"],
+      ["y2", "+- b 0 dy2"],
+      ["y4", "+- t dy2 0"],
+      ["y3", "+/ y4 b 2"],
+      ["hR", "*/ h a1 400000"],
+      ["y6", "+- b 0 hR"],
+      ["y7", "+- y1 0 hR"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "b"
+          ],
+          [
+            "L",
+            "x4",
+            "b"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x8",
+            "y2"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x7",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "x10",
+            "y3"
+          ],
+          [
+            "L",
+            "r",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "hR"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "0",
+            "-5400000"
+          ],
+          [
+            "L",
+            "x3",
+            "t"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "x2",
+            "y4"
+          ],
+          [
+            "L",
+            "l",
+            "y4"
+          ],
+          [
+            "L",
+            "wd8",
+            "y3"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x5",
+            "y6"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "0",
+            "-5400000"
+          ],
+          [
+            "L",
+            "x3",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x5",
+            "y2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x6",
+            "y6"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "L",
+            "x8",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x6",
+            "y2"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "b"
+          ],
+          [
+            "L",
+            "wd8",
+            "y3"
+          ],
+          [
+            "L",
+            "l",
+            "y4"
+          ],
+          [
+            "L",
+            "x2",
+            "y4"
+          ],
+          [
+            "L",
+            "x2",
+            "hR"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "L",
+            "x8",
+            "t"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd4"
+          ],
+          [
+            "L",
+            "x9",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "y4"
+          ],
+          [
+            "L",
+            "r",
+            "y4"
+          ],
+          [
+            "L",
+            "x10",
+            "y3"
+          ],
+          [
+            "L",
+            "r",
+            "b"
+          ],
+          [
+            "L",
+            "x7",
+            "b"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x8",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x3",
+            "y2"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "x4",
+            "y1"
+          ],
+          [
+            "A",
+            "wd32",
+            "hR",
+            "3cd4",
+            "cd2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x5",
+            "y2"
+          ],
+          [
+            "L",
+            "x5",
+            "y6"
+          ],
+          [
+            "M",
+            "x6",
+            "y6"
+          ],
+          [
+            "L",
+            "x6",
+            "y2"
+          ],
+          [
+            "M",
+            "x2",
+            "y7"
+          ],
+          [
+            "L",
+            "x2",
+            "y4"
+          ],
+          [
+            "M",
+            "x9",
+            "y4"
+          ],
+          [
+            "L",
+            "x9",
+            "y7"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "x2",
+      "t",
+      "x9",
+      "y2"
+    ]
+  },
+  rightArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 100000 w ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["dx1", "*/ ss a2 100000"],
+      ["x1", "+- r 0 dx1"],
+      ["dy1", "*/ h a1 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc dy1 0"],
+      ["dx2", "*/ y1 dx1 hd2"],
+      ["x2", "+- x1 dx2 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "y1",
+      "x2",
+      "y2"
+    ]
+  },
+  rightArrowCallout: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 64977"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 h ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "*/ 100000 w ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q2", "*/ a3 ss w"],
+      ["maxAdj4", "+- 100000 0 q2"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["dy1", "*/ ss a2 100000"],
+      ["dy2", "*/ ss a1 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"],
+      ["y4", "+- vc dy1 0"],
+      ["dx3", "*/ ss a3 100000"],
+      ["x3", "+- r 0 dx3"],
+      ["x2", "*/ w a4 100000"],
+      ["x1", "*/ x2 1 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "x2",
+      "b"
+    ]
+  },
+  rightBrace: {
+    av: [["adj1", "val 8333"], ["adj2", "val 50000"]],
+    gd: [
+      ["a2", "pin 0 adj2 100000"],
+      ["q1", "+- 100000 0 a2"],
+      ["q2", "min q1 a2"],
+      ["q3", "*/ q2 1 2"],
+      ["maxAdj1", "*/ q3 h ss"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["y1", "*/ ss a1 100000"],
+      ["y3", "*/ h a2 100000"],
+      ["y2", "+- y3 0 y1"],
+      ["y4", "+- b 0 y1"],
+      ["dx1", "cos wd2 2700000"],
+      ["dy1", "sin y1 2700000"],
+      ["ir", "+- l dx1 0"],
+      ["it", "+- y1 0 dy1"],
+      ["ib", "+- b dy1 y1"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "hc",
+          "y2"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd2",
+          "-5400000"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "3cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "hc",
+          "y4"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "0",
+          "cd4"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "hc",
+          "y2"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "cd2",
+          "-5400000"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "3cd4",
+          "-5400000"
+        ],
+        [
+          "L",
+          "hc",
+          "y4"
+        ],
+        [
+          "A",
+          "wd2",
+          "y1",
+          "0",
+          "cd4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  rightBracket: {
+    av: [["adj", "val 8333"]],
+    gd: [
+      ["maxAdj", "*/ 50000 h ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["y1", "*/ ss a 100000"],
+      ["y2", "+- b 0 y1"],
+      ["dx1", "cos w 2700000"],
+      ["dy1", "sin y1 2700000"],
+      ["ir", "+- l dx1 0"],
+      ["it", "+- y1 0 dy1"],
+      ["ib", "+- b dy1 y1"]
+    ],
+    paths: [{
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "r",
+          "y2"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "0",
+          "cd4"
+        ],
+        ["Z"]
+      ],
+      stroke: false
+    }, {
+      commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "3cd4",
+          "cd4"
+        ],
+        [
+          "L",
+          "r",
+          "y2"
+        ],
+        [
+          "A",
+          "w",
+          "y1",
+          "0",
+          "cd4"
+        ]
+      ],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  round1Rect: {
+    av: [["adj", "val 16667"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dx1", "*/ ss a 100000"],
+      ["x1", "+- r 0 dx1"],
+      ["idx", "*/ dx1 29289 100000"],
+      ["ir", "+- r 0 idx"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "A",
+        "dx1",
+        "dx1",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "ir",
+      "b"
+    ]
+  },
+  round2DiagRect: {
+    av: [["adj1", "val 16667"], ["adj2", "val 0"]],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["a2", "pin 0 adj2 50000"],
+      ["x1", "*/ ss a1 100000"],
+      ["y1", "+- b 0 x1"],
+      ["a", "*/ ss a2 100000"],
+      ["x2", "+- r 0 a"],
+      ["y2", "+- b 0 a"],
+      ["dx1", "*/ x1 29289 100000"],
+      ["dx2", "*/ a 29289 100000"],
+      ["d", "+- dx1 0 dx2"],
+      ["dx", "?: d dx1 dx2"],
+      ["ir", "+- r 0 dx"],
+      ["ib", "+- b 0 dx"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "A",
+        "a",
+        "a",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "r",
+        "y1"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "0",
+        "cd4"
+      ],
+      [
+        "L",
+        "a",
+        "b"
+      ],
+      [
+        "A",
+        "a",
+        "a",
+        "cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "l",
+        "x1"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "cd2",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "dx",
+      "dx",
+      "ir",
+      "ib"
+    ]
+  },
+  round2SameRect: {
+    av: [["adj1", "val 16667"], ["adj2", "val 0"]],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["a2", "pin 0 adj2 50000"],
+      ["tx1", "*/ ss a1 100000"],
+      ["tx2", "+- r 0 tx1"],
+      ["bx1", "*/ ss a2 100000"],
+      ["bx2", "+- r 0 bx1"],
+      ["by1", "+- b 0 bx1"],
+      ["d", "+- tx1 0 bx1"],
+      ["tdx", "*/ tx1 29289 100000"],
+      ["bdx", "*/ bx1 29289 100000"],
+      ["il", "?: d tdx bdx"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 bdx"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "tx1",
+        "t"
+      ],
+      [
+        "L",
+        "tx2",
+        "t"
+      ],
+      [
+        "A",
+        "tx1",
+        "tx1",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "r",
+        "by1"
+      ],
+      [
+        "A",
+        "bx1",
+        "bx1",
+        "0",
+        "cd4"
+      ],
+      [
+        "L",
+        "bx1",
+        "b"
+      ],
+      [
+        "A",
+        "bx1",
+        "bx1",
+        "cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "l",
+        "tx1"
+      ],
+      [
+        "A",
+        "tx1",
+        "tx1",
+        "cd2",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "tdx",
+      "ir",
+      "ib"
+    ]
+  },
+  roundRect: {
+    av: [["adj", "val 16667"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["x1", "*/ ss a 100000"],
+      ["x2", "+- r 0 x1"],
+      ["y2", "+- b 0 x1"],
+      ["il", "*/ x1 29289 100000"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "x1"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "0",
+        "cd4"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "cd4",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  rtTriangle: {
+    av: [],
+    gd: [
+      ["it", "*/ h 7 12"],
+      ["ir", "*/ w 7 12"],
+      ["ib", "*/ h 11 12"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "wd12",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  smileyFace: {
+    av: [["adj", "val 4653"]],
+    gd: [
+      ["a", "pin -4653 adj 4653"],
+      ["x1", "*/ w 4969 21699"],
+      ["x2", "*/ w 6215 21600"],
+      ["x3", "*/ w 13135 21600"],
+      ["x4", "*/ w 16640 21600"],
+      ["y1", "*/ h 7570 21600"],
+      ["y3", "*/ h 16515 21600"],
+      ["dy2", "*/ h a 100000"],
+      ["y2", "+- y3 0 dy2"],
+      ["y4", "+- y3 dy2 0"],
+      ["dy3", "*/ h a 50000"],
+      ["y5", "+- y4 dy3 0"],
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"],
+      ["wR", "*/ w 1125 21600"],
+      ["hR", "*/ h 1125 21600"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "vc"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd2",
+            "21600000"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x2",
+            "y1"
+          ],
+          [
+            "A",
+            "wR",
+            "hR",
+            "cd2",
+            "21600000"
+          ],
+          [
+            "M",
+            "x3",
+            "y1"
+          ],
+          [
+            "A",
+            "wR",
+            "hR",
+            "cd2",
+            "21600000"
+          ]
+        ],
+        fill: "darkenLess"
+      },
+      {
+        commands: [[
+          "M",
+          "x1",
+          "y2"
+        ], [
+          "Q",
+          "hc",
+          "y5",
+          "x4",
+          "y2"
+        ]],
+        fill: "none"
+      },
+      {
+        commands: [
+          [
+            "M",
+            "l",
+            "vc"
+          ],
+          [
+            "A",
+            "wd2",
+            "hd2",
+            "cd2",
+            "21600000"
+          ],
+          ["Z"]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  snip1Rect: {
+    av: [["adj", "val 16667"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dx1", "*/ ss a 100000"],
+      ["x1", "+- r 0 dx1"],
+      ["it", "*/ dx1 1 2"],
+      ["ir", "+/ x1 r 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "dx1"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "it",
+      "ir",
+      "b"
+    ]
+  },
+  snip2DiagRect: {
+    av: [["adj1", "val 0"], ["adj2", "val 16667"]],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["a2", "pin 0 adj2 50000"],
+      ["lx1", "*/ ss a1 100000"],
+      ["lx2", "+- r 0 lx1"],
+      ["ly1", "+- b 0 lx1"],
+      ["rx1", "*/ ss a2 100000"],
+      ["rx2", "+- r 0 rx1"],
+      ["ry1", "+- b 0 rx1"],
+      ["d", "+- lx1 0 rx1"],
+      ["dx", "?: d lx1 rx1"],
+      ["il", "*/ dx 1 2"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "lx1",
+        "t"
+      ],
+      [
+        "L",
+        "rx2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "rx1"
+      ],
+      [
+        "L",
+        "r",
+        "ly1"
+      ],
+      [
+        "L",
+        "lx2",
+        "b"
+      ],
+      [
+        "L",
+        "rx1",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "ry1"
+      ],
+      [
+        "L",
+        "l",
+        "lx1"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  snip2SameRect: {
+    av: [["adj1", "val 16667"], ["adj2", "val 0"]],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["a2", "pin 0 adj2 50000"],
+      ["tx1", "*/ ss a1 100000"],
+      ["tx2", "+- r 0 tx1"],
+      ["bx1", "*/ ss a2 100000"],
+      ["bx2", "+- r 0 bx1"],
+      ["by1", "+- b 0 bx1"],
+      ["d", "+- tx1 0 bx1"],
+      ["dx", "?: d tx1 bx1"],
+      ["il", "*/ dx 1 2"],
+      ["ir", "+- r 0 il"],
+      ["it", "*/ tx1 1 2"],
+      ["ib", "+/ by1 b 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "tx1",
+        "t"
+      ],
+      [
+        "L",
+        "tx2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "tx1"
+      ],
+      [
+        "L",
+        "r",
+        "by1"
+      ],
+      [
+        "L",
+        "bx2",
+        "b"
+      ],
+      [
+        "L",
+        "bx1",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "by1"
+      ],
+      [
+        "L",
+        "l",
+        "tx1"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  snipRoundRect: {
+    av: [["adj1", "val 16667"], ["adj2", "val 16667"]],
+    gd: [
+      ["a1", "pin 0 adj1 50000"],
+      ["a2", "pin 0 adj2 50000"],
+      ["x1", "*/ ss a1 100000"],
+      ["dx2", "*/ ss a2 100000"],
+      ["x2", "+- r 0 dx2"],
+      ["il", "*/ x1 29289 100000"],
+      ["ir", "+/ x2 r 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "dx2"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "x1"
+      ],
+      [
+        "A",
+        "x1",
+        "x1",
+        "cd2",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "b"
+    ]
+  },
+  squareTabs: {
+    av: [],
+    gd: [
+      ["md", "mod w h 0"],
+      ["dx", "*/ 1 md 20"],
+      ["y1", "+- 0 b dx"],
+      ["x1", "+- 0 r dx"]
+    ],
+    paths: [
+      { commands: [
+        [
+          "M",
+          "l",
+          "t"
+        ],
+        [
+          "L",
+          "dx",
+          "t"
+        ],
+        [
+          "L",
+          "dx",
+          "dx"
+        ],
+        [
+          "L",
+          "l",
+          "dx"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "l",
+          "y1"
+        ],
+        [
+          "L",
+          "dx",
+          "y1"
+        ],
+        [
+          "L",
+          "dx",
+          "b"
+        ],
+        [
+          "L",
+          "l",
+          "b"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "x1",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "t"
+        ],
+        [
+          "L",
+          "r",
+          "dx"
+        ],
+        [
+          "L",
+          "x1",
+          "dx"
+        ],
+        ["Z"]
+      ] },
+      { commands: [
+        [
+          "M",
+          "x1",
+          "y1"
+        ],
+        [
+          "L",
+          "r",
+          "y1"
+        ],
+        [
+          "L",
+          "r",
+          "b"
+        ],
+        [
+          "L",
+          "x1",
+          "b"
+        ],
+        ["Z"]
+      ] }
+    ],
+    rect: [
+      "dx",
+      "dx",
+      "x1",
+      "y1"
+    ]
+  },
+  star10: {
+    av: [["adj", "val 42533"], ["hf", "val 105146"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["swd2", "*/ wd2 hf 100000"],
+      ["dx1", "*/ swd2 95106 100000"],
+      ["dx2", "*/ swd2 58779 100000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["dy1", "*/ hd2 80902 100000"],
+      ["dy2", "*/ hd2 30902 100000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"],
+      ["y4", "+- vc dy1 0"],
+      ["iwd2", "*/ swd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx1", "*/ iwd2 80902 100000"],
+      ["sdx2", "*/ iwd2 30902 100000"],
+      ["sdy1", "*/ ihd2 95106 100000"],
+      ["sdy2", "*/ ihd2 58779 100000"],
+      ["sx1", "+- hc 0 iwd2"],
+      ["sx2", "+- hc 0 sdx1"],
+      ["sx3", "+- hc 0 sdx2"],
+      ["sx4", "+- hc sdx2 0"],
+      ["sx5", "+- hc sdx1 0"],
+      ["sx6", "+- hc iwd2 0"],
+      ["sy1", "+- vc 0 sdy1"],
+      ["sy2", "+- vc 0 sdy2"],
+      ["sy3", "+- vc sdy2 0"],
+      ["sy4", "+- vc sdy1 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy1"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy2"
+      ],
+      [
+        "L",
+        "x4",
+        "y2"
+      ],
+      [
+        "L",
+        "sx6",
+        "vc"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy3"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy4"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy4"
+      ],
+      [
+        "L",
+        "x2",
+        "y4"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy3"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "sx1",
+        "vc"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "sx2",
+      "sy2",
+      "sx5",
+      "sy3"
+    ]
+  },
+  star12: {
+    av: [["adj", "val 37500"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dx1", "cos wd2 1800000"],
+      ["dy1", "sin hd2 3600000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x3", "*/ w 3 4"],
+      ["x4", "+- hc dx1 0"],
+      ["y1", "+- vc 0 dy1"],
+      ["y3", "*/ h 3 4"],
+      ["y4", "+- vc dy1 0"],
+      ["iwd2", "*/ wd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx1", "cos iwd2 900000"],
+      ["sdx2", "cos iwd2 2700000"],
+      ["sdx3", "cos iwd2 4500000"],
+      ["sdy1", "sin ihd2 4500000"],
+      ["sdy2", "sin ihd2 2700000"],
+      ["sdy3", "sin ihd2 900000"],
+      ["sx1", "+- hc 0 sdx1"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc 0 sdx3"],
+      ["sx4", "+- hc sdx3 0"],
+      ["sx5", "+- hc sdx2 0"],
+      ["sx6", "+- hc sdx1 0"],
+      ["sy1", "+- vc 0 sdy1"],
+      ["sy2", "+- vc 0 sdy2"],
+      ["sy3", "+- vc 0 sdy3"],
+      ["sy4", "+- vc sdy3 0"],
+      ["sy5", "+- vc sdy2 0"],
+      ["sy6", "+- vc sdy1 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy3"
+      ],
+      [
+        "L",
+        "x1",
+        "hd4"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy2"
+      ],
+      [
+        "L",
+        "wd4",
+        "y1"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy1"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy2"
+      ],
+      [
+        "L",
+        "x4",
+        "hd4"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy3"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy4"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy5"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy6"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy6"
+      ],
+      [
+        "L",
+        "wd4",
+        "y4"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy5"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "sx2",
+      "sy2",
+      "sx5",
+      "sy5"
+    ]
+  },
+  star16: {
+    av: [["adj", "val 37500"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dx1", "*/ wd2 92388 100000"],
+      ["dx2", "*/ wd2 70711 100000"],
+      ["dx3", "*/ wd2 38268 100000"],
+      ["dy1", "*/ hd2 92388 100000"],
+      ["dy2", "*/ hd2 70711 100000"],
+      ["dy3", "*/ hd2 38268 100000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc 0 dx3"],
+      ["x4", "+- hc dx3 0"],
+      ["x5", "+- hc dx2 0"],
+      ["x6", "+- hc dx1 0"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc 0 dy3"],
+      ["y4", "+- vc dy3 0"],
+      ["y5", "+- vc dy2 0"],
+      ["y6", "+- vc dy1 0"],
+      ["iwd2", "*/ wd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx1", "*/ iwd2 98079 100000"],
+      ["sdx2", "*/ iwd2 83147 100000"],
+      ["sdx3", "*/ iwd2 55557 100000"],
+      ["sdx4", "*/ iwd2 19509 100000"],
+      ["sdy1", "*/ ihd2 98079 100000"],
+      ["sdy2", "*/ ihd2 83147 100000"],
+      ["sdy3", "*/ ihd2 55557 100000"],
+      ["sdy4", "*/ ihd2 19509 100000"],
+      ["sx1", "+- hc 0 sdx1"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc 0 sdx3"],
+      ["sx4", "+- hc 0 sdx4"],
+      ["sx5", "+- hc sdx4 0"],
+      ["sx6", "+- hc sdx3 0"],
+      ["sx7", "+- hc sdx2 0"],
+      ["sx8", "+- hc sdx1 0"],
+      ["sy1", "+- vc 0 sdy1"],
+      ["sy2", "+- vc 0 sdy2"],
+      ["sy3", "+- vc 0 sdy3"],
+      ["sy4", "+- vc 0 sdy4"],
+      ["sy5", "+- vc sdy4 0"],
+      ["sy6", "+- vc sdy3 0"],
+      ["sy7", "+- vc sdy2 0"],
+      ["sy8", "+- vc sdy1 0"],
+      ["idx", "cos iwd2 2700000"],
+      ["idy", "sin ihd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["it", "+- vc 0 idy"],
+      ["ir", "+- hc idx 0"],
+      ["ib", "+- vc idy 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy4"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy3"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy2"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy1"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy2"
+      ],
+      [
+        "L",
+        "x5",
+        "y2"
+      ],
+      [
+        "L",
+        "sx7",
+        "sy3"
+      ],
+      [
+        "L",
+        "x6",
+        "y3"
+      ],
+      [
+        "L",
+        "sx8",
+        "sy4"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "sx8",
+        "sy5"
+      ],
+      [
+        "L",
+        "x6",
+        "y4"
+      ],
+      [
+        "L",
+        "sx7",
+        "sy6"
+      ],
+      [
+        "L",
+        "x5",
+        "y5"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy7"
+      ],
+      [
+        "L",
+        "x4",
+        "y6"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy8"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy8"
+      ],
+      [
+        "L",
+        "x3",
+        "y6"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy7"
+      ],
+      [
+        "L",
+        "x2",
+        "y5"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy6"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy5"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  star24: {
+    av: [["adj", "val 37500"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dx1", "cos wd2 900000"],
+      ["dx2", "cos wd2 1800000"],
+      ["dx3", "cos wd2 2700000"],
+      ["dx4", "val wd4"],
+      ["dx5", "cos wd2 4500000"],
+      ["dy1", "sin hd2 4500000"],
+      ["dy2", "sin hd2 3600000"],
+      ["dy3", "sin hd2 2700000"],
+      ["dy4", "val hd4"],
+      ["dy5", "sin hd2 900000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc 0 dx3"],
+      ["x4", "+- hc 0 dx4"],
+      ["x5", "+- hc 0 dx5"],
+      ["x6", "+- hc dx5 0"],
+      ["x7", "+- hc dx4 0"],
+      ["x8", "+- hc dx3 0"],
+      ["x9", "+- hc dx2 0"],
+      ["x10", "+- hc dx1 0"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc 0 dy3"],
+      ["y4", "+- vc 0 dy4"],
+      ["y5", "+- vc 0 dy5"],
+      ["y6", "+- vc dy5 0"],
+      ["y7", "+- vc dy4 0"],
+      ["y8", "+- vc dy3 0"],
+      ["y9", "+- vc dy2 0"],
+      ["y10", "+- vc dy1 0"],
+      ["iwd2", "*/ wd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx1", "*/ iwd2 99144 100000"],
+      ["sdx2", "*/ iwd2 92388 100000"],
+      ["sdx3", "*/ iwd2 79335 100000"],
+      ["sdx4", "*/ iwd2 60876 100000"],
+      ["sdx5", "*/ iwd2 38268 100000"],
+      ["sdx6", "*/ iwd2 13053 100000"],
+      ["sdy1", "*/ ihd2 99144 100000"],
+      ["sdy2", "*/ ihd2 92388 100000"],
+      ["sdy3", "*/ ihd2 79335 100000"],
+      ["sdy4", "*/ ihd2 60876 100000"],
+      ["sdy5", "*/ ihd2 38268 100000"],
+      ["sdy6", "*/ ihd2 13053 100000"],
+      ["sx1", "+- hc 0 sdx1"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc 0 sdx3"],
+      ["sx4", "+- hc 0 sdx4"],
+      ["sx5", "+- hc 0 sdx5"],
+      ["sx6", "+- hc 0 sdx6"],
+      ["sx7", "+- hc sdx6 0"],
+      ["sx8", "+- hc sdx5 0"],
+      ["sx9", "+- hc sdx4 0"],
+      ["sx10", "+- hc sdx3 0"],
+      ["sx11", "+- hc sdx2 0"],
+      ["sx12", "+- hc sdx1 0"],
+      ["sy1", "+- vc 0 sdy1"],
+      ["sy2", "+- vc 0 sdy2"],
+      ["sy3", "+- vc 0 sdy3"],
+      ["sy4", "+- vc 0 sdy4"],
+      ["sy5", "+- vc 0 sdy5"],
+      ["sy6", "+- vc 0 sdy6"],
+      ["sy7", "+- vc sdy6 0"],
+      ["sy8", "+- vc sdy5 0"],
+      ["sy9", "+- vc sdy4 0"],
+      ["sy10", "+- vc sdy3 0"],
+      ["sy11", "+- vc sdy2 0"],
+      ["sy12", "+- vc sdy1 0"],
+      ["idx", "cos iwd2 2700000"],
+      ["idy", "sin ihd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["it", "+- vc 0 idy"],
+      ["ir", "+- hc idx 0"],
+      ["ib", "+- vc idy 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy6"
+      ],
+      [
+        "L",
+        "x1",
+        "y5"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy5"
+      ],
+      [
+        "L",
+        "x2",
+        "y4"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy4"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy3"
+      ],
+      [
+        "L",
+        "x4",
+        "y2"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy2"
+      ],
+      [
+        "L",
+        "x5",
+        "y1"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx7",
+        "sy1"
+      ],
+      [
+        "L",
+        "x6",
+        "y1"
+      ],
+      [
+        "L",
+        "sx8",
+        "sy2"
+      ],
+      [
+        "L",
+        "x7",
+        "y2"
+      ],
+      [
+        "L",
+        "sx9",
+        "sy3"
+      ],
+      [
+        "L",
+        "x8",
+        "y3"
+      ],
+      [
+        "L",
+        "sx10",
+        "sy4"
+      ],
+      [
+        "L",
+        "x9",
+        "y4"
+      ],
+      [
+        "L",
+        "sx11",
+        "sy5"
+      ],
+      [
+        "L",
+        "x10",
+        "y5"
+      ],
+      [
+        "L",
+        "sx12",
+        "sy6"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "sx12",
+        "sy7"
+      ],
+      [
+        "L",
+        "x10",
+        "y6"
+      ],
+      [
+        "L",
+        "sx11",
+        "sy8"
+      ],
+      [
+        "L",
+        "x9",
+        "y7"
+      ],
+      [
+        "L",
+        "sx10",
+        "sy9"
+      ],
+      [
+        "L",
+        "x8",
+        "y8"
+      ],
+      [
+        "L",
+        "sx9",
+        "sy10"
+      ],
+      [
+        "L",
+        "x7",
+        "y9"
+      ],
+      [
+        "L",
+        "sx8",
+        "sy11"
+      ],
+      [
+        "L",
+        "x6",
+        "y10"
+      ],
+      [
+        "L",
+        "sx7",
+        "sy12"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy12"
+      ],
+      [
+        "L",
+        "x5",
+        "y10"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy11"
+      ],
+      [
+        "L",
+        "x4",
+        "y9"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy10"
+      ],
+      [
+        "L",
+        "x3",
+        "y8"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy9"
+      ],
+      [
+        "L",
+        "x2",
+        "y7"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy8"
+      ],
+      [
+        "L",
+        "x1",
+        "y6"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy7"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  star32: {
+    av: [["adj", "val 37500"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dx1", "*/ wd2 98079 100000"],
+      ["dx2", "*/ wd2 92388 100000"],
+      ["dx3", "*/ wd2 83147 100000"],
+      ["dx4", "cos wd2 2700000"],
+      ["dx5", "*/ wd2 55557 100000"],
+      ["dx6", "*/ wd2 38268 100000"],
+      ["dx7", "*/ wd2 19509 100000"],
+      ["dy1", "*/ hd2 98079 100000"],
+      ["dy2", "*/ hd2 92388 100000"],
+      ["dy3", "*/ hd2 83147 100000"],
+      ["dy4", "sin hd2 2700000"],
+      ["dy5", "*/ hd2 55557 100000"],
+      ["dy6", "*/ hd2 38268 100000"],
+      ["dy7", "*/ hd2 19509 100000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc 0 dx3"],
+      ["x4", "+- hc 0 dx4"],
+      ["x5", "+- hc 0 dx5"],
+      ["x6", "+- hc 0 dx6"],
+      ["x7", "+- hc 0 dx7"],
+      ["x8", "+- hc dx7 0"],
+      ["x9", "+- hc dx6 0"],
+      ["x10", "+- hc dx5 0"],
+      ["x11", "+- hc dx4 0"],
+      ["x12", "+- hc dx3 0"],
+      ["x13", "+- hc dx2 0"],
+      ["x14", "+- hc dx1 0"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc 0 dy3"],
+      ["y4", "+- vc 0 dy4"],
+      ["y5", "+- vc 0 dy5"],
+      ["y6", "+- vc 0 dy6"],
+      ["y7", "+- vc 0 dy7"],
+      ["y8", "+- vc dy7 0"],
+      ["y9", "+- vc dy6 0"],
+      ["y10", "+- vc dy5 0"],
+      ["y11", "+- vc dy4 0"],
+      ["y12", "+- vc dy3 0"],
+      ["y13", "+- vc dy2 0"],
+      ["y14", "+- vc dy1 0"],
+      ["iwd2", "*/ wd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx1", "*/ iwd2 99518 100000"],
+      ["sdx2", "*/ iwd2 95694 100000"],
+      ["sdx3", "*/ iwd2 88192 100000"],
+      ["sdx4", "*/ iwd2 77301 100000"],
+      ["sdx5", "*/ iwd2 63439 100000"],
+      ["sdx6", "*/ iwd2 47140 100000"],
+      ["sdx7", "*/ iwd2 29028 100000"],
+      ["sdx8", "*/ iwd2 9802 100000"],
+      ["sdy1", "*/ ihd2 99518 100000"],
+      ["sdy2", "*/ ihd2 95694 100000"],
+      ["sdy3", "*/ ihd2 88192 100000"],
+      ["sdy4", "*/ ihd2 77301 100000"],
+      ["sdy5", "*/ ihd2 63439 100000"],
+      ["sdy6", "*/ ihd2 47140 100000"],
+      ["sdy7", "*/ ihd2 29028 100000"],
+      ["sdy8", "*/ ihd2 9802 100000"],
+      ["sx1", "+- hc 0 sdx1"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc 0 sdx3"],
+      ["sx4", "+- hc 0 sdx4"],
+      ["sx5", "+- hc 0 sdx5"],
+      ["sx6", "+- hc 0 sdx6"],
+      ["sx7", "+- hc 0 sdx7"],
+      ["sx8", "+- hc 0 sdx8"],
+      ["sx9", "+- hc sdx8 0"],
+      ["sx10", "+- hc sdx7 0"],
+      ["sx11", "+- hc sdx6 0"],
+      ["sx12", "+- hc sdx5 0"],
+      ["sx13", "+- hc sdx4 0"],
+      ["sx14", "+- hc sdx3 0"],
+      ["sx15", "+- hc sdx2 0"],
+      ["sx16", "+- hc sdx1 0"],
+      ["sy1", "+- vc 0 sdy1"],
+      ["sy2", "+- vc 0 sdy2"],
+      ["sy3", "+- vc 0 sdy3"],
+      ["sy4", "+- vc 0 sdy4"],
+      ["sy5", "+- vc 0 sdy5"],
+      ["sy6", "+- vc 0 sdy6"],
+      ["sy7", "+- vc 0 sdy7"],
+      ["sy8", "+- vc 0 sdy8"],
+      ["sy9", "+- vc sdy8 0"],
+      ["sy10", "+- vc sdy7 0"],
+      ["sy11", "+- vc sdy6 0"],
+      ["sy12", "+- vc sdy5 0"],
+      ["sy13", "+- vc sdy4 0"],
+      ["sy14", "+- vc sdy3 0"],
+      ["sy15", "+- vc sdy2 0"],
+      ["sy16", "+- vc sdy1 0"],
+      ["idx", "cos iwd2 2700000"],
+      ["idy", "sin ihd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["it", "+- vc 0 idy"],
+      ["ir", "+- hc idx 0"],
+      ["ib", "+- vc idy 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy8"
+      ],
+      [
+        "L",
+        "x1",
+        "y7"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy7"
+      ],
+      [
+        "L",
+        "x2",
+        "y6"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy6"
+      ],
+      [
+        "L",
+        "x3",
+        "y5"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy5"
+      ],
+      [
+        "L",
+        "x4",
+        "y4"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy4"
+      ],
+      [
+        "L",
+        "x5",
+        "y3"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy3"
+      ],
+      [
+        "L",
+        "x6",
+        "y2"
+      ],
+      [
+        "L",
+        "sx7",
+        "sy2"
+      ],
+      [
+        "L",
+        "x7",
+        "y1"
+      ],
+      [
+        "L",
+        "sx8",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx9",
+        "sy1"
+      ],
+      [
+        "L",
+        "x8",
+        "y1"
+      ],
+      [
+        "L",
+        "sx10",
+        "sy2"
+      ],
+      [
+        "L",
+        "x9",
+        "y2"
+      ],
+      [
+        "L",
+        "sx11",
+        "sy3"
+      ],
+      [
+        "L",
+        "x10",
+        "y3"
+      ],
+      [
+        "L",
+        "sx12",
+        "sy4"
+      ],
+      [
+        "L",
+        "x11",
+        "y4"
+      ],
+      [
+        "L",
+        "sx13",
+        "sy5"
+      ],
+      [
+        "L",
+        "x12",
+        "y5"
+      ],
+      [
+        "L",
+        "sx14",
+        "sy6"
+      ],
+      [
+        "L",
+        "x13",
+        "y6"
+      ],
+      [
+        "L",
+        "sx15",
+        "sy7"
+      ],
+      [
+        "L",
+        "x14",
+        "y7"
+      ],
+      [
+        "L",
+        "sx16",
+        "sy8"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "sx16",
+        "sy9"
+      ],
+      [
+        "L",
+        "x14",
+        "y8"
+      ],
+      [
+        "L",
+        "sx15",
+        "sy10"
+      ],
+      [
+        "L",
+        "x13",
+        "y9"
+      ],
+      [
+        "L",
+        "sx14",
+        "sy11"
+      ],
+      [
+        "L",
+        "x12",
+        "y10"
+      ],
+      [
+        "L",
+        "sx13",
+        "sy12"
+      ],
+      [
+        "L",
+        "x11",
+        "y11"
+      ],
+      [
+        "L",
+        "sx12",
+        "sy13"
+      ],
+      [
+        "L",
+        "x10",
+        "y12"
+      ],
+      [
+        "L",
+        "sx11",
+        "sy14"
+      ],
+      [
+        "L",
+        "x9",
+        "y13"
+      ],
+      [
+        "L",
+        "sx10",
+        "sy15"
+      ],
+      [
+        "L",
+        "x8",
+        "y14"
+      ],
+      [
+        "L",
+        "sx9",
+        "sy16"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx8",
+        "sy16"
+      ],
+      [
+        "L",
+        "x7",
+        "y14"
+      ],
+      [
+        "L",
+        "sx7",
+        "sy15"
+      ],
+      [
+        "L",
+        "x6",
+        "y13"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy14"
+      ],
+      [
+        "L",
+        "x5",
+        "y12"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy13"
+      ],
+      [
+        "L",
+        "x4",
+        "y11"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy12"
+      ],
+      [
+        "L",
+        "x3",
+        "y10"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy11"
+      ],
+      [
+        "L",
+        "x2",
+        "y9"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy10"
+      ],
+      [
+        "L",
+        "x1",
+        "y8"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy9"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  star4: {
+    av: [["adj", "val 12500"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["iwd2", "*/ wd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx", "cos iwd2 2700000"],
+      ["sdy", "sin ihd2 2700000"],
+      ["sx1", "+- hc 0 sdx"],
+      ["sx2", "+- hc sdx 0"],
+      ["sy1", "+- vc 0 sdy"],
+      ["sy2", "+- vc sdy 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy1"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy2"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "sx1",
+      "sy1",
+      "sx2",
+      "sy2"
+    ]
+  },
+  star5: {
+    av: [
+      ["adj", "val 19098"],
+      ["hf", "val 105146"],
+      ["vf", "val 110557"]
+    ],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["swd2", "*/ wd2 hf 100000"],
+      ["shd2", "*/ hd2 vf 100000"],
+      ["svc", "*/ vc  vf 100000"],
+      ["dx1", "cos swd2 1080000"],
+      ["dx2", "cos swd2 18360000"],
+      ["dy1", "sin shd2 1080000"],
+      ["dy2", "sin shd2 18360000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["y1", "+- svc 0 dy1"],
+      ["y2", "+- svc 0 dy2"],
+      ["iwd2", "*/ swd2 a 50000"],
+      ["ihd2", "*/ shd2 a 50000"],
+      ["sdx1", "cos iwd2 20520000"],
+      ["sdx2", "cos iwd2 3240000"],
+      ["sdy1", "sin ihd2 3240000"],
+      ["sdy2", "sin ihd2 20520000"],
+      ["sx1", "+- hc 0 sdx1"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc sdx2 0"],
+      ["sx4", "+- hc sdx1 0"],
+      ["sy1", "+- svc 0 sdy1"],
+      ["sy2", "+- svc 0 sdy2"],
+      ["sy3", "+- svc ihd2 0"],
+      ["yAdj", "+- svc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy1"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy2"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "hc",
+        "sy3"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "sx1",
+      "sy1",
+      "sx4",
+      "sy3"
+    ]
+  },
+  star6: {
+    av: [["adj", "val 28868"], ["hf", "val 115470"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["swd2", "*/ wd2 hf 100000"],
+      ["dx1", "cos swd2 1800000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc dx1 0"],
+      ["y2", "+- vc hd4 0"],
+      ["iwd2", "*/ swd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx2", "*/ iwd2 1 2"],
+      ["sx1", "+- hc 0 iwd2"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc sdx2 0"],
+      ["sx4", "+- hc iwd2 0"],
+      ["sdy1", "sin ihd2 3600000"],
+      ["sy1", "+- vc 0 sdy1"],
+      ["sy2", "+- vc sdy1 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "hd4"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy1"
+      ],
+      [
+        "L",
+        "x2",
+        "hd4"
+      ],
+      [
+        "L",
+        "sx4",
+        "vc"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy2"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy2"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "sx1",
+        "vc"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "sx1",
+      "sy1",
+      "sx4",
+      "sy2"
+    ]
+  },
+  star7: {
+    av: [
+      ["adj", "val 34601"],
+      ["hf", "val 102572"],
+      ["vf", "val 105210"]
+    ],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["swd2", "*/ wd2 hf 100000"],
+      ["shd2", "*/ hd2 vf 100000"],
+      ["svc", "*/ vc  vf 100000"],
+      ["dx1", "*/ swd2 97493 100000"],
+      ["dx2", "*/ swd2 78183 100000"],
+      ["dx3", "*/ swd2 43388 100000"],
+      ["dy1", "*/ shd2 62349 100000"],
+      ["dy2", "*/ shd2 22252 100000"],
+      ["dy3", "*/ shd2 90097 100000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc 0 dx3"],
+      ["x4", "+- hc dx3 0"],
+      ["x5", "+- hc dx2 0"],
+      ["x6", "+- hc dx1 0"],
+      ["y1", "+- svc 0 dy1"],
+      ["y2", "+- svc dy2 0"],
+      ["y3", "+- svc dy3 0"],
+      ["iwd2", "*/ swd2 a 50000"],
+      ["ihd2", "*/ shd2 a 50000"],
+      ["sdx1", "*/ iwd2 97493 100000"],
+      ["sdx2", "*/ iwd2 78183 100000"],
+      ["sdx3", "*/ iwd2 43388 100000"],
+      ["sx1", "+- hc 0 sdx1"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc 0 sdx3"],
+      ["sx4", "+- hc sdx3 0"],
+      ["sx5", "+- hc sdx2 0"],
+      ["sx6", "+- hc sdx1 0"],
+      ["sdy1", "*/ ihd2 90097 100000"],
+      ["sdy2", "*/ ihd2 22252 100000"],
+      ["sdy3", "*/ ihd2 62349 100000"],
+      ["sy1", "+- svc 0 sdy1"],
+      ["sy2", "+- svc 0 sdy2"],
+      ["sy3", "+- svc sdy3 0"],
+      ["sy4", "+- svc ihd2 0"],
+      ["yAdj", "+- svc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy1"
+      ],
+      [
+        "L",
+        "x5",
+        "y1"
+      ],
+      [
+        "L",
+        "sx6",
+        "sy2"
+      ],
+      [
+        "L",
+        "x6",
+        "y2"
+      ],
+      [
+        "L",
+        "sx5",
+        "sy3"
+      ],
+      [
+        "L",
+        "x4",
+        "y3"
+      ],
+      [
+        "L",
+        "hc",
+        "sy4"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy3"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "sx2",
+      "sy1",
+      "sx5",
+      "sy3"
+    ]
+  },
+  star8: {
+    av: [["adj", "val 37500"]],
+    gd: [
+      ["a", "pin 0 adj 50000"],
+      ["dx1", "cos wd2 2700000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc dx1 0"],
+      ["dy1", "sin hd2 2700000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc dy1 0"],
+      ["iwd2", "*/ wd2 a 50000"],
+      ["ihd2", "*/ hd2 a 50000"],
+      ["sdx1", "*/ iwd2 92388 100000"],
+      ["sdx2", "*/ iwd2 38268 100000"],
+      ["sdy1", "*/ ihd2 92388 100000"],
+      ["sdy2", "*/ ihd2 38268 100000"],
+      ["sx1", "+- hc 0 sdx1"],
+      ["sx2", "+- hc 0 sdx2"],
+      ["sx3", "+- hc sdx2 0"],
+      ["sx4", "+- hc sdx1 0"],
+      ["sy1", "+- vc 0 sdy1"],
+      ["sy2", "+- vc 0 sdy2"],
+      ["sy3", "+- vc sdy2 0"],
+      ["sy4", "+- vc sdy1 0"],
+      ["yAdj", "+- vc 0 ihd2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy2"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy1"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy2"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "sx4",
+        "sy3"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "sx3",
+        "sy4"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "sx2",
+        "sy4"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      [
+        "L",
+        "sx1",
+        "sy3"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "sx1",
+      "sy1",
+      "sx4",
+      "sy4"
+    ]
+  },
+  straightConnector1: {
+    av: [],
+    gd: [],
+    paths: [{
+      commands: [[
+        "M",
+        "l",
+        "t"
+      ], [
+        "L",
+        "r",
+        "b"
+      ]],
+      fill: "none"
+    }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  stripedRightArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 84375 w ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["x4", "*/ ss 5 32"],
+      ["dx5", "*/ ss a2 100000"],
+      ["x5", "+- r 0 dx5"],
+      ["dy1", "*/ h a1 200000"],
+      ["y1", "+- vc 0 dy1"],
+      ["y2", "+- vc dy1 0"],
+      ["dx6", "*/ dy1 dx5 hd2"],
+      ["x6", "+- r 0 dx6"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y1"
+      ],
+      [
+        "L",
+        "ssd32",
+        "y1"
+      ],
+      [
+        "L",
+        "ssd32",
+        "y2"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      ["Z"],
+      [
+        "M",
+        "ssd16",
+        "y1"
+      ],
+      [
+        "L",
+        "ssd8",
+        "y1"
+      ],
+      [
+        "L",
+        "ssd8",
+        "y2"
+      ],
+      [
+        "L",
+        "ssd16",
+        "y2"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "x5",
+        "y1"
+      ],
+      [
+        "L",
+        "x5",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x5",
+        "b"
+      ],
+      [
+        "L",
+        "x5",
+        "y2"
+      ],
+      [
+        "L",
+        "x4",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x4",
+      "y1",
+      "x6",
+      "y2"
+    ]
+  },
+  sun: {
+    av: [["adj", "val 25000"]],
+    gd: [
+      ["a", "pin 12500 adj 46875"],
+      ["g0", "+- 50000 0 a"],
+      ["g1", "*/ g0 30274 32768"],
+      ["g2", "*/ g0 12540 32768"],
+      ["g3", "+- g1 50000 0"],
+      ["g4", "+- g2 50000 0"],
+      ["g5", "+- 50000 0 g1"],
+      ["g6", "+- 50000 0 g2"],
+      ["g7", "*/ g0 23170 32768"],
+      ["g8", "+- 50000 g7 0"],
+      ["g9", "+- 50000 0 g7"],
+      ["g10", "*/ g5 3 4"],
+      ["g11", "*/ g6 3 4"],
+      ["g12", "+- g10 3662 0"],
+      ["g13", "+- g11 3662 0"],
+      ["g14", "+- g11 12500 0"],
+      ["g15", "+- 100000 0 g10"],
+      ["g16", "+- 100000 0 g12"],
+      ["g17", "+- 100000 0 g13"],
+      ["g18", "+- 100000 0 g14"],
+      ["ox1", "*/ w 18436 21600"],
+      ["oy1", "*/ h 3163 21600"],
+      ["ox2", "*/ w 3163 21600"],
+      ["oy2", "*/ h 18436 21600"],
+      ["x8", "*/ w g8 100000"],
+      ["x9", "*/ w g9 100000"],
+      ["x10", "*/ w g10 100000"],
+      ["x12", "*/ w g12 100000"],
+      ["x13", "*/ w g13 100000"],
+      ["x14", "*/ w g14 100000"],
+      ["x15", "*/ w g15 100000"],
+      ["x16", "*/ w g16 100000"],
+      ["x17", "*/ w g17 100000"],
+      ["x18", "*/ w g18 100000"],
+      ["x19", "*/ w a 100000"],
+      ["wR", "*/ w g0 100000"],
+      ["hR", "*/ h g0 100000"],
+      ["y8", "*/ h g8 100000"],
+      ["y9", "*/ h g9 100000"],
+      ["y10", "*/ h g10 100000"],
+      ["y12", "*/ h g12 100000"],
+      ["y13", "*/ h g13 100000"],
+      ["y14", "*/ h g14 100000"],
+      ["y15", "*/ h g15 100000"],
+      ["y16", "*/ h g16 100000"],
+      ["y17", "*/ h g17 100000"],
+      ["y18", "*/ h g18 100000"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "r",
+        "vc"
+      ],
+      [
+        "L",
+        "x15",
+        "y18"
+      ],
+      [
+        "L",
+        "x15",
+        "y14"
+      ],
+      ["Z"],
+      [
+        "M",
+        "ox1",
+        "oy1"
+      ],
+      [
+        "L",
+        "x16",
+        "y13"
+      ],
+      [
+        "L",
+        "x17",
+        "y12"
+      ],
+      ["Z"],
+      [
+        "M",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x18",
+        "y10"
+      ],
+      [
+        "L",
+        "x14",
+        "y10"
+      ],
+      ["Z"],
+      [
+        "M",
+        "ox2",
+        "oy1"
+      ],
+      [
+        "L",
+        "x13",
+        "y12"
+      ],
+      [
+        "L",
+        "x12",
+        "y13"
+      ],
+      ["Z"],
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "L",
+        "x10",
+        "y14"
+      ],
+      [
+        "L",
+        "x10",
+        "y18"
+      ],
+      ["Z"],
+      [
+        "M",
+        "ox2",
+        "oy2"
+      ],
+      [
+        "L",
+        "x12",
+        "y17"
+      ],
+      [
+        "L",
+        "x13",
+        "y16"
+      ],
+      ["Z"],
+      [
+        "M",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "x14",
+        "y15"
+      ],
+      [
+        "L",
+        "x18",
+        "y15"
+      ],
+      ["Z"],
+      [
+        "M",
+        "ox1",
+        "oy2"
+      ],
+      [
+        "L",
+        "x17",
+        "y16"
+      ],
+      [
+        "L",
+        "x16",
+        "y17"
+      ],
+      ["Z"],
+      [
+        "M",
+        "x19",
+        "vc"
+      ],
+      [
+        "A",
+        "wR",
+        "hR",
+        "cd2",
+        "21600000"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x9",
+      "y9",
+      "x8",
+      "y8"
+    ]
+  },
+  swooshArrow: {
+    av: [["adj1", "val 25000"], ["adj2", "val 16667"]],
+    gd: [
+      ["a1", "pin 1 adj1 75000"],
+      ["maxAdj2", "*/ 70000 w ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["ad1", "*/ h a1 100000"],
+      ["ad2", "*/ ss a2 100000"],
+      ["xB", "+- r 0 ad2"],
+      ["yB", "+- t ssd8 0"],
+      ["alfa", "*/ cd4 1 14"],
+      ["dx0", "tan ssd8 alfa"],
+      ["xC", "+- xB 0 dx0"],
+      ["dx1", "tan ad1 alfa"],
+      ["yF", "+- yB ad1 0"],
+      ["xF", "+- xB dx1 0"],
+      ["xE", "+- xF dx0 0"],
+      ["yE", "+- yF ssd8 0"],
+      ["dy2", "+- yE 0 t"],
+      ["dy22", "*/ dy2 1 2"],
+      ["dy3", "*/ h 1 20"],
+      ["yD", "+- t dy22 dy3"],
+      ["dy4", "*/ hd6 1 1"],
+      ["yP1", "+- hd6 dy4 0"],
+      ["xP1", "val wd6"],
+      ["dy5", "*/ hd6 1 2"],
+      ["yP2", "+- yF dy5 0"],
+      ["xP2", "val wd4"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "Q",
+        "xP1",
+        "yP1",
+        "xB",
+        "yB"
+      ],
+      [
+        "L",
+        "xC",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "yD"
+      ],
+      [
+        "L",
+        "xE",
+        "yE"
+      ],
+      [
+        "L",
+        "xF",
+        "yF"
+      ],
+      [
+        "Q",
+        "xP2",
+        "yP2",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  teardrop: {
+    av: [["adj", "val 100000"]],
+    gd: [
+      ["a", "pin 0 adj 200000"],
+      ["r2", "sqrt 2"],
+      ["tw", "*/ wd2 r2 1"],
+      ["th", "*/ hd2 r2 1"],
+      ["sw", "*/ tw a 100000"],
+      ["sh", "*/ th a 100000"],
+      ["dx1", "cos sw 2700000"],
+      ["dy1", "sin sh 2700000"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- vc 0 dy1"],
+      ["x2", "+/ hc x1 2"],
+      ["y2", "+/ vc y1 2"],
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "vc"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "Q",
+        "x2",
+        "t",
+        "x1",
+        "y1"
+      ],
+      [
+        "Q",
+        "r",
+        "y2",
+        "r",
+        "vc"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "0",
+        "cd4"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "cd4",
+        "cd4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  trapezoid: {
+    av: [["adj", "val 25000"]],
+    gd: [
+      ["maxAdj", "*/ 50000 w ss"],
+      ["a", "pin 0 adj maxAdj"],
+      ["x1", "*/ ss a 200000"],
+      ["x2", "*/ ss a 100000"],
+      ["x3", "+- r 0 x2"],
+      ["x4", "+- r 0 x1"],
+      ["il", "*/ wd3 a maxAdj"],
+      ["it", "*/ hd3 a maxAdj"],
+      ["ir", "+- r 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "x3",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "b"
+    ]
+  },
+  triangle: {
+    av: [["adj", "val 50000"]],
+    gd: [
+      ["a", "pin 0 adj 100000"],
+      ["x1", "*/ w a 200000"],
+      ["x2", "*/ w a 100000"],
+      ["x3", "+- x1 wd2 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "vc",
+      "x3",
+      "b"
+    ]
+  },
+  upArrowCallout: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 64977"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 w ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "*/ 100000 h ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q2", "*/ a3 ss h"],
+      ["maxAdj4", "+- 100000 0 q2"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["dx1", "*/ ss a2 100000"],
+      ["dx2", "*/ ss a1 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["y1", "*/ ss a3 100000"],
+      ["dy2", "*/ h a4 100000"],
+      ["y2", "+- b 0 dy2"],
+      ["y3", "+/ y2 b 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "y2",
+      "r",
+      "b"
+    ]
+  },
+  upDownArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 50000 h ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["y2", "*/ ss a2 100000"],
+      ["y3", "+- b 0 y2"],
+      ["dx1", "*/ w a1 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc dx1 0"],
+      ["dy1", "*/ x1 y2 wd2"],
+      ["y1", "+- y2 0 dy1"],
+      ["y4", "+- y3 dy1 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "r",
+        "y3"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "y3"
+      ],
+      [
+        "L",
+        "x1",
+        "y3"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x2",
+      "y4"
+    ]
+  },
+  upDownArrowCallout: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 48123"]
+    ],
+    gd: [
+      ["maxAdj2", "*/ 50000 w ss"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["maxAdj3", "*/ 50000 h ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q2", "*/ a3 ss hd2"],
+      ["maxAdj4", "+- 100000 0 q2"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["dx1", "*/ ss a2 100000"],
+      ["dx2", "*/ ss a1 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc 0 dx2"],
+      ["x3", "+- hc dx2 0"],
+      ["x4", "+- hc dx1 0"],
+      ["y1", "*/ ss a3 100000"],
+      ["y4", "+- b 0 y1"],
+      ["dy2", "*/ h a4 200000"],
+      ["y2", "+- vc 0 dy2"],
+      ["y3", "+- vc dy2 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y1"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "x4",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y1"
+      ],
+      [
+        "L",
+        "x3",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y3"
+      ],
+      [
+        "L",
+        "x3",
+        "y4"
+      ],
+      [
+        "L",
+        "x4",
+        "y4"
+      ],
+      [
+        "L",
+        "hc",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "y4"
+      ],
+      [
+        "L",
+        "x2",
+        "y4"
+      ],
+      [
+        "L",
+        "x2",
+        "y3"
+      ],
+      [
+        "L",
+        "l",
+        "y3"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "y2",
+      "r",
+      "y3"
+    ]
+  },
+  uturnArrow: {
+    av: [
+      ["adj1", "val 25000"],
+      ["adj2", "val 25000"],
+      ["adj3", "val 25000"],
+      ["adj4", "val 43750"],
+      ["adj5", "val 75000"]
+    ],
+    gd: [
+      ["a2", "pin 0 adj2 25000"],
+      ["maxAdj1", "*/ a2 2 1"],
+      ["a1", "pin 0 adj1 maxAdj1"],
+      ["q2", "*/ a1 ss h"],
+      ["q3", "+- 100000 0 q2"],
+      ["maxAdj3", "*/ q3 h ss"],
+      ["a3", "pin 0 adj3 maxAdj3"],
+      ["q1", "+- a3 a1 0"],
+      ["minAdj5", "*/ q1 ss h"],
+      ["a5", "pin minAdj5 adj5 100000"],
+      ["th", "*/ ss a1 100000"],
+      ["aw2", "*/ ss a2 100000"],
+      ["th2", "*/ th 1 2"],
+      ["dh2", "+- aw2 0 th2"],
+      ["y5", "*/ h a5 100000"],
+      ["ah", "*/ ss a3 100000"],
+      ["y4", "+- y5 0 ah"],
+      ["x9", "+- r 0 dh2"],
+      ["bw", "*/ x9 1 2"],
+      ["bs", "min bw y4"],
+      ["maxAdj4", "*/ bs 100000 ss"],
+      ["a4", "pin 0 adj4 maxAdj4"],
+      ["bd", "*/ ss a4 100000"],
+      ["bd3", "+- bd 0 th"],
+      ["bd2", "max bd3 0"],
+      ["x3", "+- th bd2 0"],
+      ["x8", "+- r 0 aw2"],
+      ["x6", "+- x8 0 aw2"],
+      ["x7", "+- x6 dh2 0"],
+      ["x4", "+- x9 0 bd"],
+      ["x5", "+- x7 0 bd2"],
+      ["cx", "+/ th x7 2"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "bd"
+      ],
+      [
+        "A",
+        "bd",
+        "bd",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "L",
+        "x4",
+        "t"
+      ],
+      [
+        "A",
+        "bd",
+        "bd",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "x9",
+        "y4"
+      ],
+      [
+        "L",
+        "r",
+        "y4"
+      ],
+      [
+        "L",
+        "x8",
+        "y5"
+      ],
+      [
+        "L",
+        "x6",
+        "y4"
+      ],
+      [
+        "L",
+        "x7",
+        "y4"
+      ],
+      [
+        "L",
+        "x7",
+        "x3"
+      ],
+      [
+        "A",
+        "bd2",
+        "bd2",
+        "0",
+        "-5400000"
+      ],
+      [
+        "L",
+        "x3",
+        "th"
+      ],
+      [
+        "A",
+        "bd2",
+        "bd2",
+        "3cd4",
+        "-5400000"
+      ],
+      [
+        "L",
+        "th",
+        "b"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  verticalScroll: {
+    av: [["adj", "val 12500"]],
+    gd: [
+      ["a", "pin 0 adj 25000"],
+      ["ch", "*/ ss a 100000"],
+      ["ch2", "*/ ch 1 2"],
+      ["ch4", "*/ ch 1 4"],
+      ["x3", "+- ch ch2 0"],
+      ["x4", "+- ch ch 0"],
+      ["x6", "+- r 0 ch"],
+      ["x7", "+- r 0 ch2"],
+      ["x5", "+- x6 0 ch2"],
+      ["y3", "+- b 0 ch"],
+      ["y4", "+- b 0 ch2"]
+    ],
+    paths: [
+      {
+        commands: [
+          [
+            "M",
+            "ch2",
+            "b"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "ch2",
+            "y4"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "cd4",
+            "-10800000"
+          ],
+          [
+            "L",
+            "ch",
+            "y3"
+          ],
+          [
+            "L",
+            "ch",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "L",
+            "x7",
+            "t"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x6",
+            "ch"
+          ],
+          [
+            "L",
+            "x6",
+            "y4"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd4"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x4",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "cd4",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "x4",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd4"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "cd4",
+            "cd2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "ch",
+            "y4"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "3cd4"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "3cd4",
+            "cd2"
+          ],
+          ["Z"]
+        ],
+        fill: "darkenLess",
+        stroke: false
+      },
+      {
+        commands: [
+          [
+            "M",
+            "ch",
+            "y3"
+          ],
+          [
+            "L",
+            "ch",
+            "ch2"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd2",
+            "cd4"
+          ],
+          [
+            "L",
+            "x7",
+            "t"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x6",
+            "ch"
+          ],
+          [
+            "L",
+            "x6",
+            "y4"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "0",
+            "cd4"
+          ],
+          [
+            "L",
+            "ch2",
+            "b"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "cd2"
+          ],
+          ["Z"],
+          [
+            "M",
+            "x3",
+            "t"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "x4",
+            "ch2"
+          ],
+          [
+            "M",
+            "x6",
+            "ch"
+          ],
+          [
+            "L",
+            "x3",
+            "ch"
+          ],
+          [
+            "M",
+            "ch2",
+            "y3"
+          ],
+          [
+            "A",
+            "ch4",
+            "ch4",
+            "3cd4",
+            "cd2"
+          ],
+          [
+            "L",
+            "ch",
+            "y4"
+          ],
+          [
+            "M",
+            "ch2",
+            "b"
+          ],
+          [
+            "A",
+            "ch2",
+            "ch2",
+            "cd4",
+            "-5400000"
+          ],
+          [
+            "L",
+            "ch",
+            "y3"
+          ]
+        ],
+        fill: "none"
+      }
+    ],
+    rect: [
+      "ch",
+      "ch",
+      "x6",
+      "y4"
+    ]
+  },
+  wave: {
+    av: [["adj1", "val 12500"], ["adj2", "val 0"]],
+    gd: [
+      ["a1", "pin 0 adj1 20000"],
+      ["a2", "pin -10000 adj2 10000"],
+      ["y1", "*/ h a1 100000"],
+      ["dy2", "*/ y1 10 3"],
+      ["y2", "+- y1 0 dy2"],
+      ["y3", "+- y1 dy2 0"],
+      ["y4", "+- b 0 y1"],
+      ["y5", "+- y4 0 dy2"],
+      ["y6", "+- y4 dy2 0"],
+      ["dx1", "*/ w a2 100000"],
+      ["of2", "*/ w a2 50000"],
+      ["x1", "abs dx1"],
+      ["dx2", "?: of2 0 of2"],
+      ["x2", "+- l 0 dx2"],
+      ["dx5", "?: of2 of2 0"],
+      ["x5", "+- r 0 dx5"],
+      ["dx3", "+/ dx2 x5 3"],
+      ["x3", "+- x2 dx3 0"],
+      ["x4", "+/ x3 x5 2"],
+      ["x6", "+- l dx5 0"],
+      ["x10", "+- r dx2 0"],
+      ["x7", "+- x6 dx3 0"],
+      ["x8", "+/ x7 x10 2"],
+      ["x9", "+- r 0 x1"],
+      ["xAdj", "+- hc dx1 0"],
+      ["xAdj2", "+- hc 0 dx1"],
+      ["il", "max x2 x6"],
+      ["ir", "min x5 x10"],
+      ["it", "*/ h a1 50000"],
+      ["ib", "+- b 0 it"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "x2",
+        "y1"
+      ],
+      [
+        "C",
+        "x3",
+        "y2",
+        "x4",
+        "y3",
+        "x5",
+        "y1"
+      ],
+      [
+        "L",
+        "x10",
+        "y4"
+      ],
+      [
+        "C",
+        "x8",
+        "y6",
+        "x7",
+        "y5",
+        "x6",
+        "y4"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  wedgeEllipseCallout: {
+    av: [["adj1", "val -20833"], ["adj2", "val 62500"]],
+    gd: [
+      ["dxPos", "*/ w adj1 100000"],
+      ["dyPos", "*/ h adj2 100000"],
+      ["xPos", "+- hc dxPos 0"],
+      ["yPos", "+- vc dyPos 0"],
+      ["sdx", "*/ dxPos h 1"],
+      ["sdy", "*/ dyPos w 1"],
+      ["pang", "at2 sdx sdy"],
+      ["stAng", "+- pang 660000 0"],
+      ["enAng", "+- pang 0 660000"],
+      ["dx1", "cos wd2 stAng"],
+      ["dy1", "sin hd2 stAng"],
+      ["x1", "+- hc dx1 0"],
+      ["y1", "+- vc dy1 0"],
+      ["dx2", "cos wd2 enAng"],
+      ["dy2", "sin hd2 enAng"],
+      ["x2", "+- hc dx2 0"],
+      ["y2", "+- vc dy2 0"],
+      ["stAng1", "at2 dx1 dy1"],
+      ["enAng1", "at2 dx2 dy2"],
+      ["swAng1", "+- enAng1 0 stAng1"],
+      ["swAng2", "+- swAng1 21600000 0"],
+      ["swAng", "?: swAng1 swAng1 swAng2"],
+      ["idx", "cos wd2 2700000"],
+      ["idy", "sin hd2 2700000"],
+      ["il", "+- hc 0 idx"],
+      ["ir", "+- hc idx 0"],
+      ["it", "+- vc 0 idy"],
+      ["ib", "+- vc idy 0"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "xPos",
+        "yPos"
+      ],
+      [
+        "L",
+        "x1",
+        "y1"
+      ],
+      [
+        "A",
+        "wd2",
+        "hd2",
+        "stAng1",
+        "swAng"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "it",
+      "ir",
+      "ib"
+    ]
+  },
+  wedgeRectCallout: {
+    av: [["adj1", "val -20833"], ["adj2", "val 62500"]],
+    gd: [
+      ["dxPos", "*/ w adj1 100000"],
+      ["dyPos", "*/ h adj2 100000"],
+      ["xPos", "+- hc dxPos 0"],
+      ["yPos", "+- vc dyPos 0"],
+      ["dx", "+- xPos 0 hc"],
+      ["dy", "+- yPos 0 vc"],
+      ["dq", "*/ dxPos h w"],
+      ["ady", "abs dyPos"],
+      ["adq", "abs dq"],
+      ["dz", "+- ady 0 adq"],
+      ["xg1", "?: dxPos 7 2"],
+      ["xg2", "?: dxPos 10 5"],
+      ["x1", "*/ w xg1 12"],
+      ["x2", "*/ w xg2 12"],
+      ["yg1", "?: dyPos 7 2"],
+      ["yg2", "?: dyPos 10 5"],
+      ["y1", "*/ h yg1 12"],
+      ["y2", "*/ h yg2 12"],
+      ["t1", "?: dxPos l xPos"],
+      ["xl", "?: dz l t1"],
+      ["t2", "?: dyPos x1 xPos"],
+      ["xt", "?: dz t2 x1"],
+      ["t3", "?: dxPos xPos r"],
+      ["xr", "?: dz r t3"],
+      ["t4", "?: dyPos xPos x1"],
+      ["xb", "?: dz t4 x1"],
+      ["t5", "?: dxPos y1 yPos"],
+      ["yl", "?: dz y1 t5"],
+      ["t6", "?: dyPos t yPos"],
+      ["yt", "?: dz t6 t"],
+      ["t7", "?: dxPos yPos y1"],
+      ["yr", "?: dz y1 t7"],
+      ["t8", "?: dyPos yPos b"],
+      ["yb", "?: dz t8 b"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "t"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "xt",
+        "yt"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "y1"
+      ],
+      [
+        "L",
+        "xr",
+        "yr"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "b"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "xb",
+        "yb"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "b"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "xl",
+        "yl"
+      ],
+      [
+        "L",
+        "l",
+        "y1"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "l",
+      "t",
+      "r",
+      "b"
+    ]
+  },
+  wedgeRoundRectCallout: {
+    av: [
+      ["adj1", "val -20833"],
+      ["adj2", "val 62500"],
+      ["adj3", "val 16667"]
+    ],
+    gd: [
+      ["dxPos", "*/ w adj1 100000"],
+      ["dyPos", "*/ h adj2 100000"],
+      ["xPos", "+- hc dxPos 0"],
+      ["yPos", "+- vc dyPos 0"],
+      ["dq", "*/ dxPos h w"],
+      ["ady", "abs dyPos"],
+      ["adq", "abs dq"],
+      ["dz", "+- ady 0 adq"],
+      ["xg1", "?: dxPos 7 2"],
+      ["xg2", "?: dxPos 10 5"],
+      ["x1", "*/ w xg1 12"],
+      ["x2", "*/ w xg2 12"],
+      ["yg1", "?: dyPos 7 2"],
+      ["yg2", "?: dyPos 10 5"],
+      ["y1", "*/ h yg1 12"],
+      ["y2", "*/ h yg2 12"],
+      ["t1", "?: dxPos l xPos"],
+      ["xl", "?: dz l t1"],
+      ["t2", "?: dyPos x1 xPos"],
+      ["xt", "?: dz t2 x1"],
+      ["t3", "?: dxPos xPos r"],
+      ["xr", "?: dz r t3"],
+      ["t4", "?: dyPos xPos x1"],
+      ["xb", "?: dz t4 x1"],
+      ["t5", "?: dxPos y1 yPos"],
+      ["yl", "?: dz y1 t5"],
+      ["t6", "?: dyPos t yPos"],
+      ["yt", "?: dz t6 t"],
+      ["t7", "?: dxPos yPos y1"],
+      ["yr", "?: dz y1 t7"],
+      ["t8", "?: dyPos yPos b"],
+      ["yb", "?: dz t8 b"],
+      ["u1", "*/ ss adj3 100000"],
+      ["u2", "+- r 0 u1"],
+      ["v2", "+- b 0 u1"],
+      ["il", "*/ u1 29289 100000"],
+      ["ir", "+- r 0 il"],
+      ["ib", "+- b 0 il"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "u1"
+      ],
+      [
+        "A",
+        "u1",
+        "u1",
+        "cd2",
+        "cd4"
+      ],
+      [
+        "L",
+        "x1",
+        "t"
+      ],
+      [
+        "L",
+        "xt",
+        "yt"
+      ],
+      [
+        "L",
+        "x2",
+        "t"
+      ],
+      [
+        "L",
+        "u2",
+        "t"
+      ],
+      [
+        "A",
+        "u1",
+        "u1",
+        "3cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "r",
+        "y1"
+      ],
+      [
+        "L",
+        "xr",
+        "yr"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "r",
+        "v2"
+      ],
+      [
+        "A",
+        "u1",
+        "u1",
+        "0",
+        "cd4"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "xb",
+        "yb"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "L",
+        "u1",
+        "b"
+      ],
+      [
+        "A",
+        "u1",
+        "u1",
+        "cd4",
+        "cd4"
+      ],
+      [
+        "L",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "xl",
+        "yl"
+      ],
+      [
+        "L",
+        "l",
+        "y1"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "il",
+      "il",
+      "ir",
+      "ib"
+    ]
+  },
+  upArrow: {
+    av: [["adj1", "val 50000"], ["adj2", "val 50000"]],
+    gd: [
+      ["maxAdj2", "*/ 100000 h ss"],
+      ["a1", "pin 0 adj1 100000"],
+      ["a2", "pin 0 adj2 maxAdj2"],
+      ["dy2", "*/ ss a2 100000"],
+      ["y2", "+- t dy2 0"],
+      ["dx1", "*/ w a1 200000"],
+      ["x1", "+- hc 0 dx1"],
+      ["x2", "+- hc dx1 0"],
+      ["dy1", "*/ x1 dy2 wd2"],
+      ["y1", "+- y2 0 dy1"]
+    ],
+    paths: [{ commands: [
+      [
+        "M",
+        "l",
+        "y2"
+      ],
+      [
+        "L",
+        "hc",
+        "t"
+      ],
+      [
+        "L",
+        "r",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "y2"
+      ],
+      [
+        "L",
+        "x2",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "b"
+      ],
+      [
+        "L",
+        "x1",
+        "y2"
+      ],
+      ["Z"]
+    ] }],
+    rect: [
+      "x1",
+      "y1",
+      "x2",
+      "b"
+    ]
+  }
+};
+var point$1 = (x, y, guides) => ({
+  x: resolveToken(x, guides),
+  y: resolveToken(y, guides)
+});
+var evalCommand = (command, guides) => {
+  const [op, ...args] = command;
+  const arg2 = (index) => {
+    const value = args[index];
+    if (value === void 0) throw new GeomEvalError(`preset command ${op} is missing operands`);
+    return value;
+  };
+  switch (op) {
+    case "M":
+      return {
+        kind: "moveTo",
+        pt: point$1(arg2(0), arg2(1), guides)
+      };
+    case "L":
+      return {
+        kind: "lnTo",
+        pt: point$1(arg2(0), arg2(1), guides)
+      };
+    case "A":
+      return {
+        kind: "arcTo",
+        wR: resolveToken(arg2(0), guides),
+        hR: resolveToken(arg2(1), guides),
+        stAng: resolveToken(arg2(2), guides),
+        swAng: resolveToken(arg2(3), guides)
+      };
+    case "Q":
+      return {
+        kind: "quadBezTo",
+        pts: [point$1(arg2(0), arg2(1), guides), point$1(arg2(2), arg2(3), guides)]
+      };
+    case "C":
+      return {
+        kind: "cubicBezTo",
+        pts: [
+          point$1(arg2(0), arg2(1), guides),
+          point$1(arg2(2), arg2(3), guides),
+          point$1(arg2(4), arg2(5), guides)
+        ]
+      };
+    case "Z":
+      return { kind: "close" };
+    default:
+      throw new GeomEvalError(`unknown preset command: ${op}`);
+  }
+};
+var evaluatePresetGeometry = (preset, w, h, adjust) => {
+  if (!Object.hasOwn(PRESET_GEOMETRY, preset)) return null;
+  const definition = PRESET_GEOMETRY[preset];
+  const guides = builtinGuides(w, h);
+  for (const [name2, fmla] of definition.av) guides.set(name2, Object.hasOwn(adjust, name2) ? adjust[name2] : evalFormula(fmla, guides));
+  for (const [name2, fmla] of definition.gd) guides.set(name2, evalFormula(fmla, guides));
+  let textRect = null;
+  if (definition.rect) {
+    const [l, t, r2, b] = definition.rect.map((token) => resolveToken(token, guides));
+    textRect = {
+      l,
+      t,
+      r: r2,
+      b
+    };
+  }
+  return {
+    paths: definition.paths.map((path) => ({
+      w: path.w ?? null,
+      h: path.h ?? null,
+      fill: path.fill ?? "norm",
+      stroke: path.stroke ?? true,
+      commands: path.commands.map((command) => evalCommand(command, guides))
+    })),
+    textRect
+  };
+};
 NS.dml;
 var NAME_RPR$5 = qname("a", "rPr", NS.dml);
 var NAME_HLINK_CLICK$1 = qname("a", "hlinkClick", NS.dml);
@@ -3323,6 +25307,13 @@ var ATTR_R_ID$3 = qname("r", "id", NS.officeDocRels);
 var NAME_BLIP_FILL$1 = qname("p", "blipFill", NS.pml);
 var NAME_BLIP$1 = qname("a", "blip", NS.dml);
 var ATTR_R_EMBED$2 = qname("r", "embed", NS.officeDocRels);
+var getPictureEmbedRId = (picElement) => {
+  const blipFill = firstChildElement(picElement, NAME_BLIP_FILL$1);
+  if (blipFill === null) return null;
+  const blip = firstChildElement(blipFill, NAME_BLIP$1);
+  if (blip === null) return null;
+  return getAttrValue(blip, ATTR_R_EMBED$2);
+};
 var BUILTIN_PICTURE_STYLES = [
   "Simple Frame, White",
   "Beveled Matte, White",
@@ -3377,9 +25368,39 @@ var ATTR_X$9 = qname("", "x", "");
 var ATTR_Y$9 = qname("", "y", "");
 var ATTR_CX$8 = qname("", "cx", "");
 var ATTR_CY$8 = qname("", "cy", "");
+var ensureTransform = (shape, kind) => {
+  if (kind === "graphicFrame") {
+    let xfrm2 = firstChildElement(shape, NAME_P_XFRM$1);
+    if (xfrm2 === null) {
+      xfrm2 = elem(NAME_P_XFRM$1);
+      const idx = shape.children.findIndex((c2) => c2.kind === "element" && c2.name.namespaceURI === NS.pml && c2.name.localName === "nvGraphicFramePr");
+      shape.children.splice(idx + 1, 0, xfrm2);
+    }
+    return xfrm2;
+  }
+  const hostName = kind === "group" ? NAME_GRP_SP_PR$3 : NAME_SP_PR$7;
+  let host = firstChildElement(shape, hostName);
+  if (host === null) {
+    host = elem(hostName);
+    shape.children.push(host);
+  }
+  let xfrm = firstChildElement(host, NAME_A_XFRM$5);
+  if (xfrm === null) {
+    xfrm = elem(NAME_A_XFRM$5);
+    host.children.unshift(xfrm);
+  }
+  return xfrm;
+};
 var ATTR_ROT = qname("", "rot", "");
 var ATTR_FLIP_H$1 = qname("", "flipH", "");
 var ATTR_FLIP_V$1 = qname("", "flipV", "");
+var setRotation = (shape, kind, degrees) => {
+  const xfrm = ensureTransform(shape, kind);
+  const normalized = (degrees % 360 + 360) % 360;
+  const value = Math.round(normalized * 6e4);
+  xfrm.attrs = xfrm.attrs.filter((a) => a.name.localName !== "rot");
+  if (value !== 0) xfrm.attrs.push(attr(ATTR_ROT, String(value)));
+};
 var NAME_PRST_GEOM$4 = qname("a", "prstGeom", NS.dml);
 var NAME_AV_LST$4 = qname("a", "avLst", NS.dml);
 var NAME_GD = qname("a", "gd", NS.dml);
@@ -3448,10 +25469,10 @@ var extractShape = (element, kind) => {
       }
     }
   }
-  let text2 = "";
+  let text3 = "";
   if (kind === "shape") {
     const txBody = firstChildElement(element, NAME_TX_BODY$11);
-    if (txBody !== null) text2 = textBodyText(txBody);
+    if (txBody !== null) text3 = textBodyText(txBody);
   }
   return {
     kind,
@@ -3459,7 +25480,7 @@ var extractShape = (element, kind) => {
     name: name2,
     placeholderType,
     placeholderIdx,
-    text: text2,
+    text: text3,
     element
   };
 };
@@ -3821,15 +25842,15 @@ var buildConnector = (opts) => {
     children: [elem(NAME_AV_LST$1)]
   });
   const hasExplicitLine = opts.color !== void 0 || opts.widthEmu !== void 0;
-  const spPrChildren = [xfrm, prstGeom];
+  const spPrChildren2 = [xfrm, prstGeom];
   if (hasExplicitLine) {
     const ln2 = elem(NAME_LN, {
       attrs: opts.widthEmu !== void 0 ? [attr(ATTR_W$1, String(lineWidthEmu(opts.widthEmu, "addSlideLine: widthEmu")))] : [],
       children: opts.color !== void 0 ? [elem(NAME_SOLID_FILL$3, { children: [buildColorElement(opts.color)] })] : []
     });
-    spPrChildren.push(ln2);
+    spPrChildren2.push(ln2);
   }
-  const children = [nvCxnSpPr, elem(NAME_SP_PR$3, { children: spPrChildren })];
+  const children = [nvCxnSpPr, elem(NAME_SP_PR$3, { children: spPrChildren2 })];
   if (!hasExplicitLine) {
     const styleRef = (name3, idx, clr) => elem(name3, {
       attrs: [attr(ATTR_IDX$6, idx)],
@@ -3886,6 +25907,22 @@ var ATTR_CY$3 = qname("", "cy", "");
 var ATTR_PRST$1 = qname("", "prst", "");
 var ATTR_R_EMBED$1 = qname("r", "embed", NS.officeDocRels);
 var ATTR_NO_CHANGE_ASPECT$1 = qname("", "noChangeAspect", "");
+var buildPicture = (opts) => {
+  const name2 = opts.name ?? `Picture ${opts.id}`;
+  const cNvPicPr = elem(NAME_C_NV_PIC_PR, { children: [elem(NAME_PIC_LOCKS, { attrs: opts.lockAspect ?? true ? [attr(ATTR_NO_CHANGE_ASPECT$1, "1")] : [] })] });
+  return elem(NAME_PIC, { children: [
+    elem(NAME_NV_PIC_PR$2, { children: [
+      elem(NAME_C_NV_PR$3, { attrs: [attr(ATTR_ID$13, String(opts.id)), attr(ATTR_NAME$9, name2)] }),
+      cNvPicPr,
+      elem(NAME_NV_PR$6)
+    ] }),
+    elem(NAME_BLIP_FILL, { children: [elem(NAME_BLIP, { attrs: [attr(ATTR_R_EMBED$1, opts.rEmbed)] }), elem(NAME_STRETCH, { children: [elem(NAME_FILL_RECT)] })] }),
+    elem(NAME_SP_PR$2, { children: [elem(NAME_A_XFRM, { children: [elem(NAME_OFF$3, { attrs: [attr(ATTR_X$4, String(emuCoordinate(opts.x, "addSlideImage: x"))), attr(ATTR_Y$4, String(emuCoordinate(opts.y, "addSlideImage: y")))] }), elem(NAME_EXT$7, { attrs: [attr(ATTR_CX$3, String(emuExtent(opts.w, "addSlideImage: w"))), attr(ATTR_CY$3, String(emuExtent(opts.h, "addSlideImage: h")))] })] }), elem(NAME_PRST_GEOM, {
+      attrs: [attr(ATTR_PRST$1, "rect")],
+      children: [elem(NAME_AV_LST)]
+    })] })
+  ] });
+};
 var NAME_NV_PIC_PR$1 = qname("p", "nvPicPr", NS.pml);
 var NAME_C_NV_PR$2 = qname("p", "cNvPr", NS.pml);
 var NAME_NV_PR$5 = qname("p", "nvPr", NS.pml);
@@ -3975,10 +26012,10 @@ var ATTR_LANG$2 = qname("", "lang", "");
 var buildCellRunProps = (textColorHex) => {
   const langAttr = attr(ATTR_LANG$2, "en-US");
   if (textColorHex === void 0) return elem(NAME_RPR$2, { attrs: [langAttr] });
-  const solidFill = elem(NAME_SOLID_FILL$2, { children: [elem(NAME_SRGB_CLR$2, { attrs: [attr(ATTR_VAL$8, (textColorHex.startsWith("#") ? textColorHex.slice(1) : textColorHex).toUpperCase())] })] });
+  const solidFill2 = elem(NAME_SOLID_FILL$2, { children: [elem(NAME_SRGB_CLR$2, { attrs: [attr(ATTR_VAL$8, (textColorHex.startsWith("#") ? textColorHex.slice(1) : textColorHex).toUpperCase())] })] });
   return elem(NAME_RPR$2, {
     attrs: [langAttr],
-    children: [solidFill]
+    children: [solidFill2]
   });
 };
 var buildCellParagraph = (line, textColorHex) => {
@@ -4023,9 +26060,9 @@ var buildTable = (opts) => {
   const colCount = rows[0]?.length ?? 0;
   if (colCount === 0) throw new Error("addSlideTable: at least one column is required");
   for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    if (!r) throw new Error(`addSlideTable: row ${i} is missing`);
-    if (r.length !== colCount) throw new Error(`addSlideTable: row ${i} has ${r.length} cells; expected ${colCount} to match row 0`);
+    const r2 = rows[i];
+    if (!r2) throw new Error(`addSlideTable: row ${i} is missing`);
+    if (r2.length !== colCount) throw new Error(`addSlideTable: row ${i} has ${r2.length} cells; expected ${colCount} to match row 0`);
   }
   const colWidths = opts.colWidths ?? equalShares(opts.w, colCount);
   if (colWidths.length !== colCount) throw new Error(`addSlideTable: colWidths has ${colWidths.length} entries; expected ${colCount}`);
@@ -4937,7 +26974,7 @@ var buildEmptyNotesSlide = (notes) => {
 var DATE_FIELD_ID = "{0B8E6F38-1A47-4C55-9C2B-3D5A1F0E7A01}";
 var SLIDE_NUMBER_FIELD_ID = "{0B8E6F38-1A47-4C55-9C2B-3D5A1F0E7A02}";
 var escapeText = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-var run$1 = (text2) => `<a:r><a:rPr lang="en-US"/><a:t>${escapeText(text2)}</a:t></a:r>`;
+var run$1 = (text3) => `<a:r><a:rPr lang="en-US"/><a:t>${escapeText(text3)}</a:t></a:r>`;
 var LEVEL_PROMPTS = [
   "Click to edit Master text styles",
   "Second level",
@@ -4945,11 +26982,11 @@ var LEVEL_PROMPTS = [
   "Fourth level",
   "Fifth level"
 ];
-var levelParagraphs = () => LEVEL_PROMPTS.map((text2, level) => `<a:p><a:pPr lvl="${level}"/>${run$1(text2)}</a:p>`).join("");
+var levelParagraphs = () => LEVEL_PROMPTS.map((text3, level) => `<a:p><a:pPr lvl="${level}"/>${run$1(text3)}</a:p>`).join("");
 var dateParagraph = () => `<a:p><a:fld id="${DATE_FIELD_ID}" type="datetimeFigureOut"><a:rPr lang="en-US"/></a:fld><a:endParaRPr lang="en-US"/></a:p>`;
 var slideNumberParagraph = () => `<a:p><a:fld id="${SLIDE_NUMBER_FIELD_ID}" type="slidenum"><a:rPr lang="en-US"/><a:t>\u2039#\u203A</a:t></a:fld><a:endParaRPr lang="en-US"/></a:p>`;
 var emptyParagraph = () => '<a:p><a:endParaRPr lang="en-US"/></a:p>';
-var textParagraph = (text2) => `<a:p>${run$1(text2)}<a:endParaRPr lang="en-US"/></a:p>`;
+var textParagraph = (text3) => `<a:p>${run$1(text3)}<a:endParaRPr lang="en-US"/></a:p>`;
 var solidTx1 = (tint) => `<a:solidFill><a:schemeClr val="tx1">${tint === void 0 ? "" : `<a:tint val="${tint}"/>`}</a:schemeClr></a:solidFill>`;
 var levels = (count, of) => Array.from({ length: count }, (_, level) => of(level)).join("");
 var MARGIN_STEP = 457200;
@@ -6893,22 +28930,22 @@ var parseRels = (xml) => {
   return { items };
 };
 var serializeRels = (rels) => {
-  const children = rels.items.map((r) => {
+  const children = rels.items.map((r2) => {
     const attrs = [
       {
         name: ATTR_ID$6,
-        value: r.id
+        value: r2.id
       },
       {
         name: ATTR_TYPE$2,
-        value: r.type
+        value: r2.type
       },
       {
         name: ATTR_TARGET,
-        value: r.target
+        value: r2.target
       }
     ];
-    if (r.targetMode === "External") attrs.push({
+    if (r2.targetMode === "External") attrs.push({
       name: ATTR_TARGET_MODE,
       value: "External"
     });
@@ -6992,6 +29029,56 @@ var detectImageFormat = (bytes) => {
   if (/<svg[\s>]/.test(head)) return "svg";
   return null;
 };
+var readUint16Be = (bytes, at) => bytes[at] << 8 | bytes[at + 1];
+var readUint32Be = (bytes, at) => (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
+var pngSize = (bytes) => {
+  if (bytes.length < 24) return null;
+  const width = readUint32Be(bytes, 16);
+  const height = readUint32Be(bytes, 20);
+  if (width <= 0 || height <= 0) return null;
+  return {
+    width,
+    height
+  };
+};
+var JPEG_SOF_EXCLUDED = /* @__PURE__ */ new Set([
+  196,
+  200,
+  204
+]);
+var jpegSize = (bytes) => {
+  let offset = 2;
+  while (offset + 9 < bytes.length) {
+    if (bytes[offset] !== 255) {
+      offset++;
+      continue;
+    }
+    const marker = bytes[offset + 1];
+    if (marker === 255 || marker >= 208 && marker <= 217 || marker === 1) {
+      offset += 2;
+      continue;
+    }
+    const segmentLength = readUint16Be(bytes, offset + 2);
+    if (segmentLength < 2) return null;
+    if (marker >= 192 && marker <= 207 && !JPEG_SOF_EXCLUDED.has(marker)) {
+      const height = readUint16Be(bytes, offset + 5);
+      const width = readUint16Be(bytes, offset + 7);
+      if (width <= 0 || height <= 0) return null;
+      return {
+        width,
+        height
+      };
+    }
+    offset += 2 + segmentLength;
+  }
+  return null;
+};
+var readImagePixelSize = (bytes) => {
+  const format = detectImageFormat(bytes);
+  if (format === "png") return pngSize(bytes);
+  if (format === "jpeg") return jpegSize(bytes);
+  return null;
+};
 var extensionForFormat = (format) => {
   switch (format) {
     case "jpeg":
@@ -7027,6 +29114,51 @@ var contentTypeForFormat = (format) => {
     case "svg":
       return "image/svg+xml";
   }
+};
+var readImageResolution = (bytes) => {
+  const format = detectImageFormat(bytes);
+  if (format === "png") {
+    let offset = 8;
+    while (offset + 12 <= bytes.length) {
+      const length = readUint32Be(bytes, offset);
+      if (length > bytes.length - offset - 12) return null;
+      const type = decoder$1.decode(bytes.subarray(offset + 4, offset + 8));
+      if (type === "pHYs" && length === 9 && bytes[offset + 16] === 1) {
+        const x = readUint32Be(bytes, offset + 8) * 0.0254;
+        const y = readUint32Be(bytes, offset + 12) * 0.0254;
+        return x > 0 && y > 0 ? {
+          x,
+          y
+        } : null;
+      }
+      if (type === "IDAT" || type === "IEND") break;
+      offset += length + 12;
+    }
+  } else if (format === "jpeg") {
+    let offset = 2;
+    while (offset + 4 <= bytes.length && bytes[offset] === 255) {
+      const marker = bytes[offset + 1];
+      if (marker === 218 || marker === 217) break;
+      if (marker === 255 || marker === 1 || marker >= 208 && marker <= 216) {
+        offset += marker === 255 ? 1 : 2;
+        continue;
+      }
+      const length = readUint16Be(bytes, offset + 2);
+      if (length < 2 || length > bytes.length - offset - 2) return null;
+      if (marker === 224 && length >= 16 && decoder$1.decode(bytes.subarray(offset + 4, offset + 9)) === "JFIF\0") {
+        const unit2 = bytes[offset + 11];
+        const scale = unit2 === 1 ? 1 : unit2 === 2 ? 2.54 : 0;
+        const x = readUint16Be(bytes, offset + 12) * scale;
+        const y = readUint16Be(bytes, offset + 14) * scale;
+        if (x > 0 && y > 0) return {
+          x,
+          y
+        };
+      }
+      offset += length + 2;
+    }
+  }
+  return null;
 };
 var TEXT_DECODER$2 = new TextDecoder();
 var TEXT_ENCODER$3 = new TextEncoder();
@@ -7672,6 +29804,57 @@ function slice(paragraph, start, end) {
   }
   return result;
 }
+function copyTextBodyRange(txBody, range) {
+  return copyTextBodyRanges(txBody, [range])[0];
+}
+function copyTextBodyRanges(txBody, ranges) {
+  const value = textBodyText(txBody);
+  for (const range of ranges) validateTextRange(value, range, "setShapeParagraphs");
+  let offset = 0;
+  const indexed = paragraphsOf$1(txBody).map((paragraph) => {
+    const start = offset;
+    const end = start + paragraphText(paragraph).length;
+    offset = end + 1;
+    return {
+      paragraph,
+      start,
+      end
+    };
+  });
+  return ranges.map((range) => {
+    const result = [];
+    let low = 0;
+    let high = indexed.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (indexed[mid].end < range.start) low = mid + 1;
+      else high = mid;
+    }
+    for (let index = low; index < indexed.length; index++) {
+      const { paragraph, start, end } = indexed[index];
+      if (start > range.end) break;
+      const from = Math.max(0, range.start - start);
+      const to = Math.min(end - start, range.end - start);
+      const cloned = copy(paragraph);
+      if (from !== 0 || to !== end - start) {
+        const contents = slice(paragraph, from, to);
+        let inserted = false;
+        cloned.children = cloned.children.flatMap((child) => {
+          if (child.kind !== "element" || ![
+            "r",
+            "fld",
+            "br"
+          ].some((local) => is$1(child, local))) return [child];
+          if (inserted) return [];
+          inserted = true;
+          return contents;
+        });
+      }
+      result.push(cloned);
+    }
+    return result;
+  });
+}
 function propertiesAt(paragraph, at, insertion) {
   let offset = 0;
   let previous = null;
@@ -7889,7 +30072,7 @@ var readRoot = (bytes) => {
 };
 var resolveRelTarget = (from, target) => target.startsWith("/") ? partName(target) : resolveTarget(from, target);
 var themePartRelatedTo = (pkg, from) => {
-  const rel = pkg.getRels(from)?.items.find((r) => r.type === REL_TYPES.theme && r.targetMode === "Internal");
+  const rel = pkg.getRels(from)?.items.find((r2) => r2.type === REL_TYPES.theme && r2.targetMode === "Internal");
   if (!rel) return null;
   const part = pkg.getPart(resolveRelTarget(from, rel.target));
   return part !== null && part.contentType === THEME_CONTENT_TYPE$2 ? part : null;
@@ -7898,9 +30081,9 @@ var firstSlideMasterPartName = (pkg) => {
   const presPart = pkg.getPart(PRES_PART_NAME);
   const presRels = pkg.getRels(PRES_PART_NAME);
   if (presPart === null || presRels === null) return null;
-  const firstId = firstChildElement(readRoot(presPart.data), NAME_SLD_MASTER_ID_LST)?.children.find((c) => c.kind === "element");
+  const firstId = firstChildElement(readRoot(presPart.data), NAME_SLD_MASTER_ID_LST)?.children.find((c2) => c2.kind === "element");
   const rId = firstId?.kind === "element" ? getAttrValue(firstId, ATTR_R_ID$1) : null;
-  const rel = presRels.items.find((r) => r.type === REL_TYPES.slideMaster && (rId === null || r.id === rId)) ?? presRels.items.find((r) => r.type === REL_TYPES.slideMaster);
+  const rel = presRels.items.find((r2) => r2.type === REL_TYPES.slideMaster && (rId === null || r2.id === rId)) ?? presRels.items.find((r2) => r2.type === REL_TYPES.slideMaster);
   return rel ? resolveRelTarget(PRES_PART_NAME, rel.target) : null;
 };
 var deckThemePart = (pkg) => {
@@ -7938,10 +30121,261 @@ var themeFromPackage = (pkg, from) => {
     followedHyperlink: readSchemeSlot(clrScheme, "folHlink")
   };
 };
+var fitImageRect = (box, fit, naturalSize) => {
+  if (fit === "fill" || naturalSize === null) return box;
+  const scale = Math.min(box.w / naturalSize.width, box.h / naturalSize.height);
+  const w = Math.round(naturalSize.width * scale);
+  const h = Math.round(naturalSize.height * scale);
+  return {
+    x: box.x + Math.round((box.w - w) / 2),
+    y: box.y + Math.round((box.h - h) / 2),
+    w,
+    h
+  };
+};
 var id = qname("", "id", "");
 var name = qname("", "name", "");
 var rid = qname("r", "id", NS.officeDocRels);
 var NAME_HLINK_CLICK_FN = qname("a", "hlinkClick", NS.dml);
+var findCNvPr = (shape) => {
+  const root = shape[SHAPE_ELEMENT];
+  const kind = shape[SHAPE_SNAPSHOT].kind;
+  const wrapperName = kind === "shape" ? "nvSpPr" : kind === "picture" ? "nvPicPr" : kind === "connector" ? "nvCxnSpPr" : kind === "graphicFrame" ? "nvGraphicFramePr" : kind === "group" ? "nvGrpSpPr" : null;
+  if (wrapperName === null) return null;
+  const wrapper = firstChildElement(root, qname("p", wrapperName, NS.pml));
+  if (!wrapper) return null;
+  return firstChildElement(wrapper, qname("p", "cNvPr", NS.pml));
+};
+var flatSecondaryScaling = (axis) => ({
+  ...axis.min !== void 0 ? { min: axis.min } : {},
+  ...axis.max !== void 0 ? { max: axis.max } : {},
+  ...axis.majorUnit !== void 0 ? { majorUnit: axis.majorUnit } : {},
+  ...axis.minorUnit !== void 0 ? { minorUnit: axis.minorUnit } : {},
+  ...axis.numberFormat !== void 0 ? { numberFormat: axis.numberFormat } : {},
+  ...axis.logBase !== void 0 ? { logBase: axis.logBase } : {},
+  ...axis.displayUnits !== void 0 ? { displayUnits: axis.displayUnits } : {},
+  ...axis.displayUnitsLabel !== void 0 ? { displayUnitsLabel: axis.displayUnitsLabel } : {}
+});
+var secondaryAxisScaling = (axis) => {
+  if (axis === void 0) return void 0;
+  if (axis.scaling !== void 0) return axis.scaling;
+  const flat = flatSecondaryScaling(axis);
+  return Object.keys(flat).length > 0 ? flat : void 0;
+};
+var LABEL_POSITIONS = [
+  "ctr",
+  "inEnd",
+  "outEnd",
+  "inBase",
+  "t",
+  "b",
+  "l",
+  "r",
+  "bestFit"
+];
+var DISPLAY_UNITS = [
+  "hundreds",
+  "thousands",
+  "tenThousands",
+  "hundredThousands",
+  "millions",
+  "tenMillions",
+  "hundredMillions",
+  "billions",
+  "trillions"
+];
+var LABEL_ALIGNMENTS = [
+  "ctr",
+  "l",
+  "r"
+];
+var DISPLAY_BLANKS = [
+  "gap",
+  "zero",
+  "span"
+];
+var SCATTER_STYLES = [
+  "none",
+  "line",
+  "lineMarker",
+  "marker",
+  "smooth",
+  "smoothMarker"
+];
+var RADAR_STYLES = [
+  "standard",
+  "marker",
+  "filled"
+];
+var BAR_3D_SHAPES = [
+  "box",
+  "cone",
+  "coneToMax",
+  "cylinder",
+  "pyramid",
+  "pyramidToMax"
+];
+var OF_PIE_TYPES = ["pie", "bar"];
+var SPLIT_TYPES = [
+  "auto",
+  "cust",
+  "percent",
+  "pos",
+  "val"
+];
+var LAYOUT_TARGETS = ["inner", "outer"];
+var AXIS_CROSSES = [
+  "autoZero",
+  "min",
+  "max"
+];
+var LEGEND_POSITIONS = [
+  "r",
+  "t",
+  "b",
+  "l",
+  "tr"
+];
+var MARKER_SYMBOLS = [
+  "none",
+  "auto",
+  "circle",
+  "square",
+  "diamond",
+  "triangle",
+  "star",
+  "x",
+  "plus",
+  "dash",
+  "dot",
+  "picture"
+];
+var TRENDLINE_TYPES = [
+  "linear",
+  "exp",
+  "log",
+  "poly",
+  "power",
+  "movingAvg"
+];
+var ERROR_BAR_TYPES = [
+  "both",
+  "plus",
+  "minus"
+];
+var ERROR_VALUE_TYPES = [
+  "fixedVal",
+  "percentage",
+  "stdDev",
+  "stdErr",
+  "cust"
+];
+var GROUPINGS = [
+  "clustered",
+  "stacked",
+  "percentStacked",
+  "standard"
+];
+var TICK_MARKS = [
+  "in",
+  "out",
+  "cross",
+  "none"
+];
+var TICK_LABEL_POSITIONS = [
+  "none",
+  "low",
+  "high",
+  "nextTo"
+];
+var ORIENTATIONS = ["minMax", "maxMin"];
+var CROSS_BETWEEN = ["between", "midCat"];
+var TIME_UNITS$1 = [
+  "days",
+  "months",
+  "years"
+];
+var validateLabels = (labels, field) => {
+  if (labels?.position !== void 0) oneOf(labels.position, LABEL_POSITIONS, `${field}.position`);
+};
+var validateScaling = (scaling, field) => {
+  if (scaling?.displayUnits !== void 0) oneOf(scaling.displayUnits, DISPLAY_UNITS, `${field}.displayUnits`);
+};
+var validateChartSpecEnums = (spec, caller) => {
+  oneOf(spec.kind, [
+    "bar",
+    "column",
+    "line",
+    "pie",
+    "doughnut",
+    "area",
+    "scatter",
+    "radar",
+    "bubble",
+    "stock",
+    "surface"
+  ], `${caller}: kind`);
+  if (spec.grouping !== void 0) oneOf(spec.grouping, GROUPINGS, `${caller}: grouping`);
+  if (spec.valueAxisMajorTickMark !== void 0) oneOf(spec.valueAxisMajorTickMark, TICK_MARKS, `${caller}: valueAxisMajorTickMark`);
+  if (spec.valueAxisMinorTickMark !== void 0) oneOf(spec.valueAxisMinorTickMark, TICK_MARKS, `${caller}: valueAxisMinorTickMark`);
+  if (spec.categoryAxisMajorTickMark !== void 0) oneOf(spec.categoryAxisMajorTickMark, TICK_MARKS, `${caller}: categoryAxisMajorTickMark`);
+  if (spec.categoryAxisMinorTickMark !== void 0) oneOf(spec.categoryAxisMinorTickMark, TICK_MARKS, `${caller}: categoryAxisMinorTickMark`);
+  if (spec.valueAxisTickLabelPos !== void 0) oneOf(spec.valueAxisTickLabelPos, TICK_LABEL_POSITIONS, `${caller}: valueAxisTickLabelPos`);
+  if (spec.categoryAxisTickLabelPos !== void 0) oneOf(spec.categoryAxisTickLabelPos, TICK_LABEL_POSITIONS, `${caller}: categoryAxisTickLabelPos`);
+  if (spec.categoryAxisLabelAlign !== void 0) oneOf(spec.categoryAxisLabelAlign, LABEL_ALIGNMENTS, `${caller}: categoryAxisLabelAlign`);
+  if (spec.categoryAxisOrientation !== void 0) oneOf(spec.categoryAxisOrientation, ORIENTATIONS, `${caller}: categoryAxisOrientation`);
+  if (spec.valueAxisOrientation !== void 0) oneOf(spec.valueAxisOrientation, ORIENTATIONS, `${caller}: valueAxisOrientation`);
+  if (spec.valueAxisCrossBetween !== void 0) oneOf(spec.valueAxisCrossBetween, CROSS_BETWEEN, `${caller}: valueAxisCrossBetween`);
+  if (spec.dispBlanksAs !== void 0) oneOf(spec.dispBlanksAs, DISPLAY_BLANKS, `${caller}: dispBlanksAs`);
+  if (spec.scatterStyle !== void 0) oneOf(spec.scatterStyle, SCATTER_STYLES, `${caller}: scatterStyle`);
+  if (spec.radarStyle !== void 0) oneOf(spec.radarStyle, RADAR_STYLES, `${caller}: radarStyle`);
+  if (spec.bubbleSizeRepresents !== void 0) oneOf(spec.bubbleSizeRepresents, ["area", "width"], `${caller}: bubbleSizeRepresents`);
+  if (spec.bar3DShape !== void 0) oneOf(spec.bar3DShape, BAR_3D_SHAPES, `${caller}: bar3DShape`);
+  if (spec.secondaryValueAxis?.majorTickMark !== void 0) oneOf(spec.secondaryValueAxis.majorTickMark, TICK_MARKS, `${caller}: secondaryValueAxis.majorTickMark`);
+  if (spec.secondaryValueAxis?.minorTickMark !== void 0) oneOf(spec.secondaryValueAxis.minorTickMark, TICK_MARKS, `${caller}: secondaryValueAxis.minorTickMark`);
+  if (spec.secondaryValueAxis?.tickLabelPos !== void 0) oneOf(spec.secondaryValueAxis.tickLabelPos, TICK_LABEL_POSITIONS, `${caller}: secondaryValueAxis.tickLabelPos`);
+  if (spec.secondaryValueAxis?.crossBetween !== void 0) oneOf(spec.secondaryValueAxis.crossBetween, CROSS_BETWEEN, `${caller}: secondaryValueAxis.crossBetween`);
+  if (spec.seriesAxis?.orientation !== void 0) oneOf(spec.seriesAxis.orientation, ORIENTATIONS, `${caller}: seriesAxis.orientation`);
+  if (spec.seriesAxis?.tickLabelPos !== void 0) oneOf(spec.seriesAxis.tickLabelPos, TICK_LABEL_POSITIONS, `${caller}: seriesAxis.tickLabelPos`);
+  if (spec.categoryAxisDate?.baseTimeUnit !== void 0) oneOf(spec.categoryAxisDate.baseTimeUnit, TIME_UNITS$1, `${caller}: categoryAxisDate.baseTimeUnit`);
+  if (spec.categoryAxisDate?.majorTimeUnit !== void 0) oneOf(spec.categoryAxisDate.majorTimeUnit, TIME_UNITS$1, `${caller}: categoryAxisDate.majorTimeUnit`);
+  if (spec.categoryAxisDate?.minorTimeUnit !== void 0) oneOf(spec.categoryAxisDate.minorTimeUnit, TIME_UNITS$1, `${caller}: categoryAxisDate.minorTimeUnit`);
+  if (spec.ofPie?.type !== void 0) oneOf(spec.ofPie.type, OF_PIE_TYPES, `${caller}: ofPie.type`);
+  if (spec.ofPie?.splitType !== void 0) oneOf(spec.ofPie.splitType, SPLIT_TYPES, `${caller}: ofPie.splitType`);
+  if (spec.plotAreaLayout?.target !== void 0) oneOf(spec.plotAreaLayout.target, LAYOUT_TARGETS, `${caller}: plotAreaLayout.target`);
+  if (spec.legend?.layout?.target !== void 0) oneOf(spec.legend.layout.target, LAYOUT_TARGETS, `${caller}: legend.layout.target`);
+  if (spec.valueAxisCrosses !== void 0 && typeof spec.valueAxisCrosses !== "object") oneOf(spec.valueAxisCrosses, AXIS_CROSSES, `${caller}: valueAxisCrosses`);
+  if (spec.legend?.position != null) oneOf(spec.legend.position, LEGEND_POSITIONS, `${caller}: legend.position`);
+  validateLabels(spec.dataLabels, `${caller}: dataLabels`);
+  validateScaling(spec.valueAxis, `${caller}: valueAxis`);
+  validateScaling(spec.categoryAxisScaling, `${caller}: categoryAxisScaling`);
+  const secondary = spec.secondaryValueAxis;
+  if (secondary?.scaling !== void 0) {
+    const flat = Object.keys(flatSecondaryScaling(secondary));
+    if (flat.length > 0) throw new Error(`${caller}: secondaryValueAxis.scaling cannot be combined with secondaryValueAxis.${flat[0]}; write the scaling fields directly on secondaryValueAxis (scaling is deprecated)`);
+  }
+  validateScaling(secondaryAxisScaling(secondary), `${caller}: secondaryValueAxis${secondary?.scaling !== void 0 ? ".scaling" : ""}`);
+  for (const [index, series] of spec.series.entries()) {
+    const field = `${caller}: series[${index}]`;
+    if (series.chartKind !== void 0) oneOf(series.chartKind, [
+      "bar",
+      "column",
+      "line",
+      "area"
+    ], `${field}.chartKind`);
+    if (series.lineDash !== void 0) oneOf(series.lineDash, LINE_DASHES, `${field}.lineDash`);
+    if (series.markerSymbol !== void 0) oneOf(series.markerSymbol, MARKER_SYMBOLS, `${field}.markerSymbol`);
+    if (series.trendline !== void 0) oneOf(series.trendline.type, TRENDLINE_TYPES, `${field}.trendline.type`);
+    validateLabels(series.dataLabels, `${field}.dataLabels`);
+    for (const [point, labels] of (series.pointDataLabels ?? []).entries()) validateLabels(labels, `${field}.pointDataLabels[${point}]`);
+    for (const direction of ["errorBars", "xErrorBars"]) {
+      const bars = series[direction];
+      if (bars === void 0) continue;
+      oneOf(bars.barType, ERROR_BAR_TYPES, `${field}.${direction}.barType`);
+      oneOf(bars.amount.type, ERROR_VALUE_TYPES, `${field}.${direction}.amount.type`);
+    }
+  }
+};
 var COMMON_FIELDS = [
   "categories",
   "title",
@@ -8120,11 +30554,1081 @@ var VARIANT_FIELD_SETS = {
 };
 new Set(Object.values(VARIANT_FIELDS).flat());
 var TEXT_ENCODER = new TextEncoder();
+var encode = (s) => TEXT_ENCODER.encode(s);
+var xmlEscape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+var colLetter = (col) => {
+  let n = col;
+  let out = "";
+  while (true) {
+    out = String.fromCharCode(65 + n % 26) + out;
+    if (n < 26) return out;
+    n = Math.floor(n / 26) - 1;
+  }
+};
+var cellRef = (row, col) => `${colLetter(col)}${row + 1}`;
+var buildEmbeddedXlsx = (grid) => {
+  const sheetXmlParts = [];
+  sheetXmlParts.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">', "<sheetData>");
+  grid.forEach((row, r2) => {
+    sheetXmlParts.push(`<row r="${r2 + 1}">`);
+    row.forEach((cell, col) => {
+      if (cell === null) return;
+      sheetXmlParts.push(typeof cell === "number" ? `<c r="${cellRef(r2, col)}"><v>${cell}</v></c>` : `<c r="${cellRef(r2, col)}" t="inlineStr"><is><t>${xmlEscape(cell)}</t></is></c>`);
+    });
+    sheetXmlParts.push("</row>");
+  });
+  sheetXmlParts.push("</sheetData></worksheet>");
+  const sheetXml = sheetXmlParts.join("");
+  return writeZip([
+    {
+      name: "[Content_Types].xml",
+      data: encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
+    },
+    {
+      name: "_rels/.rels",
+      data: encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+    },
+    {
+      name: "xl/workbook.xml",
+      data: encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      data: encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+    },
+    {
+      name: "xl/worksheets/sheet1.xml",
+      data: encode(sheetXml)
+    }
+  ]);
+};
+var cellRange = (sheet, startRow, col, count, endCol = col) => `${sheet}!$${colLetter(col)}$${startRow + 1}:$${colLetter(endCol)}$${startRow + count}`;
+var cellAddr = (sheet, row, col) => `${sheet}!$${colLetter(col)}$${row + 1}`;
+var SHEET = "Sheet1";
+var isXyKind = (spec) => spec.kind === "scatter" || spec.kind === "bubble";
+var dateSerial = (category) => Number(category);
+var layoutCategorySheet = (spec) => {
+  const outerLevels = [...spec.categoryGroupLevels ?? []].reverse();
+  const levelCount = outerLevels.length + 1;
+  const rowCount = spec.categories.length;
+  const isDateAxis = spec.categoryAxisDate !== void 0;
+  const grid = [[...Array.from({ length: levelCount }, () => ""), ...spec.series.map((s) => s.name)]];
+  for (let r2 = 0; r2 < rowCount; r2++) {
+    const category = spec.categories[r2] ?? "";
+    const row = outerLevels.map((level) => {
+      const label = level[r2] ?? "";
+      return label === "" ? null : label;
+    });
+    row.push(isDateAxis ? dateSerial(category) : category);
+    for (const s of spec.series) row.push(s.values[r2] ?? null);
+    grid.push(row);
+  }
+  return {
+    grid,
+    categories: cellRange(SHEET, 1, 0, rowCount, levelCount - 1),
+    series: spec.series.map((_, i) => ({
+      name: cellAddr(SHEET, 0, levelCount + i),
+      values: cellRange(SHEET, 1, levelCount + i, rowCount)
+    }))
+  };
+};
+var layoutXySheet = (spec) => {
+  const isBubble = spec.kind === "bubble";
+  const stride = isBubble ? 3 : 2;
+  const rowCount = Math.max(0, ...spec.series.map((s) => Math.max(s.values.length, s.xValues?.length ?? 0, s.bubbleSizes?.length ?? 0)));
+  const header = [];
+  for (const s of spec.series) {
+    header.push("X", s.name);
+    if (isBubble) header.push("Size");
+  }
+  const grid = [header];
+  for (let r2 = 0; r2 < rowCount; r2++) {
+    const row = [];
+    for (const s of spec.series) {
+      row.push(s.xValues?.[r2] ?? null, s.values[r2] ?? null);
+      if (isBubble) row.push(s.bubbleSizes?.[r2] ?? null);
+    }
+    grid.push(row);
+  }
+  return {
+    grid,
+    series: spec.series.map((s, i) => {
+      const base = i * stride;
+      const pointCount = s.values.length;
+      return {
+        name: cellAddr(SHEET, 0, base + 1),
+        xValues: cellRange(SHEET, 1, base, pointCount),
+        values: cellRange(SHEET, 1, base + 1, pointCount),
+        ...isBubble ? { bubbleSizes: cellRange(SHEET, 1, base + 2, pointCount) } : {}
+      };
+    })
+  };
+};
+var layoutChartSheet = (spec) => isXyKind(spec) ? layoutXySheet(spec) : layoutCategorySheet(spec);
 var NS_C$1 = NS.chart;
 var NS_A$1 = NS.dml;
 var NS_R = NS.officeDocRels;
+var c = (local) => qname("c", local, NS_C$1);
+var a$2 = (local) => qname("a", local, NS_A$1);
+var r = (local) => qname("r", local, NS_R);
 var ATTR_VAL$4 = qname("", "val", "");
 var ATTR_IDX$3 = qname("", "idx", "");
+var valNode = (name2, val) => elem(name2, { attrs: [attr(ATTR_VAL$4, String(val))] });
+var ptNode = (idx, value) => elem(c("pt"), {
+  attrs: [attr(ATTR_IDX$3, String(idx))],
+  children: [elem(c("v"), { children: [text(value)] })]
+});
+var strRef = (formula, points) => {
+  const strCache = elem(c("strCache"), { children: [valNode(c("ptCount"), points.length), ...points.map((p, i) => ptNode(i, p))] });
+  return elem(c("strRef"), { children: [elem(c("f"), { children: [text(formula)] }), strCache] });
+};
+var numDataChildren = (points, formatCode) => [
+  elem(c("formatCode"), { children: [text(formatCode)] }),
+  valNode(c("ptCount"), points.length),
+  ...points.map((v, i) => v === null ? null : ptNode(i, String(v))).filter((n) => n !== null)
+];
+var numRef = (formula, points, formatCode = "General") => elem(c("numRef"), { children: [elem(c("f"), { children: [text(formula)] }), elem(c("numCache"), { children: numDataChildren(points, formatCode) })] });
+var multiLvlStrRef = (formula, levels2, pointCount) => elem(c("multiLvlStrRef"), { children: [elem(c("f"), { children: [text(formula)] }), elem(c("multiLvlStrCache"), { children: [valNode(c("ptCount"), pointCount), ...levels2.map((level, depth) => elem(c("lvl"), { children: level.map((label, i) => depth > 0 && label === "" ? null : ptNode(i, label)).filter((n) => n !== null) }))] })] });
+var hexOf = (color3) => color3.replace(/^#/, "").toUpperCase();
+var solidFill = (color3, opacity) => elem(a$2("solidFill"), { children: [elem(a$2("srgbClr"), {
+  attrs: [attr(ATTR_VAL$4, hexOf(color3))],
+  children: opacity !== void 0 ? [valNode(a$2("alpha"), boundedInt(opacity * 1e5, "percent100000", "chart series: fillOpacity"))] : []
+})] });
+var solidFillSpPr = (color3, opacity) => elem(c("spPr"), { children: [solidFill(color3, opacity)] });
+var lineSpPr = (color3, widthEmu, field, hidden = false) => {
+  if (hidden) return elem(c("spPr"), { children: [elem(a$2("ln"), { children: [elem(a$2("noFill"))] })] });
+  if (color3 === void 0 && widthEmu === void 0) return null;
+  const ln2 = elem(a$2("ln"), {
+    attrs: widthEmu !== void 0 ? [attr(qname("", "w", ""), String(lineWidthEmu(widthEmu, field)))] : [],
+    children: color3 !== void 0 ? [elem(a$2("solidFill"), { children: [elem(a$2("srgbClr"), { attrs: [attr(qname("", "val", ""), color3.replace(/^#/, "").toUpperCase())] })] })] : []
+  });
+  return elem(c("spPr"), { children: [ln2] });
+};
+var gridlinesElement = (local, color3, widthEmu, field) => {
+  const spPr = lineSpPr(color3, widthEmu, field);
+  return spPr === null ? elem(c(local)) : elem(c(local), { children: [spPr] });
+};
+var spPrChildren = (fill, stroke) => {
+  const out = [];
+  if (fill !== void 0) out.push(elem(a$2("solidFill"), { children: [elem(a$2("srgbClr"), { attrs: [attr(qname("", "val", ""), fill.replace(/^#/, "").toUpperCase())] })] }));
+  if (stroke !== void 0) out.push(elem(a$2("ln"), { children: [elem(a$2("solidFill"), { children: [elem(a$2("srgbClr"), { attrs: [attr(qname("", "val", ""), stroke.replace(/^#/, "").toUpperCase())] })] })] }));
+  return elem(c("spPr"), { children: out });
+};
+var DEFAULT_ACCENT_COLORS = [
+  "4472C4",
+  "ED7D31",
+  "A5A5A5",
+  "FFC000",
+  "5B9BD5",
+  "70AD47"
+];
+var seriesSpPr = (color3, lineColor, lineWidthEmu$1, lineDash, fillOpacity) => {
+  const lnChildren = [lineColor === null ? elem(a$2("noFill")) : solidFill(lineColor)];
+  if (lineColor !== null && lineDash !== void 0) lnChildren.push(elem(a$2("prstDash"), { attrs: [attr(qname("", "val", ""), lineDash)] }));
+  const ln2 = lineWidthEmu$1 !== void 0 ? elem(a$2("ln"), {
+    attrs: [attr(qname("", "w", ""), String(lineWidthEmu(lineWidthEmu$1, "chart series: lineWidthEmu")))],
+    children: lnChildren
+  }) : elem(a$2("ln"), { children: lnChildren });
+  return elem(c("spPr"), { children: [solidFill(color3, fillOpacity), ln2] });
+};
+var markerElement = (symbol, sizePt, color3, lineColor) => {
+  const children = [];
+  if (symbol !== void 0) children.push(valNode(c("symbol"), symbol));
+  if (sizePt !== void 0) children.push(valNode(c("size"), Math.round(sizePt)));
+  if (symbol !== "none") {
+    const fill = (hex2) => elem(a$2("solidFill"), { children: [elem(a$2("srgbClr"), { attrs: [attr(qname("", "val", ""), hex2)] })] });
+    children.push(elem(c("spPr"), { children: [fill(color3), elem(a$2("ln"), { children: [fill(lineColor)] })] }));
+  }
+  return elem(c("marker"), { children });
+};
+var dPtElements = (colors, explosions, fillOpacity, bubble3D) => {
+  const out = [];
+  const colorLen = colors?.length ?? 0;
+  const explLen = explosions?.length ?? 0;
+  const max2 = Math.max(colorLen, explLen);
+  for (let i = 0; i < max2; i++) {
+    const color3 = colors?.[i] ?? null;
+    const expl = explosions?.[i] ?? null;
+    if (color3 === null && (expl === null || !Number.isFinite(expl))) continue;
+    const children = [valNode(c("idx"), i), valNode(c("bubble3D"), bubble3D ? "1" : "0")];
+    if (expl !== null) children.push(valNode(c("explosion"), Math.round(expl)));
+    if (color3 !== null) children.push(solidFillSpPr(color3, fillOpacity));
+    out.push(elem(c("dPt"), { children }));
+  }
+  return out;
+};
+var trendlineElement = (tl) => {
+  const children = [];
+  if (tl.name !== void 0) children.push(elem(c("name"), { children: [text(tl.name)] }));
+  if (tl.color !== void 0) {
+    const hex2 = tl.color.replace(/^#/, "").toUpperCase();
+    const ln2 = elem(a$2("ln"), { children: [elem(a$2("solidFill"), { children: [elem(a$2("srgbClr"), { attrs: [attr(qname("", "val", ""), hex2)] })] })] });
+    children.push(elem(c("spPr"), { children: [ln2] }));
+  }
+  children.push(valNode(c("trendlineType"), tl.type));
+  if (tl.type === "movingAvg" && tl.period !== void 0) children.push(valNode(c("period"), tl.period));
+  if (tl.type === "poly" && tl.order !== void 0) children.push(valNode(c("order"), tl.order));
+  if (tl.forward !== void 0) children.push(valNode(c("forward"), tl.forward));
+  if (tl.backward !== void 0) children.push(valNode(c("backward"), tl.backward));
+  if (tl.displayRSquared) children.push(valNode(c("dispRSqr"), "1"));
+  if (tl.displayEquation) children.push(valNode(c("dispEq"), "1"));
+  return elem(c("trendline"), { children });
+};
+var errBarsElement = (bars, direction) => {
+  const children = [];
+  if (direction !== null) children.push(valNode(c("errDir"), direction));
+  children.push(valNode(c("errBarType"), bars.barType), valNode(c("errValType"), bars.amount.type));
+  if (bars.noEndCap !== void 0) children.push(valNode(c("noEndCap"), bars.noEndCap ? "1" : "0"));
+  if (bars.amount.type === "cust") {
+    const literal = (name2, points) => elem(c(name2), { children: [elem(c("numLit"), { children: numDataChildren(points, "General") })] });
+    if (bars.amount.plus !== void 0) children.push(literal("plus", bars.amount.plus));
+    if (bars.amount.minus !== void 0) children.push(literal("minus", bars.amount.minus));
+  } else if (bars.amount.type !== "stdErr") children.push(valNode(c("val"), bars.amount.value));
+  const spPr = lineSpPr(bars.color, bars.lineWidthEmu, "chart series: errorBars.lineWidthEmu");
+  if (spPr !== null) children.push(spPr);
+  return elem(c("errBars"), { children });
+};
+var SERIES_SHAPE = {
+  bar: "bar",
+  column: "bar",
+  line: "line",
+  stock: "line",
+  area: "area",
+  pie: "pie",
+  doughnut: "pie",
+  scatter: "scatter",
+  bubble: "bubble",
+  radar: "radar",
+  surface: "surface"
+};
+var SHAPES_WITH_MARKER = /* @__PURE__ */ new Set([
+  "line",
+  "scatter",
+  "radar"
+]);
+var SHAPES_WITH_TRENDLINE = /* @__PURE__ */ new Set([
+  "bar",
+  "line",
+  "area",
+  "scatter",
+  "bubble"
+]);
+var SHAPES_WITH_ERR_BARS = SHAPES_WITH_TRENDLINE;
+var SHAPES_WITH_INVERT = /* @__PURE__ */ new Set(["bar", "bubble"]);
+var SCATTER_STYLES_WITH_LINE = /* @__PURE__ */ new Set([
+  "line",
+  "lineMarker",
+  "smooth",
+  "smoothMarker"
+]);
+var SCATTER_STYLES_WITH_MARKER = /* @__PURE__ */ new Set([
+  "marker",
+  "lineMarker",
+  "smoothMarker"
+]);
+var categoryChannel = (spec, formula) => {
+  if (spec.categoryAxisDate !== void 0) return elem(c("cat"), { children: [numRef(formula, spec.categories.map(dateSerial), spec.categoryAxisNumberFormat ?? "General")] });
+  if (spec.categoryGroupLevels !== void 0 && spec.categoryGroupLevels.length > 0) return elem(c("cat"), { children: [multiLvlStrRef(formula, [spec.categories, ...spec.categoryGroupLevels], spec.categories.length)] });
+  return elem(c("cat"), { children: [strRef(formula, spec.categories)] });
+};
+var padTo = (values2, length) => Array.from({ length }, (_, i) => values2?.[i] ?? null);
+var seriesElement = (spec, seriesIdx, layout) => {
+  const series = spec.series[seriesIdx];
+  const refs = layout.series[seriesIdx];
+  if (!series || !refs) throw new Error("seriesElement: out of range");
+  const color3 = series.color !== void 0 ? hexOf(series.color) : DEFAULT_ACCENT_COLORS[seriesIdx % DEFAULT_ACCENT_COLORS.length] ?? "4472C4";
+  const kind = series.chartKind ?? spec.kind;
+  const shape = SERIES_SHAPE[kind];
+  const children = [
+    valNode(c("idx"), seriesIdx),
+    valNode(c("order"), seriesIdx),
+    elem(c("tx"), { children: [strRef(refs.name, [series.name])] })
+  ];
+  const isXy = shape === "scatter" || shape === "bubble";
+  const pointCount = isXy ? series.values.length : spec.categories.length;
+  const channels = [];
+  if (isXy) {
+    if (refs.xValues === void 0) throw new Error("seriesElement: xy series without an x range");
+    channels.push(elem(c("xVal"), { children: [numRef(refs.xValues, padTo(series.xValues, pointCount))] }), elem(c("yVal"), { children: [numRef(refs.values, padTo(series.values, pointCount))] }));
+    if (shape === "bubble") {
+      if (refs.bubbleSizes === void 0) throw new Error("seriesElement: bubble series without a size range");
+      channels.push(elem(c("bubbleSize"), { children: [numRef(refs.bubbleSizes, padTo(series.bubbleSizes, pointCount))] }), valNode(c("bubble3D"), spec.bubble3D === true ? "1" : "0"));
+    }
+  } else {
+    if (layout.categories === void 0) throw new Error("seriesElement: category series without a category range");
+    channels.push(categoryChannel(spec, layout.categories), elem(c("val"), { children: [numRef(refs.values, padTo(series.values, pointCount))] }));
+  }
+  if (shape === "surface") return elem(c("ser"), { children: [...children, ...channels] });
+  const scatterStyle = spec.scatterStyle ?? "marker";
+  const lineHidden = spec.kind === "stock" || shape === "scatter" && !SCATTER_STYLES_WITH_LINE.has(scatterStyle);
+  if (lineHidden || shape === "line" || shape === "scatter" || shape === "radar" || series.lineWidthEmu !== void 0 || series.lineColor !== void 0 || series.lineDash !== void 0) {
+    const lineColor = lineHidden ? null : series.lineColor !== void 0 ? hexOf(series.lineColor) : color3;
+    children.push(seriesSpPr(color3, lineColor, series.lineWidthEmu, series.lineDash, series.fillOpacity));
+  } else children.push(solidFillSpPr(color3, series.fillOpacity));
+  if (series.invertIfNegative === true && SHAPES_WITH_INVERT.has(shape)) children.push(valNode(c("invertIfNegative"), "1"));
+  if (SHAPES_WITH_MARKER.has(shape)) {
+    const markerColor = series.markerColor !== void 0 ? hexOf(series.markerColor) : color3;
+    const markerLineColor = series.markerLineColor !== void 0 ? hexOf(series.markerLineColor) : markerColor;
+    const markersOff = spec.kind === "stock" || shape === "scatter" && !SCATTER_STYLES_WITH_MARKER.has(scatterStyle) || shape === "radar" && spec.radarStyle !== "marker";
+    children.push(markerElement(series.markerSymbol ?? (markersOff ? "none" : void 0), series.markerSizePt, markerColor, markerLineColor));
+  }
+  for (const dPt of dPtElements(series.pointColors, series.pointExplosions, series.fillOpacity, spec.bubble3D === true)) children.push(dPt);
+  const serDLbls = buildDLblsFromLabels(series.dataLabels ?? (series.pointDataLabels !== void 0 ? spec.dataLabels ?? HIDDEN_DATA_LABELS : void 0), series.pointDataLabels);
+  if (serDLbls !== null) children.push(serDLbls);
+  if (series.trendline && SHAPES_WITH_TRENDLINE.has(shape) && spec.kind !== "stock") children.push(trendlineElement(series.trendline));
+  if (series.errorBars !== void 0 || series.xErrorBars !== void 0) {
+    if (!SHAPES_WITH_ERR_BARS.has(shape)) throw new Error(`chart: series '${series.name}' sets error bars, which a ${kind} series cannot carry (bar / column / line / area / scatter / bubble only)`);
+    if (series.xErrorBars !== void 0 && !isXy) throw new Error(`chart: series '${series.name}' sets xErrorBars, which only scatter / bubble series have an x channel for`);
+    if (series.xErrorBars !== void 0) children.push(errBarsElement(series.xErrorBars, "x"));
+    if (series.errorBars !== void 0) children.push(errBarsElement(series.errorBars, isXy ? "y" : null));
+  }
+  children.push(...channels);
+  if (shape === "line") children.push(valNode(c("smooth"), series.smooth === true ? "1" : "0"));
+  else if (shape === "scatter") {
+    const smooth = series.smooth ?? (scatterStyle === "smooth" || scatterStyle === "smoothMarker");
+    children.push(valNode(c("smooth"), smooth ? "1" : "0"));
+  }
+  return elem(c("ser"), { children });
+};
+var CAT_AX_ID = 111111111;
+var VAL_AX_ID = 222222222;
+var SEC_CAT_AX_ID = 333333333;
+var SEC_VAL_AX_ID = 444444444;
+var PRIMARY_AXES = {
+  cat: CAT_AX_ID,
+  val: VAL_AX_ID
+};
+var SECONDARY_AXES = {
+  cat: SEC_CAT_AX_ID,
+  val: SEC_VAL_AX_ID
+};
+var COMBO_KINDS = /* @__PURE__ */ new Set([
+  "bar",
+  "column",
+  "line",
+  "area"
+]);
+var effectiveSeriesKind = (spec, seriesIdx) => spec.series[seriesIdx]?.chartKind ?? spec.kind;
+var comboPlotGroups = (spec) => {
+  const groups = /* @__PURE__ */ new Map();
+  for (let i = 0; i < spec.series.length; i++) {
+    const kind = effectiveSeriesKind(spec, i);
+    const secondary = spec.series[i]?.secondaryAxis === true;
+    const key = `${kind}|${secondary ? "1" : "0"}`;
+    const group2 = groups.get(key);
+    if (group2) group2.indices.push(i);
+    else groups.set(key, {
+      kind,
+      secondary,
+      indices: [i]
+    });
+  }
+  const paintOrder = (g) => (g.secondary ? 2 : 0) + (g.kind === "line" || g.kind === "area" ? 1 : 0);
+  return [...groups.values()].sort((a, b) => paintOrder(a) - paintOrder(b));
+};
+var axisTxPrElement = (style, rotationDeg) => {
+  if (style === void 0 && rotationDeg === void 0) return null;
+  const bodyAttrs = [];
+  if (rotationDeg !== void 0) bodyAttrs.push(attr(qname("", "rot", ""), String(Math.round(rotationDeg * 6e4))));
+  bodyAttrs.push(attr(qname("", "vert", ""), "horz"));
+  const bodyPr = elem(a$2("bodyPr"), { attrs: bodyAttrs });
+  const { attrs: defAttrs, children: defChildren } = rPrAttrsFromStyle(style);
+  const defRPr = elem(a$2("defRPr"), {
+    attrs: defAttrs,
+    children: defChildren
+  });
+  const pPr = elem(a$2("pPr"), { children: [defRPr] });
+  return elem(c("txPr"), { children: [
+    bodyPr,
+    elem(a$2("lstStyle")),
+    elem(a$2("p"), { children: [pPr] })
+  ] });
+};
+var catAxis = (spec) => {
+  const catOrientation = spec.categoryAxisOrientation ?? "minMax";
+  const dateAxis = spec.categoryAxisDate;
+  const scalingChildren = [valNode(c("orientation"), catOrientation)];
+  if (spec.categoryAxisScaling?.max !== void 0) scalingChildren.push(valNode(c("max"), spec.categoryAxisScaling.max));
+  if (spec.categoryAxisScaling?.min !== void 0) scalingChildren.push(valNode(c("min"), spec.categoryAxisScaling.min));
+  const children = [
+    valNode(c("axId"), CAT_AX_ID),
+    elem(c("scaling"), { children: scalingChildren }),
+    valNode(c("delete"), spec.categoryAxisHidden ? "1" : "0"),
+    valNode(c("axPos"), isHorizontalBar(spec) ? "l" : "b")
+  ];
+  if (spec.categoryAxisMajorGridlines) children.push(gridlinesElement("majorGridlines", spec.categoryAxisMajorGridlineColor, spec.categoryAxisMajorGridlineWidthEmu, "chart: categoryAxisMajorGridlineWidthEmu"));
+  if (spec.categoryAxisMinorGridlines) children.push(gridlinesElement("minorGridlines", spec.categoryAxisMinorGridlineColor, spec.categoryAxisMinorGridlineWidthEmu, "chart: categoryAxisMinorGridlineWidthEmu"));
+  if (spec.categoryAxisTitle !== void 0) children.push(titleElement(spec.categoryAxisTitle, spec.categoryAxisTitleStyle, spec.categoryAxisTitleRotationDeg));
+  if (spec.categoryAxisNumberFormat !== void 0) children.push(elem(c("numFmt"), { attrs: [attr(qname("", "formatCode", ""), spec.categoryAxisNumberFormat), attr(qname("", "sourceLinked", ""), "0")] }));
+  children.push(valNode(c("majorTickMark"), spec.categoryAxisMajorTickMark ?? (spec.kind === "bar" || spec.kind === "column" ? "none" : "out")), valNode(c("minorTickMark"), spec.categoryAxisMinorTickMark ?? "none"));
+  if (spec.categoryAxisTickLabelPos !== void 0) children.push(valNode(c("tickLblPos"), spec.categoryAxisTickLabelPos));
+  const catLine = lineSpPr(spec.categoryAxisLineColor, spec.categoryAxisLineWidthEmu, "chart: categoryAxisLineWidthEmu", spec.categoryAxisLineHidden === true);
+  if (catLine !== null) children.push(catLine);
+  const catTxPr = axisTxPrElement(spec.categoryAxisLabelStyle, spec.categoryAxisLabelRotationDeg);
+  if (catTxPr) children.push(catTxPr);
+  children.push(valNode(c("crossAx"), VAL_AX_ID));
+  if (dateAxis !== void 0) {
+    children.push(valNode(c("auto"), "0"));
+    if (spec.categoryAxisLabelOffset !== void 0) children.push(valNode(c("lblOffset"), spec.categoryAxisLabelOffset));
+    if (dateAxis.baseTimeUnit !== void 0) children.push(valNode(c("baseTimeUnit"), dateAxis.baseTimeUnit));
+    if (dateAxis.majorUnit !== void 0) children.push(valNode(c("majorUnit"), dateAxis.majorUnit));
+    if (dateAxis.majorTimeUnit !== void 0) children.push(valNode(c("majorTimeUnit"), dateAxis.majorTimeUnit));
+    if (dateAxis.minorUnit !== void 0) children.push(valNode(c("minorUnit"), dateAxis.minorUnit));
+    if (dateAxis.minorTimeUnit !== void 0) children.push(valNode(c("minorTimeUnit"), dateAxis.minorTimeUnit));
+    return elem(c("dateAx"), { children });
+  }
+  if (spec.categoryAxisLabelAlign !== void 0) children.push(valNode(c("lblAlgn"), spec.categoryAxisLabelAlign));
+  if (spec.categoryAxisLabelOffset !== void 0) children.push(valNode(c("lblOffset"), spec.categoryAxisLabelOffset));
+  if (spec.categoryAxisTickLabelSkip !== void 0) children.push(valNode(c("tickLblSkip"), spec.categoryAxisTickLabelSkip));
+  if (spec.categoryAxisTickMarkSkip !== void 0) children.push(valNode(c("tickMarkSkip"), spec.categoryAxisTickMarkSkip));
+  if (spec.categoryAxisNoMultiLevelLabel) children.push(valNode(c("noMultiLvlLbl"), "1"));
+  return elem(c("catAx"), { children });
+};
+var valueAxisElement = (f, ids) => {
+  const scalingChildren = [];
+  if (f.scaling?.logBase !== void 0) scalingChildren.push(valNode(c("logBase"), f.scaling.logBase));
+  scalingChildren.push(valNode(c("orientation"), f.orientation ?? "minMax"));
+  if (f.scaling?.max !== void 0) scalingChildren.push(valNode(c("max"), f.scaling.max));
+  if (f.scaling?.min !== void 0) scalingChildren.push(valNode(c("min"), f.scaling.min));
+  const children = [
+    valNode(c("axId"), ids.axId),
+    elem(c("scaling"), { children: scalingChildren }),
+    valNode(c("delete"), f.hidden ? "1" : "0"),
+    valNode(c("axPos"), ids.axPos)
+  ];
+  if (f.majorGridlines) children.push(gridlinesElement("majorGridlines", f.majorGridlineColor, f.majorGridlineWidthEmu, `chart: ${f.widthFields.majorGridline}`));
+  if (f.minorGridlines) children.push(gridlinesElement("minorGridlines", f.minorGridlineColor, f.minorGridlineWidthEmu, `chart: ${f.widthFields.minorGridline}`));
+  if (f.title !== void 0) children.push(titleElement(f.title, f.titleStyle, f.titleRotationDeg));
+  if (f.scaling?.numberFormat !== void 0) children.push(elem(c("numFmt"), { attrs: [attr(qname("", "formatCode", ""), f.scaling.numberFormat), attr(qname("", "sourceLinked", ""), "0")] }));
+  children.push(valNode(c("majorTickMark"), f.majorTickMark ?? "out"), valNode(c("minorTickMark"), f.minorTickMark ?? "none"));
+  if (f.tickLabelPos !== void 0) children.push(valNode(c("tickLblPos"), f.tickLabelPos));
+  const axisLine = lineSpPr(f.lineColor, f.lineWidthEmu, `chart: ${f.widthFields.line}`, f.lineHidden === true);
+  if (axisLine !== null) children.push(axisLine);
+  const valTxPr = axisTxPrElement(f.labelStyle, f.labelRotationDeg);
+  if (valTxPr) children.push(valTxPr);
+  children.push(valNode(c("crossAx"), ids.crossAxId));
+  const xross = f.crosses;
+  if (xross !== void 0) if (typeof xross === "string") children.push(valNode(c("crosses"), xross));
+  else children.push(valNode(c("crossesAt"), String(xross.at)));
+  if (f.crossBetween !== void 0) children.push(valNode(c("crossBetween"), f.crossBetween));
+  if (f.scaling?.majorUnit !== void 0) children.push(valNode(c("majorUnit"), f.scaling.majorUnit));
+  if (f.scaling?.minorUnit !== void 0) children.push(valNode(c("minorUnit"), f.scaling.minorUnit));
+  if (f.scaling?.displayUnits !== void 0) children.push(elem(c("dispUnits"), { children: [valNode(c("builtInUnit"), f.scaling.displayUnits), ...f.scaling.displayUnitsLabel === true ? [elem(c("dispUnitsLbl"))] : []] }));
+  return elem(c("valAx"), { children });
+};
+var isHorizontalBar = (spec) => spec.kind === "bar";
+var valAxis = (spec) => valueAxisElement({
+  scaling: spec.valueAxis,
+  orientation: spec.valueAxisOrientation,
+  hidden: spec.valueAxisHidden,
+  majorGridlines: spec.valueAxisMajorGridlines,
+  majorGridlineColor: spec.valueAxisMajorGridlineColor,
+  majorGridlineWidthEmu: spec.valueAxisMajorGridlineWidthEmu,
+  minorGridlines: spec.valueAxisMinorGridlines,
+  minorGridlineColor: spec.valueAxisMinorGridlineColor,
+  minorGridlineWidthEmu: spec.valueAxisMinorGridlineWidthEmu,
+  title: spec.valueAxisTitle,
+  titleStyle: spec.valueAxisTitleStyle,
+  titleRotationDeg: spec.valueAxisTitleRotationDeg,
+  majorTickMark: spec.valueAxisMajorTickMark,
+  minorTickMark: spec.valueAxisMinorTickMark,
+  tickLabelPos: spec.valueAxisTickLabelPos,
+  lineColor: spec.valueAxisLineColor,
+  lineWidthEmu: spec.valueAxisLineWidthEmu,
+  lineHidden: spec.valueAxisLineHidden,
+  widthFields: {
+    majorGridline: "valueAxisMajorGridlineWidthEmu",
+    minorGridline: "valueAxisMinorGridlineWidthEmu",
+    line: "valueAxisLineWidthEmu"
+  },
+  labelStyle: spec.valueAxisLabelStyle,
+  labelRotationDeg: spec.valueAxisLabelRotationDeg,
+  crosses: spec.valueAxisCrosses,
+  crossBetween: spec.valueAxisCrossBetween
+}, {
+  axId: VAL_AX_ID,
+  crossAxId: CAT_AX_ID,
+  axPos: isHorizontalBar(spec) ? "b" : "l"
+});
+var xValAxis = (spec) => valueAxisElement({
+  scaling: {
+    ...spec.categoryAxisScaling,
+    ...spec.categoryAxisNumberFormat !== void 0 ? { numberFormat: spec.categoryAxisNumberFormat } : {}
+  },
+  orientation: spec.categoryAxisOrientation,
+  hidden: spec.categoryAxisHidden,
+  majorGridlines: spec.categoryAxisMajorGridlines,
+  majorGridlineColor: spec.categoryAxisMajorGridlineColor,
+  majorGridlineWidthEmu: spec.categoryAxisMajorGridlineWidthEmu,
+  minorGridlines: spec.categoryAxisMinorGridlines,
+  minorGridlineColor: spec.categoryAxisMinorGridlineColor,
+  minorGridlineWidthEmu: spec.categoryAxisMinorGridlineWidthEmu,
+  title: spec.categoryAxisTitle,
+  titleStyle: spec.categoryAxisTitleStyle,
+  titleRotationDeg: spec.categoryAxisTitleRotationDeg,
+  majorTickMark: spec.categoryAxisMajorTickMark,
+  minorTickMark: spec.categoryAxisMinorTickMark,
+  tickLabelPos: spec.categoryAxisTickLabelPos,
+  lineColor: spec.categoryAxisLineColor,
+  lineWidthEmu: spec.categoryAxisLineWidthEmu,
+  lineHidden: spec.categoryAxisLineHidden,
+  widthFields: {
+    majorGridline: "categoryAxisMajorGridlineWidthEmu",
+    minorGridline: "categoryAxisMinorGridlineWidthEmu",
+    line: "categoryAxisLineWidthEmu"
+  },
+  labelStyle: spec.categoryAxisLabelStyle,
+  labelRotationDeg: spec.categoryAxisLabelRotationDeg,
+  crosses: void 0,
+  crossBetween: "midCat"
+}, {
+  axId: CAT_AX_ID,
+  crossAxId: VAL_AX_ID,
+  axPos: "b"
+});
+var SER_AX_ID = 555555555;
+var serAxis = (spec) => {
+  const s = spec.seriesAxis ?? {};
+  const children = [
+    valNode(c("axId"), SER_AX_ID),
+    elem(c("scaling"), { children: [valNode(c("orientation"), s.orientation ?? "minMax")] }),
+    valNode(c("delete"), s.hidden ? "1" : "0"),
+    valNode(c("axPos"), "b")
+  ];
+  if (s.majorGridlines) children.push(elem(c("majorGridlines")));
+  if (s.title !== void 0) children.push(titleElement(s.title, s.titleStyle));
+  children.push(valNode(c("majorTickMark"), "out"), valNode(c("minorTickMark"), "none"));
+  if (s.tickLabelPos !== void 0) children.push(valNode(c("tickLblPos"), s.tickLabelPos));
+  const line = lineSpPr(s.lineColor, void 0, "chart: seriesAxis");
+  if (line !== null) children.push(line);
+  const txPr = axisTxPrElement(s.labelStyle, void 0);
+  if (txPr !== null) children.push(txPr);
+  children.push(valNode(c("crossAx"), VAL_AX_ID));
+  if (s.tickLabelSkip !== void 0) children.push(valNode(c("tickLblSkip"), s.tickLabelSkip));
+  return elem(c("serAx"), { children });
+};
+var HIDDEN_DATA_LABELS = {
+  showValue: false,
+  showCategory: false,
+  showSeriesName: false,
+  showPercent: false
+};
+var buildDLblsFromLabels = (dl, pointLabels = void 0) => {
+  const children = [];
+  pointLabels?.forEach((pl, i) => {
+    if (pl === null) return;
+    children.push(elem(c("dLbl"), { children: [
+      valNode(c("idx"), i),
+      ...pl.text !== void 0 ? [elem(c("tx"), { children: [richText(pl.text, pl.textStyle)] })] : [],
+      ...dLblGroupChildren(pl)
+    ] }));
+  });
+  if (dl) {
+    children.push(...dLblGroupChildren(dl));
+    if (dl.showLeaderLines !== void 0) children.push(valNode(c("showLeaderLines"), dl.showLeaderLines ? "1" : "0"));
+  }
+  return children.length === 0 ? null : elem(c("dLbls"), { children });
+};
+var dLblGroupChildren = (dl) => {
+  const children = [];
+  if (dl.numberFormat !== void 0) children.push(elem(c("numFmt"), { attrs: [attr(qname("", "formatCode", ""), dl.numberFormat), attr(qname("", "sourceLinked", ""), "0")] }));
+  if (dl.fillColor !== void 0) children.push(solidFillSpPr(dl.fillColor));
+  if (dl.textStyle !== void 0) {
+    const txPr = axisTxPrElement(dl.textStyle, void 0);
+    if (txPr !== null) children.push(txPr);
+  }
+  if (dl.position !== void 0) children.push(valNode(c("dLblPos"), dl.position));
+  children.push(valNode(c("showLegendKey"), dl.showLegendKey ? "1" : "0"), valNode(c("showVal"), dl.showValue ? "1" : "0"), valNode(c("showCatName"), dl.showCategory ? "1" : "0"), valNode(c("showSerName"), dl.showSeriesName ? "1" : "0"), valNode(c("showPercent"), dl.showPercent ? "1" : "0"), valNode(c("showBubbleSize"), dl.showBubbleSize ? "1" : "0"));
+  if (dl.separator !== void 0) children.push(elem(c("separator"), { children: [text(dl.separator)] }));
+  return children;
+};
+var dLblsElement = (spec) => buildDLblsFromLabels(spec.dataLabels);
+var groupSeries = (g) => g.seriesIndices.map((i) => seriesElement(g.spec, i, g.layout));
+var groupDLbls = (g) => {
+  const dl = dLblsElement(g.spec);
+  return dl ? [dl] : [];
+};
+var isThreeD = (spec) => spec.view3D !== void 0;
+var hasSeriesAxis = (spec) => {
+  if (spec.kind === "surface") return true;
+  if (!isThreeD(spec)) return false;
+  if (spec.kind === "line") return true;
+  return (spec.kind === "bar" || spec.kind === "column" || spec.kind === "area") && spec.grouping === "standard";
+};
+var axIdNodes = (g) => [
+  valNode(c("axId"), g.axes.cat),
+  valNode(c("axId"), g.axes.val),
+  ...hasSeriesAxis(g.spec) ? [valNode(c("axId"), SER_AX_ID)] : []
+];
+var gapDepthNodes = (spec) => spec.gapDepthPct !== void 0 ? [valNode(c("gapDepth"), gapAmountPercent(spec.gapDepthPct, "chart: gapDepthPct"))] : [];
+var buildBarChart = (g, direction) => {
+  const { spec } = g;
+  const grouping = spec.grouping ?? "clustered";
+  const children = [
+    valNode(c("barDir"), direction),
+    valNode(c("grouping"), grouping),
+    valNode(c("varyColors"), spec.varyColors ? "1" : "0"),
+    ...groupSeries(g),
+    ...groupDLbls(g)
+  ];
+  if (spec.gapWidthPct !== void 0) children.push(valNode(c("gapWidth"), gapAmountPercent(spec.gapWidthPct, "chart: gapWidthPct")));
+  if (isThreeD(spec)) {
+    children.push(...gapDepthNodes(spec));
+    if (spec.bar3DShape !== void 0) children.push(valNode(c("shape"), spec.bar3DShape));
+    children.push(...axIdNodes(g));
+    return elem(c("bar3DChart"), { children });
+  }
+  const overlapPct = spec.overlapPct ?? (grouping === "stacked" || grouping === "percentStacked" ? 100 : void 0);
+  if (overlapPct !== void 0) children.push(valNode(c("overlap"), overlapPercent(overlapPct, "chart: overlapPct")));
+  children.push(...axIdNodes(g));
+  return elem(c("barChart"), { children });
+};
+var lineAreaGrouping = (spec) => spec.grouping === "stacked" || spec.grouping === "percentStacked" ? spec.grouping : "standard";
+var upDownBarsElement = (bars) => {
+  const bar = (name2, color3) => elem(c(name2), { children: color3 !== void 0 ? [solidFillSpPr(color3)] : [] });
+  return elem(c("upDownBars"), { children: [
+    ...bars.gapWidthPct !== void 0 ? [valNode(c("gapWidth"), gapAmountPercent(bars.gapWidthPct, "chart: upDownBars.gapWidthPct"))] : [],
+    bar("upBars", bars.upColor),
+    bar("downBars", bars.downColor)
+  ] });
+};
+var buildLineChart = (g) => {
+  const { spec } = g;
+  const children = [
+    valNode(c("grouping"), lineAreaGrouping(spec)),
+    valNode(c("varyColors"), spec.varyColors ? "1" : "0"),
+    ...groupSeries(g),
+    ...groupDLbls(g)
+  ];
+  if (spec.dropLines) children.push(elem(c("dropLines")));
+  if (isThreeD(spec)) {
+    if (spec.hiLowLines || spec.upDownBars !== void 0) throw new Error("chart: hiLowLines / upDownBars are not available on a 3-D line chart");
+    children.push(...gapDepthNodes(spec), ...axIdNodes(g));
+    return elem(c("line3DChart"), { children });
+  }
+  if (spec.hiLowLines) children.push(elem(c("hiLowLines")));
+  if (spec.upDownBars !== void 0) children.push(upDownBarsElement(spec.upDownBars));
+  children.push(valNode(c("marker"), spec.lineMarkers === false ? "0" : "1"), ...axIdNodes(g));
+  return elem(c("lineChart"), { children });
+};
+var buildAreaChart = (g) => {
+  const { spec } = g;
+  const children = [
+    valNode(c("grouping"), lineAreaGrouping(spec)),
+    valNode(c("varyColors"), spec.varyColors ? "1" : "0"),
+    ...groupSeries(g),
+    ...groupDLbls(g)
+  ];
+  if (spec.dropLines && spec.kind === "area") children.push(elem(c("dropLines")));
+  if (isThreeD(spec)) {
+    children.push(...gapDepthNodes(spec), ...axIdNodes(g));
+    return elem(c("area3DChart"), { children });
+  }
+  children.push(...axIdNodes(g));
+  return elem(c("areaChart"), { children });
+};
+var requireSingleSeries = (spec) => {
+  if (spec.series.length !== 1) throw new Error(`${spec.kind} chart requires exactly one series`);
+};
+var firstSliceAngNodes = (spec) => spec.firstSliceAngleDeg !== void 0 ? [valNode(c("firstSliceAng"), firstSliceAngle(spec.firstSliceAngleDeg, "chart: firstSliceAngleDeg"))] : [];
+var buildOfPieChart = (g, ofPie) => {
+  const children = [
+    valNode(c("ofPieType"), ofPie.type),
+    valNode(c("varyColors"), "1"),
+    ...groupSeries(g),
+    ...groupDLbls(g)
+  ];
+  if (ofPie.gapWidthPct !== void 0) children.push(valNode(c("gapWidth"), gapAmountPercent(ofPie.gapWidthPct, "chart: ofPie.gapWidthPct")));
+  if (ofPie.customSplit !== void 0 && ofPie.splitType !== "cust") throw new Error("chart: ofPie.customSplit requires ofPie.splitType 'cust'");
+  if (ofPie.splitType !== void 0) children.push(valNode(c("splitType"), ofPie.splitType));
+  if (ofPie.splitPos !== void 0) children.push(valNode(c("splitPos"), ofPie.splitPos));
+  if (ofPie.customSplit !== void 0) children.push(elem(c("custSplit"), { children: ofPie.customSplit.map((idx) => valNode(c("secondPiePt"), idx)) }));
+  if (ofPie.secondPieSizePct !== void 0) children.push(valNode(c("secondPieSize"), boundedInt(ofPie.secondPieSizePct, "secondPieSize", "chart: ofPie.secondPieSizePct")));
+  if (ofPie.seriesLines) children.push(elem(c("serLines")));
+  return elem(c("ofPieChart"), { children });
+};
+var buildPieChart = (g) => {
+  const { spec } = g;
+  requireSingleSeries(spec);
+  if (spec.ofPie !== void 0) {
+    if (isThreeD(spec)) throw new Error("chart: ofPie and view3D cannot be combined");
+    return buildOfPieChart(g, spec.ofPie);
+  }
+  const children = [
+    valNode(c("varyColors"), "1"),
+    ...groupSeries(g),
+    ...groupDLbls(g)
+  ];
+  if (isThreeD(spec)) {
+    if (spec.firstSliceAngleDeg !== void 0) throw new Error("chart: a 3-D pie has no firstSliceAngleDeg; rotate it with view3D.rotY");
+    return elem(c("pie3DChart"), { children });
+  }
+  children.push(...firstSliceAngNodes(spec));
+  return elem(c("pieChart"), { children });
+};
+var buildDoughnutChart = (g) => {
+  const { spec } = g;
+  requireSingleSeries(spec);
+  return elem(c("doughnutChart"), { children: [
+    valNode(c("varyColors"), "1"),
+    ...groupSeries(g),
+    ...groupDLbls(g),
+    ...firstSliceAngNodes(spec),
+    valNode(c("holeSize"), holeSizePercent(spec.holeSizePct ?? 50, "chart: holeSizePct"))
+  ] });
+};
+var buildScatterChart = (g) => elem(c("scatterChart"), { children: [
+  valNode(c("scatterStyle"), g.spec.scatterStyle ?? "marker"),
+  valNode(c("varyColors"), g.spec.varyColors ? "1" : "0"),
+  ...groupSeries(g),
+  ...groupDLbls(g),
+  ...axIdNodes(g)
+] });
+var buildBubbleChart = (g) => {
+  const { spec } = g;
+  const children = [
+    valNode(c("varyColors"), spec.varyColors ? "1" : "0"),
+    ...groupSeries(g),
+    ...groupDLbls(g)
+  ];
+  if (spec.bubbleScale !== void 0) children.push(valNode(c("bubbleScale"), boundedInt(spec.bubbleScale, "bubbleScale", "chart: bubbleScale")));
+  if (spec.showNegativeBubbles !== void 0) children.push(valNode(c("showNegBubbles"), spec.showNegativeBubbles ? "1" : "0"));
+  if (spec.bubbleSizeRepresents !== void 0) children.push(valNode(c("sizeRepresents"), spec.bubbleSizeRepresents === "width" ? "w" : "area"));
+  children.push(...axIdNodes(g));
+  return elem(c("bubbleChart"), { children });
+};
+var buildRadarChart = (g) => elem(c("radarChart"), { children: [
+  valNode(c("radarStyle"), g.spec.radarStyle ?? "standard"),
+  valNode(c("varyColors"), g.spec.varyColors ? "1" : "0"),
+  ...groupSeries(g),
+  ...groupDLbls(g),
+  ...axIdNodes(g)
+] });
+var buildStockChart = (g) => {
+  const { spec } = g;
+  const count = spec.series.length;
+  if (count !== 3 && count !== 4) throw new Error(`stock chart requires 3 series (high, low, close) or 4 (open, high, low, close); got ${count}`);
+  const children = [...groupSeries(g), ...groupDLbls(g)];
+  if (spec.dropLines) children.push(elem(c("dropLines")));
+  if (spec.hiLowLines !== false) children.push(elem(c("hiLowLines")));
+  if (spec.upDownBars !== void 0 && count !== 4) throw new Error("stock chart: upDownBars require the 4-series form (open, high, low, close)");
+  if (count === 4) children.push(upDownBarsElement(spec.upDownBars ?? {}));
+  children.push(...axIdNodes(g));
+  return elem(c("stockChart"), { children });
+};
+var buildSurfaceChart = (g) => {
+  const { spec } = g;
+  const children = [];
+  if (spec.surfaceWireframe !== void 0) children.push(valNode(c("wireframe"), spec.surfaceWireframe ? "1" : "0"));
+  children.push(...groupSeries(g), ...axIdNodes(g));
+  return elem(c(spec.surfaceContour === true ? "surfaceChart" : "surface3DChart"), { children });
+};
+var buildPlotGroup = (g, kind) => {
+  switch (kind) {
+    case "column":
+      return buildBarChart(g, "col");
+    case "bar":
+      return buildBarChart(g, "bar");
+    case "line":
+      return buildLineChart(g);
+    case "area":
+      return buildAreaChart(g);
+    case "pie":
+      return buildPieChart(g);
+    case "doughnut":
+      return buildDoughnutChart(g);
+    case "scatter":
+      return buildScatterChart(g);
+    case "bubble":
+      return buildBubbleChart(g);
+    case "radar":
+      return buildRadarChart(g);
+    case "stock":
+      return buildStockChart(g);
+    case "surface":
+      return buildSurfaceChart(g);
+    default:
+      throw new Error(`unsupported chart kind: ${String(kind)}`);
+  }
+};
+var secondaryValAxis = (spec) => {
+  const s = spec.secondaryValueAxis ?? {};
+  return valueAxisElement({
+    scaling: secondaryAxisScaling(spec.secondaryValueAxis),
+    orientation: void 0,
+    hidden: void 0,
+    majorGridlines: s.majorGridlines,
+    majorGridlineColor: s.majorGridlineColor,
+    majorGridlineWidthEmu: s.majorGridlineWidthEmu,
+    minorGridlines: void 0,
+    minorGridlineColor: void 0,
+    minorGridlineWidthEmu: void 0,
+    title: s.title,
+    titleStyle: s.titleStyle,
+    titleRotationDeg: void 0,
+    majorTickMark: s.majorTickMark,
+    minorTickMark: s.minorTickMark,
+    tickLabelPos: s.tickLabelPos,
+    lineColor: s.lineColor,
+    lineWidthEmu: s.lineWidthEmu,
+    lineHidden: void 0,
+    widthFields: {
+      majorGridline: "secondaryValueAxis.majorGridlineWidthEmu",
+      minorGridline: "secondaryValueAxis.minorGridlineWidthEmu",
+      line: "secondaryValueAxis.lineWidthEmu"
+    },
+    labelStyle: s.labelStyle,
+    labelRotationDeg: void 0,
+    crosses: "max",
+    crossBetween: s.crossBetween
+  }, {
+    axId: SEC_VAL_AX_ID,
+    crossAxId: SEC_CAT_AX_ID,
+    axPos: "r"
+  });
+};
+var secondaryCatAxis = (spec) => elem(c("catAx"), { children: [
+  valNode(c("axId"), SEC_CAT_AX_ID),
+  elem(c("scaling"), { children: [valNode(c("orientation"), "minMax")] }),
+  valNode(c("delete"), "1"),
+  valNode(c("axPos"), isHorizontalBar(spec) ? "l" : "b"),
+  valNode(c("crossAx"), SEC_VAL_AX_ID)
+] });
+var rPrAttrsFromStyle = (style) => {
+  const attrs = [];
+  const children = [];
+  if (style?.sizePt !== void 0) attrs.push(attr(qname("", "sz", ""), String(Math.round(style.sizePt * 100))));
+  if (style?.bold === true) attrs.push(attr(qname("", "b", ""), "1"));
+  if (style?.bold === false) attrs.push(attr(qname("", "b", ""), "0"));
+  if (style?.italic === true) attrs.push(attr(qname("", "i", ""), "1"));
+  if (style?.italic === false) attrs.push(attr(qname("", "i", ""), "0"));
+  if (style?.color !== void 0) {
+    const hex2 = style.color.startsWith("#") ? style.color.slice(1) : style.color;
+    children.push(elem(a$2("solidFill"), { children: [elem(a$2("srgbClr"), { attrs: [attr(qname("", "val", ""), hex2.toUpperCase())] })] }));
+  }
+  if (style?.font !== void 0) {
+    const typeface = attr(qname("", "typeface", ""), style.font);
+    children.push(elem(a$2("latin"), { attrs: [typeface] }));
+    children.push(elem(a$2("ea"), { attrs: [typeface] }));
+  }
+  if (style?.fontComplexScript !== void 0) children.push(elem(a$2("cs"), { attrs: [attr(qname("", "typeface", ""), style.fontComplexScript)] }));
+  return {
+    attrs,
+    children
+  };
+};
+var manualLayoutElement = (position, size, target) => elem(c("layout"), { children: [elem(c("manualLayout"), { children: [
+  ...target !== void 0 ? [valNode(c("layoutTarget"), target)] : [],
+  valNode(c("xMode"), "edge"),
+  valNode(c("yMode"), "edge"),
+  valNode(c("x"), position.x),
+  valNode(c("y"), position.y),
+  ...size !== void 0 ? [valNode(c("w"), size.w), valNode(c("h"), size.h)] : []
+] })] });
+var richText = (value, style) => {
+  const run2 = elem(a$2("r"), { children: [...style !== void 0 ? [elem(a$2("rPr"), rPrAttrsFromStyle(style))] : [], elem(a$2("t"), { children: [text(value)] })] });
+  const pPr = style !== void 0 ? [elem(a$2("pPr"), { children: [elem(a$2("defRPr"), rPrAttrsFromStyle(style))] })] : [];
+  return elem(c("rich"), { children: [
+    elem(a$2("bodyPr")),
+    elem(a$2("lstStyle")),
+    elem(a$2("p"), { children: [...pPr, run2] })
+  ] });
+};
+var titleElement = (title, style, rotationDeg, placement) => {
+  const pPr = elem(a$2("pPr"), { children: [elem(a$2("defRPr"))] });
+  const { attrs: runAttrs, children: runChildren } = rPrAttrsFromStyle(style);
+  const runRPr = elem(a$2("rPr"), {
+    attrs: runAttrs,
+    children: runChildren
+  });
+  const tRun = elem(a$2("r"), { children: [runRPr, elem(a$2("t"), { children: [text(title)] })] });
+  const para = elem(a$2("p"), { children: [pPr, tRun] });
+  const rich = elem(c("rich"), { children: [
+    elem(a$2("bodyPr"), { attrs: [
+      ...rotationDeg !== void 0 ? [attr(qname("", "rot", ""), String(Math.round(rotationDeg * 6e4)))] : [],
+      attr(qname("", "spcFirstLastPara", ""), "1"),
+      attr(qname("", "vertOverflow", ""), "ellipsis"),
+      ...rotationDeg !== void 0 ? [attr(qname("", "vert", ""), "horz")] : [],
+      attr(qname("", "wrap", ""), "square"),
+      attr(qname("", "anchor", ""), "ctr"),
+      attr(qname("", "anchorCtr", ""), "1")
+    ] }),
+    elem(a$2("lstStyle")),
+    para
+  ] });
+  return elem(c("title"), { children: [
+    elem(c("tx"), { children: [rich] }),
+    ...placement?.layout !== void 0 ? [manualLayoutElement(placement.layout)] : [],
+    valNode(c("overlay"), placement?.overlay === true ? "1" : "0")
+  ] });
+};
+var view3DDefaults = (spec) => {
+  if (spec.kind === "surface" && spec.surfaceContour === true) return {
+    rotX: 90,
+    rotY: 0,
+    rightAngleAxes: false,
+    perspective: 0
+  };
+  if (spec.kind === "pie") return {
+    rotX: 30,
+    rotY: 0,
+    rightAngleAxes: false
+  };
+  if (spec.kind === "surface") return {
+    rotX: 15,
+    rotY: 20,
+    rightAngleAxes: false,
+    perspective: 30
+  };
+  return {
+    rotX: 15,
+    rotY: 20,
+    rightAngleAxes: true
+  };
+};
+var view3DElement = (spec) => {
+  const v = {
+    ...view3DDefaults(spec),
+    ...spec.view3D
+  };
+  const children = [];
+  if (v.rotX !== void 0) children.push(valNode(c("rotX"), boundedInt(v.rotX, "rotX", "chart: view3D.rotX")));
+  if (v.heightPercent !== void 0) children.push(valNode(c("hPercent"), boundedInt(v.heightPercent, "heightPercent", "chart: view3D.heightPercent")));
+  if (v.rotY !== void 0) children.push(valNode(c("rotY"), boundedInt(v.rotY, "rotY", "chart: view3D.rotY")));
+  if (v.depthPercent !== void 0) children.push(valNode(c("depthPercent"), boundedInt(v.depthPercent, "depthPercent", "chart: view3D.depthPercent")));
+  if (v.rightAngleAxes !== void 0) children.push(valNode(c("rAngAx"), v.rightAngleAxes ? "1" : "0"));
+  if (v.perspective !== void 0) children.push(valNode(c("perspective"), boundedInt(v.perspective, "perspective", "chart: view3D.perspective")));
+  return elem(c("view3D"), { children });
+};
+var KINDS_WITH_VIEW_3D = /* @__PURE__ */ new Set([
+  "bar",
+  "column",
+  "line",
+  "area",
+  "pie",
+  "surface"
+]);
+var AXISLESS_KINDS = /* @__PURE__ */ new Set(["pie", "doughnut"]);
+var XY_KINDS = /* @__PURE__ */ new Set(["scatter", "bubble"]);
+var validateSpec = (spec, usesComboFields) => {
+  if (usesComboFields && !COMBO_KINDS.has(spec.kind)) throw new Error(`chart kind '${spec.kind}' does not support per-series chartKind / secondaryAxis (combo charts require a bar / column / line / area base kind)`);
+  if (spec.view3D !== void 0) {
+    if (!KINDS_WITH_VIEW_3D.has(spec.kind)) throw new Error(`chart kind '${spec.kind}' has no 3-D variant; view3D applies to bar / column / line / area / pie / surface`);
+    if (usesComboFields) throw new Error("chart: view3D cannot be combined with a combo chart");
+  }
+  if ((spec.bar3DShape !== void 0 || spec.gapDepthPct !== void 0) && spec.view3D === void 0) throw new Error("chart: bar3DShape / gapDepthPct require view3D");
+  if (spec.ofPie !== void 0 && spec.kind !== "pie") throw new Error(`chart: ofPie applies to kind 'pie', not '${spec.kind}'`);
+  if (spec.dataTable !== void 0 && (AXISLESS_KINDS.has(spec.kind) || XY_KINDS.has(spec.kind))) throw new Error(`chart kind '${spec.kind}' cannot show a data table`);
+  if (spec.categoryAxisDate !== void 0) {
+    if (AXISLESS_KINDS.has(spec.kind) || XY_KINDS.has(spec.kind)) throw new Error(`chart kind '${spec.kind}' has no category axis to make a date axis of`);
+    if (spec.categoryGroupLevels !== void 0) throw new Error("chart: a date axis cannot have categoryGroupLevels");
+    spec.categories.forEach((category, i) => {
+      if (category.trim() === "" || !Number.isFinite(Number(category))) throw new Error(`chart: categories[${i}] is ${JSON.stringify(category)}; a date axis needs date serial numbers (e.g. "45292" for 2024-01-01)`);
+    });
+  }
+  if (spec.categoryAxisScaling !== void 0 && spec.categoryAxisDate === void 0 && !XY_KINDS.has(spec.kind)) throw new Error("chart: categoryAxisScaling needs a numeric horizontal axis \u2014 a scatter / bubble chart or a date axis");
+  spec.categoryGroupLevels?.forEach((level, i) => {
+    if (level.length !== spec.categories.length) throw new Error(`chart: categoryGroupLevels[${i}] has ${level.length} entries for ${spec.categories.length} categories`);
+  });
+  if (XY_KINDS.has(spec.kind)) spec.series.forEach((series) => {
+    if (series.xValues === void 0) throw new Error(`chart: ${spec.kind} series '${series.name}' needs xValues`);
+    if (spec.kind === "bubble" && series.bubbleSizes === void 0) throw new Error(`chart: bubble series '${series.name}' needs bubbleSizes`);
+  });
+};
+var dataTableElement = (table) => {
+  const children = [
+    valNode(c("showHorzBorder"), table.showHorizontalBorder === false ? "0" : "1"),
+    valNode(c("showVertBorder"), table.showVerticalBorder === false ? "0" : "1"),
+    valNode(c("showOutline"), table.showOutline === false ? "0" : "1"),
+    valNode(c("showKeys"), table.showKeys === false ? "0" : "1")
+  ];
+  const txPr = axisTxPrElement(table.textStyle, void 0);
+  if (txPr !== null) children.push(txPr);
+  return elem(c("dTable"), { children });
+};
+var buildChartSpaceDoc = (spec) => {
+  const usesComboFields = spec.series.some((series) => series.chartKind !== void 0 || series.secondaryAxis === true);
+  validateSpec(spec, usesComboFields);
+  const layout = layoutChartSheet(spec);
+  let plottedGroups;
+  let hasSecondary = false;
+  if (usesComboFields) {
+    const groups = comboPlotGroups(spec);
+    hasSecondary = groups.some((group2) => group2.secondary);
+    plottedGroups = groups.map((group2) => buildPlotGroup({
+      spec,
+      layout,
+      seriesIndices: group2.indices,
+      axes: group2.secondary ? SECONDARY_AXES : PRIMARY_AXES
+    }, group2.kind));
+  } else plottedGroups = [buildPlotGroup({
+    spec,
+    layout,
+    seriesIndices: spec.series.map((_, i) => i),
+    axes: PRIMARY_AXES
+  }, spec.kind)];
+  const plotLayout = spec.plotAreaLayout;
+  const plotAreaChildren = [plotLayout !== void 0 ? manualLayoutElement(plotLayout, plotLayout, plotLayout.target) : elem(c("layout")), ...plottedGroups];
+  if (!AXISLESS_KINDS.has(spec.kind)) {
+    plotAreaChildren.push(XY_KINDS.has(spec.kind) ? xValAxis(spec) : catAxis(spec), valAxis(spec));
+    if (hasSeriesAxis(spec)) plotAreaChildren.push(serAxis(spec));
+    if (hasSecondary) plotAreaChildren.push(secondaryValAxis(spec), secondaryCatAxis(spec));
+  }
+  if (spec.dataTable !== void 0) plotAreaChildren.push(dataTableElement(spec.dataTable));
+  if (spec.plotAreaFill !== void 0 || spec.plotAreaStrokeColor !== void 0) plotAreaChildren.push(spPrChildren(spec.plotAreaFill, spec.plotAreaStrokeColor));
+  const plotArea = elem(c("plotArea"), { children: plotAreaChildren });
+  const chartChildren = [];
+  if (spec.title !== void 0) chartChildren.push(titleElement(spec.title, spec.titleStyle, void 0, {
+    ...spec.titleOverlay !== void 0 ? { overlay: spec.titleOverlay } : {},
+    ...spec.titleLayout !== void 0 ? { layout: spec.titleLayout } : {}
+  }));
+  chartChildren.push(valNode(c("autoTitleDeleted"), spec.title !== void 0 ? "0" : "1"));
+  if (spec.view3D !== void 0 || spec.kind === "surface") chartChildren.push(view3DElement(spec));
+  chartChildren.push(plotArea);
+  if (spec.legend !== void 0 && spec.legend.position !== null) {
+    const legendChildren = [valNode(c("legendPos"), spec.legend.position)];
+    for (const idx of spec.legend.hiddenIndices ?? []) legendChildren.push(elem(c("legendEntry"), { children: [valNode(c("idx"), idx), valNode(c("delete"), "1")] }));
+    if (spec.legend.layout !== void 0) legendChildren.push(manualLayoutElement(spec.legend.layout, spec.legend.layout));
+    legendChildren.push(valNode(c("overlay"), spec.legend.overlay ? "1" : "0"));
+    if (spec.legend.textStyle !== void 0) {
+      const txPr = axisTxPrElement(spec.legend.textStyle, void 0);
+      if (txPr !== null) legendChildren.push(txPr);
+    }
+    chartChildren.push(elem(c("legend"), { children: legendChildren }));
+  }
+  chartChildren.push(valNode(c("plotVisOnly"), spec.plotVisibleCellsOnly === false ? "0" : "1"), valNode(c("dispBlanksAs"), spec.dispBlanksAs ?? "gap"));
+  const chart = elem(c("chart"), { children: chartChildren });
+  const externalData = elem(c("externalData"), {
+    attrs: [attr(r("id"), "rId1")],
+    children: [valNode(c("autoUpdate"), "0")]
+  });
+  const rootChildren = [];
+  if (spec.date1904) rootChildren.push(valNode(c("date1904"), "1"));
+  if (spec.language !== void 0) rootChildren.push(valNode(c("lang"), spec.language));
+  if (spec.roundedCorners) rootChildren.push(valNode(c("roundedCorners"), "1"));
+  if (spec.chartStyle !== void 0) rootChildren.push(valNode(c("style"), Math.round(spec.chartStyle)));
+  rootChildren.push(chart);
+  if (spec.chartAreaFill !== void 0 || spec.chartAreaStrokeColor !== void 0) rootChildren.push(spPrChildren(spec.chartAreaFill, spec.chartAreaStrokeColor));
+  rootChildren.push(externalData);
+  return {
+    kind: "document",
+    decl: {
+      version: "1.0",
+      encoding: "UTF-8",
+      standalone: "yes"
+    },
+    prolog: [],
+    root: elem(c("chartSpace"), {
+      prefixDecls: /* @__PURE__ */ new Map([
+        ["c", NS_C$1],
+        ["a", NS_A$1],
+        ["r", NS_R]
+      ]),
+      children: rootChildren
+    }),
+    epilog: []
+  };
+};
 var NS_C = NS.chart;
 var NS_A = NS.dml;
 var NAME_CHART = qname("c", "chart", NS_C);
@@ -8165,8 +31669,107 @@ var NAME_A_SRGB = qname("a", "srgbClr", NS_A);
 var NAME_A_LATIN$1 = qname("a", "latin", NS_A);
 var NAME_A_CS$1 = qname("a", "cs", NS_A);
 var ATTR_TYPEFACE = qname("", "typeface", "");
+function copyPartGraphs(sourcePkg, targetPkg, roots, sharedTypes = /* @__PURE__ */ new Set(), existingCopies = /* @__PURE__ */ new Map()) {
+  const parts = new Map(sourcePkg.parts.map((part) => [part.name.toLowerCase(), part]));
+  const occupied = new Set(targetPkg.parts.map((part) => part.name.toLowerCase()));
+  const copies = new Map([...existingCopies].map(([source, target]) => [source.toLowerCase(), target]));
+  const pending = [];
+  const planned = [];
+  const encoder = new TextEncoder();
+  const decoder2 = new TextDecoder();
+  const counters = /* @__PURE__ */ new Map();
+  const allocate = (name2) => {
+    const dot = name2.lastIndexOf(".");
+    const split = dot > name2.lastIndexOf("/") ? dot : name2.length;
+    const stem = name2.slice(0, split);
+    const extension = name2.slice(split);
+    let n = counters.get(name2.toLowerCase()) ?? 1;
+    let candidate2;
+    do
+      candidate2 = partName(`${stem}-copy${n++}${extension}`);
+    while (occupied.has(candidate2.toLowerCase()));
+    counters.set(name2.toLowerCase(), n);
+    occupied.add(candidate2.toLowerCase());
+    return candidate2;
+  };
+  for (const [source, destination] of roots) {
+    if (copies.has(source.toLowerCase())) continue;
+    copies.set(source.toLowerCase(), destination ?? allocate(source));
+    if (destination) occupied.add(destination.toLowerCase());
+    pending.push(source);
+  }
+  for (let index = 0; index < pending.length; index++) {
+    const name2 = pending[index];
+    const part = parts.get(name2.toLowerCase());
+    if (!part) throw new Error(`Cannot duplicate missing dependency ${name2}`);
+    const copy2 = copies.get(name2.toLowerCase());
+    planned.push({
+      name: copy2,
+      contentType: part.contentType,
+      data: new Uint8Array(part.data)
+    });
+    const relsPart = parts.get(relsPartNameFor(name2).toLowerCase());
+    if (!relsPart) continue;
+    const doc = parseXml(decoder2.decode(relsPart.data));
+    for (const element of doc.root.children) {
+      if (element.kind !== "element" || element.name.localName !== "Relationship" || element.name.namespaceURI !== NS.relationships) continue;
+      const target = element.attrs.find((attribute) => attribute.name.namespaceURI === "" && attribute.name.localName === "Target");
+      const type = element.attrs.find((attribute) => attribute.name.namespaceURI === "" && attribute.name.localName === "Type")?.value;
+      const mode = element.attrs.find((attribute) => attribute.name.namespaceURI === "" && attribute.name.localName === "TargetMode")?.value;
+      if (!target || !type) throw new Error(`Invalid relationship in ${relsPart.name}`);
+      if (mode === "External") continue;
+      const resolved = resolveTarget(name2, target.value);
+      if (!parts.has(resolved.toLowerCase())) throw new Error(`Cannot duplicate missing dependency ${resolved}`);
+      let mapped = copies.get(resolved.toLowerCase());
+      if (!mapped && !sharedTypes.has(type)) {
+        mapped = allocate(resolved);
+        copies.set(resolved.toLowerCase(), mapped);
+        pending.push(resolved);
+      }
+      element.attrs = element.attrs.map((attribute) => attribute === target ? {
+        ...attribute,
+        value: mapped ?? resolved
+      } : attribute);
+    }
+    planned.push({
+      name: relsPartNameFor(copy2),
+      contentType: relsPart.contentType,
+      data: encoder.encode(serializeXml(doc))
+    });
+  }
+  const names = new Set(targetPkg.parts.map((part) => part.name.toLowerCase()));
+  for (const part of planned) {
+    const key = part.name.toLowerCase();
+    if (names.has(key)) throw new Error(`Cannot duplicate into existing part ${part.name}`);
+    names.add(key);
+  }
+  for (const part of planned) targetPkg.addPart(part.name, part.contentType, part.data);
+  return copies;
+}
 var NAME_ALPHA_MOD_FIX_FN = qname("a", "alphaModFix", NS.dml);
 var ATTR_AMT_FN = qname("", "amt", "");
+var insertBlipEffect = (blip, effect) => {
+  const extensionIndex = blip.children.findIndex((child) => child.kind === "element" && child.name.namespaceURI === NS.dml && child.name.localName === "extLst");
+  if (extensionIndex === -1) blip.children.push(effect);
+  else blip.children.splice(extensionIndex, 0, effect);
+};
+var writeImageOpacity = (blip, opacity) => {
+  if (opacity !== null && (!Number.isFinite(opacity) || opacity < 0 || opacity > 1)) throw new RangeError(`opacity must be in [0, 1], got ${opacity}`);
+  blip.children = blip.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "alphaModFix"));
+  if (opacity !== null) insertBlipEffect(blip, elem(NAME_ALPHA_MOD_FIX_FN, { attrs: [attr(ATTR_AMT_FN, String(Math.round(opacity * 1e5)))] }));
+};
+var readImageIntrinsicSize = (fill, bytes) => {
+  const pixels = readImagePixelSize(bytes);
+  if (!pixels) return null;
+  const override = Number(getAttrValue(fill, qname("", "dpi", "")));
+  const resolution = readImageResolution(bytes);
+  const dpiX = override > 0 ? override : resolution?.x ?? 96;
+  const dpiY = override > 0 ? override : resolution?.y ?? 96;
+  return {
+    width: inches(pixels.width / dpiX),
+    height: inches(pixels.height / dpiY)
+  };
+};
 var NAME_NV_SP_PR = qname("p", "nvSpPr", NS.pml);
 var NAME_NV_PR$2 = qname("p", "nvPr", NS.pml);
 var NAME_PH = qname("p", "ph", NS.pml);
@@ -8434,10 +32037,10 @@ var setSlideBackgroundXml = (slide, configure) => {
 var getSlideColorMapOverride = (slide) => {
   const root = slide[SLIDE_DOCUMENT].root;
   let ovr = null;
-  for (const c of root.children) {
-    if (c.kind !== "element") continue;
-    if (c.name.namespaceURI === NS.pml && c.name.localName === "clrMapOvr") {
-      ovr = c;
+  for (const c2 of root.children) {
+    if (c2.kind !== "element") continue;
+    if (c2.name.namespaceURI === NS.pml && c2.name.localName === "clrMapOvr") {
+      ovr = c2;
       break;
     }
   }
@@ -8451,9 +32054,9 @@ var getSlideColorMapOverride = (slide) => {
   }
   return Object.keys(out).length > 0 ? out : null;
 };
-var setSlideBackground = (slide, color2, opacity) => {
+var setSlideBackground = (slide, color3, opacity) => {
   setSlideBackgroundXml(slide, (bgPr) => setSolidFill$1(bgPr, {
-    color: color2,
+    color: color3,
     ...opacity === void 0 ? {} : { opacity }
   }));
 };
@@ -8482,7 +32085,7 @@ var getSlideLayoutPartName = (value) => {
   const slide = value;
   const slideRels = slide[INTERNAL_PACKAGE].getRels(slide[SLIDE_PART_NAME]);
   if (slideRels === null) return null;
-  const layoutRel = slideRels.items.find((r) => r.type === REL_TYPES.slideLayout && r.targetMode !== "External");
+  const layoutRel = slideRels.items.find((r2) => r2.type === REL_TYPES.slideLayout && r2.targetMode !== "External");
   if (!layoutRel) return null;
   return layoutRel.target.startsWith("/") ? partName(layoutRel.target) : resolveTarget(slide[SLIDE_PART_NAME], layoutRel.target);
 };
@@ -8492,7 +32095,7 @@ var getSlideMasterRoot = (slide) => {
   if (!layoutPartName) return null;
   const layoutRels = pkg.getRels(layoutPartName);
   if (layoutRels === null) return null;
-  const masterRel = layoutRels.items.find((r) => r.type === REL_TYPES.slideMaster && r.targetMode !== "External");
+  const masterRel = layoutRels.items.find((r2) => r2.type === REL_TYPES.slideMaster && r2.targetMode !== "External");
   if (!masterRel) return null;
   const masterPartName = masterRel.target.startsWith("/") ? partName(masterRel.target) : resolveTarget(layoutPartName, masterRel.target);
   const masterPart = pkg.getPart(masterPartName);
@@ -8531,8 +32134,8 @@ var getEffectiveColorMap = (slide) => {
   for (const attribute of mapping?.attrs ?? []) if (attribute.name.namespaceURI === "") inherited[attribute.name.localName] = attribute.value;
   return inherited;
 };
-var firstColorChild$1 = (solidFill) => {
-  for (const c of solidFill.children) if (c.kind === "element" && c.name.namespaceURI === NS.dml) return c;
+var firstColorChild$1 = (solidFill2) => {
+  for (const c2 of solidFill2.children) if (c2.kind === "element" && c2.name.namespaceURI === NS.dml) return c2;
   return null;
 };
 var resolveDeckBodyTextColor = (slide) => {
@@ -8545,14 +32148,28 @@ var resolveDeckBodyTextColor = (slide) => {
     const bodyStyle = txStyles ? firstChildElement(txStyles, NAME_BODY_STYLE) : null;
     const lvl1 = bodyStyle ? firstChildElement(bodyStyle, NAME_LVL1_PPR) : null;
     const defRPr = lvl1 ? firstChildElement(lvl1, NAME_DEF_RPR) : null;
-    const solidFill = defRPr ? firstChildElement(defRPr, NAME_SOLID_FILL) : null;
-    const colorEl = solidFill ? firstColorChild$1(solidFill) : null;
+    const solidFill2 = defRPr ? firstChildElement(defRPr, NAME_SOLID_FILL) : null;
+    const colorEl = solidFill2 ? firstColorChild$1(solidFill2) : null;
     if (colorEl) {
-      const hex = resolveDrawingColor(colorEl, theme, clrMap);
-      if (hex) return hex;
+      const hex2 = resolveDrawingColor(colorEl, theme, clrMap);
+      if (hex2) return hex2;
     }
   }
   return resolveSchemeToken("tx1", theme, clrMap);
+};
+var CHART_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+var EMBEDDED_XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+var allocateChartIndex = (pkg) => {
+  let next = 1;
+  const re = /^\/ppt\/charts\/chart(\d+)\.xml$/;
+  for (const p of pkg.parts) {
+    const m2 = p.name.match(re);
+    if (m2?.[1] !== void 0) {
+      const n = Number.parseInt(m2[1], 10);
+      if (Number.isFinite(n) && n >= next) next = n + 1;
+    }
+  }
+  return next;
 };
 var NAME_GRAPHIC_FRAME = qname("p", "graphicFrame", NS.pml);
 var NAME_NV_GRAPHIC_FRAME_PR = qname("p", "nvGraphicFramePr", NS.pml);
@@ -8565,6 +32182,151 @@ var NAME_EXT$3 = qname("a", "ext", NS.dml);
 var NAME_GRAPHIC = qname("a", "graphic", NS.dml);
 var NAME_GRAPHIC_DATA = qname("a", "graphicData", NS.dml);
 var NAME_C_CHART = qname("c", "chart", NS.chart);
+var buildChartGraphicFrame = (opts) => {
+  const nvGraphicFramePr = elem(NAME_NV_GRAPHIC_FRAME_PR, { children: [
+    elem(NAME_C_NV_PR_FN, { attrs: [attr(qname("", "id", ""), String(opts.id)), attr(qname("", "name", ""), opts.name)] }),
+    elem(NAME_C_NV_GRAPHIC_FRAME_PR),
+    elem(NAME_NV_PR$1)
+  ] });
+  const xfrm = elem(NAME_XFRM$1, { children: [elem(NAME_OFF$1, { attrs: [attr(qname("", "x", ""), String(emuCoordinate(opts.x, "addSlideChart: x"))), attr(qname("", "y", ""), String(emuCoordinate(opts.y, "addSlideChart: y")))] }), elem(NAME_EXT$3, { attrs: [attr(qname("", "cx", ""), String(emuExtent(opts.w, "addSlideChart: w"))), attr(qname("", "cy", ""), String(emuExtent(opts.h, "addSlideChart: h")))] })] });
+  const chartRef = elem(NAME_C_CHART, {
+    prefixDecls: /* @__PURE__ */ new Map([["c", NS.chart], ["r", NS.officeDocRels]]),
+    attrs: [attr(qname("r", "id", NS.officeDocRels), opts.rEmbed)]
+  });
+  return elem(NAME_GRAPHIC_FRAME, { children: [
+    nvGraphicFramePr,
+    xfrm,
+    elem(NAME_GRAPHIC, { children: [elem(NAME_GRAPHIC_DATA, {
+      attrs: [attr(qname("", "uri", ""), NS.chart)],
+      children: [chartRef]
+    })] })
+  ] });
+};
+var checkChartColor = (value, label) => {
+  if (value === null || value === void 0) return;
+  if (parseSrgbHex(value) === null) throw new Error(`${label}: invalid chart color ${JSON.stringify(value)} \u2014 expected an sRGB hex like "#4472C4" or "4472C4"`);
+};
+var validateChartSpecColors = (spec) => {
+  checkChartColor(spec.plotAreaFill, "addSlideChart: plotAreaFill");
+  checkChartColor(spec.plotAreaStrokeColor, "addSlideChart: plotAreaStrokeColor");
+  checkChartColor(spec.chartAreaFill, "addSlideChart: chartAreaFill");
+  checkChartColor(spec.chartAreaStrokeColor, "addSlideChart: chartAreaStrokeColor");
+  checkChartColor(spec.valueAxisMajorGridlineColor, "addSlideChart: valueAxisMajorGridlineColor");
+  checkChartColor(spec.valueAxisMinorGridlineColor, "addSlideChart: valueAxisMinorGridlineColor");
+  checkChartColor(spec.categoryAxisMajorGridlineColor, "addSlideChart: categoryAxisMajorGridlineColor");
+  checkChartColor(spec.categoryAxisMinorGridlineColor, "addSlideChart: categoryAxisMinorGridlineColor");
+  checkChartColor(spec.valueAxisLineColor, "addSlideChart: valueAxisLineColor");
+  checkChartColor(spec.categoryAxisLineColor, "addSlideChart: categoryAxisLineColor");
+  checkChartColor(spec.secondaryValueAxis?.majorGridlineColor, "addSlideChart: secondaryValueAxis.majorGridlineColor");
+  checkChartColor(spec.secondaryValueAxis?.lineColor, "addSlideChart: secondaryValueAxis.lineColor");
+  checkChartColor(spec.dataLabels?.fillColor, "addSlideChart: dataLabels.fillColor");
+  checkChartColor(spec.upDownBars?.upColor, "addSlideChart: upDownBars.upColor");
+  checkChartColor(spec.upDownBars?.downColor, "addSlideChart: upDownBars.downColor");
+  checkChartColor(spec.seriesAxis?.lineColor, "addSlideChart: seriesAxis.lineColor");
+  spec.series.forEach((series, i) => {
+    checkChartColor(series.color, `addSlideChart: series[${i}].color`);
+    checkChartColor(series.lineColor, `addSlideChart: series[${i}].lineColor`);
+    checkChartColor(series.markerColor, `addSlideChart: series[${i}].markerColor`);
+    checkChartColor(series.markerLineColor, `addSlideChart: series[${i}].markerLineColor`);
+    checkChartColor(series.trendline?.color, `addSlideChart: series[${i}].trendline.color`);
+    checkChartColor(series.errorBars?.color, `addSlideChart: series[${i}].errorBars.color`);
+    checkChartColor(series.xErrorBars?.color, `addSlideChart: series[${i}].xErrorBars.color`);
+    checkChartColor(series.dataLabels?.fillColor, `addSlideChart: series[${i}].dataLabels.fillColor`);
+    series.pointDataLabels?.forEach((label, j) => {
+      checkChartColor(label?.fillColor, `addSlideChart: series[${i}].pointDataLabels[${j}].fillColor`);
+    });
+    series.pointColors?.forEach((c2, j) => {
+      checkChartColor(c2, `addSlideChart: series[${i}].pointColors[${j}]`);
+    });
+  });
+};
+var validateChartSpecAxes = (spec) => {
+  if (spec.series.length > 0 && spec.series.every((series) => series.secondaryAxis === true)) throw new Error("chart: at least one series must plot on the primary axis");
+};
+var withChartDefaultTextColor = (spec, color3) => {
+  if (color3 === null) return spec;
+  const withColor = (style) => style === void 0 ? { color: color3 } : style.color === void 0 ? {
+    ...style,
+    color: color3
+  } : style;
+  const shared = {
+    ...spec.title !== void 0 ? { titleStyle: withColor(spec.titleStyle) } : {},
+    ...spec.legend !== void 0 ? { legend: {
+      ...spec.legend,
+      textStyle: withColor(spec.legend.textStyle)
+    } } : {},
+    ...spec.dataLabels !== void 0 ? { dataLabels: {
+      ...spec.dataLabels,
+      textStyle: withColor(spec.dataLabels.textStyle)
+    } } : {}
+  };
+  if (spec.kind === "pie" || spec.kind === "doughnut") return {
+    ...spec,
+    ...shared
+  };
+  const axisLabels = {
+    categoryAxisLabelStyle: withColor(spec.categoryAxisLabelStyle),
+    valueAxisLabelStyle: withColor(spec.valueAxisLabelStyle)
+  };
+  if (!(spec.view3D === void 0 && (spec.kind === "bar" || spec.kind === "column" || spec.kind === "line" || spec.kind === "area"))) return {
+    ...spec,
+    ...shared,
+    ...axisLabels
+  };
+  const hasSecondary = spec.series.some((series) => series.secondaryAxis === true);
+  const secondary = spec.secondaryValueAxis ?? {};
+  return {
+    ...spec,
+    ...shared,
+    ...axisLabels,
+    ...hasSecondary ? { secondaryValueAxis: {
+      ...secondary,
+      labelStyle: withColor(secondary.labelStyle),
+      ...secondary.title !== void 0 ? { titleStyle: withColor(secondary.titleStyle) } : {}
+    } } : {}
+  };
+};
+var addSlideChart = (slide, opts) => {
+  validateChartSpecEnums(opts.spec, "addSlideChart");
+  validateChartSpecColors(opts.spec);
+  validateChartSpecAxes(opts.spec);
+  const spec = withChartDefaultTextColor(opts.spec, resolveDeckBodyTextColor(slide));
+  const pkg = slide[INTERNAL_PACKAGE];
+  const chartN = allocateChartIndex(pkg);
+  const chartPartName = partName(`/ppt/charts/chart${chartN}.xml`);
+  const xlsxPartName = partName(`/ppt/embeddings/Microsoft_Excel_Worksheet${chartN}.xlsx`);
+  const xlsxBytes = buildEmbeddedXlsx(layoutChartSheet(spec).grid);
+  const chartBytes = encode$1(serializeXml(buildChartSpaceDoc(spec)));
+  pkg.addPart(chartPartName, CHART_CONTENT_TYPE, chartBytes);
+  pkg.addPart(xlsxPartName, EMBEDDED_XLSX_CONTENT_TYPE, xlsxBytes);
+  setOpcDefault(pkg, "rels", "application/vnd.openxmlformats-package.relationships+xml");
+  const chartRels = emptyRels();
+  chartRels.items.push({
+    id: "rId1",
+    type: REL_TYPES.package,
+    target: `../embeddings/Microsoft_Excel_Worksheet${chartN}.xlsx`,
+    targetMode: "Internal"
+  });
+  pkg.setRels(chartPartName, chartRels);
+  const slideRels = pkg.getRels(slide[SLIDE_PART_NAME]) ?? emptyRels();
+  const slideChartRId = nextRelId(slideRels.items.map((r2) => r2.id));
+  slideRels.items.push({
+    id: slideChartRId,
+    type: REL_TYPES.chart,
+    target: `../charts/chart${chartN}.xml`,
+    targetMode: "Internal"
+  });
+  pkg.setRels(slide[SLIDE_PART_NAME], slideRels);
+  return appendAndReturnNewShape(slide, buildChartGraphicFrame({
+    id: nextShapeId(slide),
+    name: opts.name ?? `Chart ${chartN}`,
+    x: opts.x,
+    y: opts.y,
+    w: opts.w,
+    h: opts.h,
+    rEmbed: slideChartRId
+  }));
+};
 var NAME_A_GRAPHIC_FN = qname("a", "graphic", NS.dml);
 var NAME_A_GRAPHIC_DATA_FN = qname("a", "graphicData", NS.dml);
 var NAME_C_CHART_FN = qname("c", "chart", NS.chart);
@@ -8810,8 +32572,8 @@ var setCoreProperties = (pres, values2) => {
   });
   pkg.addPart(CORE_PROPS_PART_NAME, CORE_PROPS_CONTENT_TYPE, bytes);
   const rootRels = pkg.rootRels() ?? emptyRels();
-  rootRels.items = rootRels.items.filter((r) => r.type !== REL_TYPES.coreProperties);
-  const rId = nextRelId(rootRels.items.map((r) => r.id));
+  rootRels.items = rootRels.items.filter((r2) => r2.type !== REL_TYPES.coreProperties);
+  const rId = nextRelId(rootRels.items.map((r2) => r2.id));
   rootRels.items.push({
     id: rId,
     type: REL_TYPES.coreProperties,
@@ -8847,8 +32609,8 @@ var findTblElement = (shape) => {
 var NAME_A_GRID_COL = qname("a", "gridCol", NS.dml);
 var ATTR_W_TBL = qname("", "w", "");
 var ATTR_H_TBL = qname("", "h", "");
-var tableRows = (tbl) => tbl.children.filter((c) => c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "tr");
-var rowCells = (tr) => tr.children.filter((c) => c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "tc");
+var tableRows = (tbl) => tbl.children.filter((c2) => c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "tr");
+var rowCells = (tr) => tr.children.filter((c2) => c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "tc");
 var buildCellHandle = (table, tc, row, col) => ({
   [CELL_TABLE]: table,
   [CELL_ELEMENT]: tc,
@@ -8865,7 +32627,7 @@ var setTableStyleId = (table, styleId) => {
   if (!tbl) throw new Error("setTableStyleId: shape is not a table graphic frame");
   const guid = styleId === null ? null : builtinTableStyleIdByName(styleId) ?? normalizeGuid(styleId, "setTableStyleId: styleId");
   const tblPr = ensureTblPr(tbl);
-  tblPr.children = tblPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "tableStyleId"));
+  tblPr.children = tblPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "tableStyleId"));
   if (guid !== null) {
     tblPr.children.push(elem(qname("a", "tableStyleId", NS.dml), { children: [text(guid)] }));
     ensureBuiltinTableStyleDefinition(table[SHAPE_SLIDE][INTERNAL_PACKAGE], guid);
@@ -8942,7 +32704,7 @@ var TCPR_CHILD_RANK = {
 };
 var tcPrChildRank = (el) => el.name.namespaceURI === NS.dml ? TCPR_CHILD_RANK[el.name.localName] ?? 99 : 99;
 var writeBorderLn = (tcPr, local, border) => {
-  tcPr.children = tcPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === local));
+  tcPr.children = tcPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === local));
   if (border === null) return;
   const lnAttrs = [];
   if (border.widthEmu !== null && border.widthEmu !== void 0) {
@@ -8984,8 +32746,31 @@ var setTableCellAnchor = (cell, anchor) => {
   }
   commitTableCell(cell);
 };
-var setTableCellFill = (cell, color2) => {
-  setSolidFill$1(ensureCellTcPr(cell), color2);
+var setTableCellMargins = (cell, margins) => {
+  const tcPr = ensureCellTcPr(cell);
+  const MAR_ATTRS = /* @__PURE__ */ new Set([
+    "marL",
+    "marR",
+    "marT",
+    "marB"
+  ]);
+  tcPr.attrs = tcPr.attrs.filter((a) => !(a.name.namespaceURI === "" && MAR_ATTRS.has(a.name.localName)));
+  if (margins !== null) {
+    const pairs = [
+      ["marL", margins.left],
+      ["marR", margins.right],
+      ["marT", margins.top],
+      ["marB", margins.bottom]
+    ];
+    for (const [name2, val] of pairs) if (val !== null && val !== void 0) {
+      const emu2 = emuCoordinate32(val, `setTableCellMargins: ${name2}`);
+      tcPr.attrs.push(attr(qname("", name2, ""), String(emu2)));
+    }
+  }
+  commitTableCell(cell);
+};
+var setTableCellFill = (cell, color3) => {
+  setSolidFill$1(ensureCellTcPr(cell), color3);
   commitTableCell(cell);
 };
 var setTableCellTextFormat = (cell, format, options) => {
@@ -9062,7 +32847,7 @@ var ATTR_LOOP = qname("", "loop", "");
 var findNotesPartName = (slide) => {
   const rels = slide[INTERNAL_PACKAGE].getRels(slide[SLIDE_PART_NAME]);
   if (!rels) return null;
-  const notesRel = rels.items.find((r) => r.type === REL_TYPES.notesSlide);
+  const notesRel = rels.items.find((r2) => r2.type === REL_TYPES.notesSlide);
   if (!notesRel) return null;
   return notesRel.target.startsWith("/") ? partName(notesRel.target) : resolveTarget(slide[SLIDE_PART_NAME], notesRel.target);
 };
@@ -9091,10 +32876,10 @@ var getSlideNotes = (slide) => {
   }
   return null;
 };
-var appendSlideNotes = (slide, text2) => {
+var appendSlideNotes = (slide, text3) => {
   const existing = getSlideNotes(slide);
-  setSlideNotes(slide, existing === null || existing.length === 0 ? text2 : `${existing}
-${text2}`);
+  setSlideNotes(slide, existing === null || existing.length === 0 ? text3 : `${existing}
+${text3}`);
 };
 var setSlideNotes = (slide, value, options = {}) => {
   const pkg = slide[INTERNAL_PACKAGE];
@@ -9158,7 +32943,7 @@ var setSlideNotes = (slide, value, options = {}) => {
   }
   pkg.setRels(notesName, notesRels);
   const slideRels = pkg.getRels(slide[SLIDE_PART_NAME]) ?? emptyRels();
-  const existingIds = slideRels.items.map((r) => r.id);
+  const existingIds = slideRels.items.map((r2) => r2.id);
   let n = 1;
   while (existingIds.includes(`rId${n}`)) n++;
   slideRels.items.push({
@@ -9170,16 +32955,205 @@ var setSlideNotes = (slide, value, options = {}) => {
   pkg.setRels(slide[SLIDE_PART_NAME], slideRels);
   if (options.newlines === "break") setSlideNotes(slide, value, options);
 };
+var SHAPES = /* @__PURE__ */ new Set([
+  "sp",
+  "pic",
+  "cxnSp",
+  "graphicFrame",
+  "grpSp"
+]);
+var TEXT_PROPS = /* @__PURE__ */ new Set([
+  "rPr",
+  "defRPr",
+  "endParaRPr"
+]);
 var PARAGRAPH_PROPS = /* @__PURE__ */ new Set([
   "pPr",
   "defPPr",
   ...Array.from({ length: 9 }, (_, i) => `lvl${i + 1}pPr`)
 ]);
+var materializeTableFontDefaults = (body) => {
+  const child = (node, name2) => node && firstChildElement(node, qname("a", name2, NS.dml));
+  const size = (node) => node && getAttrValue(node, qname("", "sz", ""));
+  const ensureSize = (parent, name2) => {
+    let props2 = child(parent, name2);
+    if (!props2) {
+      props2 = elem(qname("a", name2, NS.dml));
+      if (name2 === "rPr") parent.children.unshift(props2);
+      else parent.children.push(props2);
+    }
+    if (size(props2) === null) props2.attrs.push(attr(qname("", "sz", ""), "1800"));
+  };
+  const list = child(body, "lstStyle");
+  for (const paragraph of body.children) {
+    if (paragraph.kind !== "element" || paragraph.name.namespaceURI !== NS.dml || paragraph.name.localName !== "p") continue;
+    const pPr = child(paragraph, "pPr");
+    const level = Number(pPr && getAttrValue(pPr, qname("", "lvl", ""))) || 0;
+    const levelProps = child(list, `lvl${level + 1}pPr`) ?? (level === 0 ? child(list, "defPPr") : null);
+    if (size(child(pPr, "defRPr")) !== null || size(child(levelProps, "defRPr")) !== null) continue;
+    const runs = paragraph.children.filter((node) => node.kind === "element" && node.name.namespaceURI === NS.dml && [
+      "r",
+      "fld",
+      "br"
+    ].includes(node.name.localName));
+    const endSize = size(child(paragraph, "endParaRPr"));
+    for (const run2 of runs) {
+      if (run2 === runs.at(-1) && endSize !== null) continue;
+      ensureSize(run2, "rPr");
+    }
+    ensureSize(paragraph, "endParaRPr");
+  }
+};
+var scaleSlideContent = (root, scale, dx, dy) => {
+  const visit = (node, shapeDepth, parent, inheritedBody = false) => {
+    const { localName: name2, namespaceURI: ns } = node.name;
+    const depth = shapeDepth + (ns === NS.pml && SHAPES.has(name2) ? 1 : 0);
+    const drawing = ns === NS.dml;
+    if (drawing && name2 === "txBody" && parent === "tc") materializeTableFontDefaults(node);
+    if (ns === NS.pml && SHAPES.has(name2)) {
+      const nonVisual = firstChildElement(node, qname("p", "nvSpPr", NS.pml));
+      const application = nonVisual && firstChildElement(nonVisual, qname("p", "nvPr", NS.pml));
+      inheritedBody = root.name.localName !== "sldMaster" && !!application && firstChildElement(application, qname("p", "ph", NS.pml)) !== null;
+    }
+    const defaults = (values2) => {
+      for (const [key, value] of Object.entries(values2)) if (!node.attrs.some((a) => a.name.namespaceURI === "" && a.name.localName === key)) node.attrs.push(attr(qname("", key, ""), String(value)));
+    };
+    if (drawing && name2 === "bodyPr" && !inheritedBody) defaults({
+      lIns: 91440,
+      rIns: 91440,
+      tIns: 45720,
+      bIns: 45720
+    });
+    if (drawing && name2 === "tcPr") defaults({
+      marL: 91440,
+      marR: 91440,
+      marT: 45720,
+      marB: 45720
+    });
+    for (let index = 0; index < node.attrs.length; index++) {
+      const a = node.attrs[index];
+      if (a.name.namespaceURI !== "") continue;
+      const key = a.name.localName;
+      let range;
+      let offset = 0;
+      if (drawing && parent === "xfrm") {
+        if ((name2 === "off" || name2 === "chOff") && (key === "x" || key === "y")) {
+          range = "coordinate";
+          if (name2 === "off" && depth === 1) offset = key === "x" ? dx : dy;
+        }
+        if ((name2 === "ext" || name2 === "chExt") && (key === "cx" || key === "cy")) range = "positiveCoordinate";
+      }
+      if (drawing && TEXT_PROPS.has(name2)) {
+        if (key === "sz") range = "fontSize";
+        if (key === "spc") range = "textPoint";
+        if (key === "kern") range = "textNonNegativePoint";
+      }
+      if (drawing && PARAGRAPH_PROPS.has(name2) && [
+        "marL",
+        "marR",
+        "indent",
+        "defTabSz"
+      ].includes(key)) range = key === "indent" ? "textIndent" : key === "defTabSz" ? "coordinate32" : "textMargin";
+      if (drawing && name2 === "tab" && key === "pos") range = "coordinate32";
+      if (drawing && name2 === "spcPts" && key === "val") range = "textSpacingPoint";
+      if (drawing && name2 === "buSzPts" && key === "val") range = "fontSize";
+      if (drawing && name2 === "bodyPr" && [
+        "lIns",
+        "rIns",
+        "tIns",
+        "bIns",
+        "spcCol"
+      ].includes(key)) range = key === "spcCol" ? "positiveCoordinate32" : "coordinate32";
+      if (drawing && name2 === "tcPr" && [
+        "marL",
+        "marR",
+        "marT",
+        "marB"
+      ].includes(key)) range = "coordinate32";
+      if (drawing && (name2 === "gridCol" && key === "w" || name2 === "tr" && key === "h")) range = "positiveCoordinate";
+      if (drawing && (name2 === "ln" || name2.startsWith("ln") && [
+        "lnL",
+        "lnR",
+        "lnT",
+        "lnB",
+        "lnTlToBr",
+        "lnBlToTr"
+      ].includes(name2)) && key === "w") range = "lineWidth";
+      if (drawing && [
+        "outerShdw",
+        "innerShdw",
+        "reflection"
+      ].includes(name2) && ["blurRad", "dist"].includes(key)) range = "positiveCoordinate";
+      if (drawing && [
+        "glow",
+        "softEdge",
+        "blur"
+      ].includes(name2) && ["rad", "blurRad"].includes(key)) range = "positiveCoordinate";
+      if (range) node.attrs[index] = attr(a.name, String(boundedInt(Number(a.value) * scale + offset, range, `setSlideSize: ${name2}@${key}`)));
+    }
+    for (const child of node.children) if (child.kind === "element") visit(child, depth, name2, inheritedBody);
+  };
+  visit(root, 0, "");
+};
 var NAME_SLD_SZ_FN = qname("p", "sldSz", NS.pml);
 var ATTR_CX$1 = qname("", "cx", "");
 var ATTR_CY$1 = qname("", "cy", "");
 var ATTR_TYPE = qname("", "type", "");
 var NAME_SLD_ID_LST_FN = qname("p", "sldIdLst", NS.pml);
+var setSlideSize = (pres, opts, options = {}) => {
+  if (options.content !== void 0) oneOf(options.content, ["keep", "fit"], "setSlideSize: content");
+  const width = boundedInt(opts.width, "slideSize", "setSlideSize: width");
+  const height = boundedInt(opts.height, "slideSize", "setSlideSize: height");
+  if (opts.type !== void 0) oneOf(opts.type, SLIDE_SIZE_TYPES, "setSlideSize: type");
+  const pkg = pres[INTERNAL_PACKAGE];
+  const presPart = pkg.getPart(PRES_PART_NAME);
+  if (!presPart) throw new Error("presentation.xml is missing");
+  const doc = parseXml(decode$1(presPart.data));
+  const updates = [];
+  if (options.content === "fit") {
+    const previous = readPresentationPart(doc.root).slideSize;
+    if (!previous || previous.cx <= 0 || previous.cy <= 0) throw new Error("setSlideSize: the current slide size is unavailable");
+    const scale = Math.min(width / previous.cx, height / previous.cy);
+    const dx = (width - previous.cx * scale) / 2;
+    const dy = (height - previous.cy * scale) / 2;
+    if (scale !== 1 || dx !== 0 || dy !== 0) {
+      scaleSlideContent(doc.root, scale, 0, 0);
+      for (const part of pkg.parts) {
+        if (!/^application\/vnd\.openxmlformats-officedocument\.(presentationml\.(slide|slideLayout|slideMaster)|drawingml\.(theme|chart))\+xml$/.test(part.contentType)) continue;
+        const changed = parseXml(decode$1(part.data));
+        scaleSlideContent(changed.root, scale, dx, dy);
+        updates.push({
+          part,
+          doc: changed,
+          data: encode$1(serializeXml(changed))
+        });
+      }
+    }
+  }
+  let sldSz = firstChildElement(doc.root, NAME_SLD_SZ_FN);
+  if (sldSz === null) {
+    sldSz = elem(NAME_SLD_SZ_FN);
+    const sldIdLst = firstChildElement(doc.root, NAME_SLD_ID_LST_FN);
+    if (sldIdLst !== null) {
+      const idx = doc.root.children.indexOf(sldIdLst);
+      doc.root.children.splice(idx + 1, 0, sldSz);
+    } else doc.root.children.push(sldSz);
+  }
+  sldSz.attrs = [attr(ATTR_CX$1, String(width)), attr(ATTR_CY$1, String(height))];
+  if (opts.type !== void 0) sldSz.attrs.push(attr(ATTR_TYPE, opts.type));
+  const presentationBytes = encode$1(serializeXml(doc));
+  const slides = updates.length ? getSlides(pres) : [];
+  for (const update of updates) update.part.data = update.data;
+  const byName = new Map(updates.map((update) => [update.part.name, update.doc]));
+  for (const slide of slides) {
+    const changed = byName.get(slide[SLIDE_PART_NAME]);
+    if (changed) {
+      slide[SLIDE_DOCUMENT] = changed;
+      refreshSlideData(slide);
+    }
+  }
+  presPart.data = presentationBytes;
+};
 var SLIDE_SIZE_4_3 = {
   width: emu(9144e3),
   height: emu(6858e3),
@@ -9194,6 +33168,43 @@ var SLIDE_SIZE_16_10 = {
   width: emu(12192e3),
   height: emu(762e4),
   type: "screen16x10"
+};
+var getShapeImageBytes = (shape) => {
+  if (shape[SHAPE_SNAPSHOT].kind !== "picture") return null;
+  const rEmbed = getPictureEmbedRId(shape[SHAPE_ELEMENT]);
+  if (rEmbed === null) return null;
+  const slide = shape[SHAPE_SLIDE];
+  const pkg = slide[INTERNAL_PACKAGE];
+  const rels = pkg.getRels(slide[SLIDE_PART_NAME]);
+  if (!rels) return null;
+  const rel = rels.items.find((r2) => r2.id === rEmbed);
+  if (!rel || rel.targetMode === "External") return null;
+  const mediaName = rel.target.startsWith("/") ? partName(rel.target) : resolveTarget(slide[SLIDE_PART_NAME], rel.target);
+  return pkg.getPart(mediaName)?.data ?? null;
+};
+var getShapeImageFillBytes = (shape) => {
+  const spPr = firstChildElement(shape[SHAPE_ELEMENT], qname("p", "spPr", NS.pml));
+  if (!spPr) return null;
+  const blipFill = firstChildElement(spPr, qname("a", "blipFill", NS.dml));
+  if (!blipFill) return null;
+  const blip = firstChildElement(blipFill, qname("a", "blip", NS.dml));
+  if (!blip) return null;
+  const rEmbed = getAttrValue(blip, qname("r", "embed", NS.officeDocRels));
+  if (rEmbed === null) return null;
+  const slide = shape[SHAPE_SLIDE];
+  const pkg = slide[INTERNAL_PACKAGE];
+  const rels = pkg.getRels(slide[SLIDE_PART_NAME]);
+  if (!rels) return null;
+  const rel = rels.items.find((r2) => r2.id === rEmbed);
+  if (!rel || rel.targetMode === "External") return null;
+  const mediaName = rel.target.startsWith("/") ? partName(rel.target) : resolveTarget(slide[SLIDE_PART_NAME], rel.target);
+  return pkg.getPart(mediaName)?.data ?? null;
+};
+var getImageOpacityBlip = (shape) => {
+  const element = shape[SHAPE_ELEMENT];
+  const spPr = firstChildElement(element, qname("p", "spPr", NS.pml));
+  const fill = shape[SHAPE_SNAPSHOT].kind === "picture" ? firstChildElement(element, qname("p", "blipFill", NS.pml)) : spPr && firstChildElement(spPr, qname("a", "blipFill", NS.dml));
+  return fill ? firstChildElement(fill, qname("a", "blip", NS.dml)) : null;
 };
 var ARTISTIC_EFFECT_BY_ELEMENT = new Map([
   "marker",
@@ -9218,13 +33229,58 @@ var ARTISTIC_EFFECT_BY_ELEMENT = new Map([
   "photocopy",
   "glowEdges"
 ].map((effect) => [`artistic${effect[0].toUpperCase()}${effect.slice(1)}`, effect]).concat([["artisticMosiaicBubbles", "mosaicBubbles"]]));
+var cropImageFill = (shape) => {
+  const element = shape[SHAPE_ELEMENT];
+  if (shape[SHAPE_SNAPSHOT].kind === "picture") return firstChildElement(element, qname("p", "blipFill", NS.pml));
+  const spPr = firstChildElement(element, qname("p", "spPr", NS.pml));
+  return spPr ? firstChildElement(spPr, qname("a", "blipFill", NS.dml)) : null;
+};
 var NAME_LUM = qname("a", "lum", NS.dml);
+var setShapeImageOpacity = (shape, opacity) => {
+  const blip = getImageOpacityBlip(shape);
+  if (!blip) throw new Error("setShapeImageOpacity requires a picture or a shape with an image fill");
+  writeImageOpacity(blip, opacity);
+  commitAndRefresh(shape);
+};
 var NAME_SRC_RECT_FN = qname("a", "srcRect", NS.dml);
 NS.dml;
 var ATTR_CROP_L = qname("", "l", "");
 var ATTR_CROP_T = qname("", "t", "");
 var ATTR_CROP_R = qname("", "r", "");
 var ATTR_CROP_B = qname("", "b", "");
+var MIN_CROP_PERCENTAGE = -2147483648;
+var MAX_CROP_PERCENTAGE = 2147483647;
+var fractionToST = (n) => {
+  if (n === void 0 || n === 0) return null;
+  const scaled = Math.round(n * 1e5);
+  if (!Number.isFinite(n) || scaled < MIN_CROP_PERCENTAGE || scaled > MAX_CROP_PERCENTAGE) throw new RangeError(`crop fraction exceeds signed ST_Percentage bounds, got ${n}`);
+  return String(scaled);
+};
+var setShapeImageCrop = (shape, crop) => {
+  const blipFill = cropImageFill(shape);
+  if (!blipFill) throw new Error("setShapeImageCrop requires a picture or image-filled shape");
+  const attrs = [];
+  if (crop !== null) {
+    const l = fractionToST(crop.left);
+    const t = fractionToST(crop.top);
+    const r2 = fractionToST(crop.right);
+    const b = fractionToST(crop.bottom);
+    if (l !== null) attrs.push(attr(ATTR_CROP_L, l));
+    if (t !== null) attrs.push(attr(ATTR_CROP_T, t));
+    if (r2 !== null) attrs.push(attr(ATTR_CROP_R, r2));
+    if (b !== null) attrs.push(attr(ATTR_CROP_B, b));
+  }
+  blipFill.children = blipFill.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "srcRect"));
+  if (crop === null) {
+    commitAndRefresh(shape);
+    return;
+  }
+  const srcRect = elem(NAME_SRC_RECT_FN, { attrs });
+  const blipIdx = blipFill.children.findIndex((c2) => c2.kind === "element" && c2.name.namespaceURI === NS.dml && c2.name.localName === "blip");
+  if (blipIdx === -1) blipFill.children.unshift(srcRect);
+  else blipFill.children.splice(blipIdx + 1, 0, srcRect);
+  commitAndRefresh(shape);
+};
 var NAME_PAR = qname("p", "par", NS.pml);
 var NAME_C_TN = qname("p", "cTn", NS.pml);
 var NAME_CHILD_TN_LST$1 = qname("p", "childTnLst", NS.pml);
@@ -9251,58 +33307,9 @@ var NAME_A_R = qname("a", "r", NS.dml);
 var NAME_A_RPR = qname("a", "rPr", NS.dml);
 var NAME_A_T = qname("a", "t", NS.dml);
 var NAME_A_END_PARA_RPR = qname("a", "endParaRPr", NS.dml);
-var paragraphsOf = (txBody) => txBody.children.filter((c) => c.kind === "element" && c.name.namespaceURI === NAME_A_P.namespaceURI && c.name.localName === "p");
-var requireParagraphTextBody = (target) => {
-  if (!(CELL_ELEMENT in target)) return requireTxBody(target);
-  const body = firstChildElement(target[CELL_ELEMENT], qname("a", "txBody", NS.dml));
-  if (!body) throw new Error("table cell has no <a:txBody>");
-  return body;
-};
-var requireParagraph = (shape, paragraphIndex) => {
-  const paragraphs = paragraphsOf(requireParagraphTextBody(shape));
-  const paragraph = paragraphs[paragraphIndex];
-  if (!paragraph) throw new RangeError(`paragraph index ${paragraphIndex} out of range (have ${paragraphs.length})`);
-  return paragraph;
-};
 var NAME_A_PPR = qname("a", "pPr", NS.dml);
 var ATTR_LVL = qname("", "lvl", "");
 var ATTR_ALGN_FN = qname("", "algn", "");
-var ensurePPr = (paragraph) => {
-  const existing = firstChildElement(paragraph, NAME_A_PPR);
-  if (existing !== null) return existing;
-  const fresh = elem(NAME_A_PPR);
-  paragraph.children.unshift(fresh);
-  return fresh;
-};
-var PPR_CHILD_RANK = {
-  lnSpc: 0,
-  spcBef: 1,
-  spcAft: 2,
-  buClrTx: 3,
-  buClr: 3,
-  buSzTx: 4,
-  buSzPct: 4,
-  buSzPts: 4,
-  buFontTx: 5,
-  buFont: 5,
-  buNone: 6,
-  buAutoNum: 6,
-  buChar: 6,
-  tabLst: 7,
-  defRPr: 8,
-  extLst: 9
-};
-var pPrChildRank = (el) => el.name.namespaceURI === NS.dml ? PPR_CHILD_RANK[el.name.localName] ?? 99 : 99;
-var setParagraphLineSpacing = (shape, paragraphIndex, spacing) => {
-  const pPr = ensurePPr(requireParagraph(shape, paragraphIndex));
-  pPr.children = pPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && c.name.localName === "lnSpc"));
-  if (spacing !== null) {
-    if (!Number.isFinite(spacing.value) || spacing.value < 0) throw new RangeError(`line spacing value must be a non-negative number, got ${spacing.value}`);
-    const inner = spacing.kind === "pct" ? elem(qname("a", "spcPct", NS.dml), { attrs: [attr(qname("", "val", ""), String(Math.round(spacing.value * 1e5)))] }) : elem(qname("a", "spcPts", NS.dml), { attrs: [attr(qname("", "val", ""), String(Math.round(spacing.value * 100)))] });
-    insertChildByRank(pPr, elem(qname("a", "lnSpc", NS.dml), { children: [inner] }), pPrChildRank);
-  }
-  commitAndRefresh(CELL_TABLE in shape ? shape[CELL_TABLE] : shape);
-};
 var COLOR_TRANSFORM_FLAGS = /* @__PURE__ */ new Set([
   "gray",
   "inv",
@@ -9370,22 +33377,22 @@ var parseColorTransforms = (colorEl) => {
   }
   return out;
 };
-var hexToRgb01 = (hex) => {
-  const h = hex.startsWith("#") ? hex.slice(1) : hex;
+var hexToRgb01 = (hex2) => {
+  const h = hex2.startsWith("#") ? hex2.slice(1) : hex2;
   return [
     Number.parseInt(h.slice(0, 2), 16) / 255,
     Number.parseInt(h.slice(2, 4), 16) / 255,
     Number.parseInt(h.slice(4, 6), 16) / 255
   ];
 };
-var rgb01ToHex = (r, g, b) => {
-  const clamp2 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+var rgb01ToHex = (r2, g, b) => {
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
   const part = (n) => n.toString(16).padStart(2, "0").toUpperCase();
-  return `#${part(clamp2(r))}${part(clamp2(g))}${part(clamp2(b))}`;
+  return `#${part(clamp(r2))}${part(clamp(g))}${part(clamp(b))}`;
 };
-var rgbToHsl = (r, g, b) => {
-  const max2 = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
+var rgbToHsl = (r2, g, b) => {
+  const max2 = Math.max(r2, g, b);
+  const min = Math.min(r2, g, b);
   const l = (max2 + min) / 2;
   if (max2 === min) return [
     0,
@@ -9395,9 +33402,9 @@ var rgbToHsl = (r, g, b) => {
   const d = max2 - min;
   const s = l > 0.5 ? d / (2 - max2 - min) : d / (max2 + min);
   let h;
-  if (max2 === r) h = (g - b) / d + (g < b ? 6 : 0);
-  else if (max2 === g) h = (b - r) / d + 2;
-  else h = (r - g) / d + 4;
+  if (max2 === r2) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max2 === g) h = (b - r2) / d + 2;
+  else h = (r2 - g) / d + 4;
   return [
     h / 6,
     s,
@@ -9426,15 +33433,15 @@ var hslToRgb = (h, s, l) => {
     hueToRgb(p, q, h - 1 / 3)
   ];
 };
-var srgbToLinear = (c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-var linearToSrgb = (c) => c <= 31308e-7 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
+var srgbToLinear = (c2) => c2 <= 0.04045 ? c2 / 12.92 : ((c2 + 0.055) / 1.055) ** 2.4;
+var linearToSrgb = (c2) => c2 <= 31308e-7 ? c2 * 12.92 : 1.055 * c2 ** (1 / 2.4) - 0.055;
 var clamp01 = (v) => Math.max(0, Math.min(1, v));
 var mapChannels = (rgb, f) => [
   clamp01(f(rgb[0])),
   clamp01(f(rgb[1])),
   clamp01(f(rgb[2]))
 ];
-var inLinearLight = (rgb, f) => mapChannels(rgb, (c) => linearToSrgb(clamp01(f(srgbToLinear(c)))));
+var inLinearLight = (rgb, f) => mapChannels(rgb, (c2) => linearToSrgb(clamp01(f(srgbToLinear(c2)))));
 var RGB_CHANNEL = {
   red: 0,
   green: 1,
@@ -9452,17 +33459,17 @@ var adjustLinearChannel = (rgb, channel, f) => {
 };
 var adjustHsl = (rgb, f) => {
   const [h, s, l] = f(rgbToHsl(rgb[0], rgb[1], rgb[2]));
-  return mapChannels(hslToRgb((h % 1 + 1) % 1, Math.max(0, s), clamp01(l)), (c) => c);
+  return mapChannels(hslToRgb((h % 1 + 1) % 1, Math.max(0, s), clamp01(l)), (c2) => c2);
 };
-var applyColorTransforms = (hex, transforms) => {
-  if (transforms.length === 0) return hex;
-  let rgb = hexToRgb01(hex);
+var applyColorTransforms = (hex2, transforms) => {
+  if (transforms.length === 0) return hex2;
+  let rgb = hexToRgb01(hex2);
   for (const t of transforms) switch (t.kind) {
     case "tint":
-      rgb = inLinearLight(rgb, (c) => c * t.val + (1 - t.val));
+      rgb = inLinearLight(rgb, (c2) => c2 * t.val + (1 - t.val));
       break;
     case "shade":
-      rgb = inLinearLight(rgb, (c) => c * t.val);
+      rgb = inLinearLight(rgb, (c2) => c2 * t.val);
       break;
     case "sat":
       rgb = adjustHsl(rgb, ([h, , l]) => [
@@ -9528,25 +33535,25 @@ var applyColorTransforms = (hex, transforms) => {
       rgb = adjustLinearChannel(rgb, t.kind, () => t.val);
       break;
     case "redMod":
-      rgb = adjustLinearChannel(rgb, "red", (c) => c * t.val);
+      rgb = adjustLinearChannel(rgb, "red", (c2) => c2 * t.val);
       break;
     case "greenMod":
-      rgb = adjustLinearChannel(rgb, "green", (c) => c * t.val);
+      rgb = adjustLinearChannel(rgb, "green", (c2) => c2 * t.val);
       break;
     case "blueMod":
-      rgb = adjustLinearChannel(rgb, "blue", (c) => c * t.val);
+      rgb = adjustLinearChannel(rgb, "blue", (c2) => c2 * t.val);
       break;
     case "redOff":
-      rgb = adjustLinearChannel(rgb, "red", (c) => c + t.val);
+      rgb = adjustLinearChannel(rgb, "red", (c2) => c2 + t.val);
       break;
     case "greenOff":
-      rgb = adjustLinearChannel(rgb, "green", (c) => c + t.val);
+      rgb = adjustLinearChannel(rgb, "green", (c2) => c2 + t.val);
       break;
     case "blueOff":
-      rgb = adjustLinearChannel(rgb, "blue", (c) => c + t.val);
+      rgb = adjustLinearChannel(rgb, "blue", (c2) => c2 + t.val);
       break;
     case "inv":
-      rgb = mapChannels(rgb, (c) => 1 - c);
+      rgb = mapChannels(rgb, (c2) => 1 - c2);
       break;
     case "gray": {
       const y = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2];
@@ -9594,9 +33601,9 @@ var resolveSchemeToken = (token, theme, clrMap) => {
   if (!theme) return null;
   const key = SCHEME_TOKEN_TO_THEME_KEY[clrMap?.[token] ?? token] ?? SCHEME_TOKEN_TO_THEME_KEY[token];
   if (!key) return null;
-  const hex = theme[key];
-  if (typeof hex !== "string") return null;
-  const normalized = hex.startsWith("#") ? hex : `#${hex}`;
+  const hex2 = theme[key];
+  if (typeof hex2 !== "string") return null;
+  const normalized = hex2.startsWith("#") ? hex2 : `#${hex2}`;
   return /^#[0-9A-Fa-f]{6}$/.test(normalized) ? normalized.toUpperCase() : null;
 };
 var resolveDrawingColor = (colorEl, theme, clrMap) => {
@@ -9607,14 +33614,14 @@ var resolveDrawingColor = (colorEl, theme, clrMap) => {
     const v = getAttrValue(colorEl, qname("", "val", ""));
     if (v) baseHex = `#${v.toUpperCase()}`;
   } else if (local === "scrgbClr") {
-    const r = readColorPercentage(getAttrValue(colorEl, qname("", "r", "")) ?? "");
+    const r2 = readColorPercentage(getAttrValue(colorEl, qname("", "r", "")) ?? "");
     const g = readColorPercentage(getAttrValue(colorEl, qname("", "g", "")) ?? "");
     const b = readColorPercentage(getAttrValue(colorEl, qname("", "b", "")) ?? "");
     if ([
-      r,
+      r2,
       g,
       b
-    ].every(Number.isFinite)) baseHex = rgb01ToHex(linearToSrgb(r), linearToSrgb(g), linearToSrgb(b));
+    ].every(Number.isFinite)) baseHex = rgb01ToHex(linearToSrgb(r2), linearToSrgb(g), linearToSrgb(b));
   } else if (local === "hslClr") {
     const hue = readColorAngleDegrees(getAttrValue(colorEl, qname("", "hue", "")) ?? "");
     const sat = readColorPercentage(getAttrValue(colorEl, qname("", "sat", "")) ?? "");
@@ -9624,8 +33631,8 @@ var resolveDrawingColor = (colorEl, theme, clrMap) => {
       sat,
       lum
     ].every(Number.isFinite)) {
-      const [r, g, b] = hslToRgb((hue / 360 % 1 + 1) % 1, sat, lum);
-      baseHex = rgb01ToHex(r, g, b);
+      const [r2, g, b] = hslToRgb((hue / 360 % 1 + 1) % 1, sat, lum);
+      baseHex = rgb01ToHex(r2, g, b);
     }
   } else if (local === "schemeClr") {
     const v = getAttrValue(colorEl, qname("", "val", ""));
@@ -9640,46 +33647,112 @@ var resolveDrawingColor = (colorEl, theme, clrMap) => {
   if (!baseHex) return null;
   return applyColorTransforms(baseHex, parseColorTransforms(colorEl));
 };
+var setShapeRotation = (shape, degrees) => {
+  setRotation(shape[SHAPE_ELEMENT], shape[SHAPE_SNAPSHOT].kind, degrees);
+  commitAndRefresh(shape);
+};
 var clearBackgroundFill = (shape) => {
   const element = shape[SHAPE_ELEMENT];
   element.attrs = element.attrs.filter((a) => a.name.localName !== "useBgFill" || a.name.namespaceURI !== "");
 };
-var setShapeFill = (shape, color2) => {
-  setSolidFill$1(requireSpPr(shape), color2);
+var setShapeFill = (shape, color3) => {
+  setSolidFill$1(requireSpPr(shape), color3);
   clearBackgroundFill(shape);
+  commitAndRefresh(shape);
+};
+var setShapeNoFill = (shape) => {
+  setNoFill(requireSpPr(shape));
+  clearBackgroundFill(shape);
+  commitAndRefresh(shape);
+};
+var setShapeStroke = (shape, options) => {
+  setSolidStroke(requireSpPr(shape), options);
   commitAndRefresh(shape);
 };
 var setShapeNoStroke = (shape) => {
   setNoStroke(requireSpPr(shape));
   commitAndRefresh(shape);
 };
+var setShapeStrokeArrow = (shape, end, options) => {
+  setStrokeArrow(requireSpPr(shape), end, options);
+  commitAndRefresh(shape);
+};
+var getPresetGeometry = (preset, size, adjustValues = {}) => evaluatePresetGeometry(preset, size.w, size.h, adjustValues);
+var setShapeDescription = (shape, description) => {
+  const cNvPr = findCNvPr(shape);
+  if (!cNvPr) throw new Error(`setShapeDescription: ${shape[SHAPE_SNAPSHOT].kind} shape has no cNvPr`);
+  cNvPr.attrs = cNvPr.attrs.filter((a) => !(a.name.namespaceURI === "" && a.name.localName === "descr"));
+  if (description !== null && description !== "") cNvPr.attrs.push(attr(qname("", "descr", ""), description));
+  commitAndRefresh(shape);
+};
 var NAME_P_NV_SP_PR = qname("p", "nvSpPr", NS.pml);
 var NAME_P_C_NV_SP_PR = qname("p", "cNvSpPr", NS.pml);
 var ATTR_TX_BOX = qname("", "txBox", "");
-var removeShapeEffect = (shape, localName) => {
-  const spPr = requireSpPr(shape);
-  removeEffect(spPr, localName);
-  const style = firstChildElement(shape[SHAPE_ELEMENT], qname("p", "style", NS.pml));
-  const effectRef = style && firstChildElement(style, qname("a", "effectRef", NS.dml));
-  if (effectRef !== null && getAttrValue(effectRef, qname("", "idx", "")) !== "0" && firstChildElement(spPr, qname("a", "effectLst", NS.dml)) === null) {
-    const at = spPr.children.findIndex((c) => c.kind === "element" && c.name.namespaceURI === NS.dml && [
-      "scene3d",
-      "sp3d",
-      "extLst"
-    ].includes(c.name.localName));
-    const list = elem(qname("a", "effectLst", NS.dml), { children: [] });
-    if (at === -1) spPr.children.push(list);
-    else spPr.children.splice(at, 0, list);
-  }
-  commitAndRefresh(shape);
-};
-var setShapeShadow = (shape, options = {}) => {
-  if (options === null) {
-    removeShapeEffect(shape, "outerShdw");
-    return;
-  }
-  setShadow(requireSpPr(shape), options);
-  commitAndRefresh(shape);
+function copyShapeRelationships(sourceSlide, targetSlide, cloned, caller) {
+  prepareShapeRelationshipCopy(sourceSlide)(targetSlide, cloned, caller);
+}
+function prepareShapeRelationshipCopy(sourceSlide) {
+  const sourcePkg = sourceSlide[INTERNAL_PACKAGE];
+  const sourceRels = sourcePkg.getRels(sourceSlide[SLIDE_PART_NAME]);
+  const relsById = new Map(sourceRels?.items.map((rel) => [rel.id, rel]));
+  return (targetSlide, cloned, caller) => {
+    const pkg = targetSlide[INTERNAL_PACKAGE];
+    const referencedIds = /* @__PURE__ */ new Set();
+    rewriteRIdReferences(cloned, (id2) => {
+      referencedIds.add(id2);
+      return id2;
+    });
+    const roots = /* @__PURE__ */ new Map();
+    for (const id2 of referencedIds) {
+      const rel = relsById.get(id2);
+      if (!rel) throw new Error(`${caller}: missing relationship ${id2}`);
+      if (rel.targetMode !== "External") roots.set(resolveTarget(sourceSlide[SLIDE_PART_NAME], rel.target), null);
+    }
+    const copies = sourcePkg === pkg ? null : copyPartGraphs(sourcePkg, pkg, roots, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Map([[sourceSlide[SLIDE_PART_NAME], targetSlide[SLIDE_PART_NAME]]]));
+    const targetRels = pkg.getRels(targetSlide[SLIDE_PART_NAME]) ?? emptyRels();
+    const relIds = /* @__PURE__ */ new Map();
+    const usedIds = targetRels.items.map((rel) => rel.id);
+    const relationshipKey = (type, target, mode) => JSON.stringify([
+      type,
+      target,
+      mode
+    ]);
+    const existingRels = new Map(targetRels.items.map((rel) => [relationshipKey(rel.type, rel.targetMode === "External" ? rel.target : resolveTarget(targetSlide[SLIDE_PART_NAME], rel.target), rel.targetMode), rel.id]));
+    const availableIds = nextRelId(usedIds, referencedIds.size);
+    let allocated = 0;
+    for (const id2 of referencedIds) {
+      const rel = relsById.get(id2);
+      const resolved = rel.targetMode === "External" ? rel.target : resolveTarget(sourceSlide[SLIDE_PART_NAME], rel.target);
+      const target = copies?.get(resolved.toLowerCase()) ?? resolved;
+      const key = relationshipKey(rel.type, target, rel.targetMode);
+      const existing = existingRels.get(key);
+      const newRId = existing ?? availableIds[allocated++];
+      if (!existing) {
+        targetRels.items.push({
+          ...rel,
+          target,
+          id: newRId
+        });
+        existingRels.set(key, newRId);
+      }
+      relIds.set(id2, newRId);
+    }
+    rewriteRIdReferences(cloned, (id2) => relIds.get(id2));
+    pkg.setRels(targetSlide[SLIDE_PART_NAME], targetRels);
+  };
+}
+var rewriteRIdReferences = (root, map) => {
+  const walk = (el) => {
+    el.attrs = el.attrs.map((a) => {
+      if (a.value !== "" && a.name.namespaceURI === NS.officeDocRels && (a.name.localName === "id" || a.name.localName === "embed" || a.name.localName === "link")) return {
+        name: a.name,
+        value: map(a.value)
+      };
+      return a;
+    });
+    for (const c2 of el.children) if (c2.kind === "element") walk(c2);
+  };
+  walk(root);
 };
 var NAME_TX_BODY$1 = qname("p", "txBody", NS.pml);
 var setShapeText = (shape, value, options = {}) => {
@@ -9715,7 +33788,7 @@ var setShapeTextAutoFit = (shape, mode) => {
     "shape"
   ], "setShapeTextAutoFit: mode");
   const bodyPr = requireBodyPr(shape);
-  bodyPr.children = bodyPr.children.filter((c) => !(c.kind === "element" && c.name.namespaceURI === NS.dml && AUTO_FIT_LOCALS.has(c.name.localName)));
+  bodyPr.children = bodyPr.children.filter((c2) => !(c2.kind === "element" && c2.name.namespaceURI === NS.dml && AUTO_FIT_LOCALS.has(c2.name.localName)));
   const local = {
     none: "noAutofit",
     normal: "normAutofit",
@@ -9798,6 +33871,77 @@ var setShapeTextFormat = (shape, format, options) => {
   }
   commitAndRefresh(shape);
 };
+function setShapeParagraphs(shape, paragraphs) {
+  if ("ranges" in paragraphs) {
+    if (SHAPE_SLIDE in shape) {
+      if (!paragraphs.ranges.length) throw new RangeError("paragraph ranges must not be empty");
+      const target2 = requireTxBody(shape);
+      const copied = elem(NAME_TX_BODY$1, { children: copyTextBodyRanges(requireTxBody(paragraphs.source), paragraphs.ranges).flat() });
+      copyShapeRelationships(paragraphs.source[SHAPE_SLIDE], shape[SHAPE_SLIDE], copied, "setShapeParagraphs");
+      replaceParagraphChildren(target2, copied.children);
+      commitAndRefresh(shape);
+      return;
+    }
+    if (shape.length !== paragraphs.ranges.length) throw new RangeError("paragraph copy targets and ranges must have equal lengths");
+    const targets = shape.map(requireTxBody);
+    const copies = copyTextBodyRanges(requireTxBody(paragraphs.source), paragraphs.ranges);
+    const copyRelationships = prepareShapeRelationshipCopy(paragraphs.source[SHAPE_SLIDE]);
+    const groups = /* @__PURE__ */ new Map();
+    const copiedBodies = copies.map((children) => elem(NAME_TX_BODY$1, { children }));
+    for (let index = 0; index < shape.length; index++) {
+      const destination = shape[index];
+      const slide = destination[SHAPE_SLIDE];
+      let group2 = groups.get(slide);
+      if (!group2) {
+        group2 = {
+          representative: destination,
+          xml: elem(NAME_TX_BODY$1)
+        };
+        groups.set(slide, group2);
+      }
+      group2.xml.children.push(copiedBodies[index]);
+    }
+    for (const [slide, group2] of groups) copyRelationships(slide, group2.xml, "setShapeParagraphs");
+    for (let index = 0; index < shape.length; index++) replaceParagraphChildren(targets[index], copiedBodies[index].children);
+    for (const group2 of groups.values()) commitAndRefresh(group2.representative);
+    return;
+  }
+  if (!(SHAPE_SLIDE in shape)) throw new TypeError("batch targets require paragraph ranges");
+  const target = requireTxBody(shape);
+  if ("sources" in paragraphs) {
+    if (!paragraphs.sources.length) throw new RangeError("paragraph sources must not be empty");
+    const groups = /* @__PURE__ */ new Map();
+    const copies = Array.from(paragraphs.sources, (source) => {
+      const body = requireTxBody(source);
+      const copied = elem(NAME_TX_BODY$1, { children: copyTextBodyRange(body, {
+        start: 0,
+        end: textBodyText(body).length
+      }) });
+      const slide = source[SHAPE_SLIDE];
+      let group2 = groups.get(slide);
+      if (!group2) {
+        group2 = elem(NAME_TX_BODY$1);
+        groups.set(slide, group2);
+      }
+      group2.children.push(copied);
+      return copied;
+    });
+    for (const [slide, copied] of groups) copyShapeRelationships(slide, shape[SHAPE_SLIDE], copied, "setShapeParagraphs");
+    replaceParagraphChildren(target, copies.flatMap((copy2) => copy2.children));
+  } else if ("source" in paragraphs) {
+    const source = requireTxBody(paragraphs.source);
+    const copied = elem(NAME_TX_BODY$1, { children: copyTextBodyRange(source, paragraphs.range ?? {
+      start: 0,
+      end: textBodyText(source).length
+    }) });
+    copyShapeRelationships(paragraphs.source[SHAPE_SLIDE], shape[SHAPE_SLIDE], copied, "setShapeParagraphs");
+    replaceParagraphChildren(target, copied.children);
+  } else setTextBodyParagraphs(target, paragraphs, createImageEmbedder(shape[SHAPE_SLIDE][INTERNAL_PACKAGE], shape[SHAPE_SLIDE][SLIDE_PART_NAME], "setShapeParagraphs"));
+  commitAndRefresh(shape);
+}
+function replaceParagraphChildren(target, paragraphs) {
+  target.children = [...target.children.filter((child) => !(child.kind === "element" && child.name.namespaceURI === NS.dml && child.name.localName === "p")), ...paragraphs];
+}
 var ATTR_GRP_ID = qname("", "grpId", "");
 var addSlideTextBox = (slide, opts) => {
   return appendAndReturnNewShape(slide, buildTextBox({
@@ -9851,6 +33995,52 @@ var addSlideTable = (slide, opts) => {
   });
   ensureBuiltinTableStyleDefinition(slide[INTERNAL_PACKAGE], DEFAULT_TABLE_STYLE_ID);
   return appendAndReturnNewShape(slide, frame);
+};
+var addSlideImage = (slide, bytes, opts) => {
+  const pkg = slide[INTERNAL_PACKAGE];
+  const format = opts.format ?? detectImageFormat(bytes);
+  if (format === null) throw new Error("addSlideImage: could not detect image format. Pass options.format explicitly.");
+  const contentType = contentTypeForFormat(format);
+  const extension = extensionForFormat(format);
+  let nextN = 1;
+  const mediaPattern = /^\/ppt\/media\/image(\d+)\./;
+  for (const p of pkg.parts) {
+    const m2 = p.name.match(mediaPattern);
+    if (m2?.[1] !== void 0) {
+      const n = Number.parseInt(m2[1], 10);
+      if (Number.isFinite(n) && n >= nextN) nextN = n + 1;
+    }
+  }
+  const newMediaName = partName(`/ppt/media/image${nextN}.${extension}`);
+  if (!pkg.contentTypes.defaults.some((d) => d.extension.toLowerCase() === extension)) pkg.contentTypes.defaults.push({
+    extension,
+    contentType
+  });
+  pkg.addPart(newMediaName, contentType, bytes);
+  const rels = pkg.getRels(slide[SLIDE_PART_NAME]) ?? emptyRels();
+  const newRId = nextRelId(rels.items.map((r2) => r2.id));
+  rels.items.push({
+    id: newRId,
+    type: REL_TYPES.image,
+    target: `../media/image${nextN}.${extension}`,
+    targetMode: "Internal"
+  });
+  pkg.setRels(slide[SLIDE_PART_NAME], rels);
+  const rect2 = fitImageRect({
+    x: opts.x,
+    y: opts.y,
+    w: opts.w,
+    h: opts.h
+  }, opts.fit ?? "fill", readImagePixelSize(bytes));
+  return appendAndReturnNewShape(slide, buildPicture({
+    id: nextShapeId(slide),
+    ...opts.name !== void 0 ? { name: opts.name } : {},
+    rEmbed: newRId,
+    x: rect2.x,
+    y: rect2.y,
+    w: rect2.w,
+    h: rect2.h
+  }));
 };
 var buildSlideData = (pkg, partNameValue, bytes) => {
   const doc = parseXml(decode$1(bytes));
@@ -10116,15 +34306,536 @@ var ATTR_CSTATE = qname("", "cstate", "");
 var NAME_EXT_LST = qname("a", "extLst", NS.dml);
 var NAME_EXT = qname("a", "ext", NS.dml);
 var unit = 914400 / 576;
+var fillElement = (shape) => {
+  const element = shape[SHAPE_ELEMENT];
+  if (shape[SHAPE_SNAPSHOT].kind === "picture") return firstChildElement(element, qname("p", "blipFill", NS.pml));
+  const spPr = firstChildElement(element, qname("p", "spPr", NS.pml));
+  return spPr ? firstChildElement(spPr, qname("a", "blipFill", NS.dml)) : null;
+};
+var getShapeImageIntrinsicSize = (shape) => {
+  const fill = fillElement(shape);
+  if (!fill) return null;
+  const bytes = getShapeImageBytes(shape) ?? getShapeImageFillBytes(shape);
+  if (!bytes) return null;
+  return readImageIntrinsicSize(fill, bytes);
+};
+
+// plugins/planb/planb-office/host/pptx/layout.js
+var SLIDE_W = 40 / 3;
+var SLIDE_H = 7.5;
+var MARGIN = 0.72;
+var CONTENT_W = SLIDE_W - 2 * MARGIN;
+var TOP = 1.74;
+var BOTTOM = 6.64;
+var textOf = (value) => value == null ? "" : String(value);
+var serial = (number) => String(number).padStart(2, "0");
+function glyphWidth(char) {
+  if (/[ilI1.,:;\s]/.test(char)) return 0.35;
+  if (/[MW@%]/.test(char)) return 0.96;
+  return char.charCodeAt(0) < 128 ? 0.63 : 1.04;
+}
+function lineCount(text3, width, size) {
+  const capacity = width * 70 / size;
+  let lines = 1;
+  let used = 0;
+  for (const char of text3) {
+    if (char === "\n") {
+      used = 0;
+      lines++;
+      continue;
+    }
+    const units = glyphWidth(char);
+    if (used + units > capacity) {
+      lines++;
+      used = 0;
+    }
+    used += units;
+  }
+  return lines;
+}
+function fitSize(text3, w, h, preferred) {
+  let size = preferred;
+  while (size > 10 && lineCount(text3, w, size) * size * 1.37 > h * 72) size -= 0.5;
+  if (lineCount(text3, w, size) * size * 1.32 > h * 72 + 1) {
+    throw new Error("\u5355\u4E2A\u6587\u672C\u6846\u5185\u5BB9\u592A\u957F\uFF0C\u8BF7\u62C6\u6210\u591A\u6761\u6216\u79FB\u5165\u5907\u6CE8\uFF08" + text3.slice(0, 24) + "\u2026\uFF09");
+  }
+  return size;
+}
+function normalizeItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items.map((entry) => {
+    if (!entry || typeof entry !== "object") return { title: textOf(entry), note: "", value: "" };
+    return {
+      title: textOf(entry.title ?? entry.text ?? entry.label),
+      note: textOf(entry.note ?? entry.body ?? entry.description),
+      value: textOf(entry.value)
+    };
+  }).filter((entry) => entry.title || entry.value || entry.note);
+}
+function tablePages(item, width = CONTENT_W, height = BOTTOM - TOP) {
+  const headers = Array.isArray(item.headers) ? item.headers.map(textOf) : [];
+  const rows = (item.rows || []).map((row) => Array.isArray(row) ? row.map(textOf) : [textOf(row)]);
+  const columns = rows.reduce((count, row) => Math.max(count, row.length), headers.length);
+  if (!columns) throw new Error("\u8868\u683C\u9875\u9700\u8981\u8868\u5934\u6216\u6570\u636E\u884C");
+  const hasHeader = Boolean(headers.length);
+  const all = hasHeader ? [headers, ...rows] : rows;
+  const sizes = Array(columns).fill(3);
+  for (const row of all) {
+    while (row.length < columns) row.push("");
+    row.forEach((value, col) => {
+      const width2 = Array.from(value).reduce((sum, ch) => sum + glyphWidth(ch), 0);
+      sizes[col] = Math.min(22, Math.max(sizes[col], width2 + 1));
+    });
+  }
+  const ratios = item.widths?.length === columns ? item.widths.map(Number) : sizes;
+  const total = ratios.reduce((sum, value) => sum + value, 0);
+  const widths = ratios.map((value) => width * value / total);
+  if (widths.some((w) => !Number.isFinite(w) || w < 0.45) || ratios.some((n) => n <= 0)) {
+    throw new Error("\u8868\u683C\u5217\u5BBD\u8FC7\u7A84\uFF0C\u8BF7\u8C03\u6574\u5217\u5BBD\u6BD4\u4F8B\u6216\u62C6\u5206\u8868\u683C");
+  }
+  const size = item.size ?? (columns > 7 ? 11 : columns <= 5 && all.length <= 5 ? 16 : 13);
+  if (!Number.isFinite(size) || size < 8 || size > 72) throw new Error("\u8868\u683C\u5B57\u53F7\u5E94\u5728 8 \u81F3 72 \u78C5\u4E4B\u95F4");
+  const heights = all.map((row) => {
+    const lines = row.reduce((max2, value, col) => Math.max(max2, lineCount(value, widths[col] - 0.2, size)), 1);
+    return Math.max(0.48, lines * size * 1.48 / 72 + 0.17);
+  });
+  const available = height - (item.note ? 0.5 : 0);
+  const headCount = hasHeader ? 1 : 0;
+  const headHeight = hasHeader ? heights[0] : 0;
+  if (headHeight > available) throw new Error("\u8868\u5934\u8FC7\u9AD8\uFF0C\u8BF7\u7F29\u77ED\u5217\u6807\u9898");
+  const pages = [];
+  let start = headCount;
+  do {
+    let end = start;
+    let used = headHeight;
+    while (end < all.length && used + heights[end] <= available) used += heights[end++];
+    if (end === start && start < all.length) {
+      throw new Error("\u8868\u683C\u7B2C " + (start + 1) + " \u884C\u8FC7\u9AD8\uFF0C\u8BF7\u62C6\u884C\u6216\u8C03\u6574\u5217\u5BBD");
+    }
+    const group2 = (values2) => values2.slice(0, headCount).concat(values2.slice(start, end));
+    const rowHeights = group2(heights);
+    const extra = Math.min(0.23, (available - used) / rowHeights.length);
+    pages.push({ ...item, table: { rows: group2(all), widths, size, hasHeader, heights: rowHeights.map((h) => h + extra) } });
+    start = end;
+  } while (start < all.length);
+  return pages;
+}
+function splitSlide(item) {
+  if (item.type === "table") return tablePages(item);
+  const limits = { agenda: 6, kpi: 4, cards: 4, process: 5, bullets: item.takeaway ? 5 : 6, image: 4 };
+  if (!Object.hasOwn(limits, item.type)) return [item];
+  const key = { cards: "cards", process: "steps", bullets: "bullets", image: "bullets" }[item.type];
+  const entries = normalizeItems(key && item[key] || item.items);
+  if (!entries.length) return [{ ...item, entries, offset: 0 }];
+  const count = Math.ceil(entries.length / limits[item.type]);
+  let offset = 0;
+  return Array.from({ length: count }, (_, i) => {
+    const end = offset + Math.ceil((entries.length - offset) / (count - i));
+    const page = { ...item, offset, entries: entries.slice(offset, end) };
+    offset = end;
+    return page;
+  });
+}
+function planSlides(spec, compose2, reflow = false) {
+  const raw = spec.slides?.length ? spec.slides : [{ type: "cover" }];
+  const slides = raw.map((entry, i) => {
+    const item = entry && typeof entry === "object" ? entry : { title: textOf(entry) };
+    let type = item.type || item.layout || (item.elements ? "canvas" : item.blocks ? "auto" : "");
+    if (item.elements && type !== "canvas" || item.blocks && type !== "auto") {
+      throw new Error("\u81EA\u7531\u6446\u653E\u548C\u81EA\u52A8\u7F16\u6392\u9700\u5206\u522B\u4F7F\u7528\uFF0C\u4E0D\u80FD\u4E0E\u5176\u4ED6\u7248\u5F0F\u6DF7\u7528");
+    }
+    if (type === "title") type = "cover";
+    if (type === "obj" || type === "content") type = "bullets";
+    if (!type) {
+      if (item.chart || item.image || item.rows || item.text || item.value != null) type = "auto";
+      else if (item.steps) type = "process";
+      else if (item.cards) type = "cards";
+      else if (item.items?.some((entry2) => entry2?.value != null)) type = "kpi";
+      else type = !i && !item.bullets && !item.items ? "cover" : "bullets";
+    }
+    return { ...item, type };
+  });
+  const autoCover = spec.autoCover ?? !["canvas", "auto"].includes(slides[0].type);
+  if (autoCover && spec.title && !["cover", "section"].includes(slides[0].type)) {
+    slides.unshift({ type: "cover" });
+  }
+  let section = 0;
+  return slides.flatMap((item) => {
+    if (item.type === "section") {
+      section++;
+      item.number = textOf(item.number || serial(section));
+    }
+    const adaptive = reflow && ["bullets", "table", "agenda", "process", "kpi", "cards", "chart", "image"].includes(item.type);
+    const pages = item.type === "auto" || adaptive ? compose2(item) : splitSlide(item);
+    return pages.map((page, index) => ({
+      ...page,
+      part: pages.length > 1 ? index + 1 + " / " + pages.length : "",
+      notes: index ? "" : item.notes
+    }));
+  });
+}
+
+// plugins/planb/planb-office/host/pptx/compose.js
+function pageSize(ratio = "16:9") {
+  if (typeof ratio !== "string" || !/^\d+(\.\d+)?:\d+(\.\d+)?$/.test(ratio)) throw new Error("\u8BF7\u4F7F\u7528\u5BBD\u9AD8\u6BD4\u4F8B\uFF0C\u4F8B\u5982 16:9 \u6216 3:4");
+  const [w, h] = ratio.split(":").map(Number);
+  const r2 = w / h;
+  if (!(r2 >= 0.4 && r2 <= 2.5)) throw new Error("\u9875\u9762\u5BBD\u9AD8\u6BD4\u9700\u4ECB\u4E8E 2:5 \u4E0E 5:2 \u4E4B\u95F4");
+  return { w: 7.5 * Math.max(1, r2), h: 7.5 * Math.max(1, 1 / r2) };
+}
+function hex(value) {
+  if (typeof value !== "string" || !/^#?[a-fA-F0-9]{6}$/.test(value)) throw new Error("\u8BF7\u4F7F\u7528\u516D\u4F4D\u5341\u516D\u8FDB\u5236\u989C\u8272");
+  return "#" + value.slice(-6);
+}
+function pageColors(base, page, defaults = {}) {
+  const canvas = hex(page.background ?? defaults.background ?? base.canvas);
+  const channel = (offset) => parseInt(canvas.slice(offset, offset + 2), 16);
+  const dark = 0.213 * channel(1) + 0.715 * channel(3) + 0.072 * channel(5) < 130;
+  const contrast = dark ? "#FFFFFF" : "#15212A";
+  const ink = hex(page.color ?? defaults.color ?? (base.canvas === canvas ? base.ink : contrast));
+  const accent = hex(page.accent ?? defaults.accent ?? (base.canvas !== canvas && dark ? "#8FDAD6" : base.accent));
+  if (base.canvas === canvas && ink === base.ink && accent === base.accent) return base;
+  function tint(a, b, amount) {
+    return "#" + [1, 3, 5].map((offset) => {
+      const get = (s) => parseInt(s.slice(offset, offset + 2), 16);
+      return Math.round(get(a) * (1 - amount) + get(b) * amount).toString(16).padStart(2, "0");
+    }).join("");
+  }
+  return {
+    ...base,
+    canvas,
+    ink,
+    accent,
+    muted: tint(ink, canvas, 0.26),
+    line: tint(canvas, ink, 0.19),
+    surface: tint(canvas, ink, 0.06),
+    accentSoft: tint(canvas, accent, 0.13),
+    darkAlt: tint("#12202F", accent, 0.32),
+    accentLight: tint(accent, "#FFFFFF", 0.48)
+  };
+}
+function contentBlocks(item) {
+  if (item.blocks) {
+    if (!Array.isArray(item.blocks) || !item.blocks.length) throw new Error("\u81EA\u52A8\u7F16\u6392\u9700\u8981\u81F3\u5C11\u4E00\u9879\u5185\u5BB9");
+    return item.blocks.map((block) => typeof block === "string" ? { type: "text", text: block } : block);
+  }
+  const blocks = [];
+  if (item.image) blocks.push({ type: "image", image: item.image, alt: item.alt, fit: item.fit });
+  if (item.chart) blocks.push({ type: "chart", chart: item.chart });
+  if (item.rows || item.headers) blocks.push({ type: "table", rows: item.rows, headers: item.headers, widths: item.widths });
+  if (item.value != null) blocks.push({ type: "metric", value: item.value, label: item.label });
+  if (item.text) blocks.push({ type: "text", text: item.text });
+  const entries = normalizeItems(item.bullets || item.items || item.cards || item.steps);
+  entries.forEach((entry, i) => {
+    const title = item.steps ? serial(i + 1) + "    " + entry.title : entry.title;
+    blocks.push(entry.value ? { type: "metric", value: entry.value, label: title, text: entry.note } : { type: "text", title: entry.note ? title : "", text: entry.note || title });
+  });
+  return blocks;
+}
+function textHeight(value, width, size) {
+  return value ? lineCount(String(value), width, size) * size * 1.46 / 72 : 0;
+}
+function measure(block, width) {
+  const title = textHeight(block.title, width, 22);
+  switch (block.type) {
+    case "image":
+      return 2.15;
+    case "chart":
+      return 2.75;
+    case "table":
+      return block.table.heights.reduce((sum, n) => sum + n, 0);
+    case "metric":
+      return 1.18 + textHeight(block.label ?? block.title, width, 18) + textHeight(block.text ?? block.note, width, 15) + 0.24;
+    case "text":
+      return title + textHeight(block.text, width, block.size || 18) + (title ? 0.14 : 0);
+    default:
+      throw new Error("\u81EA\u52A8\u7F16\u6392\u652F\u6301\u6587\u5B57\u3001\u6307\u6807\u3001\u56FE\u7247\u3001\u56FE\u8868\u6216\u8868\u683C");
+  }
+}
+function weight(block) {
+  return { chart: 4, image: 4, metric: 2, text: 1, table: 0 }[block.type];
+}
+function candidate(blocks, area, columns, gap) {
+  const width = (area.w - gap * (columns - 1)) / columns;
+  if (columns > 1 && (width < 2.95 || blocks.some((b) => b.type === "table"))) return null;
+  const rows = [];
+  let cost = 0;
+  for (let i = 0; i < blocks.length; i += columns) {
+    const row = blocks.slice(i, i + columns);
+    const wide = row.some((b) => ["image", "chart"].includes(b.type));
+    const weights = row.map((block) => wide ? Math.max(2, weight(block)) : 1);
+    const sum = weights.reduce((n, x) => n + x, 0);
+    const cells = row.map((block, j) => {
+      const w = (area.w - gap * (row.length - 1)) * weights[j] / sum;
+      const min = measure(block, w);
+      if (block.type === "text") cost += min * 0.55;
+      return { block, w, min };
+    });
+    if (cells.some((cell) => cell.w < 2.45 || cell.block.type === "chart" && cell.w < 4.1)) return null;
+    const h = Math.max(...cells.map((cell) => cell.min));
+    rows.push({ cells, h, weight: Math.max(...row.map(weight)) });
+    if (row.length < columns) cost += 0.9;
+  }
+  const extra = area.h - rows.reduce((sum, row) => sum + row.h, 0) - gap * (rows.length - 1);
+  if (extra < -1e-4) return null;
+  const grow = rows.reduce((sum, row) => sum + row.weight, 0);
+  let y = area.y;
+  const boxes = [];
+  for (const row of rows) {
+    const h = row.h + (grow ? extra * row.weight / grow : 0);
+    let x = area.x;
+    for (const cell of row.cells) {
+      const { block, w } = cell;
+      const ratio = w / h;
+      const preferred = { image: 1.45, chart: 1.8, metric: 1.5, text: 2.9, table: ratio }[block.type];
+      cost += Math.abs(Math.log(ratio / preferred)) * (weight(block) || 1);
+      boxes.push({ block, x, y, w, h });
+      x += w + gap;
+    }
+    y += h + gap;
+  }
+  return { cost, boxes };
+}
+function compose(item, size) {
+  const blocks = contentBlocks(item);
+  const inset = Math.min(0.72, size.w * 0.056);
+  const width = size.w - 2 * inset;
+  const top = item.kicker ? 0.84 : 0.44;
+  const heading = item.title ? Math.min(1.7, Math.max(0.85, textHeight(item.title, width, 32))) : 0;
+  const subtitle = textHeight(item.subtitle, width, 17);
+  const y = top + heading + subtitle + 0.24;
+  const caption = item.caption || item.note;
+  const foot = textHeight(caption, width, 12) + textHeight(item.takeaway, width, 17) + (item.takeaway ? 0.3 : 0);
+  const area = { x: inset, y, w: width, h: size.h - y - foot - 0.65 };
+  if (area.h < 1) throw new Error("\u6807\u9898\u6216\u8BF4\u660E\u8FC7\u957F\uFF0C\u8BF7\u5C06\u90E8\u5206\u8BF4\u660E\u79FB\u5165\u6B63\u6587\u6216\u5907\u6CE8");
+  if (!blocks.length && !item.title) throw new Error("\u5E7B\u706F\u7247\u9700\u8981\u6807\u9898\u6216\u6B63\u6587");
+  const flow = blocks.flatMap((block) => {
+    if (!block || typeof block !== "object") throw new Error("\u8BF7\u63D0\u4F9B\u6709\u6548\u7684\u9875\u9762\u5185\u5BB9");
+    const type = block.type || (block.chart ? "chart" : block.image ? "image" : block.rows ? "table" : block.value != null ? "metric" : "text");
+    if (block.size != null && !(Number.isFinite(block.size) && block.size >= 8 && block.size <= 120)) throw new Error("\u6B63\u6587\u5B57\u53F7\u987B\u5728 8 \u81F3 120 \u78C5\u4E4B\u95F4");
+    if (type === "table") return tablePages({ ...block, type, note: "" }, width, area.h);
+    if (type === "metric" && !textOf(block.value)) throw new Error("\u6307\u6807\u7F3A\u5C11\u6570\u503C");
+    if (type === "text" && !block.text && !block.title) throw new Error("\u6587\u5B57\u5757\u9700\u8981\u6807\u9898\u6216\u6B63\u6587");
+    return [{ ...block, type }];
+  });
+  const pages = [];
+  let offset = 0;
+  do {
+    let best = null;
+    let n = Math.min(6, flow.length - offset);
+    for (; n > 0 && !best; n--) {
+      const group2 = flow.slice(offset, offset + n);
+      for (let columns = 1; columns <= Math.min(3, n); columns++) {
+        const option = candidate(group2, area, columns, 0.34);
+        if (option && (!best || option.cost < best.cost)) best = option;
+      }
+    }
+    if (!best && flow.length) throw new Error("\u7B2C " + (offset + 1) + " \u9879\u5185\u5BB9\u8FC7\u9AD8\uFF0C\u8BF7\u62C6\u6210\u8F83\u77ED\u7684\u6BB5\u843D");
+    const boxes = best?.boxes || [];
+    pages.push({ ...item, type: "auto", composition: { area, boxes, heading, top, subtitle, caption, foot } });
+    offset += boxes.length;
+  } while (offset < flow.length);
+  return pages;
+}
+
+// plugins/planb/planb-office/host/pptx/chart.js
+function chartSpec(chart, theme, font) {
+  const { kind = "column", categories, series, numberFormat, showValues = false } = chart || {};
+  if (!["column", "bar", "line", "pie", "doughnut", "area"].includes(kind)) throw new Error("\u4E0D\u652F\u6301\u7684\u56FE\u8868\u7C7B\u578B\uFF1A" + kind);
+  if (!Array.isArray(categories) || !categories.length || categories.some((label2) => typeof label2 !== "string" || !label2.trim())) {
+    throw new Error("\u56FE\u8868\u9700\u8981\u586B\u5199\u5206\u7C7B\u540D\u79F0");
+  }
+  if (!Array.isArray(series) || !series.length) throw new Error("\u56FE\u8868\u7F3A\u5C11\u6570\u636E\u7CFB\u5217");
+  const circular = kind === "pie" || kind === "doughnut";
+  if (circular && series.length !== 1) throw new Error("\u997C\u56FE\u548C\u73AF\u5F62\u56FE\u53EA\u652F\u6301\u4E00\u4E2A\u6570\u636E\u7CFB\u5217");
+  const palette = chart.colors?.length ? chart.colors.map(hex) : theme.id === "midnight" ? ["#86A4FF", "#FFA260", "#40CBB9", "#DEC6FF", "#F7D163", "#ED81AC"] : [theme.accent, theme.id === "industrial" ? "#126079" : "#DB721E", "#1D947B", "#8264BB", "#DFAC26", "#AA475A"];
+  const label = { font, color: theme.muted, sizePt: 12 };
+  return {
+    kind,
+    categories,
+    language: "zh-CN",
+    chartAreaFill: theme.canvas,
+    plotAreaFill: theme.canvas,
+    series: series.map((entry, i) => {
+      const values2 = entry?.values;
+      if (!Array.isArray(values2) || values2.length !== categories.length || !values2.every(Number.isFinite)) {
+        throw new Error("\u7B2C " + (i + 1) + " \u4E2A\u6570\u636E\u7CFB\u5217\u7684\u6570\u503C\u4E2A\u6570\u5FC5\u987B\u4E0E\u5206\u7C7B\u76F8\u540C\uFF0C\u4E14\u90FD\u4E3A\u6570\u5B57");
+      }
+      if (circular && (values2.some((n) => n < 0) || !values2.some((n) => n > 0))) {
+        throw new Error("\u5360\u6BD4\u56FE\u9700\u8981\u975E\u8D1F\u503C\uFF0C\u4E14\u81F3\u5C11\u4E00\u9879\u5927\u4E8E\u96F6");
+      }
+      const color3 = entry.color ? hex(entry.color) : palette[i % palette.length];
+      return {
+        name: String(entry.name || "\u7CFB\u5217 " + (i + 1)),
+        values: values2,
+        color: color3,
+        ...circular ? { pointColors: values2.map((_, j) => palette[j % palette.length]) } : {},
+        ...kind === "line" ? { lineWidthEmu: 33020, markerSymbol: "circle", markerSizePt: 6, lineColor: color3, markerColor: color3 } : {}
+      };
+    }),
+    legend: { position: chart.legend === false ? null : circular ? "r" : "b", textStyle: label },
+    ...showValues ? { dataLabels: {
+      showValue: !circular,
+      showPercent: circular,
+      showCategory: false,
+      showSeriesName: false,
+      ...kind === "line" ? { position: "t" } : {},
+      ...kind === "column" || kind === "bar" ? { position: "outEnd" } : {},
+      numberFormat: circular ? "0%" : numberFormat,
+      textStyle: { ...label, color: circular && theme.id === "midnight" ? theme.dark : theme.ink, bold: true }
+    } } : {},
+    ...circular ? { varyColors: true } : {
+      valueAxisMajorGridlines: true,
+      valueAxisMajorGridlineColor: theme.line,
+      valueAxisLineHidden: true,
+      categoryAxisLineColor: theme.line,
+      valueAxisLabelStyle: label,
+      categoryAxisLabelStyle: label,
+      categoryAxisTickLabelPos: "low",
+      ...numberFormat ? { valueAxis: { numberFormat } } : {}
+    },
+    ...kind === "column" || kind === "bar" ? { gapWidthPct: 85 } : {},
+    ...kind === "doughnut" ? { holeSizePct: 62 } : {}
+  };
+}
+
+// plugins/planb/planb-office/host/pptx/elements.js
+function checkNumber(value, min, max2, name2) {
+  if (!Number.isFinite(value) || value < min || value > max2) throw new Error(name2 + " \u5E94\u4E3A " + min + " \u81F3 " + max2 + " \u7684\u6570\u5B57");
+  return value;
+}
+function color(value) {
+  if (typeof value !== "string" || !/^#?[a-f\d]{6}$/i.test(value)) throw new Error("\u989C\u8272\u5E94\u4E3A\u516D\u4F4D\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF1A" + value);
+  return "#" + value.slice(-6);
+}
+function foreground(theme, fill, opacity) {
+  const base = color(theme.canvas);
+  const luminance = [0.2126, 0.7152, 0.0722].reduce((sum, weight2, i) => {
+    const channel = (hex2) => parseInt(hex2.slice(1 + 2 * i, 3 + 2 * i), 16);
+    const v = (channel(fill) * opacity + channel(base) * (1 - opacity)) / 255;
+    return sum + weight2 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  return luminance > 0.179 ? "#000000" : "#FFFFFF";
+}
+function drawText(ctx, el, shape, box, fill, opacity) {
+  const parts = el.runs ?? [el.text ?? ""];
+  if (!Array.isArray(parts)) throw new Error("runs \u5E94\u4E3A\u6570\u7EC4");
+  const align = el.align ?? (el.type === "shape" ? "center" : "left");
+  const anchor = el.anchor ?? "center";
+  if (!["left", "center", "right", "justify"].includes(align)) throw new Error("\u65E0\u6548\u7684\u6587\u5B57\u5BF9\u9F50\u65B9\u5F0F\uFF1A" + align);
+  if (!["top", "center", "bottom"].includes(anchor)) throw new Error("\u65E0\u6548\u7684\u6587\u5B57\u5782\u76F4\u4F4D\u7F6E\uFF1A" + anchor);
+  const ink = fill ? foreground(ctx.theme, fill, opacity) : ctx.theme.ink;
+  let largest = 0;
+  const runs = parts.map((part) => {
+    const run2 = typeof part === "string" ? { text: part } : part;
+    if (typeof run2?.text !== "string") throw new Error("\u6587\u5B57\u5185\u5BB9\u987B\u4E3A\u5B57\u7B26\u4E32\uFF0Cruns \u6761\u76EE\u53EF\u7528 {text, color, size, bold, italic, font}");
+    const font = run2.font ?? el.font;
+    if (font != null && (typeof font !== "string" || !font.trim())) throw new Error("font \u9700\u8981\u6709\u6548\u5B57\u4F53\u540D");
+    const size = checkNumber(run2.size ?? el.size ?? 18, 1, 400, "\u5B57\u53F7");
+    largest = Math.max(largest, size);
+    const format = {
+      font: font || "Arial",
+      fontEastAsian: font || ctx.font,
+      size,
+      color: color(run2.color ?? el.color ?? ink),
+      bold: run2.bold ?? el.bold ?? false,
+      italic: run2.italic ?? el.italic ?? false
+    };
+    if (el.type === "text" && opacity < 1) format.colorTransforms = [{ kind: "alpha", value: opacity }];
+    return { text: run2.text, format };
+  });
+  const content2 = runs.map((run2) => run2.text).join("");
+  if (!content2.trim()) {
+    if (el.type === "text") throw new Error("\u6587\u672C\u6846\u9700\u8981 text \u6216\u975E\u7A7A\u7684 runs");
+    return;
+  }
+  const ratio = fitSize(content2, box.w, box.h, largest) / largest;
+  for (const { format } of runs) format.size = Math.max(1, format.size * ratio);
+  setShapeParagraphs(shape, [{ align, runs }]);
+  setShapeTextAnchor(shape, anchor);
+  setShapeTextMargins(shape, { left: 0, right: 0, top: 0, bottom: 0 });
+  setShapeTextAutoFit(shape, "normal");
+}
+function picture(ctx, el, bounds2, opacity) {
+  const fit = el.fit ?? "contain";
+  if (!["contain", "cover"].includes(fit)) throw new Error("\u56FE\u7247 fit \u4EC5\u652F\u6301 contain \u6216 cover");
+  if (typeof el.image !== "string" || !el.image.trim() || typeof ctx.readImage !== "function") {
+    throw new Error("\u56FE\u7247\u9700\u8981\u5DE5\u4F5C\u533A\u5185\u7684 PNG \u6216 JPEG \u6587\u4EF6\u8DEF\u5F84 image");
+  }
+  const bytes = ctx.readImage(el.image);
+  const shape = addSlideImage(ctx.slide, bytes, { ...bounds2, fit: fit === "cover" ? "fill" : "contain" });
+  if (fit === "cover") {
+    const size = getShapeImageIntrinsicSize(shape);
+    if (!(size?.width > 0 && size.height > 0)) throw new Error("\u65E0\u6CD5\u8BFB\u53D6\u56FE\u7247\u7684\u539F\u59CB\u5C3A\u5BF8");
+    const ratio = size.width * bounds2.h / (size.height * bounds2.w);
+    const crop = (1 - Math.min(ratio, 1 / ratio)) / 2;
+    if (crop > 0) setShapeImageCrop(shape, ratio > 1 ? { left: crop, right: crop } : { top: crop, bottom: crop });
+  }
+  setShapeDescription(shape, String(el.alt || el.name || el.image.split(/[\\/]/).pop()));
+  if (opacity < 1) setShapeImageOpacity(shape, opacity);
+  return shape;
+}
+function connector(ctx, el, bounds2, opacity) {
+  const { x, y, w, h, name: name2 } = bounds2;
+  const arrow = el.arrow ?? false;
+  if (![true, false, "start", "end", "both", "none"].includes(arrow)) throw new Error("\u65E0\u6548\u7684\u7BAD\u5934\u65B9\u5411\uFF1A" + arrow);
+  const shape = addSlideLine(ctx.slide, {
+    from: { x, y: el.flipY ? y + h : y },
+    to: { x: x + w, y: el.flipY ? y : y + h },
+    name: name2,
+    color: color(el.stroke ?? el.color ?? ctx.theme.accent),
+    widthEmu: Math.round(12700 * checkNumber(el.strokeWidth ?? 1.5, 0.01, 1584, "\u7EBF\u5BBD"))
+  });
+  if (opacity < 1) setShapeStroke(shape, { opacity });
+  if (arrow === "start" || arrow === "both") setShapeStrokeArrow(shape, "head", { type: "triangle" });
+  if (arrow === true || arrow === "end" || arrow === "both") setShapeStrokeArrow(shape, "tail", { type: "triangle" });
+  return shape;
+}
+function drawElement(ctx, el, box) {
+  const { x, y, w, h } = box;
+  const empty = el.type === "line" ? w === 0 && h === 0 : w === 0 || h === 0;
+  if (![x, y, w, h].every(Number.isFinite) || w < 0 || h < 0 || empty) {
+    throw new Error("\u5143\u7D20\u4F4D\u7F6E\u6216\u5C3A\u5BF8\u65E0\u6548");
+  }
+  const bounds2 = { x: inches(x), y: inches(y), w: inches(w), h: inches(h), name: el.name };
+  const opacity = checkNumber(el.opacity ?? 1, 0, 1, "\u4E0D\u900F\u660E\u5EA6");
+  let shape;
+  if (el.type === "image") shape = picture(ctx, el, bounds2, opacity);
+  else if (el.type === "line") shape = connector(ctx, el, bounds2, opacity);
+  else {
+    const isShape = el.type === "shape";
+    let textBox = box;
+    if (isShape) {
+      const preset = el.preset ?? "rect";
+      const geometry = typeof preset === "string" && getPresetGeometry(preset, bounds2);
+      if (!geometry) throw new Error("\u672A\u77E5\u7684\u539F\u751F\u5F62\u72B6\uFF1A" + preset);
+      shape = addSlideShape(ctx.slide, { ...bounds2, preset, text: "" });
+      const rect2 = geometry.textRect;
+      if (rect2 && rect2.r > rect2.l && rect2.b > rect2.t) {
+        textBox = { w: (rect2.r - rect2.l) / inches(1), h: (rect2.b - rect2.t) / inches(1) };
+      }
+    } else if (el.type === "text") shape = addSlideTextBox(ctx.slide, { ...bounds2, text: "" });
+    else throw new Error("\u672A\u77E5\u7684\u753B\u5E03\u5143\u7D20\uFF1A" + el.type);
+    const fill = el.fill ?? (isShape ? ctx.theme.accent : "none");
+    const background = fill === "none" ? null : color(fill);
+    if (background) setShapeFill(shape, { color: background, opacity });
+    else setShapeNoFill(shape);
+    drawText(ctx, el, shape, textBox, background, opacity);
+  }
+  if (el.type !== "line") {
+    if (el.stroke && el.stroke !== "none" && el.strokeWidth !== 0) {
+      const widthEmu = Math.round(12700 * checkNumber(el.strokeWidth ?? 1, 0.01, 1584, "\u63CF\u8FB9\u5BBD\u5EA6"));
+      setShapeStroke(shape, { color: color(el.stroke), widthEmu, opacity });
+    } else setShapeNoStroke(shape);
+  }
+  if (el.rotation != null) setShapeRotation(shape, checkNumber(el.rotation, -360, 360, "\u65CB\u8F6C\u89D2\u5EA6"));
+  return shape;
+}
 
 // plugins/planb/planb-office/host/pptx/render.js
-var SLIDE_W = 13.333;
-var SLIDE_H = 7.5;
-var MARGIN = 0.75;
-var CONTENT_W = SLIDE_W - MARGIN * 2;
-var CONTENT_TOP = 2.02;
-var FOOTER_Y = 6.98;
 var TABLE_NO_STYLE = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
+var RIGHT = SLIDE_W - MARGIN;
+var HEIGHT = BOTTOM - TOP;
 var THEMES = {
   consulting: {
     id: "consulting",
@@ -10134,7 +34845,6 @@ var THEMES = {
     darkSoft: "#0E2648",
     canvas: "#FFFFFF",
     surface: "#F4F6F9",
-    surfaceAlt: "#EAF1FB",
     ink: "#0F172A",
     muted: "#5B6B7F",
     line: "#DCE4EE",
@@ -10152,7 +34862,6 @@ var THEMES = {
     darkSoft: "#0E1420",
     canvas: "#090B10",
     surface: "#11151F",
-    surfaceAlt: "#141B2B",
     ink: "#F3F6FC",
     muted: "#9AA8BD",
     line: "#1E2635",
@@ -10170,7 +34879,6 @@ var THEMES = {
     darkSoft: "#0E3540",
     canvas: "#FFFFFF",
     surface: "#F5F7FA",
-    surfaceAlt: "#E7F2F3",
     ink: "#111827",
     muted: "#5B6B7F",
     line: "#DDE5EA",
@@ -10179,729 +34887,403 @@ var THEMES = {
     accentSoft: "#E7F2F3",
     onDark: "#FFFFFF",
     onDarkMuted: "#B7D3D9"
+  },
+  industrial: {
+    id: "industrial",
+    label: "\u5DE5\u4E1A\u8BC4\u5BA1",
+    dark: "#102F36",
+    darkAlt: "#23515B",
+    darkSoft: "#19434B",
+    canvas: "#FAFAF6",
+    surface: "#EEF2EF",
+    ink: "#14363C",
+    muted: "#496368",
+    line: "#CFDAD6",
+    accent: "#B7430B",
+    accentLight: "#FFA75B",
+    accentSoft: "#FAEADA",
+    onDark: "#FFFFFF",
+    onDarkMuted: "#C0DAD8"
   }
 };
-function color(value) {
-  const resolved = asColor(String(value || ""));
-  if (!resolved) throw new Error("\u65E0\u6548\u989C\u8272\uFF1A" + String(value));
-  return resolved;
+function color2(value) {
+  const result = asColor(value);
+  if (!result) throw new Error("\u65E0\u6548\u989C\u8272\uFF1A" + value);
+  return result;
 }
-function clamp(value, min, max2, fallback) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return fallback;
-  return Math.min(max2, Math.max(min, number));
+function bounds(x, y, w, h) {
+  return { x: inches(x), y: inches(y), w: inches(w), h: inches(h) };
 }
-function textOf(value) {
-  return value === null || value === void 0 ? "" : String(value);
-}
-function themeOf(spec, options) {
-  const requested = String(options && options.theme || spec.theme || "consulting");
-  return THEMES[requested] || THEMES.consulting;
-}
-function titleSize(text2, base) {
-  const length = textOf(text2).length;
-  if (length > 34) return base * 0.62;
-  if (length > 26) return base * 0.72;
-  if (length > 18) return base * 0.84;
-  return base;
-}
-function addText(slide, theme, options) {
-  const shape = addSlideTextBox(slide, {
-    x: inches(options.x),
-    y: inches(options.y),
-    w: inches(options.w),
-    h: inches(options.h),
-    text: "",
-    ...options.name ? { name: options.name } : {}
-  });
-  const value = textOf(options.text);
-  setShapeText(shape, value);
+function text2(ctx, value, x, y, w, h, preferred, style = {}) {
+  const content2 = textOf(value);
+  if (!content2) return;
+  const shape = addSlideTextBox(ctx.slide, { ...bounds(x, y, w, h), text: "", name: style.name });
+  setShapeText(shape, content2);
   setShapeTextFormat(shape, {
     font: "Arial",
-    fontEastAsian: "Microsoft YaHei",
-    size: clamp(options.size, 6, 96, 14),
-    bold: Boolean(options.bold),
-    color: color(options.color || theme.ink),
-    ...options.spacing ? { spc: Number(options.spacing) } : {}
+    fontEastAsian: ctx.font,
+    size: fitSize(content2, w, h, preferred),
+    bold: Boolean(style.bold),
+    color: color2(style.color || ctx.theme.ink)
   });
-  setShapeAlignment(shape, options.align || "left");
-  setShapeTextAnchor(shape, options.anchor || "top");
+  setShapeAlignment(shape, style.align || "left");
+  setShapeTextAnchor(shape, style.anchor || "center");
   setShapeTextMargins(shape, { left: 0, right: 0, top: 0, bottom: 0 });
-  setShapeTextAutoFit(shape, "none");
+  setShapeTextAutoFit(shape, "normal");
   setShapeNoStroke(shape);
-  if (options.lineSpacing) {
-    const count = value.split("\n").length;
-    for (let index = 0; index < count; index += 1) {
-      try {
-        setParagraphLineSpacing(shape, index, { kind: "pct", value: Number(options.lineSpacing) });
-      } catch {
-      }
-    }
-  }
-  return shape;
 }
-function addShape(slide, theme, options) {
-  const shape = addSlideShape(slide, {
-    preset: options.preset || "rect",
-    x: inches(options.x),
-    y: inches(options.y),
-    w: inches(options.w),
-    h: inches(options.h),
-    ...options.text ? { text: options.text } : {},
-    ...options.textAnchor ? { textAnchor: options.textAnchor } : {}
-  });
-  if (options.fill) setShapeFill(shape, color(options.fill));
-  if (options.line) {
-    setShapeNoStroke(shape);
-  } else {
-    setShapeNoStroke(shape);
-  }
-  if (options.shadow) {
-    setShapeShadow(shape, {
-      color: color(options.shadowColor || "#0F172A"),
-      opacity: options.shadowOpacity ?? 0.12,
-      blurEmu: options.shadowBlur ?? 12e4,
-      offsetEmu: options.shadowOffset ?? 26e3
-    });
-  }
-  return shape;
+function rect(ctx, x, y, w, h, fill, preset = "rect") {
+  const shape = addSlideShape(ctx.slide, { preset, ...bounds(x, y, w, h) });
+  setShapeFill(shape, color2(fill));
+  setShapeNoStroke(shape);
 }
-function addRule(slide, theme, options) {
-  return addShape(slide, theme, { preset: "rect", ...options, h: options.h || 0.05 });
+function drawChrome(ctx, item) {
+  const { theme: t, spec, index, count } = ctx;
+  const kicker = item.kicker || (item.type === "agenda" ? "\u76EE\u5F55" : "");
+  const title = item.title || (item.type === "agenda" ? "\u5185\u5BB9\u6982\u89C8" : "");
+  text2(ctx, kicker, MARGIN, 0.28, CONTENT_W - 2, 0.3, 12, { color: t.accent, bold: true, name: "pb-kicker" });
+  text2(ctx, item.part, RIGHT - 1.8, 0.28, 1.8, 0.3, 12, { color: t.accent, align: "right", name: "pb-part" });
+  const hasLabel = kicker || item.part;
+  text2(ctx, title, MARGIN, hasLabel ? 0.6 : 0.32, CONTENT_W, hasLabel ? 0.88 : 1.14, 31, { bold: true, name: "pb-title" });
+  if (!spec.pageNumbers) return;
+  rect(ctx, MARGIN, 6.94, CONTENT_W, 0.012, t.line);
+  rect(ctx, MARGIN, 6.94, CONTENT_W * (index + 1) / count, 0.018, t.accent);
+  text2(ctx, spec.title, MARGIN, 7.02, CONTENT_W - 2, 0.28, 10, { color: t.muted, name: "pb-footer" });
+  text2(
+    ctx,
+    serial(index + 1) + "  /  " + serial(count),
+    RIGHT - 1.9,
+    7.02,
+    1.9,
+    0.28,
+    10,
+    { align: "right", color: t.muted, name: "pb-page" }
+  );
 }
-function addCircle(slide, theme, options) {
-  return addShape(slide, theme, { preset: "ellipse", ...options });
+function picture2(ctx, item, x, y, w, h) {
+  drawElement(ctx, { ...item, type: "image", name: "pb-image", alt: item.alt || item.caption || item.title || "\u63D2\u56FE" }, { x, y, w, h });
 }
-function addChrome(slide, theme, input) {
-  const kicker = textOf(input.kicker);
-  if (kicker) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: 0.5,
-      w: CONTENT_W,
-      h: 0.3,
-      text: kicker,
-      size: 10.5,
-      bold: true,
-      color: theme.accent,
-      spacing: 120,
-      name: "pb-kicker"
-    });
+function drawDivider(ctx, item) {
+  const { theme: t, spec, size } = ctx;
+  const cover = item.type === "cover";
+  const closing = item.type === "closing";
+  const title = item.title || (cover ? spec.title || "\u672A\u547D\u540D\u6F14\u793A\u6587\u7A3F" : closing ? "\u8C22\u8C22" : "");
+  const subtitle = item.subtitle || (cover ? spec.subtitle : "");
+  const portrait = size.h > size.w;
+  const inset = Math.min(0.85, size.w * 0.075);
+  const width = size.w * (item.image && !portrait ? 0.55 : 1) - 2 * inset;
+  const height = size.h * (item.image && portrait ? 0.55 : 1);
+  const align = closing && !item.image ? "center" : "left";
+  const heading = [item.number, item.kicker || item.eyebrow].filter(Boolean).join("    ");
+  if (item.image) {
+    if (portrait) picture2(ctx, item, 0, height, size.w, size.h - height);
+    else picture2(ctx, item, size.w * 0.55, 0, size.w * 0.45, size.h);
   }
-  if (input.title) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: 0.8,
-      w: CONTENT_W,
-      h: 0.82,
-      text: input.title,
-      size: titleSize(input.title, 30),
-      bold: true,
-      color: theme.ink,
-      name: "pb-title"
-    });
-  }
-  addRule(slide, theme, { x: MARGIN, y: 1.62, w: 0.56, fill: theme.accent, h: 0.045 });
-  addShape(slide, theme, { preset: "rect", x: MARGIN, y: FOOTER_Y, w: CONTENT_W, h: 8e-3, fill: theme.line });
-  addText(slide, theme, {
-    x: MARGIN,
-    y: FOOTER_Y + 0.12,
-    w: 8.4,
-    h: 0.24,
-    text: input.deckTitle,
-    size: 9,
-    color: theme.muted,
-    name: "pb-footer"
-  });
-  if (input.page) {
-    addText(slide, theme, {
-      x: 11.5,
-      y: FOOTER_Y + 0.12,
-      w: 1.08,
-      h: 0.24,
-      text: String(input.page).padStart(2, "0"),
-      size: 9,
-      color: theme.muted,
-      align: "right",
-      name: "pb-page"
-    });
-  }
-}
-function normalizeItems(value) {
-  if (!Array.isArray(value)) return [];
-  return value.map((item) => {
-    if (item && typeof item === "object") {
-      return {
-        title: textOf(item.title ?? item.text ?? item.label),
-        note: textOf(item.note ?? item.body ?? item.description),
-        value: textOf(item.value)
-      };
-    }
-    return { title: textOf(item), note: "", value: "" };
-  }).filter((item) => item.title || item.value);
-}
-function normalizeSlides(spec) {
-  const raw = Array.isArray(spec.slides) ? spec.slides : [];
-  const deckTitle = textOf(spec.title);
-  if (!raw.length) return [{ type: "cover", title: deckTitle || "\u672A\u547D\u540D\u6F14\u793A\u6587\u7A3F", subtitle: textOf(spec.subtitle) }];
-  return raw.map((slide, index) => {
-    const item = slide && typeof slide === "object" ? slide : { title: textOf(slide) };
-    let type = textOf(item.type);
-    if (!type) {
-      const layout = textOf(item.layout);
-      if (layout === "cover" || layout === "title") type = "cover";
-      else if (layout === "content" || layout === "obj") type = "bullets";
-      else type = index === 0 && !item.bullets ? "cover" : "bullets";
-    }
-    if (type === "content") type = "bullets";
-    return { ...item, type };
-  });
-}
-function drawCover(slide, theme, item, spec) {
-  setSlideBackground(slide, color(theme.dark));
-  addCircle(slide, theme, { x: 9.3, y: -1.5, w: 5.6, h: 5.6, fill: theme.darkAlt });
-  addCircle(slide, theme, { x: 11.2, y: 4.7, w: 3.9, h: 3.9, fill: theme.darkSoft });
-  addShape(slide, theme, { x: MARGIN, y: 0.7, w: 0.9, h: 0.09, fill: theme.accent });
-  const kicker = textOf(item.kicker || item.eyebrow || "");
-  if (kicker) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: 1.02,
-      w: 10.2,
-      h: 0.32,
-      text: kicker,
-      size: 11,
-      bold: true,
-      color: theme.accentLight,
-      spacing: 180
-    });
-  }
-  const title = textOf(item.title || spec.title || "\u672A\u547D\u540D\u6F14\u793A\u6587\u7A3F");
-  addText(slide, theme, {
-    x: MARGIN,
-    y: 2,
-    w: 10.6,
-    h: 1.75,
-    text: title,
-    size: titleSize(title, 50),
+  text2(ctx, heading, inset, height * 0.09, width, height * 0.09, 17, { bold: true, color: t.accent, align });
+  text2(ctx, title, inset, height * 0.21, width, height * 0.33, title.length <= 9 ? 70 : 54, {
     bold: true,
-    color: theme.onDark,
-    name: "pb-title"
+    name: "pb-title",
+    align,
+    anchor: subtitle ? "bottom" : "center"
   });
-  const subtitle = textOf(item.subtitle || spec.subtitle || "");
-  if (subtitle) {
-    addText(slide, theme, {
-      x: MARGIN + 0.03,
-      y: 3.5,
-      w: 10.2,
-      h: 0.8,
-      text: subtitle,
-      size: 22,
-      color: theme.onDarkMuted
-    });
-  }
-  addRule(slide, theme, { x: MARGIN + 0.03, y: 4.72, w: 7.2, h: 0.02, fill: theme.darkAlt });
-  const meta = normalizeItems(item.meta);
-  if (meta.length) {
-    meta.slice(0, 3).forEach((entry, index) => {
-      addText(slide, theme, {
-        x: MARGIN + 0.03,
-        y: 4.95 + index * 0.34,
-        w: 7,
-        h: 0.3,
-        text: entry.note ? entry.title + " \xB7 " + entry.note : entry.title,
-        size: 12,
-        color: theme.onDarkMuted
-      });
-    });
-  } else {
-    const byline = textOf(spec.author || "iuniva");
-    addText(slide, theme, { x: MARGIN + 0.03, y: 4.95, w: 6, h: 0.3, text: byline, size: 12, color: theme.onDarkMuted });
-    if (spec.date) {
-      addText(slide, theme, { x: MARGIN + 0.03, y: 5.29, w: 6, h: 0.3, text: textOf(spec.date), size: 12, color: theme.onDarkMuted });
-    }
-  }
+  text2(ctx, subtitle, inset, height * 0.59, width, height * 0.18, 22, { color: t.muted, align, anchor: "top" });
+  const meta = normalizeItems(item.meta).map((entry) => [entry.title, entry.note].filter(Boolean).join(" \xB7 "));
+  const byline = meta.length ? meta : [spec.author, spec.date].filter(Boolean);
+  text2(ctx, cover ? byline.join("    /    ") : item.contact, inset, height * 0.8, width, height * 0.14, 14, { color: t.accent, align });
 }
-function drawSection(slide, theme, item, spec, index) {
-  setSlideBackground(slide, color(theme.dark));
-  addCircle(slide, theme, { x: 9.9, y: 0.6, w: 3.2, h: 3.2, fill: theme.darkSoft });
-  const number = textOf(item.number || String(index).padStart(2, "0"));
-  addText(slide, theme, {
-    x: 9,
-    y: 1.05,
-    w: 3.5,
-    h: 1.2,
-    text: number,
-    size: 96,
-    bold: true,
-    color: theme.darkSoft,
-    align: "right"
-  });
-  addText(slide, theme, {
-    x: MARGIN,
-    y: 2.24,
-    w: 6,
-    h: 0.3,
-    text: "PART " + number,
-    size: 10.5,
-    bold: true,
-    color: theme.accentLight,
-    spacing: 200
-  });
-  if (item.kicker) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: 2.5,
-      w: 8,
-      h: 0.3,
-      text: textOf(item.kicker),
-      size: 11,
-      bold: true,
-      color: theme.accentLight,
-      spacing: 160
-    });
-  }
-  addRule(slide, theme, { x: MARGIN, y: 2.62, w: 0.9, h: 0.07, fill: theme.accent });
-  addText(slide, theme, {
-    x: MARGIN,
-    y: 2.86,
-    w: 8.4,
-    h: 1.2,
-    text: textOf(item.title),
-    size: titleSize(item.title, 40),
-    bold: true,
-    color: theme.onDark,
-    name: "pb-title"
-  });
-  if (item.subtitle) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: 4.12,
-      w: 7.8,
-      h: 0.8,
-      text: textOf(item.subtitle),
-      size: 16,
-      color: theme.onDarkMuted
-    });
-  }
-}
-function drawAgenda(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || "\u76EE\u5F55", title: item.title || "\u5185\u5BB9\u6982\u89C8", deckTitle, page: index + 1 });
-  const items = normalizeItems(item.items).slice(0, 6);
-  const columns = items.length >= 3 ? 2 : 1;
-  const rows = Math.ceil(items.length / columns) || 1;
-  const columnWidth = columns === 2 ? (CONTENT_W - 0.6) / 2 : CONTENT_W;
-  const rowHeight = clamp(4.35 / Math.max(rows, 1), 1.05, 1.8, 1.2);
-  items.forEach((entry, itemIndex) => {
-    const column = itemIndex % columns;
-    const row = Math.floor(itemIndex / columns);
-    const x = MARGIN + column * (columnWidth + 0.6);
-    const y = CONTENT_TOP + row * rowHeight;
-    addText(slide, theme, {
-      x,
-      y: y + 0.06,
-      w: 0.62,
-      h: 0.34,
-      text: String(itemIndex + 1).padStart(2, "0"),
-      size: 14,
-      bold: true,
-      color: theme.accent,
-      spacing: 80
-    });
-    addText(slide, theme, {
-      x: x + 0.62,
-      y: y + 0.02,
-      w: columnWidth - 0.7,
-      h: 0.4,
-      text: entry.title,
-      size: 17,
-      bold: true,
-      color: theme.ink
-    });
-    if (entry.note) {
-      addText(slide, theme, {
-        x: x + 0.62,
-        y: y + 0.42,
-        w: columnWidth - 0.7,
-        h: 0.3,
-        text: entry.note,
-        size: 10.5,
-        color: theme.muted
-      });
-    }
-    addShape(slide, theme, {
-      x,
-      y: y + rowHeight - 0.12,
-      w: columnWidth,
-      h: 8e-3,
-      fill: theme.line
-    });
-  });
-}
-function drawBullets(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, {
-    kicker: item.kicker || "",
-    title: item.title || "",
-    deckTitle,
-    page: index + 1
-  });
-  const bullets = normalizeItems(item.bullets || item.items);
-  const takeaway = textOf(item.takeaway);
-  const available = takeaway ? 3.15 : 4.5;
-  const rowHeight = bullets.length ? Math.min(1.12, available / bullets.length) : 0.9;
-  bullets.slice(0, 6).forEach((entry, bulletIndex) => {
-    const y = CONTENT_TOP + bulletIndex * rowHeight;
-    addShape(slide, theme, {
-      x: MARGIN + 0.02,
-      y: y + 0.14,
-      w: 0.13,
-      h: 0.13,
-      fill: theme.accent
-    });
-    addText(slide, theme, {
-      x: MARGIN + 0.34,
-      y,
-      w: CONTENT_W - 0.4,
-      h: 0.5,
-      text: entry.title,
-      size: entry.title.length > 34 ? 14 : rowHeight < 0.85 ? 15 : 16.5,
-      bold: false,
-      color: theme.ink
-    });
-    if (entry.note) {
-      addText(slide, theme, {
-        x: MARGIN + 0.34,
-        y: y + 0.44,
-        w: CONTENT_W - 0.4,
-        h: 0.3,
-        text: entry.note,
-        size: 10.5,
-        color: theme.muted
-      });
-    }
-  });
+function drawList(ctx, item, x = MARGIN, width = CONTENT_W, y = TOP, height = HEIGHT) {
+  const { theme: t } = ctx;
+  const agenda = item.type === "agenda";
+  const narrow = item.type === "image";
+  const takeaway = item.type === "bullets" ? item.takeaway : "";
   if (takeaway) {
-    addShape(slide, theme, { x: MARGIN, y: 5.42, w: CONTENT_W, h: 1.12, fill: theme.accentSoft });
-    addText(slide, theme, {
-      x: MARGIN + 0.3,
-      y: 5.6,
-      w: 2.6,
-      h: 0.3,
-      text: "KEY TAKEAWAY",
-      size: 9.5,
-      bold: true,
-      color: theme.accent,
-      spacing: 160
-    });
-    addText(slide, theme, {
-      x: MARGIN + 0.3,
-      y: 5.88,
-      w: CONTENT_W - 0.6,
-      h: 0.5,
-      text: takeaway,
-      size: 13.5,
-      bold: true,
-      color: theme.ink
-    });
+    height -= 1.04;
+    rect(ctx, x, BOTTOM - 0.88, width, 0.88, t.accentSoft);
+    rect(ctx, x, BOTTOM - 0.88, 0.055, 0.88, t.accent);
+    text2(ctx, takeaway, x + 0.26, BOTTOM - 0.84, width - 0.48, 0.8, 17, { bold: true });
   }
-}
-function drawCards(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || "", title: item.title || "", deckTitle, page: index + 1 });
-  const cards = normalizeItems(item.cards).slice(0, 4);
-  const count = Math.max(1, cards.length);
-  const columns = count <= 4 ? count : 2;
-  const rows = Math.ceil(count / columns);
-  const gap = 0.26;
-  const width = (CONTENT_W - gap * (columns - 1)) / columns;
-  const height = Math.min(3.1, (4.5 - gap * (rows - 1)) / rows);
-  cards.slice(0, 8).forEach((card, cardIndex) => {
-    const column = cardIndex % columns;
-    const row = Math.floor(cardIndex / columns);
-    const x = MARGIN + column * (width + gap);
-    const y = CONTENT_TOP + row * (height + gap);
-    addShape(slide, theme, { x, y, w: width, h: height, fill: theme.surface, shadow: true });
-    addShape(slide, theme, { x, y, w: width, h: 0.06, fill: theme.accent });
-    addText(slide, theme, {
-      x: x + 0.28,
-      y: y + 0.3,
-      w: width - 0.5,
-      h: 0.3,
-      text: String(cardIndex + 1).padStart(2, "0"),
-      size: 11,
-      bold: true,
-      color: theme.accent,
-      spacing: 100
-    });
-    addText(slide, theme, {
-      x: x + 0.28,
-      y: y + 0.64,
-      w: width - 0.5,
-      h: 0.46,
-      text: card.title,
-      size: 18,
-      bold: true,
-      color: theme.ink
-    });
-    if (card.note) {
-      addText(slide, theme, {
-        x: x + 0.28,
-        y: y + 1.16,
-        w: width - 0.5,
-        h: height - 1.3,
-        text: card.note,
-        size: 11.5,
-        color: theme.muted,
-        lineSpacing: 1.2
-      });
-    }
+  const cols = agenda && item.entries.length >= 4 ? 2 : 1;
+  const rows = Math.ceil(item.entries.length / cols) || 1;
+  const colW = (width - (cols - 1) * 0.54) / cols;
+  const rowH = Math.min(1.68, height / rows);
+  const inset = narrow ? 0.42 : 0.78;
+  const start = y + (height - rowH * rows) / 2;
+  item.entries.forEach((entry, i) => {
+    const left = x + i % cols * (colW + 0.54);
+    const top = start + Math.floor(i / cols) * rowH;
+    if (i >= cols) rect(ctx, left, top, colW, 0.01, t.line);
+    const titleH = entry.note ? rowH * 0.46 : rowH - 0.09;
+    const titleY = top + (entry.note ? 0.04 : 0.045);
+    text2(
+      ctx,
+      serial(i + item.offset + 1),
+      left,
+      titleY,
+      inset - 0.09,
+      titleH,
+      narrow ? 12 : 18,
+      { color: t.accent, bold: true }
+    );
+    text2(ctx, entry.title, left + inset, titleY, colW - inset, titleH, narrow ? 16 : 21, { bold: Boolean(entry.note || agenda) });
+    if (entry.note) text2(
+      ctx,
+      entry.note,
+      left + inset,
+      titleY + titleH,
+      colW - inset,
+      rowH - titleH - 0.08,
+      narrow ? 13 : 15,
+      { color: t.muted, anchor: "top" }
+    );
   });
 }
-function drawKpi(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || "", title: item.title || "", deckTitle, page: index + 1 });
-  const stats = normalizeItems(item.items).slice(0, 4);
-  const count = Math.max(1, stats.length);
-  const gap = 0.26;
-  const width = (CONTENT_W - gap * (count - 1)) / count;
-  stats.forEach((stat, statIndex) => {
-    const x = MARGIN + statIndex * (width + gap);
-    addShape(slide, theme, { x, y: 2.15, w: width, h: 3, fill: theme.surface, shadow: true });
-    addShape(slide, theme, { x: x + 0.28, y: 2.42, w: 0.4, h: 0.05, fill: theme.accent });
-    addText(slide, theme, {
-      x: x + 0.28,
-      y: 2.62,
-      w: width - 0.5,
-      h: 0.95,
-      text: stat.value || stat.title,
-      size: 44,
-      bold: true,
-      color: theme.accent
-    });
-    addText(slide, theme, {
-      x: x + 0.28,
-      y: 3.92,
-      w: width - 0.5,
-      h: 0.36,
-      text: stat.value ? stat.title : "",
-      size: 13,
-      bold: true,
-      color: theme.ink
-    });
-    if (stat.note) {
-      addText(slide, theme, {
-        x: x + 0.28,
-        y: 4.32,
-        w: width - 0.5,
-        h: 0.6,
-        text: stat.note,
-        size: 10,
-        color: theme.muted,
-        lineSpacing: 1.15
-      });
-    }
+function drawCards(ctx, item) {
+  const t = ctx.theme;
+  const count = item.entries.length;
+  const cols = count === 4 ? 2 : count;
+  const gap = 0.25;
+  const width = (CONTENT_W + gap) / cols - gap;
+  const height = count === 4 ? (HEIGHT - gap) / 2 : 3.64;
+  item.entries.forEach((card, i) => {
+    const x = MARGIN + i % cols * (width + gap);
+    const y = TOP + (count === 4 ? Math.floor(i / cols) * (height + gap) : 0.46);
+    rect(ctx, x, y, width, height, t.surface);
+    rect(ctx, x, y, width, 0.045, t.accent);
+    text2(ctx, serial(item.offset + i + 1), x + 0.24, y + 0.18, width - 0.48, 0.41, 16, { bold: true, color: t.accent });
+    text2(ctx, card.title, x + 0.24, y + 0.62, width - 0.48, count === 4 ? 0.58 : 0.94, 23, { bold: true });
+    const body = count === 4 ? 1.25 : 1.68;
+    text2(ctx, card.note, x + 0.24, y + body, width - 0.48, height - body - 0.13, 16, { color: t.muted, anchor: "top" });
   });
 }
-function drawTable(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || "", title: item.title || "", deckTitle, page: index + 1 });
-  const headers = Array.isArray(item.headers) ? item.headers.map(textOf) : [];
-  const rows = Array.isArray(item.rows) ? item.rows.map((row) => Array.isArray(row) ? row.map(textOf) : [textOf(row)]) : [];
-  const all = headers.length ? [headers, ...rows] : rows;
-  if (!all.length) {
-    addText(slide, theme, { x: MARGIN, y: 2.3, w: 8, h: 0.4, text: "\uFF08\u65E0\u8868\u683C\u6570\u636E\uFF09", size: 13, color: theme.muted });
-    return;
+function drawKpi(ctx, item) {
+  const [main, ...others] = item.entries;
+  if (!main) return;
+  const t = ctx.theme;
+  const width = !others.length ? CONTENT_W : others.length === 1 ? (CONTENT_W - 0.28) / 2 : 5.26;
+  const align = "center";
+  function featured(stat, x2, primary) {
+    rect(ctx, x2, TOP, width, HEIGHT, primary ? t.darkAlt : t.surface);
+    const left = x2 + 0.24;
+    const span = width - 0.48;
+    text2(ctx, stat.value || stat.title, left, TOP + 0.74, span, 1.65, 68, { bold: true, align, color: primary ? t.onDark : t.accent });
+    if (stat.value) text2(ctx, stat.title, left, TOP + 2.46, span, 0.68, 22, { bold: true, align, color: primary ? t.accentLight : t.ink });
+    text2(ctx, stat.note, left, TOP + 3.24, span, 1.06, 15, { align, color: primary ? t.onDarkMuted : t.muted });
   }
-  const columns = all.reduce((max2, row) => Math.max(max2, row.length), 0);
-  const rowCount = all.length;
-  const rowHeight = rowCount > 8 ? 0.4 : rowCount > 5 ? 0.46 : 0.52;
-  const height = rowHeight * rowCount;
-  const ratios = Array.isArray(item.widths) && item.widths.length === columns ? item.widths.map((value) => Math.max(0.5, Number(value) || 1)) : new Array(columns).fill(1);
-  const ratioSum = ratios.reduce((sum, value) => sum + value, 0);
-  const widths = ratios.map((value) => Math.floor(CONTENT_W * value / ratioSum));
-  widths[widths.length - 1] = CONTENT_W - widths.slice(0, -1).reduce((sum, value) => sum + value, 0);
-  const table = addSlideTable(slide, {
-    x: inches(MARGIN),
-    y: inches(CONTENT_TOP),
-    w: inches(CONTENT_W),
-    h: inches(height),
-    rows: all,
-    colWidths: widths.map((value) => inches(value)),
-    rowHeights: new Array(rowCount).fill(inches(rowHeight)),
+  featured(main, MARGIN, true);
+  if (!others.length) return;
+  if (others.length === 1) return featured(others[0], RIGHT - width, false);
+  const h = HEIGHT / others.length;
+  const x = MARGIN + width + 0.53;
+  others.forEach((stat, i) => {
+    const y = TOP + i * h;
+    if (i) rect(ctx, x, y, RIGHT - x, 0.01, t.line);
+    text2(ctx, stat.value || stat.title, x, y + 0.1, 2.64, h - 0.2, 34, { bold: true, color: t.accent });
+    const mid = y + h / 2;
+    if (stat.value) text2(ctx, stat.title, x + 2.82, mid - (stat.note ? 0.6 : 0.3), RIGHT - x - 2.82, 0.6, 18, { bold: true });
+    text2(ctx, stat.note, x + 2.82, mid, RIGHT - x - 2.82, 0.66, 14, { color: t.muted });
+  });
+}
+function drawProcess(ctx, item) {
+  const t = ctx.theme;
+  const gap = 0.28;
+  const width = (CONTENT_W + gap) / item.entries.length - gap;
+  const y = item.entries.some((step) => step.note) ? 2.3 : 3.02;
+  item.entries.forEach((step, i) => {
+    const x = MARGIN + (width + gap) * i;
+    const nodeX = x + (width - 0.74) / 2;
+    if (i < item.entries.length - 1) rect(ctx, nodeX + 0.89, y + 0.26, width + gap - 1.04, 0.22, t.accent, "rightArrow");
+    rect(ctx, nodeX, y, 0.74, 0.74, t.accent, "ellipse");
+    text2(ctx, serial(item.offset + i + 1), nodeX, y, 0.74, 0.74, 18, { align: "center", bold: true, color: t.onDark });
+    text2(ctx, step.title, x, y + 1.06, width, 0.87, 20, { bold: true, align: "center" });
+    text2(ctx, step.note, x, y + 2, width, 1.87, 15, { color: t.muted, anchor: "top", align: "center" });
+  });
+}
+function drawTable(ctx, item, x = MARGIN, y = TOP, w = CONTENT_W) {
+  const t = ctx.theme;
+  const { rows, size, heights, widths, hasHeader } = item.table;
+  const height = heights.reduce((sum, h) => sum + h, 0);
+  const table = addSlideTable(ctx.slide, {
+    ...bounds(x, y, w, height),
+    rows,
+    colWidths: widths.map((w2) => inches(w2)),
+    rowHeights: heights.map((h) => inches(h)),
     firstRow: false,
     bandRow: false
   });
-  try {
-    setTableStyleId(table, TABLE_NO_STYLE);
-  } catch {
-  }
-  const cells = getTableCells(table);
-  const headerSize = columns > 6 ? 10 : 11.5;
-  const bodySize = rowCount > 8 ? 9.5 : columns > 6 ? 10 : 11;
-  for (let row = 0; row < cells.length; row += 1) {
-    const isHeader = headers.length > 0 && row === 0;
-    for (let column = 0; column < cells[row].length; column += 1) {
-      const cell = cells[row][column];
-      setTableCellFill(cell, color(isHeader ? theme.dark : row % 2 === 0 ? theme.surface : theme.canvas));
+  setTableStyleId(table, TABLE_NO_STYLE);
+  getTableCells(table).forEach((cells, i) => {
+    const header = hasHeader && i === 0;
+    cells.forEach((cell, col) => {
+      setTableCellFill(cell, color2(header ? t.darkAlt : i % 2 ? t.canvas : t.surface));
       setTableCellTextFormat(cell, {
         font: "Arial",
-        fontEastAsian: "Microsoft YaHei",
-        size: isHeader ? headerSize : bodySize,
-        bold: isHeader,
-        color: color(isHeader ? "#FFFFFF" : theme.ink)
+        fontEastAsian: ctx.font,
+        size,
+        bold: header,
+        color: color2(header ? t.onDark : t.ink)
       });
-      setTableCellAlignment(cell, isHeader || column > 0 ? "center" : "left");
+      setTableCellMargins(cell, { left: inches(0.09), right: inches(0.09), top: inches(0.04), bottom: inches(0.04) });
+      setTableCellAlignment(cell, col ? "center" : "left");
       setTableCellAnchor(cell, "center");
-      if (!isHeader) {
-        try {
-          setTableCellBorders(cell, { bottom: { color: theme.line, widthEmu: 6350 } });
-        } catch {
-        }
+      setTableCellBorders(cell, { bottom: { color: color2(t.line), widthEmu: 6350 } });
+    });
+  });
+  text2(ctx, item.note, x, y + height + 0.1, w, 0.38, 12, { color: t.muted });
+}
+function drawVisual(ctx, item) {
+  const t = ctx.theme;
+  const chart = item.type === "chart";
+  const aside = !chart && item.entries.length;
+  const w = aside ? 7.08 : CONTENT_W;
+  const caption = item.caption || item.note;
+  const h = HEIGHT - (caption ? 0.48 : 0) - (item.takeaway ? 0.9 : 0);
+  if (chart) {
+    addSlideChart(ctx.slide, { ...bounds(MARGIN, TOP, w, h), spec: chartSpec(item.chart, t, ctx.font), name: "pb-chart" });
+  } else {
+    picture2(ctx, item, MARGIN, TOP, w, h);
+    if (aside) drawList(ctx, item, MARGIN + w + 0.48, CONTENT_W - w - 0.48, TOP, h);
+  }
+  text2(ctx, caption, MARGIN, TOP + h + 0.04, CONTENT_W, 0.4, 12, { color: t.muted });
+  if (item.takeaway) {
+    rect(ctx, MARGIN, BOTTOM - 0.77, CONTENT_W, 0.77, t.accentSoft);
+    text2(ctx, item.takeaway, MARGIN + 0.2, BOTTOM - 0.77, CONTENT_W - 0.4, 0.77, 16, { bold: true });
+  }
+}
+function drawBlock(ctx, block, box) {
+  const { x, y, w, h } = box;
+  const t = ctx.theme;
+  if (block.type === "chart") {
+    const chart = chartSpec(block.chart, t, ctx.font);
+    addSlideChart(ctx.slide, { ...bounds(x, y, w, h), spec: chart, name: block.name || "pb-chart" });
+  } else if (block.type === "table") {
+    if (!block.table) {
+      const pages = tablePages({ ...block, note: "" }, w, h);
+      if (pages.length !== 1) throw new Error("\u8868\u683C\u653E\u4E0D\u4E0B\uFF0C\u8BF7\u6269\u5927\u533A\u57DF\u6216\u4F7F\u7528\u81EA\u52A8\u5206\u9875");
+      block = pages[0];
+    }
+    drawTable(ctx, block, x, y, w);
+  } else drawElement(ctx, block, box);
+}
+function drawCanvas(ctx, item) {
+  if (!Array.isArray(item.elements) || !item.elements.length) throw new Error("\u81EA\u7531\u753B\u5E03\u9700\u8981\u81F3\u5C11\u4E00\u4E2A\u5143\u7D20");
+  const textBoxes = [];
+  item.elements.forEach((el, i) => {
+    try {
+      const { x, y, w, h } = el;
+      if (![x, y, w, h].every((v) => Number.isFinite(v) && v >= 0) || x + w > 100.00001 || y + h > 100.00001 || el.type !== "line" && (!w || !h)) {
+        throw new Error("\u5143\u7D20\u8D85\u51FA\u9875\u9762\u6216\u7F3A\u5C11\u4F4D\u7F6E\u5C3A\u5BF8\uFF0C\u8BF7\u6309\u9875\u9762\u5BBD\u9AD8\u7684\u767E\u5206\u6BD4\u8C03\u6574");
       }
-    }
-  }
-  if (item.note) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: Math.min(CONTENT_TOP + height + 0.18, 6.5),
-      w: CONTENT_W,
-      h: 0.3,
-      text: textOf(item.note),
-      size: 9.5,
-      color: theme.muted
-    });
-  }
-}
-function drawProcess(slide, theme, item, spec, index, deckTitle) {
-  addChrome(slide, theme, { kicker: item.kicker || "", title: item.title || "", deckTitle, page: index + 1 });
-  const steps = normalizeItems(item.steps).slice(0, 5);
-  const count = Math.max(1, steps.length);
-  const gap = 0.3;
-  const width = (CONTENT_W - gap * (count - 1)) / count;
-  if (count > 1) {
-    addSlideLine(slide, {
-      from: { x: inches(MARGIN + 0.4), y: inches(2.62) },
-      to: { x: inches(MARGIN + CONTENT_W - 0.4), y: inches(2.62) },
-      color: color(theme.line),
-      widthEmu: 19050
-    });
-  }
-  steps.forEach((step, stepIndex) => {
-    const x = MARGIN + stepIndex * (width + gap);
-    addCircle(slide, theme, { x: x + 0.16, y: 2.34, w: 0.56, h: 0.56, fill: theme.accent });
-    addText(slide, theme, {
-      x: x + 0.16,
-      y: 2.34,
-      w: 0.56,
-      h: 0.56,
-      text: String(stepIndex + 1),
-      size: 14,
-      bold: true,
-      color: "#FFFFFF",
-      align: "center",
-      anchor: "center"
-    });
-    addText(slide, theme, {
-      x,
-      y: 3.12,
-      w: width,
-      h: 0.4,
-      text: step.title,
-      size: 15,
-      bold: true,
-      color: theme.ink
-    });
-    if (step.note) {
-      addText(slide, theme, {
-        x,
-        y: 3.56,
-        w: width,
-        h: 1.5,
-        text: step.note,
-        size: 10.5,
-        color: theme.muted,
-        lineSpacing: 1.18
-      });
+      if (el.type === "text") {
+        const other = textBoxes.find((b) => Math.min(b.x + b.w, x + w) - Math.max(b.x, x) > 0.5 && Math.min(b.y + b.h, y + h) - Math.max(b.y, y) > 0.5);
+        if (other) ctx.warnings.push("\u7B2C " + (ctx.index + 1) + " \u9875\u7B2C " + other.ordinal + " \u548C\u7B2C " + (i + 1) + " \u4E2A\u6587\u672C\u6846\u6709\u4EA4\u53E0\uFF0C\u8BF7\u6838\u5BF9\u6587\u5B57\u4F4D\u7F6E");
+        textBoxes.push({ x, y, w, h, ordinal: i + 1 });
+      }
+      drawBlock(ctx, el, { x: x * ctx.size.w / 100, y: y * ctx.size.h / 100, w: w * ctx.size.w / 100, h: h * ctx.size.h / 100 });
+    } catch (error) {
+      throw new Error("\u7B2C " + (i + 1) + " \u4E2A\u5143\u7D20\uFF0C" + error.message);
     }
   });
 }
-function drawClosing(slide, theme, item, spec) {
-  setSlideBackground(slide, color(theme.dark));
-  addCircle(slide, theme, { x: -1.2, y: 4.6, w: 4.2, h: 4.2, fill: theme.darkSoft });
-  addCircle(slide, theme, { x: 10.4, y: -1.4, w: 4.6, h: 4.6, fill: theme.darkAlt });
-  addRule(slide, theme, { x: MARGIN, y: 1.05, w: 0.9, h: 0.08, fill: theme.accent });
-  addText(slide, theme, {
-    x: MARGIN,
-    y: 2.55,
-    w: 10.4,
-    h: 1.2,
-    text: item.title || "\u8C22\u8C22",
-    size: titleSize(item.title || "\u8C22\u8C22", 46),
-    bold: true,
-    color: theme.onDark,
-    name: "pb-title"
-  });
-  if (item.subtitle) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: 3.95,
-      w: 10.4,
-      h: 0.8,
-      text: textOf(item.subtitle),
-      size: 18,
-      color: theme.onDarkMuted
-    });
+function drawComposition(ctx, item) {
+  const { area, boxes, heading, top, subtitle, caption, foot } = item.composition;
+  const t = ctx.theme;
+  const { x: left, w: width } = area;
+  text2(ctx, item.kicker, left, 0.29, width, 0.39, 13, { bold: true, color: t.accent, name: "pb-kicker" });
+  text2(ctx, item.title, left, top, width, heading, 32, { bold: true, name: "pb-title" });
+  text2(ctx, item.subtitle, left, top + heading, width, subtitle, 17, { color: t.muted });
+  for (const box of boxes) {
+    const { block, x, y, w, h } = box;
+    if (block.type === "metric") {
+      const label = block.label ?? block.title;
+      const note = block.text ?? block.note;
+      const labelH = label ? lineCount(String(label), w, 18) * 0.365 : 0;
+      const noteH = note ? lineCount(String(note), w, 15) * 0.305 : 0;
+      const valueH = Math.min(2.2, h - labelH - noteH - 0.18);
+      const start = y + (h - valueH - labelH - noteH - 0.18) / 2;
+      text2(ctx, block.value, x, start, w, valueH, 78, { bold: true, color: block.color || t.accent });
+      text2(ctx, label, x, start + valueH + 0.09, w, labelH, 18, { bold: true });
+      text2(ctx, note, x, start + valueH + labelH + 0.18, w, noteH, 15, { color: t.muted });
+    } else if (block.type === "text") {
+      const titleH = block.title ? lineCount(String(block.title), w, 22) * 0.45 : 0;
+      const bodySize = block.size || (boxes.length === 1 ? 34 : 18);
+      const bodyH = block.text ? Math.min(h - titleH - (titleH ? 0.14 : 0), lineCount(block.text, w, bodySize) * bodySize * 1.46 / 72) : 0;
+      const start = y + Math.max(0, (h - titleH - bodyH - 0.14) / 2);
+      text2(ctx, block.title, x, start, w, titleH, 22, { bold: true, color: block.color || t.accent });
+      text2(ctx, block.text, x, start + titleH + (titleH ? 0.14 : 0), w, bodyH, bodySize, { bold: block.bold, color: block.color, align: block.align });
+    } else drawBlock(ctx, block, box);
   }
-  if (item.contact) {
-    addText(slide, theme, {
-      x: MARGIN,
-      y: 5.35,
-      w: 10.4,
-      h: 0.35,
-      text: textOf(item.contact),
-      size: 12,
-      color: theme.onDarkMuted
-    });
+  const captionH = caption ? lineCount(String(caption), width, 12) * 12 * 1.46 / 72 : 0;
+  const base = area.y + area.h + 0.13;
+  text2(ctx, caption, left, base, width, captionH, 12, { color: t.muted });
+  if (item.takeaway) {
+    rect(ctx, left, base + captionH + 0.08, width, 0.015, t.line);
+    text2(ctx, item.takeaway, left, base + captionH + 0.18, width, foot - captionH - 0.18, 17, { bold: true });
   }
+  const page = ctx.spec.pageNumbers ? ctx.index + 1 + " / " + ctx.count : item.part;
+  text2(ctx, page, left, ctx.size.h - 0.47, width, 0.27, 11, { color: t.muted, align: "right", name: "pb-page" });
 }
+var drawers = {
+  agenda: drawList,
+  bullets: drawList,
+  cards: drawCards,
+  kpi: drawKpi,
+  process: drawProcess,
+  table: drawTable,
+  image: drawVisual,
+  chart: drawVisual
+};
 async function renderDeck(spec, options = {}) {
-  const source = spec && typeof spec === "object" ? spec : {};
-  const theme = themeOf(source, options);
-  const deckTitle = textOf(source.title || "\u6F14\u793A\u6587\u7A3F");
-  const slides = normalizeSlides(source);
-  if (source.autoCover !== false && source.title && slides[0] && slides[0].type !== "cover" && slides[0].type !== "section") {
-    slides.unshift({ type: "cover", title: textOf(source.title), subtitle: textOf(source.subtitle) });
-  }
+  const requested = options.theme || spec.theme || "consulting";
+  if (!Object.hasOwn(THEMES, requested)) throw new Error("\u672A\u77E5 PPT \u4E3B\u9898\uFF1A" + requested);
+  const base = THEMES[requested];
+  const size = pageSize(spec.ratio);
+  const warnings = [];
+  const author = textOf(spec.author || options.author || "iuniva");
+  const wide = Math.abs(size.w - SLIDE_W) < 1e-4;
+  const slides = planSlides(spec, (item) => compose(item, size), !wide);
   const presentation = createPresentation({ size: "16:9" });
+  if (!wide) setSlideSize(presentation, { width: inches(size.w), height: inches(size.h) });
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z");
-  try {
-    setCoreProperties(presentation, {
-      title: deckTitle,
-      subject: source.subtitle ? String(source.subtitle) : null,
-      creator: source.author ? String(source.author) : options.author || "iuniva",
-      lastModifiedBy: source.author ? String(source.author) : options.author || "iuniva",
-      created: stamp,
-      modified: stamp
-    });
-  } catch {
-  }
-  const blank = findSlideLayoutByType(presentation, "blank");
+  setCoreProperties(presentation, {
+    title: textOf(spec.title || "\u6F14\u793A\u6587\u7A3F"),
+    subject: spec.subtitle ? textOf(spec.subtitle) : null,
+    creator: author,
+    lastModifiedBy: author,
+    created: stamp,
+    modified: stamp
+  });
+  const layout = findSlideLayoutByType(presentation, "blank");
   slides.forEach((item, index) => {
-    const slide = addSlide(presentation, { layout: blank });
-    setSlideBackground(slide, color(theme.canvas));
-    if (item.type === "cover") drawCover(slide, theme, item, source);
-    else if (item.type === "section") drawSection(slide, theme, item, source, index);
-    else if (item.type === "agenda") drawAgenda(slide, theme, item, source, index, deckTitle);
-    else if (item.type === "cards") drawCards(slide, theme, item, source, index, deckTitle);
-    else if (item.type === "kpi") drawKpi(slide, theme, item, source, index, deckTitle);
-    else if (item.type === "table") drawTable(slide, theme, item, source, index, deckTitle);
-    else if (item.type === "process") drawProcess(slide, theme, item, source, index, deckTitle);
-    else if (item.type === "closing") drawClosing(slide, theme, item, source);
-    else drawBullets(slide, theme, item, source, index, deckTitle);
-    if (item.notes) {
-      try {
-        appendSlideNotes(slide, textOf(item.notes));
-      } catch {
+    const slide = addSlide(presentation, { layout });
+    const theme = pageColors(base, item, spec);
+    const ctx = {
+      slide,
+      theme,
+      index,
+      count: slides.length,
+      spec,
+      author,
+      size,
+      warnings,
+      readImage: options.readImage,
+      font: item.font || spec.font || options.font || "Microsoft YaHei"
+    };
+    try {
+      setSlideBackground(slide, color2(theme.canvas));
+      if (item.type === "canvas") drawCanvas(ctx, item);
+      else if (item.type === "auto") drawComposition(ctx, item);
+      else if (["cover", "section", "closing"].includes(item.type)) drawDivider(ctx, item);
+      else {
+        if (!Object.hasOwn(drawers, item.type)) throw new Error("\u672A\u77E5\u7248\u5F0F\uFF1A" + item.type);
+        drawChrome(ctx, item);
+        drawers[item.type](ctx, item);
       }
+      if (item.notes) appendSlideNotes(slide, textOf(item.notes));
+    } catch (error) {
+      throw new Error("\u5E7B\u706F\u7247\u7B2C " + (index + 1) + " \u9875\uFF1A" + error.message);
     }
   });
+  options.onPlan?.({ slides: slides.length, notes: slides.filter((page) => page.notes).length, warnings });
   return savePresentation(presentation);
 }
 // Annotate the CommonJS export names for ESM import in node:

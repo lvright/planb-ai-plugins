@@ -10,11 +10,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp } from '../../hooks.js'
 import {
-  Badge, Button, DataTable, DescriptionList, EmptyState, ErrorBlock, Field, FormGrid, Input, Kpi,
+  Badge, Button, DataTable, DescriptionList, Drawer, EmptyState, ErrorBlock, Field, FormGrid, Input, Kpi,
   PageHeader, Progress, Section, Select, StatusBadge, Tabs,
 } from '../../ui.jsx'
+import { useFocusDetail } from '../../focus.js'
 import { Icon } from '../../icons.jsx'
 import { date, money, periodLabel, qty, today } from '../../format.js'
+import { useActionGate } from '../../action-visibility.js'
 import { ClosedPeriodNotice, usePeriodGuard } from '../supply/kit.jsx'
 
 const DEFECT_TYPE_OPTIONS = [
@@ -86,6 +88,7 @@ function ScanReportPanel(props) {
   const { tab, onTab } = props || {}
   const { currentPeriod, toast, navigate, bootstrap } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate()
 
   const [scan, setScan] = useState('')
   const [selectedId, setSelectedId] = useState(0)
@@ -145,6 +148,8 @@ function ScanReportPanel(props) {
   const workers = workersOf(masterQuery.data)
   const workerOptions = workers
   const orderClosed = detailRow ? guard.isClosed(detailRow.period) : false
+  const reportDatePeriod = today().slice(0, 7)
+  const reportDateClosed = guard.isClosed(reportDatePeriod)
   const orderLoading = detailQuery.loading && !detailRow
   const reportedOfCurrent = operationReported(currentOperation)
   const remainingOfCurrent = detailRow && currentOperation
@@ -216,6 +221,9 @@ function ScanReportPanel(props) {
 
   const submit = async () => {
     setError('')
+    if (!canWrite) { setError('当前操作员没有业务单据写权限，不能报工。'); return }
+    if (guard.currentClosed) { setError('当前期间 ' + currentPeriod + ' 已结账，不能报工。'); return }
+    if (reportDateClosed) { setError(reportDatePeriod + ' 期间已结账，不能报工。'); return }
     if (!detailRow) { setError('请先选择待报工工单。'); return }
     if (orderClosed) { setError(detailRow.period + ' 期间已结账，不能报工。'); return }
     if (!currentOperation) { setError('该工单所有工序已完工，请在工单中心完工或关闭工单。'); return }
@@ -309,7 +317,11 @@ function ScanReportPanel(props) {
   ]
 
   const hasOperator = workers.length > 0
-  const canSubmit = Boolean(detailRow) && !orderClosed && Boolean(currentOperation) && !busy
+  // 提交动作统一走动作可见性：无写权限、当前期间 / 日期期间 / 工单期间已结账、无当前工序时直接不显示按钮。
+  const canReport = allow({
+    statuses: ['released', 'in_progress'],
+    when: () => Boolean(currentOperation) && !guard.currentClosed && !reportDateClosed,
+  }, detailRow, { closed: orderClosed })
 
   const stepQty = (setter, value, delta, max) => {
     const next = Math.max(0, Math.min(Math.max(0, Number(max) || 0), (Number(value) || 0) + delta))
@@ -320,7 +332,7 @@ function ScanReportPanel(props) {
   const handlePanelKeyDown = (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
-      if (!busy) submit()
+      if (!busy && canReport) submit()
       return
     }
     if (event.key === 'Escape' && event.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) {
@@ -441,6 +453,8 @@ function ScanReportPanel(props) {
               </div>
 
               {orderClosed ? <div className="erp-warning-box is-warn erp-mes-alert"><Icon name="lock" size={14} />{detailRow.period} 期间已结账，该工单只读，不能报工。</div> : null}
+              {!canWrite ? <div className="erp-warning-box is-warn erp-mes-alert"><Icon name="lock" size={14} />当前操作员没有业务单据写权限，不能提交报工。</div> : null}
+              {!guard.currentClosed && reportDateClosed ? <div className="erp-warning-box is-warn erp-mes-alert"><Icon name="lock" size={14} />{reportDatePeriod} 期间已结账，不能报工。</div> : null}
               {!currentOperation ? <div className="erp-warning-box is-warn erp-mes-alert"><Icon name="check-circle" size={14} />该工单所有工序已完工，如需补报请联系计划员，或直接办理完工。</div> : null}
 
               <div className="erp-mes-optiles">
@@ -524,9 +538,9 @@ function ScanReportPanel(props) {
                   {currentOperation && Number(currentOperation.seq) === 1 ? <span className="erp-small erp-muted">首道工序报工将按 BOM 领料并生成材料凭证</span> : null}
                 </div>
                 <div className="erp-mes-actions">
-                  <span className="erp-mes-shortcut">Ctrl/⌘ + Enter 提交 · Esc 清空数量</span>
+                  {canReport ? <span className="erp-mes-shortcut">Ctrl/⌘ + Enter 提交 · Esc 清空数量</span> : null}
                   <Button variant="outline" icon="rotate-ccw" onClick={resetFormQuantities} disabled={busy}>重置</Button>
-                  <Button size="lg" variant="primary" icon="check-circle" onClick={submit} busy={busy} disabled={!canSubmit}>提交报工</Button>
+                  {canReport ? <Button size="lg" variant="primary" icon="check-circle" onClick={submit} busy={busy} disabled={busy}>提交报工</Button> : null}
                 </div>
               </div>
 
@@ -587,6 +601,7 @@ function PassStationPanel(props) {
   const { tab, onTab } = props || {}
   const { currentPeriod, toast, navigate, bootstrap } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate()
 
   const [scan, setScan] = useState('')
   const [selectedId, setSelectedId] = useState(0)
@@ -649,6 +664,11 @@ function PassStationPanel(props) {
   const remainingOfCurrent = detailRow && currentOperation ? passRemainingOf(detailRow.qty, currentOperation) : 0
   const passDateClosed = Boolean(passDate) && guard.isClosed(passDate.slice(0, 7))
   const passRows = passRowsOf(passesQuery.data)
+  // 提交过站按工单状态、当前期间、工单期间与过站日期期间判断，任一结账或无写权限时不显示按钮。
+  const canPass = allow({
+    statuses: ['released', 'in_progress'],
+    when: () => Boolean(currentOperation) && !guard.currentClosed && !passDateClosed,
+  }, detailRow, { closed: orderClosed })
 
   // 选中工单或当前工序推进后重填默认值：工位取当前工序工作中心，数量取本工序剩余数量
   useEffect(() => {
@@ -705,7 +725,7 @@ function PassStationPanel(props) {
   const handlePanelKeyDown = (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
-      if (!busy) submit()
+      if (!busy && canPass) submit()
       return
     }
     if (event.key === 'Escape' && event.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) {
@@ -733,6 +753,8 @@ function PassStationPanel(props) {
 
   const submit = async () => {
     setError('')
+    if (!canWrite) { setError('当前操作员没有业务单据写权限，不能过站。'); return }
+    if (guard.currentClosed) { setError('当前期间 ' + currentPeriod + ' 已结账，不能过站。'); return }
     if (!detailRow) { setError('请先选择待过站工单。'); return }
     if (orderClosed) { setError(detailRow.period + ' 期间已结账，不能过站。'); return }
     if (!currentOperation) { setError('该工单所有工序已完工，不能继续过站。'); return }
@@ -835,8 +857,6 @@ function PassStationPanel(props) {
     },
     { key: 'remark', title: '备注', width: 160, render: (row) => row.remark || <span className="erp-dim">—</span> },
   ]
-
-  const canSubmit = Boolean(detailRow) && !orderClosed && Boolean(currentOperation) && !busy
 
   return (
     <div onKeyDown={handlePanelKeyDown}>
@@ -947,6 +967,7 @@ function PassStationPanel(props) {
                 { label: '本工序剩余可过站', value: currentOperation ? qty(remainingOfCurrent) : '—' },
               ]} />
               {orderClosed ? <div className="erp-warning-box is-warn" style={{ marginTop: 10 }}><Icon name="lock" size={14} />{detailRow.period} 期间已结账，该工单只读，不能过站。</div> : null}
+              {!canWrite ? <div className="erp-warning-box is-warn" style={{ marginTop: 10 }}><Icon name="lock" size={14} />当前操作员没有业务单据写权限，不能提交过站。</div> : null}
               {!currentOperation ? <div className="erp-warning-box is-warn" style={{ marginTop: 10 }}><Icon name="check-circle" size={14} />该工单所有工序已完工，如需补过站请联系计划员。</div> : null}
               <div className="erp-divider" />
               <FormGrid columns={2}>
@@ -991,10 +1012,12 @@ function PassStationPanel(props) {
                   <span className="erp-muted"> / 计划 </span><b className="erp-num">{qty(detailRow.qty)}</b>
                   {currentOperation && currentOperation.work_center ? <span className="erp-muted"> · 工位默认 {currentOperation.work_center}</span> : null}
                 </div>
-                <div className="erp-mes-actions">
-                  <span className="erp-mes-shortcut">Ctrl/⌘ + Enter 提交 · Esc 恢复剩余</span>
-                  <Button variant="primary" icon="check-circle" onClick={submit} busy={busy} disabled={!canSubmit}>提交过站</Button>
-                </div>
+                {canPass ? (
+                  <div className="erp-mes-actions">
+                    <span className="erp-mes-shortcut">Ctrl/⌘ + Enter 提交 · Esc 恢复剩余</span>
+                    <Button variant="primary" icon="check-circle" onClick={submit} busy={busy} disabled={busy}>提交过站</Button>
+                  </div>
+                ) : null}
               </div>
               {error ? <div className="erp-warning-box is-danger" style={{ marginTop: 10 }}><Icon name="alert-circle" size={14} />{error}</div> : null}
 
@@ -1035,13 +1058,56 @@ function PassStationPanel(props) {
 
 /** 页面入口：页签切换只做外层包装，扫码报工面板保持挂载，切回时不丢输入与已选工单。 */
 export default function MesReportPage() {
+  const { toast } = useErp()
   const [tab, setTab] = useState('scan')
+  const [focusReport, setFocusReport] = useState(null)
+
+  // 追溯 / 上下查深链：按主键定位报工单并打开只读详情，不打断当前扫码或过站页签
+  useFocusDetail('mes-report', async (id) => {
+    try {
+      const result = await api.get('/mes/reports', { page: 1, pageSize: 500 })
+      const row = (Array.isArray(result.rows) ? result.rows : []).find((item) => Number(item.id) === Number(id))
+      if (row) setFocusReport(row)
+      else toast('未找到报工单', 'warning')
+    } catch (focusError) {
+      toast('读取报工单失败：' + (focusError && focusError.message ? focusError.message : '请稍后重试'), 'danger')
+    }
+  })
+
   return (
     <div>
       <div style={{ display: tab === 'scan' ? undefined : 'none' }}>
         <ScanReportPanel tab={tab} onTab={setTab} />
       </div>
       {tab === 'pass' ? <PassStationPanel tab={tab} onTab={setTab} /> : null}
+
+      <Drawer
+        open={Boolean(focusReport)}
+        title={focusReport ? '报工单 ' + (focusReport.number || '') : '报工单详情'}
+        subtitle="MES 报工记录（只读，来自上下查 / 追溯）"
+        onClose={() => setFocusReport(null)}
+        footer={<Button variant="ghost" onClick={() => setFocusReport(null)}>关闭</Button>}
+      >
+        {focusReport ? (
+          <DescriptionList items={[
+            { label: '报工单号', value: <span className="erp-strong">{focusReport.number || '—'}</span> },
+            { label: '工单号', value: focusReport.work_order_number || '—' },
+            { label: '成品', value: [focusReport.material_code, focusReport.material_name].filter(Boolean).join(' ') || '—' },
+            { label: '工序', value: [focusReport.operation_seq ? '#' + focusReport.operation_seq : '', focusReport.operation_name].filter(Boolean).join(' ') || '—' },
+            { label: '操作工', value: focusReport.operator_name || '—' },
+            { label: '工作中心', value: focusReport.work_center || '—' },
+            { label: '报工日期', value: date(focusReport.date) },
+            { label: '状态', value: <StatusBadge status={focusReport.status} /> },
+            { label: '良品数量', value: qty(focusReport.good_qty) },
+            { label: '不良数量', value: qty(focusReport.defect_qty) },
+            { label: '缺陷类型', value: focusReport.defect_type || '—' },
+            { label: '操作工时', value: qty(focusReport.hours) + ' h' },
+            { label: '计件工资', value: money(focusReport.piece_wage) },
+            { label: '材料成本', value: money(focusReport.material_cost) },
+            { label: '备注', value: focusReport.remark || '—' },
+          ]} />
+        ) : null}
+      </Drawer>
     </div>
   )
 }

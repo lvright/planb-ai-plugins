@@ -163,25 +163,38 @@ def main():
     out_dir = request.get('outDir') or os.path.dirname(assembly)
     os.makedirs(out_dir, exist_ok=True)
     source_path = None
+    analysis_data = None
     if analysis_path:
         analysis_dir = os.path.dirname(analysis_path)
-        candidate = os.path.join(analysis_dir, 'view-1-edges.png')
-        if os.path.exists(candidate):
-            source_path = candidate
+        try:
+            if os.path.exists(analysis_path):
+                analysis_data = json.load(open(analysis_path, 'r', encoding='utf-8'))
+                first = (analysis_data.get('views') or [{}])[0]
+                edge_name = first.get('edges') or first.get('edge')
+                if edge_name:
+                    candidate = os.path.join(analysis_dir, edge_name)
+                    if os.path.exists(candidate):
+                        source_path = candidate
+        except Exception:
+            analysis_data = None
+        if not source_path:
+            candidate = os.path.join(analysis_dir, 'view-1-edges.png')
+            if os.path.exists(candidate):
+                source_path = candidate
     if not source_path:
-        emit({'ok': False, 'error': '找不到源线框 edges.png'})
+        emit({'ok': False, 'error': '找不到源线框边缘叠加图'})
         return
     from OCP.STEPControl import STEPControl_Reader
     reader = STEPControl_Reader()
     if reader.ReadFile(assembly) != 1:
-        emit({'ok': False, 'error': 'STEP read failed'})
+        emit({'ok': False, 'error': '三维模型读取未成功'})
         return
     reader.TransferRoots()
     shape = reader.OneShape()
     regions = []
     if analysis_path and os.path.exists(analysis_path):
         try:
-            analysis_data = json.load(open(analysis_path, 'r', encoding='utf-8'))
+            analysis_data = analysis_data or json.load(open(analysis_path, 'r', encoding='utf-8'))
             if analysis_data.get('views'):
                 regions = analysis_data['views'][0].get('views') or []
         except Exception:
@@ -222,7 +235,7 @@ def main():
             if best is None or (row['chamfer'], -row['iou']) < (best['chamfer'], -best['iou']):
                 best = row
     if best is None:
-        emit({'ok': False, 'error': 'HLR 没有生成任何视图'})
+        emit({'ok': False, 'error': '模型投影没有生成可用视图'})
         return
     threshold_chamfer = float(request.get('chamferThreshold') or 0.075)
     threshold_iou = float(request.get('iouThreshold') or 0.42)
@@ -241,7 +254,7 @@ def main():
             '缺少边缘区域 %d 个，建议检查隐藏边/圆角/孔' % len(best.get('missingRegions') or []),
             '多余边缘区域 %d 个，建议检查视图方向/多余特征' % len(best.get('extraRegions') or []),
         ] if needs_review else ['边缘匹配通过']),
-        'note': '边缘比较基于源线框与 HLR 投影的归一化二值图；视图方向和遮挡仍需人工确认。',
+        'note': '对比基于源线框与模型投影轮廓；视图方向和遮挡仍需人工确认。',
     }
     open(os.path.join(out_dir, 'hlr-compare.json'), 'w', encoding='utf-8').write(json.dumps(result, ensure_ascii=False, indent=2))
     emit(result)

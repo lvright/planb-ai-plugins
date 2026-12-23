@@ -10,6 +10,7 @@ const SCHEMA = 'planb-mold/mechanism-validation/v1'
 
 /** 滑块行程相对倒扣的附加安全量：契约要求行程 ≥ 倒扣 + 3 mm。 */
 const STROKE_MARGIN_MM = 3
+const STROKE_LABEL = '滑块行程（倒扣初筛）'
 /** 滑块全行程最小许可间隙。 */
 const SLIDER_CLEARANCE_LIMIT_MM = 0.5
 /** 热喷嘴与浇口同轴允差。 */
@@ -184,26 +185,60 @@ function checkSliderStroke({ checks, sliders, designSliders, undercuts }) {
     const bad = rows.filter((row) => row.ok !== true)
     const strokes = rows.filter((row) => row.strokeMm).map((row) => round(row.strokeMm, 1))
     const summaryText = rows.map((row) => (row.missing
-      ? row.id + ' 缺少行程/倒扣字段'
+      ? row.id + ' 缺少行程或倒扣数据'
       : row.id + ' 行程 ' + round1(row.strokeMm) + ' / 倒扣 ' + round1(row.sizeMm) + ' / 要求 ≥' + round1(row.required))).join('；')
     const status = bad.length === 0 ? 'pass' : (bad.some((row) => row.missing) && bad.every((row) => row.missing) ? 'warn' : 'fail')
-    checks.push(check('slider-stroke', '滑块抽芯行程', status,
+    checks.push(check('slider-stroke', STROKE_LABEL, status,
       '滑块 ' + sliders.length + ' 组（行程清单 ' + (strokes.join(' / ') || '—') + ' mm）：' + summaryText + '；规则：行程 ≥ 倒扣 + ' + STROKE_MARGIN_MM + ' mm',
       strokes.length > 0 ? Math.min(...strokes) : null, STROKE_MARGIN_MM))
     return
   }
   if (designSliders.length > 0) {
-    checks.push(check('slider-stroke', '滑块抽芯行程', 'warn',
-      '设计有 ' + designSliders.length + ' 组滑块/斜顶，但加工计划没有 plan.sliders 运动字段（旧方案或加工计划未升级），无法校核行程'))
+    checks.push(check('slider-stroke', STROKE_LABEL, 'warn',
+      '设计有 ' + designSliders.length + ' 组滑块/斜顶，但加工计划缺少滑块/斜顶运动数据（旧方案或加工计划未升级），无法校核行程'))
     return
   }
   if (undercuts.length > 0) {
-    checks.push(check('slider-stroke', '滑块抽芯行程', 'fail',
-      '分析识别到 ' + undercuts.length + ' 处倒扣，但方案没有滑块/斜顶机构：侧向脱模未安排抽芯，需重新生成或人工确认 slider 选项',
+    checks.push(check('slider-stroke', STROKE_LABEL, 'fail',
+      '分析识别到 ' + undercuts.length + ' 处倒扣，但方案没有滑块/斜顶机构：侧向脱模未安排抽芯，需重新生成或人工确认抽芯方式',
       undercuts.length, 0))
     return
   }
-  checks.push(check('slider-stroke', '滑块抽芯行程', 'pass', '方案未检测到侧向倒扣，未触发滑块/斜顶抽芯', 0, null))
+  checks.push(check('slider-stroke', STROKE_LABEL, 'pass', '方案未检测到侧向倒扣，未触发滑块/斜顶抽芯', 0, null))
+}
+
+// 倒扣初筛只反映局部特征尺寸，实际抽芯必须退出整段侧孔。
+function checkSliderEngagement(sliders, designSliders) {
+  const id = 'slider-engagement'
+  const label = '侧型芯有效抽芯行程'
+  const missing = designSliders.filter((item) => item.kind !== 'lifter').length - sliders.length
+  if (!sliders.length && missing <= 0) return check(id, label, 'pass', '无滑块侧型芯，此项不适用')
+  const details = []
+  let status = missing > 0 ? 'warn' : 'pass'
+  if (missing > 0) details.push('加工计划缺少 ' + missing + ' 组滑块数据')
+  let worst = null
+  for (const slider of sliders) {
+    const name = text(slider.id, '滑块')
+    const { strokeMm } = slider
+    const { axisVerified, engagementMm, strokeInsufficient } = object(slider.insert)
+    if (axisVerified !== true || !Number.isFinite(engagementMm) || engagementMm <= 0
+      || !Number.isFinite(strokeMm) || strokeMm < 0) {
+      if (status === 'pass') status = 'warn'
+      details.push(name + ' 侧孔轴线、有效长度或行程未核实')
+      continue
+    }
+    const deficit = engagementMm - strokeMm
+    const failed = deficit > 0 || strokeInsufficient === true
+    if (failed) status = 'fail'
+    if (!worst || (failed && !worst.failed) || (failed === worst.failed && deficit > worst.deficit)) {
+      worst = { strokeMm, engagementMm, deficit, failed }
+    }
+    details.push(name + ' 抽芯行程 ' + strokeMm + ' mm，侧孔有效长度 ' + engagementMm + ' mm'
+      + (deficit > 0 ? '，行程不足 ' + round(deficit, 4) + ' mm' : failed ? '，加工计划仍标记行程不足' : ''))
+  }
+  const action = status === 'pass' ? '' : status === 'fail'
+    ? '。须重新设计抽芯机构，禁止按当前方案开模' : '。须复核抽芯机构，禁止按当前方案开模'
+  return check(id, label, status, details.join('。') + action, worst?.strokeMm, worst?.engagementMm)
 }
 
 function checkAnglePin({ checks, sliders, plates, footprint }) {
@@ -218,7 +253,7 @@ function checkAnglePin({ checks, sliders, plates, footprint }) {
   }
   if (pins.length === 0) {
     checks.push(check('angle-pin-clearance', '斜导柱 / 模板间隙', 'warn',
-      '滑块 ' + sliders.length + ' 组，但加工计划没有 anglePin 字段，无法校核斜导柱角度与模板孔间隙'))
+      '滑块 ' + sliders.length + ' 组，但加工计划缺少斜导柱数据，无法校核斜导柱角度与模板孔间隙'))
     return
   }
   const problems = []
@@ -594,7 +629,7 @@ function checkCooling({ checks, cooling, circuits }) {
     const width = finite(junction.widthMm, finite(size.xMm))
     const length = finite(junction.lengthMm, finite(size.yMm))
     const height = finite(junction.heightMm, finite(size.zMm))
-    if (width <= 0 || length <= 0 || height <= 0) warnings.push('集水块尺寸字段不完整')
+    if (width <= 0 || length <= 0 || height <= 0) warnings.push('集水块尺寸数据不完整')
   }
   const minClearance = clearances.length > 0 ? Math.min(...clearances) : null
   const status = problems.length > 0 ? 'fail' : (warnings.length > 0 ? 'warn' : 'pass')
@@ -630,14 +665,14 @@ function checkBom({ checks, design, plan, sliders, lifters, hotRunner, circuits,
     for (const [key, actual, label] of pairs) {
       if (summary[key] === undefined || summary[key] === null || typeof summary[key] === 'object') continue
       const expected = Math.round(finite(summary[key], 0))
-      if (expected !== actual) problems.push('design.mechanismSummary.' + key + '=' + expected + ' 与加工计划 ' + label + ' ' + actual + ' 不一致')
+      if (expected !== actual) problems.push('方案机构汇总的' + label + '数量为 ' + expected + '，与加工计划 ' + actual + ' 不一致')
     }
     const nozzleSummary = optionalNumber(hotRunnerSummary.nozzleCount)
     if (nozzleSummary !== null && nozzles.length > 0 && Math.round(nozzleSummary) !== nozzles.length) {
-      problems.push('design.mechanismSummary.hotRunner.nozzleCount=' + Math.round(nozzleSummary) + ' 与加工计划热喷嘴 ' + nozzles.length + ' 不一致')
+      problems.push('方案机构汇总的热喷嘴数量为 ' + Math.round(nozzleSummary) + '，与加工计划 ' + nozzles.length + ' 不一致')
     }
   } else {
-    warnings.push('设计没有 mechanismSummary，机构数量只能按加工计划与 BOM 对照')
+    warnings.push('设计没有机构数量汇总，机构数量只能按加工计划与物料清单对照')
   }
   if (sliders.length > 0 && sliderBom === 0) problems.push('加工计划有 ' + sliders.length + ' 组滑块，但 BOM 没有滑块行')
   else if (sliders.length > 0 && sliderBom !== sliders.length) warnings.push('滑块 BOM ' + sliderBom + ' 行 / 加工计划 ' + sliders.length + ' 组不一致')
@@ -667,7 +702,7 @@ function checkBom({ checks, design, plan, sliders, lifters, hotRunner, circuits,
   checks.push(check('mechanism-bom-consistency', '机构 BOM 一致性', status,
     '滑块 ' + sliderBom + '/' + sliders.length + ' 组，斜顶 ' + lifterBom + '/' + lifters.length + ' 组，热流道 BOM ' + hotRunnerBom
     + ' 行 / 喷嘴 ' + nozzles.length + ' / 阀针 ' + valvePins + '，集水块 BOM ' + junctionBom + '/' + junctionCount
-    + (summary.sliderCount !== undefined || summary.lifterCount !== undefined ? '；mechanismSummary 与加工计划对照' : '')
+    + (summary.sliderCount !== undefined || summary.lifterCount !== undefined ? '；方案机构汇总与加工计划对照' : '')
     + (problems.length > 0 ? '；不一致：' + problems.slice(0, 4).join('；') : '')
     + (warnings.length > 0 ? '；注意：' + warnings.slice(0, 4).join('；') : ''),
     sliderBom + lifterBom, null))
@@ -693,11 +728,12 @@ export function validateMechanism(input = {}) {
   const ejectorTravelMm = ejectorTravelOf({ design, plan, mechanismInputs })
   const checks = []
 
-  runCheck(checks, 'slider-stroke', '滑块抽芯行程', () => {
+  runCheck(checks, 'slider-stroke', STROKE_LABEL, () => {
     const list = []
     checkSliderStroke({ checks: list, sliders, designSliders, undercuts })
     return list[0]
   })
+  runCheck(checks, 'slider-engagement', '侧型芯有效抽芯行程', () => checkSliderEngagement(sliders, designSliders))
   runCheck(checks, 'angle-pin-clearance', '斜导柱 / 模板间隙', () => {
     const list = []
     checkAnglePin({ checks: list, sliders, plates, footprint })
@@ -770,6 +806,6 @@ export function validateMechanism(input = {}) {
     checks,
     summary,
     mechanism,
-    note: '机构校核为规则级工程检查（行程/角度/同轴/间隙/BOM），不做运动学、热态间隙与机构强度仿真，不替代模具厂审图；warn/fail 项需要人工复核。',
+    note: '机构校核为规则级工程检查（行程、角度、同轴、间隙、物料清单），不做运动学、热态间隙与机构强度仿真，不替代模具厂审图；警告与失败项需要人工复核。',
   }
 }

@@ -100,7 +100,7 @@ function folderOf(name) {
 }
 
 function scenePathOf(name) {
-  return path.join(folderOf(name), name + '.hmold')
+  return path.join(folderOf(name), '五金模具方案.hmold')
 }
 
 function pythonEnv() {
@@ -293,7 +293,7 @@ function writeAnalysisArtifacts(folder, analysis, warnings) {
   const fit = analysis.processFit
   const markdown = HOST.analyze.buildInputReportMarkdown({ name: analysis.source.name, analysis, warnings, files: [] })
     + '\n## 工艺可行性\n\n' + HOST.processFit.formatProcessFitText(fit) + '\n'
-  fs.writeFileSync(path.join(inputDir, 'input-report.md'), markdown, 'utf8')
+  fs.writeFileSync(path.join(inputDir, '板件分析报告.md'), markdown, 'utf8')
 }
 
 /**
@@ -494,14 +494,14 @@ function simulateSchemeDirect({ name, analysis, fit }) {
     boundaries: [],
   }
   fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify(reportData, null, 2) + '\n', 'utf8')
-  fs.writeFileSync(path.join(folder, 'scheme.md'), reportResult.markdown, 'utf8')
-  fs.writeFileSync(path.join(folder, 'report.html'), reportResult.html, 'utf8')
-  fs.writeFileSync(path.join(folder, 'process.md'), reportResult.processMarkdown, 'utf8')
-  fs.writeFileSync(path.join(folder, 'quote.md'), reportResult.quoteMarkdown, 'utf8')
-  fs.writeFileSync(path.join(folder, 'bom.csv'), reportResult.csv.bom, 'utf8')
-  fs.writeFileSync(path.join(folder, 'standard-parts.csv'), reportResult.csv.standardParts, 'utf8')
-  fs.writeFileSync(path.join(folder, 'process.csv'), reportResult.csv.process, 'utf8')
-  fs.writeFileSync(path.join(folder, 'quote.csv'), reportResult.csv.quote, 'utf8')
+  fs.writeFileSync(path.join(folder, '方案说明书.md'), reportResult.markdown, 'utf8')
+  fs.writeFileSync(path.join(folder, '方案报告.html'), reportResult.html, 'utf8')
+  fs.writeFileSync(path.join(folder, '工艺说明.md'), reportResult.processMarkdown, 'utf8')
+  fs.writeFileSync(path.join(folder, '报价单.md'), reportResult.quoteMarkdown, 'utf8')
+  fs.writeFileSync(path.join(folder, '物料清单.csv'), reportResult.csv.bom, 'utf8')
+  fs.writeFileSync(path.join(folder, '标准件清单.csv'), reportResult.csv.standardParts, 'utf8')
+  fs.writeFileSync(path.join(folder, '工艺路线.csv'), reportResult.csv.process, 'utf8')
+  fs.writeFileSync(path.join(folder, '报价明细.csv'), reportResult.csv.quote, 'utf8')
   fs.writeFileSync(scenePathOf(name), JSON.stringify(previewResult.preview, null, 2) + '\n', 'utf8')
   return { schemeResult, processResult, costResult, reportResult, previewResult }
 }
@@ -525,7 +525,7 @@ async function runSchemeCase({ label, analyzeName, expectVerdict }) {
     schemeResult = simulateSchemeDirect({ name, analysis, fit })
   }
   const sceneFile = scenePathOf(name)
-  assert.ok(fs.existsSync(sceneFile), label + ' 未生成 ' + name + '.hmold')
+  assert.ok(fs.existsSync(sceneFile), label + ' 未生成五金模具方案.hmold')
   const scene = readJson(sceneFile)
   assert.equal(scene.schema, SCENE_SCHEMA, label + ' .hmold schema')
   assert.ok(fs.statSync(sceneFile).size <= 1900 * 1024, label + ' .hmold 超过 1.9 MB 预览预算')
@@ -535,17 +535,17 @@ async function runSchemeCase({ label, analyzeName, expectVerdict }) {
   assertFitShape(report.processFit, { verdict: expectVerdict })
   assert.ok(finiteNumber(report.cost && report.cost.totalCny) > 0, label + ' report.cost.totalCny 无效')
   assert.ok(finiteNumber(report.design && report.design.bomTotalCny) > 0, label + ' report.design.bomTotalCny 无效')
-  const markdown = readTextIfExists(path.join(folder, 'scheme.md'))
-  assert.match(markdown, /工艺可行性/, label + ' scheme.md 缺少工艺可行性章节')
-  assert.match(markdown, /排样/, label + ' scheme.md 缺少排样章节')
-  assert.match(markdown, /报价/, label + ' scheme.md 缺少报价章节')
-  const html = readTextIfExists(path.join(folder, 'report.html'))
-  assert.match(html, /工艺可行性/, label + ' report.html 缺少工艺可行性章节')
-  assert.ok(html.includes('</html>'), label + ' report.html 不完整')
+  const markdown = readTextIfExists(path.join(folder, '方案说明书.md'))
+  assert.match(markdown, /工艺可行性/, label + ' 方案说明书.md 缺少工艺可行性章节')
+  assert.match(markdown, /排样/, label + ' 方案说明书.md 缺少排样章节')
+  assert.match(markdown, /报价/, label + ' 方案说明书.md 缺少报价章节')
+  const html = readTextIfExists(path.join(folder, '方案报告.html'))
+  assert.match(html, /工艺可行性/, label + ' 方案报告.html 缺少工艺可行性章节')
+  assert.ok(html.includes('</html>'), label + ' 方案报告.html 不完整')
   if (expectVerdict === 'conditional') {
     const warnings = Array.isArray(report.warnings) ? report.warnings : []
     assert.ok(fit.cautions.some((caution) => warnings.some((warning) => String(warning).includes(caution.title))), label + ' report.warnings 未写入 cautions')
-    assert.match(markdown, /注意|有条件/, label + ' scheme.md 未体现有条件通过')
+    assert.match(markdown, /注意|有条件/, label + ' 方案说明书.md 未体现有条件通过')
   }
   verdictLog.push({ case: label + '/scheme', detail: 'verdict=' + expectVerdict + ' · .hmold ' + formatBytes(fs.statSync(sceneFile).size) })
   return label + ' → .hmold ' + formatBytes(fs.statSync(sceneFile).size) + ' · report ' + formatBytes(fs.statSync(path.join(folder, 'report.json')).size)

@@ -8,11 +8,13 @@ import React from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp } from '../../hooks.js'
 import {
-  Badge, Button, DataTable, Drawer, ErrorBlock, Field, FormGrid, Input, Kpi, PageHeader,
+  Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, Input, Kpi, PageHeader,
   Pagination, RowActions, Section, Select, StatusBadge, Tabs, Textarea,
 } from '../../ui.jsx'
+import { useFocusDetail } from '../../focus.js'
 import { Icon } from '../../icons.jsx'
 import { date, money, qty } from '../../format.js'
+import { useActionGate } from '../../action-visibility.js'
 import { ClosedPeriodNotice, todayText, usePeriodGuard } from '../supply/kit.jsx'
 
 function purchaseStatusLabel(status) {
@@ -20,9 +22,19 @@ function purchaseStatusLabel(status) {
   return map[status] || status || '—'
 }
 
+function salesOrderClosedOf(guard, row) {
+  if (!row) return false
+  const period = row.period || (row.date ? String(row.date).slice(0, 7) : '')
+  return guard.isClosed(period)
+}
+
 export default function MesFulfillmentPage() {
   const { toast, confirm } = useErp()
   const guard = usePeriodGuard()
+  // 订单期间或当前期间已结账、无写权限、订单未确认或已发完时，登记发货入口整体隐藏。
+  const { allow, canWrite } = useActionGate({
+    closedOf: (row) => salesOrderClosedOf(guard, row) || guard.currentClosed,
+  })
   const [tab, setTab] = React.useState('sales')
   const [shipPage, setShipPage] = React.useState(1)
   const [shipPageSize, setShipPageSize] = React.useState(20)
@@ -30,6 +42,7 @@ export default function MesFulfillmentPage() {
   const [form, setForm] = React.useState(null)
   const [error, setError] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  const [shipmentDetail, setShipmentDetail] = React.useState(null)
 
   const query = useQuery('/mes/fulfillment')
   const shipmentsQuery = useQuery('/mes/shipments', { page: shipPage, pageSize: shipPageSize })
@@ -40,12 +53,40 @@ export default function MesFulfillmentPage() {
   const shipments = (shipmentsQuery.data && Array.isArray(shipmentsQuery.data.rows)) ? shipmentsQuery.data.rows : []
   const shipmentsTotal = shipmentsQuery.data ? Number(shipmentsQuery.data.total) || 0 : 0
   const loading = query.loading && !query.data
+  const shipRule = (row) => allow({
+    statuses: ['confirmed'],
+    when: (item) => Number(item.ordered_qty || 0) - Number(item.shipped_qty || 0) > 0.004,
+  }, row)
   const salesOptions = sales
-    .filter((row) => row.status !== 'closed' && row.status !== 'void')
+    .filter((row) => shipRule(row))
     .map((row) => ({
       value: String(row.id),
       label: (row.number || '') + ' · ' + (row.customer_name || '客户') + ' · ' + money(row.total),
     }))
+  const canShipAny = salesOptions.length > 0
+  const shipDateClosed = Boolean(form && form.date) && guard.isClosed(String(form.date).slice(0, 7))
+  const canSaveShipment = canWrite && Boolean(form) && !shipDateClosed
+
+  // 追溯 / 上下查深链：按单号或主键定位发货记录，打开只读详情抽屉
+  useFocusDetail('mes-fulfillment', async (id, focus) => {
+    try {
+      const keyword = focus && focus.number ? String(focus.number) : ''
+      let rows = []
+      if (keyword) {
+        const matched = await api.get('/mes/shipments', { q: keyword, page: 1, pageSize: 50 })
+        rows = Array.isArray(matched.rows) ? matched.rows : []
+      }
+      let row = rows.find((item) => Number(item.id) === Number(id))
+      if (!row) {
+        const all = await api.get('/mes/shipments', { page: 1, pageSize: 500 })
+        row = (Array.isArray(all.rows) ? all.rows : []).find((item) => Number(item.id) === Number(id))
+      }
+      if (row) setShipmentDetail(row)
+      else toast('未找到发货记录' + (keyword ? '：' + keyword : ''), 'warning')
+    } catch (focusError) {
+      toast('读取发货记录失败：' + (focusError && focusError.message ? focusError.message : '请稍后重试'), 'danger')
+    }
+  })
 
   const openShipment = (row) => {
     if (guard.currentClosed) {
@@ -82,10 +123,15 @@ export default function MesFulfillmentPage() {
   }
 
   const submitShipment = async () => {
+    if (!canWrite) { setError('当前操作员没有业务单据写权限，不能登记发货。'); return }
     if (guard.currentClosed) { setError('当前期间 ' + guard.currentPeriod + ' 已结账，不能登记发货。'); return }
     if (!form.sales_order_id) { setError('请选择销售订单。'); return }
+    const picked = sales.find((row) => String(row.id) === String(form.sales_order_id)) || null
+    if (!picked || !shipRule(picked)) { setError('该销售订单当前不可登记发货：仅已确认、未发完且期间未结账的订单可以登记。'); return }
     if (!(Number(form.qty) > 0)) { setError('发货数量必须大于零。'); return }
     if (!form.date) { setError('请选择发货日期。'); return }
+    const datePeriod = String(form.date).slice(0, 7)
+    if (guard.isClosed(datePeriod)) { setError(datePeriod + ' 期间已结账，不能登记发货。'); return }
     setBusy(true)
     setError('')
     try {
@@ -137,24 +183,19 @@ export default function MesFulfillmentPage() {
     return true
   }
 
-  // 已关闭 / 作废、已全部发货的订单与已结账期间不进入批量队列。
+  // 仅已确认、有未发数量且订单期间与当前期间未结账的订单进入批量队列；日期所在期间已结账时不提供批量入口。
   const salesBatchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    const shippable = list.filter((row) => row.status !== 'closed' && row.status !== 'void' && !guard.currentClosed
-      && Number(row.ordered_qty || 0) - Number(row.shipped_qty || 0) > 0.004)
+    if (guard.isClosed(todayText().slice(0, 7))) return []
+    const shippable = list.filter((row) => shipRule(row))
     if (!shippable.length) return []
     return [{ key: 'ship', label: '批量登记发货 (' + shippable.length + ')', onClick: async () => { if (await batchShip(shippable)) helpers.clear() } }]
   }
 
-  const salesRowActions = (row) => [
-    {
-      key: 'ship',
-      icon: 'truck',
-      label: '登记发货',
-      disabled: row.status === 'closed' || row.status === 'void' || guard.currentClosed,
-      onClick: () => openShipment(row),
-    },
-  ]
+  const salesRowActions = (row) => {
+    if (!shipRule(row)) return []
+    return [{ key: 'ship', icon: 'truck', label: '登记发货', onClick: () => openShipment(row) }]
+  }
 
   const salesColumns = [
     { key: 'number', title: '销售订单号', width: 138, render: (row) => <span className="erp-strong">{row.number}</span> },
@@ -202,8 +243,7 @@ export default function MesFulfillmentPage() {
         subtitle="销售订单生产 / 发货进度、采购订单到货进度与发货留痕"
         actions={(
           <>
-            <Button icon="truck" variant="primary" onClick={() => openShipment(null)} disabled={!salesOptions.length || guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + guard.currentPeriod + ' 已结账，不能登记发货' : '登记发货'}>登记发货</Button>
+            {canShipAny ? <Button icon="truck" variant="primary" onClick={() => openShipment(null)}>登记发货</Button> : null}
             <Button icon="refresh" onClick={() => { query.reload(); shipmentsQuery.reload() }}>刷新</Button>
           </>
         )}
@@ -250,7 +290,7 @@ export default function MesFulfillmentPage() {
           <Section
             title="发货记录"
             icon="truck"
-            extra={<Button size="xs" variant="link" onClick={() => openShipment(null)} disabled={!salesOptions.length}>登记发货</Button>}
+            extra={canShipAny ? <Button size="xs" variant="link" onClick={() => openShipment(null)}>登记发货</Button> : null}
             flush
           >
             <DataTable
@@ -262,8 +302,8 @@ export default function MesFulfillmentPage() {
               error={shipmentsQuery.error}
               footer={shipmentsTotal > 0 ? <Pagination page={shipPage} pageSize={shipPageSize} total={shipmentsTotal} onChange={setShipPage} onPageSizeChange={(size) => { setShipPageSize(size); setShipPage(1) }} /> : undefined}
               emptyTitle="还没有发货记录"
-              emptyDescription="点击「登记发货」为销售订单做履约留痕；发货不会自动扣减库存。"
-              emptyAction={!salesOptions.length ? undefined : <Button size="sm" variant="primary" icon="truck" onClick={() => openShipment(null)}>登记发货</Button>}
+              emptyDescription={canShipAny ? '点击「登记发货」为销售订单做履约留痕；发货不会自动扣减库存。' : '当前没有可登记发货的销售订单：仅已确认、未发完且订单期间未结账的销售订单可以登记发货。'}
+              emptyAction={canShipAny ? <Button size="sm" variant="primary" icon="truck" onClick={() => openShipment(null)}>登记发货</Button> : undefined}
             />
           </Section>
         </>
@@ -295,16 +335,17 @@ export default function MesFulfillmentPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeDrawer} disabled={busy}>取消</Button>
-            <Button variant="primary" icon="truck" onClick={submitShipment} busy={busy}>保存发货记录</Button>
+            {canSaveShipment ? <Button variant="primary" icon="truck" onClick={submitShipment} busy={busy}>保存发货记录</Button> : null}
           </>
         )}
       >
         {form ? (
           <>
             {error ? <div className="erp-warning-box is-danger" style={{ marginBottom: 12 }}><Icon name="alert-circle" size={14} />{error}</div> : null}
+            {shipDateClosed ? <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}><Icon name="lock" size={14} />{String(form.date || '').slice(0, 7)} 期间已结账，请改选未结账期间的发货日期。</div> : null}
             <FormGrid columns={2}>
               <Field label="销售订单" required span={2}>
-                <Select value={form.sales_order_id} onChange={(event) => changeSalesOrder(event.target.value)} options={salesOptions} placeholder={sales.length ? '请选择销售订单' : '没有可发货的销售订单'} />
+                <Select value={form.sales_order_id} onChange={(event) => changeSalesOrder(event.target.value)} options={salesOptions} placeholder={salesOptions.length ? '请选择销售订单' : '没有可发货的销售订单'} />
               </Field>
               <Field label="发货日期" required>
                 <Input type="date" value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value })} />
@@ -326,6 +367,29 @@ export default function MesFulfillmentPage() {
               </Field>
             </FormGrid>
           </>
+        ) : null}
+      </Drawer>
+
+      <Drawer
+        open={Boolean(shipmentDetail)}
+        title={shipmentDetail ? '发货记录 ' + (shipmentDetail.number || '') : '发货记录详情'}
+        subtitle="MES 发货履约记录（只读，来自上下查 / 追溯）"
+        onClose={() => setShipmentDetail(null)}
+        footer={<Button variant="ghost" onClick={() => setShipmentDetail(null)}>关闭</Button>}
+      >
+        {shipmentDetail ? (
+          <DescriptionList items={[
+            { label: '发货单号', value: <span className="erp-strong">{shipmentDetail.number || '—'}</span> },
+            { label: '销售订单', value: shipmentDetail.sales_order_number || '—' },
+            { label: '客户', value: shipmentDetail.customer_name || '—' },
+            { label: '发货日期', value: date(shipmentDetail.date) },
+            { label: '发货数量', value: qty(shipmentDetail.qty) },
+            { label: '发货金额', value: money(shipmentDetail.amount) },
+            { label: '承运商', value: shipmentDetail.carrier || '—' },
+            { label: '运单号', value: shipmentDetail.tracking_no || '—' },
+            { label: '状态', value: <StatusBadge status={shipmentDetail.status} /> },
+            { label: '备注', value: shipmentDetail.remark || '—' },
+          ]} />
         ) : null}
       </Drawer>
 

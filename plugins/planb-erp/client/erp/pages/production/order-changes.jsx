@@ -9,13 +9,14 @@
 import React, { useMemo, useState } from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, IconButton,
   Input, LoadingBlock, Modal, PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Textarea, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, dateTime, money, qty, statusLabel, statusTone, today } from '../../format.js'
-import { downloadCsv } from '../supply/kit.jsx'
+import { downloadCsv, usePeriodGuard } from '../supply/kit.jsx'
 
 const FALLBACK_TYPES = [
   { id: 'sales_order', label: '销售订单' },
@@ -135,8 +136,10 @@ function stopClick(event) {
 }
 
 export default function OrderChangesPage() {
-  const { toast, confirm, can, navigate } = useErp()
-  const canWrite = can('business.write')
+  const { toast, confirm, navigate } = useErp()
+  const guard = usePeriodGuard()
+  // 变更单本身不记会计期间：提交 / 审批 / 作废只受状态与写权限约束；应用时单独校验源订单期间与当前期间
+  const { allow, canWrite } = useActionGate({ closedOf: () => false })
 
   const [orderType, setOrderType] = useState('sales_order')
   const [keyword, setKeyword] = useState('')
@@ -188,6 +191,11 @@ export default function OrderChangesPage() {
         : (salesQuery.data && salesQuery.data.rows)
     return Array.isArray(list) ? list : []
   }, [form && form.order_type, salesQuery.data, purchaseQuery.data, workQuery.data])
+  // 源订单下拉排除已关闭订单：已关闭订单不能发起变更（宿主同样拒绝）
+  const selectableSourceOrders = useMemo(
+    () => sourceOrders.filter((row) => String(row.status || '') !== 'closed'),
+    [sourceOrders],
+  )
 
   const materials = materialsQuery.data && Array.isArray(materialsQuery.data.rows) ? materialsQuery.data.rows : []
   const materialOptions = useMemo(() => materials.map((row) => ({
@@ -513,6 +521,17 @@ export default function OrderChangesPage() {
     navigate(SOURCE_PAGE[row.order_type] || 'dashboard')
   }
 
+  // 应用条件：已批准、可写、源订单未关闭，且源订单期间与当前期间均未结账
+  const applyClosedOf = (row) => {
+    const current = row && row.order_current
+    if (!current) return true
+    return guard.currentClosed || guard.isClosed(current.period)
+  }
+  const canApplyRow = (row) => Boolean(row && row.order_current && allow({
+    statuses: ['approved'],
+    when: (item) => String((item.order_current || {}).status || '') !== 'closed',
+  }, row, { closed: applyClosedOf(row) }))
+
   const exportCsv = () => {
     if (!rows.length) { toast('当前筛选没有可导出的订单变更', 'warning'); return }
     downloadCsv('订单变更-' + date(today()) + '.csv',
@@ -528,16 +547,15 @@ export default function OrderChangesPage() {
   const rowActions = (row) => {
     const busyRow = actionId === row.id
     const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
-    if (!canWrite) return items
-    if (row.status === 'draft') {
+    if (allow({ statuses: ['draft'] }, row)) {
       items.push({ key: 'submit', label: '提交审批', disabled: busyRow, onClick: () => runSubmit(row) })
       items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
-    } else if (row.status === 'submitted') {
+    } else if (allow({ statuses: ['submitted'] }, row)) {
       items.push({ key: 'approve', label: '批准', disabled: busyRow, onClick: () => openOpinion('approve', row) })
       items.push({ key: 'reject', label: '驳回', danger: true, disabled: busyRow, onClick: () => openOpinion('reject', row) })
       items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
-    } else if (row.status === 'approved') {
-      items.push({ key: 'apply', label: '应用', disabled: busyRow, onClick: () => runApply(row) })
+    } else if (allow({ statuses: ['approved'] }, row)) {
+      if (canApplyRow(row)) items.push({ key: 'apply', label: '应用', disabled: busyRow, onClick: () => runApply(row) })
       items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
     }
     return items
@@ -742,29 +760,24 @@ export default function OrderChangesPage() {
     )
   }
 
+  const canSubmitDetail = Boolean(detailRow && allow({ statuses: ['draft'] }, detailRow))
+  const canReviewDetail = Boolean(detailRow && allow({ statuses: ['submitted'] }, detailRow))
+  const canCancelDetail = Boolean(detailRow && allow({ statuses: ['draft', 'submitted', 'approved'] }, detailRow))
+  const canApplyDetail = canApplyRow(detailRow)
+
   const detailFooter = detailRow ? (
     <>
       <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
       <Button icon="external-link" onClick={() => openSourceOrder(detailRow)} disabled={!detailRow.order_id}>查看源订单</Button>
-      {canWrite && detailRow.status === 'draft' ? (
+      {canCancelDetail ? <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)} disabled={actionId === detailRow.id}>作废</Button> : null}
+      {canSubmitDetail ? <Button icon="send" variant="primary" onClick={() => runSubmit(detailRow)} disabled={actionId === detailRow.id}>提交审批</Button> : null}
+      {canReviewDetail ? (
         <>
-          <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)} disabled={actionId === detailRow.id}>作废</Button>
-          <Button icon="send" variant="primary" onClick={() => runSubmit(detailRow)} disabled={actionId === detailRow.id}>提交审批</Button>
-        </>
-      ) : null}
-      {canWrite && detailRow.status === 'submitted' ? (
-        <>
-          <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)} disabled={actionId === detailRow.id}>作废</Button>
           <Button icon="x-circle" variant="outline" onClick={() => openOpinion('reject', detailRow)} disabled={actionId === detailRow.id}>驳回</Button>
           <Button icon="check-circle" variant="primary" onClick={() => openOpinion('approve', detailRow)} disabled={actionId === detailRow.id}>批准</Button>
         </>
       ) : null}
-      {canWrite && detailRow.status === 'approved' ? (
-        <>
-          <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)} disabled={actionId === detailRow.id}>作废</Button>
-          <Button icon="play" variant="primary" onClick={() => runApply(detailRow)} disabled={actionId === detailRow.id}>应用变更</Button>
-        </>
-      ) : null}
+      {canApplyDetail ? <Button icon="play" variant="primary" onClick={() => runApply(detailRow)} disabled={actionId === detailRow.id}>应用变更</Button> : null}
     </>
   ) : null
 
@@ -776,8 +789,7 @@ export default function OrderChangesPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openForm} disabled={!canWrite}
-              title={canWrite ? '新建订单变更' : '当前操作员没有业务单据写权限'}>新建变更</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={openForm}>新建变更</Button> : null}
           </>
         )}
       />
@@ -828,7 +840,7 @@ export default function OrderChangesPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeForm} disabled={formBusy}>取消</Button>
-            <Button variant="primary" onClick={submitForm} busy={formBusy}>创建变更单</Button>
+            {canWrite ? <Button variant="primary" onClick={submitForm} busy={formBusy}>创建变更单</Button> : null}
           </>
         )}
       >
@@ -842,7 +854,7 @@ export default function OrderChangesPage() {
               </Field>
               <Field label="源订单" required span={2}>
                 <Select searchable value={form.order_id} onChange={(event) => selectOrder(event.target.value)}
-                  options={sourceOrders.map((row) => ({ value: String(row.id), label: sourceLabelOf(form.order_type, row) }))}
+                  options={selectableSourceOrders.map((row) => ({ value: String(row.id), label: sourceLabelOf(form.order_type, row) }))}
                   placeholder="选择源订单" searchPlaceholder="按单号、客户或状态搜索" />
               </Field>
               <Field label="变更标题" required span={2}>
@@ -886,7 +898,7 @@ export default function OrderChangesPage() {
             {!sourceLoading && !sourceRow ? (
               <div style={{ padding: '18px 0', color: 'var(--ink-3)', fontSize: 14 }}>
                 选择源订单后加载当前订单头与明细。{form.order_type === 'purchase_order' ? '采购订单' : form.order_type === 'work_order' ? '生产订单' : '销售订单'}
-                列表最多展示最近 300 张，源订单已关闭时不能发起变更。
+                列表最多展示最近 300 张，已关闭的源订单不进入下拉，不能发起变更。
               </div>
             ) : null}
           </>
@@ -968,7 +980,9 @@ export default function OrderChangesPage() {
             {detailRow.status === 'approved' ? (
               <div className="erp-warning-box is-info" style={{ marginTop: 12 }}>
                 <Icon name="info" size={14} />
-                <span>已批准：点「应用变更」后宿主在事务内回写源订单；应用前会校验订单未关闭、期间未结账且变更后数量不低于已执行数量。</span>
+                <span>{canApplyDetail
+                  ? '已批准：点「应用变更」后宿主在事务内回写源订单；应用前会校验订单未关闭、期间未结账且变更后数量不低于已执行数量。'
+                  : '已批准：当前不满足应用条件（源订单已关闭或不存在、源订单或当前会计期间已结账、操作员无写权限），已隐藏「应用变更」按钮；仍可作废本变更单。'}</span>
               </div>
             ) : null}
             {detailRow.status === 'rejected' ? (

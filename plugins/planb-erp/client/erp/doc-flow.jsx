@@ -10,7 +10,7 @@
  */
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
-import { setEntityFocus } from './focus.js'
+import { DOCUMENT_PAGE_MAP, openDocumentDetail } from './focus.js'
 import { useQuery } from './hooks.js'
 import {
   Badge, Button, Checkbox, ConfirmDialog, DataTable, DescriptionColumns, DescriptionList, Drawer, EmptyState,
@@ -69,34 +69,8 @@ const DOC_TYPE_LABELS = {
 }
 
 /** 可跳转的实体类型 → 页面路由 id；未登记的类型只展示，不提供跳转。 */
-const DOC_PAGES = {
-  material: 'materials',
-  bom: 'boms',
-  work_order: 'work-orders',
-  mes_report: 'mes-report',
-  mes_quality_event: 'mes-quality',
-  quality_inspection: 'inspections',
-  inspection: 'inspections',
-  mes_shipment: 'mes-fulfillment',
-  shipment: 'mes-fulfillment',
-  sales_order: 'sales-orders',
-  sales_quotation: 'sales-quotations',
-  sales_contract: 'sales-contracts',
-  purchase_order: 'purchase-orders',
-  purchase_requisition: 'purchase-requisitions',
-  sales_delivery: 'sales-deliveries',
-  sales_outbound: 'sales-outbounds',
-  purchase_inbound: 'purchase-inbounds',
-  sales_invoice: 'sales-invoices',
-  purchase_invoice: 'purchase-invoices',
-  sales_return: 'sales-returns',
-  purchase_return: 'purchase-returns',
-  receivable: 'receivables',
-  payable: 'payables',
-  receipt: 'receipts',
-  payment: 'payments',
-  voucher: 'vouchers',
-}
+const DOC_PAGES = DOCUMENT_PAGE_MAP
+
 
 const DOC_TYPE_TONES = {
   sales_order: 'accent',
@@ -662,9 +636,7 @@ export function DocumentFlowDrawer(props) {
       return true
     }
     if (typeof navigate !== 'function') return false
-    setEntityFocus({ page, type: docType, id: docId, number: payload.number })
-    navigate(page)
-    return true
+    return openDocumentDetail(docType, docId, payload.number, navigate, { page })
   }
 
   const flowData = isFlow && flowQuery.data && typeof flowQuery.data === 'object' ? flowQuery.data : null
@@ -672,21 +644,10 @@ export function DocumentFlowDrawer(props) {
   const flowSteps = flowRow && Array.isArray(flowRow.steps) ? flowRow.steps : []
   const flowLines = flowData && Array.isArray(flowData.lines) ? flowData.lines : []
   const flowTimeline = (flowData && Array.isArray(flowData.timeline) ? flowData.timeline : []).map(normalizeTimelineItem).filter(Boolean)
-  let flowPushes = flowData && Array.isArray(flowData.available_pushes) ? flowData.available_pushes : []
-  if (!flowPushes.length && flowRow && flowRow.next_step) {
-    // 老版本宿主只给 next_step，这里补一个等价动作，保证下推入口不丢。
-    const nextStep = String(flowRow.next_step)
-    flowPushes = [{
-      step: nextStep,
-      label: flowRow.next_label || '推进流程',
-      enabled: flowRow.status !== 'closed',
-      status: flowRow.status === 'closed' ? 'blocked' : 'ready',
-      reason: flowRow.status === 'closed' ? '订单已关闭，不能再推进' : '',
-    }]
-  }
+  const flowPushes = flowData && Array.isArray(flowData.available_pushes) ? flowData.available_pushes : []
   const flowClosed = Boolean(flowRow && flowRow.status === 'closed')
-  // 可下推动作里的数量与状态：确认动作没有数量口径，单独排除
-  const pushMetrics = flowPushes.filter((item) => item && item.step !== 'confirm')
+  // 只有宿主判定可执行（enabled）的动作才渲染成按钮；其余只展示只读状态与原因
+  const flowActionablePushes = flowPushes.filter((action) => action && action.enabled && !flowClosed)
   const flowPushState = pushStateMeta(flowRow && flowRow.push_status)
   // 下查关系以宿主 links 为准：links 已把 document_links 的另一端解析成目标单据类型与编号，
   // 步骤 docs 作为补充；按“类型:主键”去重，避免同一张单据出现两遍。
@@ -975,30 +936,34 @@ export function DocumentFlowDrawer(props) {
                 <span>订单已关闭，只能查看流程与单据链路，不能再下推。</span>
               </div>
             ) : null}
-            {flowPushes.length ? (
+            {flowActionablePushes.length ? (
               <div className="erp-row">
-                {flowPushes.map((action, index) => {
+                {flowActionablePushes.map((action, index) => {
                   const step = action && action.step
                   const label = (action && action.label) || '推进'
-                  const enabled = Boolean(action && action.enabled) && !flowClosed
                   return (
                     <Button
                       key={(step || 'push') + '-' + index}
                       icon={pushStepIcon(step)}
-                      variant={enabled ? 'primary' : 'secondary'}
-                      disabled={!enabled || Boolean(pushBusy)}
+                      variant="primary"
+                      disabled={Boolean(pushBusy)}
                       busy={pushBusy === String(step)}
-                      title={!enabled ? ((action && action.reason) || '当前不可下推') : label}
+                      title={label}
                       onClick={() => requestPush(action)}
                     >{label}</Button>
                   )
                 })}
               </div>
-            ) : <div className="erp-small erp-muted">当前没有可下推动作；订单确认后可按阶段继续下推。</div>}
-            {pushMetrics.length ? (
-              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column' }} aria-label="可下推数量与业务状态">
-                {pushMetrics.map((item, index) => {
+            ) : (
+              <div className="erp-small erp-muted">
+                {flowClosed ? '订单已关闭，没有可下推动作。' : '当前没有可下推动作；满足前置条件后才会出现下推按钮。'}
+              </div>
+            )}
+            {flowPushes.length ? (
+              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column' }} aria-label="下推动作状态">
+                {flowPushes.map((item, index) => {
                   const meta = pushItemStatusMeta(item.status)
+                  const metric = pushMetricText(item)
                   return (
                     <div
                       key={(item.step || 'push') + '-metric-' + index}
@@ -1009,7 +974,7 @@ export function DocumentFlowDrawer(props) {
                     >
                       <span className="erp-small erp-strong" style={{ minWidth: 96 }}>{item.label || item.step}</span>
                       <Badge tone={meta.tone}>{meta.label}</Badge>
-                      <span className="erp-small erp-muted">{pushMetricText(item) || '—'}</span>
+                      <span className="erp-small erp-muted">{metric || item.reason || (item.enabled ? '可下推' : '条件未满足')}</span>
                     </div>
                   )
                 })}

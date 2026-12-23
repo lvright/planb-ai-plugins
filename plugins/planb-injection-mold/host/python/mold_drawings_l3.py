@@ -61,6 +61,12 @@ if os.path.isdir(LAYOUT_PATH) and LAYOUT_PATH not in sys.path:
     sys.path.insert(0, LAYOUT_PATH)
 
 try:
+    from dxf_dimensions import verify_sheet_dimensions, write_sheet_dimensions
+    from engineering_fits import draw_linear_table, drawing_tolerances
+except ImportError as exc:
+    raise ImportError("缺少加工图尺寸与配合模块，请同步安装匹配版本的 planb-cadquery。 " + str(exc)) from exc
+
+try:
     from layout import notes_box_layout, table_layout, title_block_layout
     from layout.template import zone_count, zone_layout
     from layout.annotation import (place_balloon, place_balloon_group, place_dimension_text,
@@ -176,7 +182,7 @@ TOLERANCE_BANDS = {
 }
 
 BOUNDARIES = [
-    "本图纸为 L3-A 加工级几何与投影结果，由 OCC HLR 真实投影生成，不是示意线条",
+    "本图纸为加工级几何与投影结果，由三维实体真实投影生成，不是示意线条",
     "未做模流、冷却、翘曲仿真与结构强度校核，流道/水路/顶出布置需在正式模具设计阶段复核",
     "未做 GD&T 公差分配、电极设计与 CAM 刀路，图中的公差带仅为工艺参考值",
     "图中尺寸取自设计参数与逐件实体，加工前须与模架标准件实物、注塑机接口尺寸核对",
@@ -186,15 +192,15 @@ BOUNDARIES = [
 HOLE_CLEARANCE_MM = 0.16
 THREAD_HOLE_CLEARANCE_MM = 0.1
 # 明细表行数上限：A1 图幅上明细表可用高度有限，超出部分在表头与 warnings 里注明
-BOM_ROW_LIMIT = 28
+BOM_ROW_LIMIT = 32
 # MTEXT 对齐点：1 左上 / 4 左中 / 5 正中间 / 6 右中，按文字锚点换算
 MTEXT_ATTACHMENT = {"start": 4, "middle": 5, "end": 6}
 # 各图幅孔表行数下限（P0 契约 §4）
 HOLE_TABLE_MINIMUMS = {
-    "02-cavity-insert": 10,
-    "03-core-insert": 10,
-    "04-ejector-layout": 8,
-    "05-cooling": 8,
+    "02-型腔镶件图": 10,
+    "03-型芯镶件图": 10,
+    "04-顶针布置图": 8,
+    "05-冷却水路图": 8,
 }
 
 DEFAULT_TIMEOUT_MS = 180000
@@ -263,7 +269,8 @@ def clamp(value, minimum, maximum):
 
 def round_to(value, digits=1):
     factor = 10 ** int(digits)
-    return math.floor(finite(value) * factor + (0.5 if finite(value) >= 0 else -0.5)) / factor
+    number = finite(value)
+    return math.copysign(math.floor(abs(number) * factor + 0.5) / factor, number)
 
 
 def format_mm(value, digits=1):
@@ -363,7 +370,7 @@ def slugify(value, fallback="MOLD"):
 
 def ensure_ocp():
     if OCP_ERROR is not None:
-        raise DependencyError("需要 OCP（cadquery 的 OCP 绑定）才能做 HLR 投影与实体剖切：" + OCP_ERROR)
+        raise DependencyError("缺少三维投影与实体剖切组件，请检查计算环境配置后重试")
 
 
 def make_axis(view):
@@ -376,7 +383,11 @@ def make_axis(view):
     if view == "top":
         return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0), gp_Dir(1.0, 0.0, 0.0))
     if view == "side":
-        return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, 0.0, 0.0), gp_Dir(0.0, 1.0, 0.0))
+        return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(-1.0, 0.0, 0.0), gp_Dir(0.0, -1.0, 0.0))
+    if view == "iso":
+        return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, -1.0, 1.0), gp_Dir(1.0, 1.0, 0.0))
+    if view == "iso-bottom":
+        return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, 1.0, -1.0), gp_Dir(1.0, -1.0, 0.0))
     raise DrawingsError("未知投影视图：" + str(view))
 
 
@@ -386,14 +397,14 @@ def load_step_shape(path):
     """
     ensure_ocp()
     if not path or not os.path.isfile(path):
-        raise DrawingsError("找不到 STEP 文件：" + str(path))
+        raise DrawingsError("找不到三维模型文件：" + os.path.basename(path))
     reader = STEPControl_Reader()
     status = reader.ReadFile(path)
     if status != 1:
-        raise DrawingsError("STEP 读取失败（状态 " + str(status) + "）：" + os.path.basename(path))
+        raise DrawingsError("三维模型读取失败：" + os.path.basename(path))
     transferred = reader.TransferRoots()
     if transferred <= 0:
-        raise DrawingsError("STEP 没有可转移的实体：" + os.path.basename(path))
+        raise DrawingsError("三维模型没有可用实体：" + os.path.basename(path))
     return reader.OneShape()
 
 
@@ -768,7 +779,7 @@ class Sheet:
         return self.layout_finalized
 
 
-    def set_text_position(self, index, x, y):
+    def set_text_position(self, index, x, y, anchor=None):
         if index is None or index < 0 or index >= len(self.entities):
             return
         entity = self.entities[index]
@@ -776,10 +787,14 @@ class Sheet:
             return
         entity["x"] = float(x)
         entity["y"] = float(y)
+        if anchor is not None:
+            entity["anchor"] = anchor
         for record in self.text_records:
             if record["index"] == index:
                 record["x"] = float(x)
                 record["y"] = float(y)
+                if anchor is not None:
+                    record["anchor"] = anchor
                 break
 
     def set_line_geometry(self, index, x1, y1, x2, y2):
@@ -909,7 +924,7 @@ class Sheet:
                 angle = step * math.pi / 8.0
                 x = anchor[0] + radius * math.cos(angle)
                 y = anchor[1] + radius * math.sin(angle)
-                for anchor_mode in ("start", "end", "middle"):
+                for anchor_mode in (("start", "end") if x >= anchor[0] else ("end", "start")):
                     box = LayoutTextBox(entity["text"], x, y, entity["size"], anchor_mode,
                                         False, 0.0, metrics=self.metrics).bbox()
                     if not occupancy.inside_frame(box, 0.8):
@@ -921,9 +936,12 @@ class Sheet:
                         continue
                     attach_x = x - 1.2 if anchor_mode == "start" else (
                         x + 1.2 if anchor_mode == "end" else x)
-                    attach_y = y - entity["size"] * 0.2
-                    elbow = (anchor[0] + (attach_x - anchor[0]) * 0.55,
-                             anchor[1] + (attach_y - anchor[1]) * 0.2)
+                    attach_y = y + entity["size"] * 0.35
+                    elbow = (attach_x + (-4 if anchor_mode == "start" else 4), attach_y)
+                    segments = [(*anchor, *elbow), (*elbow, attach_x, attach_y)]
+                    if any(not rect_contains(view[:4], anchor) and segment_hits_box(seg, view[:4], inset=0.4)
+                           for view in self.view_boxes for seg in segments):
+                        continue
                     return {"text_x": x, "baseline": y, "anchor": anchor_mode,
                             "points": [(anchor[0], anchor[1]), elbow, (attach_x, attach_y)]}
         return None
@@ -938,7 +956,7 @@ class Sheet:
                         "anchor": (record["x"], record["y"]), "text": record["text"],
                         "size": record["size"], "rotate": record["rotate"],
                         "line_indices": record.get("line_indices") or [],
-                        "record": record} for record in self.dim_text_records]
+                        "record": record} for record in self.dim_text_records if not record.get("fixed")]
         entries = list(self.movable_records) + dim_entries
         moves = 0
         for round_index in range(6):
@@ -974,7 +992,7 @@ class Sheet:
                     if placed is None:
                         placed = self.fallback_leader_placement(entry, occupancy)
                     if placed is not None:
-                        self.set_text_position(entry["text_index"], placed["text_x"], placed["baseline"])
+                        self.set_text_position(entry["text_index"], placed["text_x"], placed["baseline"], placed["anchor"])
                         self.update_leader_geometry(entry, placed["points"])
                 elif kind == "view_label":
                     lines = [(item["text"], item["size"], item["dy"])
@@ -1019,6 +1037,8 @@ class Sheet:
                         number = self.entities[entry["text_index"]]
                         self.set_text_position(entry["text_index"], found["cx"],
                                                found["cy"] - finite(number.get("size"), 2.4) * 0.36)
+                        balloon = self.balloons[entry["balloon_index"]]
+                        balloon.update(xMm=round_to(found["cx"], 1), yMm=round_to(found["cy"], 1))
                         self.update_leader_geometry(entry, found["points"])
                         placed = found
                 if placed is not None:
@@ -1089,7 +1109,8 @@ class Sheet:
                 movable_line_indices.add(index)
             for index in record.get("arrow_indices") or []:
                 movable_line_indices.add(index)
-        dim_text_indices = {record["text_index"] for record in self.dim_text_records}
+        movable_dims = [record for record in self.dim_text_records if not record.get("fixed")]
+        dim_text_indices = {record["text_index"] for record in movable_dims}
         movable_text_indices |= dim_text_indices
         moves = 0
         unresolved = []
@@ -1121,7 +1142,7 @@ class Sheet:
                                           entity.get("layer", ""))
 
         # 尺寸文字先排一轮：给后续标注建立可用空隙；收尾时再按标签落位复排
-        for record in self.dim_text_records:
+        for record in movable_dims:
             placed = place_dimension_text(record["x"], record["y"], record["text"],
                                           record["size"], record["rotate"], occupancy,
                                           metrics=self.metrics, max_shift=40.0,
@@ -1163,8 +1184,10 @@ class Sheet:
             anchor = record["anchor"]
             placed = place_leader_label(anchor, record["text"], record["size"], occupancy,
                                         metrics=self.metrics, view_boxes=view_shapes)
+            if placed is None:
+                placed = self.fallback_leader_placement(record, occupancy)
             if placed is not None:
-                self.set_text_position(record["text_index"], placed["text_x"], placed["baseline"])
+                self.set_text_position(record["text_index"], placed["text_x"], placed["baseline"], placed["anchor"])
                 self.update_leader_geometry(record, placed["points"])
                 self.register_occupancy_text(occupancy, record["text"], placed["text_x"],
                                              placed["baseline"], record["size"], placed["anchor"])
@@ -1215,7 +1238,7 @@ class Sheet:
                 unresolved.append("free:" + str(entity["text"])[:24])
 
         # 尺寸文字最后排：前面所有标注已经落位，尺寸文字按剩余空隙避让
-        for record in self.dim_text_records:
+        for record in movable_dims:
             placed = place_dimension_text(record["x"], record["y"], record["text"],
                                           record["size"], record["rotate"], occupancy,
                                           metrics=self.metrics, max_shift=50.0,
@@ -1265,7 +1288,7 @@ class Sheet:
                                             view_boxes=view_shapes, ignore_segments=own)
                 if placed is None:
                     continue
-                self.set_text_position(record["text_index"], placed["text_x"], placed["baseline"])
+                self.set_text_position(record["text_index"], placed["text_x"], placed["baseline"], placed["anchor"])
                 self.update_leader_geometry(record, placed["points"])
                 changed = True
                 moves += 1
@@ -1273,7 +1296,7 @@ class Sheet:
                 break
 
         # 第三轮：尺寸文字在引线与气泡落位后再检查一次，仍冲突则扩大搜索并记未收敛
-        for record in self.dim_text_records:
+        for record in movable_dims:
             entity = self.entities[record["text_index"]]
             box = LayoutTextBox(entity["text"], entity["x"], entity["y"], entity["size"],
                                 "middle", False, record.get("rotate", 0.0),
@@ -1299,10 +1322,20 @@ class Sheet:
         # 收尾：对仍有压线的标注做大范围复检与重排
         moves += self.cleanup_annotations(unresolved)
 
+        # 第一轮可能暂时无解，最终以移位后的实体和实际锚点复检。
+        unresolved = [issue for issue in unresolved if not issue.startswith("leader:")]
+        for record in leader_records:
+            indices = self.annotation_record_texts(record)
+            boxes = [self.annotation_text_box(index) for index in indices]
+            occupancy = self.build_annotation_occupancy(indices, self.annotation_record_lines(record))
+            if not boxes or self.annotation_conflicts(occupancy, boxes) or any(
+                    not occupancy.inside_frame(box, 0.8) for box in boxes):
+                unresolved.append("leader:" + str(record["text"])[:24])
+
         crossings = self.leader_view_crossings()
         self.annotation_diagnostics = {
             "enabled": True,
-            "movable": len(self.movable_records) + len(self.dim_text_records),
+            "movable": len(self.movable_records) + len(movable_dims),
             "moved": moves,
             "unresolved": unresolved,
             "views": len(self.view_boxes),
@@ -1398,7 +1431,7 @@ class Sheet:
                            y - uy * length - py * length * 0.32, glyph=True)
         return [first, second]
 
-    def dim_h(self, x1, x2, base_y, ref_y, value, text=None, size=3.5, layer="DIM"):
+    def dim_h(self, x1, x2, base_y, ref_y, value, text=None, size=3.5, layer="DIM", label_right=False):
         """
         水平尺寸：真实 DIMENSION 实体 + SVG 用图元
         """
@@ -1435,17 +1468,23 @@ class Sheet:
         else:
             own_lines.extend(self.arrow_head(left, base_y, 1.0, 0.0, 1.4, layer) or [])
             own_lines.extend(self.arrow_head(right, base_y, -1.0, 0.0, 1.4, layer) or [])
-        text_index = self.text(layer, center, base_y + direction * (text_offset + 0.8), label, size,
-                               anchor="middle", glyph=True)
-        self.dim_text_records.append({"text_index": text_index, "text": label,
-                                      "x": float(center), "y": float(base_y + direction * 1.8),
+        if label_right:
+            # 行程短且下方紧邻下一张剖视时，将数字放在右侧引出段上方。
+            own_lines.append(self.line(layer, right, base_y, right + text_px + 5, base_y, glyph=True))
+            center = right + 3 + text_px / 2
+            label_y = base_y + 1.4
+        else:
+            label_y = base_y + direction * (text_offset + 0.8)
+        text_index = self.text(layer, center, label_y, label, size, anchor="middle", glyph=True)
+        self.dim_text_records.append({"text_index": text_index, "text": label, "fixed": label_right,
+                                      "x": float(center), "y": float(label_y if label_right else base_y + direction * 1.8),
                                       "size": finite(size, 3.5), "rotate": 0.0,
                                       "line_indices": [index for index in own_lines if index is not None]})
         self.stats["dims"] += 1
         self.dimensions.append({
             "layer": layer, "angle": 0.0, "p1": (left, ref_y), "p2": (right, ref_y),
             "base": ((left + right) / 2.0, base_y), "text": label,
-            "lfac": 1.0 / self.active_scale if self.active_scale > 0 else 1.0,
+            "value": value,
         })
 
     def dim_v(self, y1, y2, base_x, ref_x, value, text=None, size=3.5, layer="DIM"):
@@ -1492,7 +1531,7 @@ class Sheet:
         self.dimensions.append({
             "layer": layer, "angle": 90.0, "p1": (ref_x, bottom), "p2": (ref_x, top),
             "base": (base_x, (bottom + top) / 2.0), "text": label,
-            "lfac": 1.0 / self.active_scale if self.active_scale > 0 else 1.0,
+            "value": value,
         })
 
     def leader(self, from_point, elbow, to_point, label, size=2.3, layer="DIM"):
@@ -1817,7 +1856,7 @@ def write_svg(sheet, path):
     parts.append("<title>" + xml_escape(sheet.title + " " + sheet.drawing_no) + "</title>")
     parts.append(
         "<desc>" + xml_escape("iuniva 模具加工图，图纸毫米坐标，图层：" + "/".join(LAYER_ORDER))
-        + "，OCC HLR 真实投影</desc>"
+        + "，三维实体真实投影</desc>"
     )
     parts.append('<rect x="0" y="0" width="' + svg_number(width) + '" height="' + svg_number(height)
                  + '" fill="#ffffff"/>')
@@ -1923,7 +1962,7 @@ def build_dxf(sheet):
     try:
         import ezdxf
     except ImportError as exc:
-        raise DependencyError("需要 ezdxf 才能生成 DXF 图纸：" + str(exc))
+        raise DependencyError("缺少二维图纸生成组件，请检查计算环境配置后重试")
     from ezdxf.enums import TextEntityAlignment
 
     doc = ezdxf.new("R2010", setup=True)
@@ -1987,10 +2026,10 @@ def build_dxf(sheet):
         "middle": TextEntityAlignment.MIDDLE_CENTER,
         "end": TextEntityAlignment.RIGHT,
     }
-    for entity in sheet.entities:
+    dimension_indices = write_sheet_dimensions(sheet, modelspace, "MOLD")
+    for index, entity in enumerate(sheet.entities):
         entity_type = entity["type"]
-        # 尺寸/引线的 glyph 线继续跳过；glyph 文字保留，让 SVG/DXF 共用同一份文字位置
-        if entity.get("glyph") and entity_type != "text":
+        if index in dimension_indices or (entity.get("glyph") and entity_type != "text"):
             continue
         layer = entity["layer"]
         try:
@@ -2031,27 +2070,6 @@ def build_dxf(sheet):
         except Exception:
             continue
     failed_dims = 0
-    for dimension in sheet.dimensions:
-        try:
-            override = {}
-            scale_factor = finite(dimension.get("lfac"), 1.0)
-            if abs(scale_factor - 1.0) > 1e-6:
-                override["dimlfac"] = scale_factor
-            dim = modelspace.add_linear_dim(
-                base=dimension["base"],
-                p1=dimension["p1"],
-                p2=dimension["p2"],
-                angle=dimension["angle"],
-                dimstyle="MOLD",
-                # DIMENSION 只保留几何与图层；文字由同一份 glyph TEXT 承载，避免 SVG/DXF 两套文字位置
-                text="",
-                override=override or None,
-                dxfattribs={"layer": dimension.get("layer", "DIM")},
-            )
-            dim.render()
-        except Exception:
-            failed_dims += 1
-            continue
     failed_leaders = 0
     for leader in sheet.leaders:
         try:
@@ -2067,7 +2085,7 @@ def build_dxf(sheet):
     return doc, failed_dims, failed_leaders
 
 
-def read_dxf_stats(path):
+def read_dxf_stats(path, dimensions):
     """
     用 ezdxf 读回 DXF 做自检，返回实体统计
     """
@@ -2088,6 +2106,7 @@ def read_dxf_stats(path):
     except Exception:
         audit_errors = -1
     return {
+        **verify_sheet_dimensions(modelspace, dimensions),
         "counts": counts,
         "layerNames": sorted(layers),
         "entityCount": sum(counts.values()),
@@ -2117,7 +2136,7 @@ def configure_matplotlib():
         matplotlib.use("Agg")
         from matplotlib import font_manager
     except ImportError as exc:
-        raise DependencyError("需要 matplotlib 才能把 DXF 渲染成 PDF/PNG：" + str(exc))
+        raise DependencyError("缺少图纸打印与图片生成组件，请检查计算环境配置后重试")
     names = set()
     for font in font_manager.fontManager.ttflist:
         try:
@@ -2171,23 +2190,24 @@ def render_sheet_pdf_png(doc, sheet, pdf_path, png_path, dpi):
 
 SCALE_CHOICES = [
     (1.0, "1:1"),
-    (1.0 / 1.5, "1:1.5"),
     (0.5, "1:2"),
-    (1.0 / 2.5, "1:2.5"),
     (0.4, "1:2.5"),
     (0.25, "1:4"),
     (0.2, "1:5"),
     (0.1, "1:10"),
+    (0.05, "1:20"),
+    (0.02, "1:50"),
 ]
 
 
-def fit_scale(model_width, model_height, box_width, box_height):
+def fit_scale(model_width, model_height, box_width, box_height, allow_enlargement=False):
     """
     从标准比例里挑一个能放进视图框的最大比例
     """
     width = max(1.0, finite(model_width, 1.0))
     height = max(1.0, finite(model_height, 1.0))
-    for scale, label in SCALE_CHOICES:
+    choices = [(2.0, "2:1"), *SCALE_CHOICES] if allow_enlargement else SCALE_CHOICES
+    for scale, label in choices:
         if width * scale <= box_width and height * scale <= box_height:
             return scale, label
     return SCALE_CHOICES[-1]
@@ -2255,11 +2275,11 @@ class DrawingsContext:
         self.name = str(self.request.get("name") or "mold")
         self.out_dir = os.path.abspath(str(self.request.get("outDir") or ""))
         if not self.out_dir:
-            raise DrawingsError("缺少输出目录 outDir")
+            raise DrawingsError("缺少图纸输出目录")
         ensure_directory(self.out_dir)
         self.design = self.request.get("design") if isinstance(self.request.get("design"), dict) else {}
         if not self.design:
-            raise DrawingsError("缺少模具设计方案 design，无法生成加工图")
+            raise DrawingsError("缺少模具设计方案，无法生成加工图")
         self.analysis = self.request.get("analysis") if isinstance(self.request.get("analysis"), dict) else {}
         self.options = self.request.get("options") if isinstance(self.request.get("options"), dict) else {}
         self.workspace = str(self.request.get("workspacePath") or "")
@@ -2284,10 +2304,10 @@ class DrawingsContext:
                 if isinstance(payload, dict):
                     self.plan = payload
             except Exception as exc:
-                self.warnings.append("加工计划读取失败：" + str(exc)[:160])
+                self.warnings.append("加工计划读取失败")
         if not self.plan:
             self.plan = self.fallback_plan()
-            self.warnings.append("没有可用的加工计划（machining-plan.json），图纸几何按设计参数推导")
+            self.warnings.append("没有可用的加工计划，图纸几何按设计参数推导")
         self.manifest = self.load_manifest()
         self.solid_cache = {}
         self.hlr_cache = {}
@@ -2301,7 +2321,7 @@ class DrawingsContext:
         self.precision = str(self.options.get("precision") or "standard")
         if self.precision not in TOLERANCE_BANDS:
             self.precision = "standard"
-        self.tolerance = TOLERANCE_BANDS[self.precision]
+        self.tolerance = drawing_tolerances(self.precision, TOLERANCE_BANDS[self.precision])
         self.material = self.material_label()
         self.drawing_prefix = slugify(self.design.get("product", {}).get("name") or self.name)
         # 2D 机构视图是否已绘制：供 report.mechanism.checks 与验收统计，缺数据时保持 False
@@ -2323,7 +2343,7 @@ class DrawingsContext:
         try:
             payload = read_json(manifest_path)
         except Exception as exc:
-            self.warnings.append("逐件 STEP 清单读取失败：" + str(exc)[:160])
+            self.warnings.append("逐件模型清单读取失败")
             return {}
         parts = payload.get("parts") if isinstance(payload, dict) else None
         if not isinstance(parts, list):
@@ -2366,8 +2386,9 @@ class DrawingsContext:
         return str(self.design.get("product", {}).get("name") or self.name)
 
     def weight_label(self):
-        weight = finite(self.design.get("moldBase", {}).get("weightKg"), 0.0)
-        return "%s kg" % format_int(weight) if weight > 0 else "—"
+        from solid_check import assembly_mass_label
+
+        return assembly_mass_label(self.parts_dir)
 
     def mold_size(self):
         base = self.design.get("moldBase", {})
@@ -2395,6 +2416,7 @@ class DrawingsContext:
                     "widthMm": finite(plate.get("widthMm"), self.mold_size()[0]),
                     "lengthMm": finite(plate.get("lengthMm"), self.mold_size()[1]),
                     "material": str(plate.get("material") or self.material),
+                    "features": plate.get("features") or [],
                 })
             if result:
                 return result
@@ -2540,7 +2562,7 @@ class DrawingsContext:
                     "standard": str(pin.get("standard") or ""),
                     "material": str(pin.get("material") or ""),
                     "hardnessHRC": str(pin.get("hardnessHRC") or ""),
-                    "fitPin": str(pin.get("fitPin") or ""),
+                    "fitPin": str(pin.get("fitPin") or pin.get("fit") or ""),
                     "fitBushing": str(pin.get("fitBushing") or ""),
                 })
             if result:
@@ -2566,6 +2588,7 @@ class DrawingsContext:
                     "xMm": finite(item.get("xMm")),
                     "yMm": finite(item.get("yMm")),
                     "boreDiaMm": finite(item.get("boreDiaMm"), 20.0),
+                    "modelBoreDiaMm": finite(item.get("modelBoreDiaMm"), finite(item.get("boreDiaMm"), 20.0)),
                     "outerDiaMm": finite(item.get("outerDiaMm"), 30.0),
                     "lengthMm": finite(item.get("lengthMm"), 40.0),
                     "headDiaMm": finite(item.get("headDiaMm"), 40.0),
@@ -2835,47 +2858,38 @@ class DrawingsContext:
         return result
 
     def sprue_bushing(self):
-        item = self.plan.get("sprueBushing") if isinstance(self.plan.get("sprueBushing"), dict) else {}
-        plates = self.plate_stack()
-        # role=clamp 有多块（动模座板与定模座板），浇口套装在定模侧最上面一块，
-        # 这里按 zTop 取最顶板，避免旧实现误取动模座板把浇口套画到模架底部
-        top_plate = plates[-1] if plates else None
-        for plate in plates:
-            if top_plate is None or plate["zTopMm"] > top_plate["zTopMm"]:
-                top_plate = plate
-        top_z = top_plate["zTopMm"] if top_plate else 65.0
-        length = finite(item.get("lengthMm"), 50.0)
+        hot_runner = self.plan.get("hotRunner") or {}
+        hot = bool(hot_runner.get("enabled"))
+        if hot:
+            bushings = hot_runner.get("sprueBushings") or []
+            item = next((row for row in bushings if isinstance(row, dict)), {})
+            key = re.sub(r"[^0-9A-Za-z._-]+", "-", str(item.get("id") or "")).strip("-")
+            part_id = "hot-runner-sprue-bushing-" + key if key else ""
+            top = finite(item.get("zTopMm"))
+            bottom = finite(item.get("zBottomMm"))
+        else:
+            item = self.plan.get("sprueBushing") or {}
+            part_id = "sprue-bushing"
+            top = self.sprue()["topZmm"]
+            bottom = top - finite(item.get("lengthMm"))
         return {
-            "outerDiaMm": finite(item.get("outerDiaMm"), 24.0),
-            "boreMm": finite(item.get("boreMm"), 16.0),
-            "flangeDiaMm": finite(item.get("flangeDiaMm"), 40.0),
-            "flangeThicknessMm": finite(item.get("flangeThicknessMm"), 10.0),
-            "lengthMm": length,
-            "topZmm": top_z,
-            "bottomZmm": top_z - length,
+            "partId": part_id, "hot": hot, "source": item,
+            "outerDiaMm": finite(item.get("outerDiaMm")),
+            "boreMm": finite(item.get("boreDiaMm") if hot else item.get("boreMm")),
+            "flangeDiaMm": finite(item.get("flangeDiaMm")),
+            "flangeThicknessMm": finite(item.get("flangeThicknessMm")),
+            "lengthMm": top - bottom, "topZmm": top, "bottomZmm": bottom,
         }
 
     def locating_ring(self):
-        item = self.plan.get("locatingRing") if isinstance(self.plan.get("locatingRing"), dict) else {}
-        plates = self.plate_stack()
-        bottom_z = plates[0]["zBottomMm"] if plates else -220.0
-        top_z = plates[-1]["zTopMm"] if plates else 65.0
-        thickness = finite(item.get("thicknessMm"), 12.0)
-        center = item.get("center") if isinstance(item.get("center"), dict) else {}
-        center_z = finite(center.get("zMm"), None)
-        if center_z is None or abs(center_z - bottom_z) <= 1.0:
-            bottom = bottom_z - thickness
-        elif abs(center_z - top_z) <= 1.0:
-            # 定位圈装在定模顶面，圈体嵌进面板厚度内
-            bottom = top_z - thickness
-        else:
-            bottom = center_z - thickness / 2.0
-        bottom = clamp(bottom, bottom_z - thickness, top_z - thickness)
+        item = self.plan.get("locatingRing") or {}
+        # 圈体在定模座板上方，只有止口伸入座板。
         return {
-            "outerDiaMm": finite(item.get("outerDiaMm"), 100.0),
-            "innerDiaMm": finite(item.get("innerDiaMm"), 40.0),
-            "thicknessMm": thickness,
-            "bottomZmm": bottom,
+            "outerDiaMm": finite(item.get("outerDiaMm")),
+            "innerDiaMm": finite(item.get("innerDiaMm")),
+            "thicknessMm": finite(item.get("thicknessMm"), finite(item.get("heightMm"))),
+            "bottomZmm": max((p["zTopMm"] for p in self.plate_stack()), default=self.sprue()["topZmm"]),
+            "seatDepthMm": finite(item.get("seatDepthMm"), self.sprue()["seatDepthMm"]),
         }
 
     def standard_parts(self):
@@ -2939,6 +2953,10 @@ class DrawingsContext:
                     "diaMm": finite(item.get("diaMm"), 30.0),
                     "lengthMm": finite(item.get("lengthMm"), 60.0),
                     "plateId": str(item.get("plateId") or "support-plate"),
+                    "seatPlateIds": item.get("seatPlateIds") or [],
+                    "throughPlateIds": item.get("throughPlateIds") or [],
+                    "seatDiaMm": finite(item.get("seatDiaMm")),
+                    "seatDepthMm": finite(item.get("seatDepthMm")),
                 })
         return result
 
@@ -3015,6 +3033,9 @@ class DrawingsContext:
                 "yMm": finite(insert.get("yMm"), 20.0),
                 "zMm": finite(insert.get("zMm"), 15.0),
                 "diaMm": finite(insert.get("diaMm")),
+                "axisVerified": insert.get("axisVerified") is True,
+                "engagementMm": finite(insert.get("engagementMm")),
+                "strokeInsufficient": bool(insert.get("strokeInsufficient")),
             },
             "anglePin": {
                 "diaMm": finite(angle_pin.get("diaMm"), 16.0),
@@ -3051,6 +3072,7 @@ class DrawingsContext:
                 },
             },
             "wearPlates": wear_plates,
+            "wearPlateCount": int(bool(item.get("wearPlate"))) if kind == "lifter" else len(wear_plates),
             "motion": {
                 "samples": samples,
                 "minClearanceMm": clearance_value,
@@ -3105,7 +3127,7 @@ class DrawingsContext:
         """
         raw = self.plan.get("hotRunner") if isinstance(self.plan.get("hotRunner"), dict) else {}
         gating = self.design.get("gating") if isinstance(self.design.get("gating"), dict) else {}
-        declared = value_text(gating.get("type")) == "hot-runner" or bool(raw)
+        declared = value_text(gating.get("type")) == "hot-runner"
         manifolds = []
         raw_manifolds = raw.get("manifolds")
         if raw_manifolds is None:
@@ -3177,7 +3199,8 @@ class DrawingsContext:
         clearances = raw.get("clearances") if isinstance(raw.get("clearances"), dict) else {}
         plate_cuts = [item for item in (raw.get("plateCuts") or []) if isinstance(item, dict)]
         return {
-            "enabled": raw.get("enabled") is True or declared or bool(nozzles or manifolds),
+            "enabled": raw.get("enabled") is not False and bool(nozzles and manifolds)
+                       and (raw.get("enabled") is True or declared or "enabled" not in raw),
             "manifolds": manifolds,
             "nozzles": nozzles,
             "valvePins": valve_pins,
@@ -3363,6 +3386,8 @@ class DrawingsContext:
         标准件注记数据：优先 design.standardParts，其次加工计划里的同名字段
         """
         entry = self.standard_part_lookup().get(key) or {}
+        if key == "sprue-bushing" and self.sprue_bushing()["hot"]:
+            entry = self.sprue_bushing()["source"]
         geometry = entry.get("geometry") if isinstance(entry.get("geometry"), dict) else {}
         meta = {
             "name": str(entry.get("name") or ""),
@@ -3399,8 +3424,7 @@ class DrawingsContext:
             pins = self.ejector_pins()
             return pins[0] if pins else {}
         elif key == "sprue-bushing":
-            data = self.sprue_bushing()
-            standard_part = self.plan.get("sprueBushing") if isinstance(self.plan.get("sprueBushing"), dict) else {}
+            standard_part = self.sprue_bushing()["source"]
             return {"standard": str(standard_part.get("standard") or ""),
                     "material": str(standard_part.get("material") or ""),
                     "hardnessHRC": str(standard_part.get("hardnessHRC") or ""),
@@ -3554,15 +3578,15 @@ class DrawingsContext:
                     add(pin["xMm"], pin["yMm"], pin["diaMm"], depth, "H7", "导柱压入孔")
                 elif fit == "clearance":
                     add(pin["xMm"], pin["yMm"], pin["diaMm"] + HOLE_CLEARANCE_MM, depth,
-                        "H7/g6", "导柱过孔")
+                        "避空", "导柱过孔")
                 elif fit == "bushing":
                     bushing = bushing_index.get((round_to(pin["xMm"], 1), round_to(pin["yMm"], 1)))
                     if bushing is not None:
-                        add(pin["xMm"], pin["yMm"], bushing["outerDiaMm"], bushing["lengthMm"],
-                            "H7/r6", "导套压入孔")
+                        add(pin["xMm"], pin["yMm"], bushing["outerDiaMm"], thickness - bushing["headThicknessMm"],
+                            bushing.get("pressFit") or "待核", "导套安装孔")
                         if bushing["headDiaMm"] > bushing["outerDiaMm"] and bushing["headThicknessMm"] > 0:
-                            add(pin["xMm"], pin["yMm"], bushing["headDiaMm"], bushing["headThicknessMm"],
-                                "H7", "导套法兰沉孔")
+                            add(pin["xMm"], pin["yMm"], bushing["headDiaMm"] + HOLE_CLEARANCE_MM,
+                                bushing["headThicknessMm"], "避空", "导套法兰沉孔")
             if not pin.get("plates"):
                 # P0-B 前的计划可能没有 per-plate 配合，按常见角色补一条压入孔
                 cavity_plate = self.plate_by_role("cavity")
@@ -3570,17 +3594,17 @@ class DrawingsContext:
                 if cavity_plate is not None and cavity_plate["id"] == plate_id:
                     bushing = bushing_index.get((round_to(pin["xMm"], 1), round_to(pin["yMm"], 1)))
                     if bushing is not None:
-                        add(pin["xMm"], pin["yMm"], bushing["outerDiaMm"], bushing["lengthMm"],
-                            "H7/r6", "导套压入孔")
+                        add(pin["xMm"], pin["yMm"], bushing["outerDiaMm"], thickness - bushing["headThicknessMm"],
+                            bushing.get("pressFit") or "待核", "导套安装孔")
                 if core_plate is not None and core_plate["id"] == plate_id:
                     add(pin["xMm"], pin["yMm"], pin["diaMm"], thickness, "H7", "导柱压入孔")
         for bushing in self.guide_bushings():
             if str(bushing.get("plateId") or "") == plate_id:
-                add(bushing["xMm"], bushing["yMm"], bushing["outerDiaMm"], bushing["lengthMm"],
-                    "H7/r6", "导套压入孔")
+                add(bushing["xMm"], bushing["yMm"], bushing["outerDiaMm"], thickness - bushing["headThicknessMm"],
+                    bushing.get("pressFit") or "待核", "导套安装孔")
                 if bushing["headDiaMm"] > bushing["outerDiaMm"] and bushing["headThicknessMm"] > 0:
-                    add(bushing["xMm"], bushing["yMm"], bushing["headDiaMm"], bushing["headThicknessMm"],
-                        "H7", "导套法兰沉孔")
+                    add(bushing["xMm"], bushing["yMm"], bushing["headDiaMm"] + HOLE_CLEARANCE_MM,
+                        bushing["headThicknessMm"], "避空", "导套法兰沉孔")
         for pin in self.ejector_pins():
             for entry in pin.get("plateIds") or []:
                 if not isinstance(entry, dict) or str(entry.get("plateId") or "") != plate_id:
@@ -3588,11 +3612,11 @@ class DrawingsContext:
                 fit = str(entry.get("fit") or "clearance")
                 depth = finite(entry.get("depthMm"), thickness)
                 if fit == "head-pocket":
-                    add(pin["xMm"], pin["yMm"], pin["headDiaMm"], pin["headThicknessMm"],
-                        "H7", "顶针头部落座孔")
+                    add(pin["xMm"], pin["yMm"], pin["headDiaMm"] + HOLE_CLEARANCE_MM,
+                        pin["headThicknessMm"], "避空", "顶针头部落座孔")
                 else:
                     add(pin["xMm"], pin["yMm"], pin["diaMm"] + HOLE_CLEARANCE_MM, depth,
-                        "H7/g6", "顶针过孔")
+                        "避空", "顶针过孔")
         for pin in self.return_pins():
             entries = pin.get("plateIds") or []
             did_add = False
@@ -3601,11 +3625,11 @@ class DrawingsContext:
                     if str(entry.get("plateId") or "") != plate_id:
                         continue
                     add(pin["xMm"], pin["yMm"], pin["diaMm"] + HOLE_CLEARANCE_MM,
-                        finite(entry.get("depthMm"), thickness), "H7/g6", "回针过孔")
+                        finite(entry.get("depthMm"), thickness), "避空", "回针过孔")
                     did_add = True
             if not did_add and any(str(value) == plate_id for value in entries if not isinstance(value, dict)):
                 add(pin["xMm"], pin["yMm"], pin["diaMm"] + HOLE_CLEARANCE_MM, thickness,
-                    "H7/g6", "回针过孔")
+                    "避空", "回针过孔")
         for hole in self.ko_holes():
             if str(hole.get("plateId") or "") == plate_id:
                 add(hole["xMm"], hole["yMm"], hole["diaMm"], thickness, "H7", "KO 顶棍孔")
@@ -3616,27 +3640,33 @@ class DrawingsContext:
                 depth = self.plate_thickness_of(screw["fromPlateId"] if screw["fromPlateId"] == plate_id
                                                 else plate_id) or thickness
                 add(screw["xMm"], screw["yMm"], thread_dia + HOLE_CLEARANCE_MM, depth,
-                    "H7/g6", "螺钉过孔")
-                add(screw["xMm"], screw["yMm"], head_dia, screw["headDepthMm"], "H7", "螺钉沉头孔")
+                    "避空", "螺钉过孔")
+                if screw["fromPlateId"] == plate_id:
+                    add(screw["xMm"], screw["yMm"], head_dia + HOLE_CLEARANCE_MM,
+                        screw["headDepthMm"], "避空", "螺钉沉头孔")
             if screw["toPlateId"] == plate_id:
                 tapped_depth = max(5.0, min(self.plate_thickness_of(plate_id),
                                             screw["lengthMm"] - self.plate_thickness_of(screw["fromPlateId"])))
                 add(screw["xMm"], screw["yMm"], thread_dia, tapped_depth,
                     "6H", "螺纹孔 M%s" % format_mm(thread_dia, 0))
         for pillar in self.support_pillars():
-            if str(pillar.get("plateId") or "") == plate_id:
-                add(pillar["xMm"], pillar["yMm"], pillar["diaMm"], thickness, "H7", "支撑柱座孔")
-        sprue_bushing = self.sprue_bushing()
-        plates = self.plate_stack()
-        if plate["role"] == "clamp" and plates and plate["id"] == plates[-1]["id"]:
-            add(0.0, 0.0, sprue_bushing["outerDiaMm"], sprue_bushing["lengthMm"], "H7", "浇口套安装孔")
-            add(0.0, 0.0, sprue_bushing["flangeDiaMm"], sprue_bushing["flangeThicknessMm"],
-                "H7", "浇口套法兰沉孔")
-        sprue = self.sprue()
-        is_top_plate = bool(plates) and plate["id"] == plates[-1]["id"]
-        if 0.0 < sprue["seatDiaMm"] <= sprue_bushing["flangeDiaMm"] * 1.2 and is_top_plate:
-            add(sprue["xMm"], sprue["yMm"], sprue["seatDiaMm"], sprue["seatDepthMm"],
-                "H7", "主流道衬套座孔")
+            if plate_id in pillar["seatPlateIds"] and pillar["seatDiaMm"] and pillar["seatDepthMm"]:
+                add(pillar["xMm"], pillar["yMm"], pillar["seatDiaMm"] + HOLE_CLEARANCE_MM,
+                    pillar["seatDepthMm"], "避空", "支撑柱座孔")
+            if plate_id in pillar["throughPlateIds"]:
+                add(pillar["xMm"], pillar["yMm"], pillar["diaMm"] + HOLE_CLEARANCE_MM, thickness, "避空", "支撑柱过孔")
+        bushing = self.sprue_bushing()
+        ring = self.plan.get("locatingRing") or {}
+        for feature in plate.get("features", []):
+            source = feature.get("source")
+            is_bushing = (source == "hotRunner" and feature.get("purpose") == "热浇口套过孔"
+                          if bushing["hot"] else source == "sprueBushing")
+            is_ring = source == "locatingRing" and ring.get("seatDiaMm")
+            if not (is_ring or is_bushing and bushing["source"].get("mountDiaMm")):
+                continue
+            position = feature.get("positionMm") or {}
+            add(position.get("xMm"), position.get("yMm"), feature.get("diameterMm"),
+                feature.get("depthMm"), feature.get("tolerance"), feature.get("purpose"))
         for bolt in self.plan.get("eyeBolts") or []:
             if not isinstance(bolt, dict) or str(bolt.get("plateId") or "") != plate_id:
                 continue
@@ -3670,27 +3700,27 @@ class DrawingsContext:
             records.append({
                 "kind": "ejector", "label": pin["id"], "xMm": round_to(pin["xMm"], 1),
                 "yMm": round_to(pin["yMm"], 1), "diaMm": round_to(pin["diaMm"] + HOLE_CLEARANCE_MM, 2),
-                "depthMm": round_to(pin["lengthMm"], 1), "tolerance": "H7/g6",
+                "lengthMm": round_to(pin["lengthMm"], 2), "lengthKind": "针总长",
                 "purpose": "顶针过孔 Φ%s" % format_mm(pin["diaMm"]),
             })
         for hole in self.ko_holes():
             records.append({
                 "kind": "ko", "label": "KO", "xMm": round_to(hole["xMm"], 1),
                 "yMm": round_to(hole["yMm"], 1), "diaMm": round_to(hole["diaMm"], 2),
-                "depthMm": 25.0, "tolerance": "H7", "purpose": "KO 顶棍孔",
+                "lengthMm": self.plate_thickness_of(hole.get("plateId")), "lengthKind": "底板通孔", "purpose": "KO 顶棍孔",
             })
         for pin in self.return_pins():
             records.append({
                 "kind": "return", "label": pin["id"], "xMm": round_to(pin["xMm"], 1),
                 "yMm": round_to(pin["yMm"], 1), "diaMm": round_to(pin["diaMm"] + HOLE_CLEARANCE_MM, 2),
-                "depthMm": round_to(pin["lengthMm"], 1), "tolerance": "H7/g6", "purpose": "回针过孔",
+                "lengthMm": round_to(pin["lengthMm"], 2), "lengthKind": "针总长", "purpose": "回针过孔",
             })
         for spring in self.springs():
             records.append({
                 "kind": "spring", "label": spring["id"], "xMm": round_to(spring["xMm"], 1),
                 "yMm": round_to(spring["yMm"], 1), "diaMm": round_to(spring["outerDiaMm"], 2),
-                "depthMm": round_to(spring["freeLengthMm"], 1), "tolerance": "配合位",
-                "purpose": "复位弹簧安装位",
+                "lengthMm": round_to(spring["freeLengthMm"], 2), "lengthKind": "自由长",
+                "purpose": "复位弹簧外径",
             })
         return records
 
@@ -3701,18 +3731,20 @@ class DrawingsContext:
         records = []
         for circuit in self.cooling_circuits():
             for index, (x1, y1, z1, x2, y2, z2) in enumerate(circuit["bores"]):
-                length = math.hypot(x2 - x1, y2 - y1)
-                if length <= 0.5:
-                    length = abs(z2 - z1)
+                delta = (x2 - x1, y2 - y1, z2 - z1)
+                length = math.hypot(*delta)
+                axes = [("+" if size > 0 else "-") + axis for size, axis in zip(delta, "XYZ") if abs(size) > 1e-6]
                 records.append({
                     "circuit": circuit["id"],
                     "side": circuit["side"],
                     "index": index + 1,
-                    "xMm": round_to(x1, 1),
-                    "yMm": round_to(y1, 1),
-                    "zMm": round_to(z1, 1),
+                    "xMm": round_to(x1, 3),
+                    "yMm": round_to(y1, 3),
+                    "zMm": round_to(z1, 3),
+                    "endMm": [round_to(value, 3) for value in (x2, y2, z2)],
+                    "direction": axes[0] if len(axes) == 1 else "见端点",
                     "diaMm": round_to(circuit["diaMm"], 2),
-                    "depthMm": round_to(length, 1),
+                    "depthMm": round_to(length, 3),
                     "tolerance": "H8",
                     "purpose": "直钻水路（%s板侧面钻入）" % ("定模" if circuit["side"] == "cavity" else "动模"),
                 })
@@ -3774,7 +3806,7 @@ class DrawingsContext:
         try:
             shape = load_step_shape(path)
         except Exception as exc:
-            self.warnings.append("零件 STEP 读取失败（" + os.path.basename(path) + "）：" + str(exc)[:120])
+            self.warnings.append("零件三维模型读取失败：" + os.path.basename(path))
             shape = None
         self.solid_cache[path] = shape
         return shape
@@ -3869,7 +3901,7 @@ class DrawingsContext:
         try:
             result = hlr_of(shapes, view)
         except Exception as exc:
-            self.warnings.append("HLR 投影失败（" + str(key) + " / " + view + "）：" + str(exc)[:160])
+            self.warnings.append("投影生成失败（" + str(key) + " / " + view + "）")
             result = {"visible": {"lines": [], "circles": [], "polylines": [], "edges": 0},
                       "hidden": {"lines": [], "circles": [], "polylines": [], "edges": 0}, "ms": 0.0}
         self.hlr_cache[cache_key] = result
@@ -3882,7 +3914,7 @@ def draw_hlr(sheet, result, mapper, visible_layer="OUTLINE", hidden_layer="HIDDE
     把 HLR 结果画到图纸上，返回可见/隐藏线数量
     """
     counts = {"visible": 0, "hidden": 0}
-    sheet.add_view_box(mapper["x"], mapper["y"], mapper["widthMm"], mapper["heightMm"], "HLR")
+    sheet.add_view_box(mapper["x"], mapper["y"], mapper["widthMm"], mapper["heightMm"], "真实投影")
     groups = []
     if include_visible:
         groups.append((result.get("visible") or {}, visible_layer, "visible"))
@@ -3905,6 +3937,18 @@ def draw_hlr(sheet, result, mapper, visible_layer="OUTLINE", hidden_layer="HIDDE
 
 
 def sheet_meta(ctx, sheet, title, material=None):
+    assembly = sheet.id == "01-模具总装图"
+    weight = ctx.weight_label() if assembly else "—"
+    hardness = "—"
+    if sheet.id in ("02-型腔镶件图", "03-型芯镶件图"):
+        kind = "cavity" if sheet.id.startswith("02") else "core"
+        part = ctx.find_part(["insert-" + kind, kind + "-insert"]) or {}
+        volume = finite(part.get("volumeMm3"))
+        if volume > 0 and re.search(r"P20|1\.2311|718|H13|S136|NAK80|SKD61", material or "", re.I):
+            weight = "约%.2f kg" % (volume * 7.85e-6)
+        value = ctx.insert_hardness_label(kind)
+        if value and value != "—":
+            hardness = value if "HRC" in value.upper() else value + " HRC"
     return {
         "title": title,
         "drawingNo": sheet.drawing_no,
@@ -3914,17 +3958,17 @@ def sheet_meta(ctx, sheet, title, material=None):
         "standardizer": "—",
         "approver": "—",
         "date": "—",
-        "material": material or ctx.material,
-        "weight": ctx.weight_label(),
-        "hardness": ctx.mold_hardness_label(),
+        "material": material or ("见明细表" if assembly else "见零件图"),
+        "weight": weight,
+        "hardness": hardness,
         "scale": sheet.scale_label,
         "sheetTotal": sheet.sheet_total,
         "sheetIndex": sheet.sheet_index,
         "company": "iuniva 注塑模具工程",
-        "stage": "加工图 A",
+        "stage": "设计复核",
         "revision": "A",
         "version": "2.2.0",
-        "revisionNote": "P0-C 制图升级：BOM 气泡/孔表/局部放大/配合注记",
+        "revisionNote": "尺寸、材料及工艺待审签",
     }
 
 
@@ -3932,7 +3976,7 @@ def draw_furniture(ctx, sheet, title, material=None):
     sheet.draw_frame()
     sheet.draw_title_block(sheet_meta(ctx, sheet, title, material))
     sheet.text("TEXT", sheet.frame["left"], sheet.frame["bottom"] - 7.4,
-               "iuniva 注塑模具工程 · L3-A 加工级图纸 · OCC HLR 真实投影 · 未做模流 / CAE 仿真",
+               "iuniva 注塑模具工程 · 加工级图纸 · 真实投影 · 未做模流 / CAE 仿真",
                2.2)
     sheet.text("TEXT", sheet.frame["right"], sheet.frame["bottom"] - 7.4,
                "图纸单位 mm · 未注公差按 " + ctx.tolerance["label"], 2.2, anchor="end")
@@ -4020,6 +4064,19 @@ def build_assembly_section(ctx):
     cavity_bottom = cavity_plate["zBottomMm"] if cavity_plate else 0.0
     ejector_bottom = ejector_plate["zBottomMm"] if ejector_plate else -175.0
 
+    def add_part(part_id, plane_y, optional=False):
+        entry = ctx.find_part([part_id])
+        shape = ctx.load_solid(entry["path"]) if entry else None
+        cut = cut_half(shape, plane_y, "above") if shape is not None else None
+        if cut is None:
+            message = "，该件未绘制" if optional else "，按加工计划简化表示"
+            ctx.warnings.append("剖视缺少 " + (part_id or "浇口套") + " 的实体" + message)
+            return False
+        shapes.append(cut)
+        ctx.parts_used.append(entry["id"])
+        features.append({"kind": entry.get("category"), "id": part_id, "synthetic": False})
+        return True
+
     def add_cylinder(shape, plane_y, label):
         if shape is None:
             return
@@ -4027,49 +4084,42 @@ def build_assembly_section(ctx):
         if cut is None:
             return
         shapes.append(cut)
-        features.append({"kind": label, "id": label, "synthetic": False})
+        features.append({"kind": label, "id": label, "synthetic": True})
 
     top_limit = plate_list[-1]["zTopMm"] if plate_list else core_bottom + 120.0
-    for pin in ctx.guide_pins():
+    for i, pin in enumerate(ctx.guide_pins(), 1):
+        if add_part("guide-pin-%d" % i, pin["yMm"]):
+            continue
         shaft_top = min(core_bottom + pin["shaftLengthMm"], top_limit)
         add_cylinder(make_cylinder_solid(pin["diaMm"], core_bottom, shaft_top,
                                          pin["xMm"], pin["yMm"]), pin["yMm"], "guide-pin")
         add_cylinder(make_cylinder_solid(pin["headDiaMm"], core_bottom - pin["headThicknessMm"],
                                          core_bottom, pin["xMm"], pin["yMm"]),
                      pin["yMm"], "guide-pin-head")
-    for bushing in ctx.guide_bushings():
-        bushing_top = cavity_bottom + bushing["lengthMm"]
+    for i, bushing in enumerate(ctx.guide_bushings(), 1):
+        if add_part("guide-bushing-%d" % i, bushing["yMm"]):
+            continue
+        bushing_top = cavity_bottom + bushing["lengthMm"] - bushing["headThicknessMm"]
         add_cylinder(make_cylinder_solid(bushing["outerDiaMm"], cavity_bottom, bushing_top,
                                          bushing["xMm"], bushing["yMm"]), bushing["yMm"], "guide-bushing")
         add_cylinder(make_cylinder_solid(bushing["headDiaMm"], bushing_top,
                                          bushing_top + bushing["headThicknessMm"],
                                          bushing["xMm"], bushing["yMm"]), bushing["yMm"], "guide-bushing-head")
-    for pin in ctx.return_pins():
+    for i, pin in enumerate(ctx.return_pins(), 1):
+        if add_part("return-pin-%d" % i, pin["yMm"]):
+            continue
         add_cylinder(make_cylinder_solid(pin["diaMm"], ejector_bottom, core_top,
                                          pin["xMm"], pin["yMm"]), pin["yMm"], "return-pin")
     for pin in ctx.ejector_pins():
+        if add_part("ejector-pin-" + pin["id"], pin["yMm"]):
+            continue
         top = max(ejector_bottom + 10.0, min(core_top - 1.0, ejector_bottom + pin["lengthMm"]))
         bottom = max(ejector_bottom, top - pin["lengthMm"])
         add_cylinder(make_cylinder_solid(pin["diaMm"], bottom, top, pin["xMm"], pin["yMm"]),
                      pin["yMm"], "ejector-pin")
     sprue_bushing = ctx.sprue_bushing()
-    add_cylinder(make_cylinder_solid(sprue_bushing["outerDiaMm"], sprue_bushing["bottomZmm"],
-                                     sprue_bushing["topZmm"], 0.0, 0.0), 0.0, "sprue-bushing")
-    locating = ctx.locating_ring()
-    ring = make_cylinder_solid(locating["outerDiaMm"], locating["bottomZmm"],
-                               locating["bottomZmm"] + locating["thicknessMm"], 0.0, 0.0)
-    if ring is not None:
-        inner = make_cylinder_solid(locating["innerDiaMm"], locating["bottomZmm"] - 1.0,
-                                    locating["bottomZmm"] + locating["thicknessMm"] + 1.0, 0.0, 0.0)
-        if inner is not None:
-            try:
-                operation = BRepAlgoAPI_Cut(ring, inner)
-                operation.Build()
-                if operation.IsDone():
-                    ring = operation.Shape()
-            except Exception:
-                pass
-    add_cylinder(ring, 0.0, "locating-ring")
+    add_part(sprue_bushing["partId"], 0.0, optional=True)
+    add_part("locating-ring", 0.0, optional=True)
 
     hlr = ctx.hlr("assembly-section", shapes, "front")
     result = {
@@ -4166,7 +4216,9 @@ def draw_top_view_overlay(sheet, ctx, mapper, show_cooling=True, show_pins=True,
     if show_sprue:
         sprue = ctx.sprue()
         point = map_point(mapper, sprue["xMm"], sprue["yMm"])
-        sheet.circle("GATE", point[0], point[1], max(1.0, sprue["bigRadiusMm"] * mapper["s"]))
+        bushing = ctx.sprue_bushing()
+        if bushing["boreMm"] > 0:
+            sheet.circle("GATE", point[0], point[1], bushing["boreMm"] * mapper["s"] / 2.0)
         sheet.center_cross(point[0], point[1], 10.0, "CENTER")
 
 
@@ -4187,21 +4239,28 @@ def draw_guide_bushing_detail(ctx, sheet, x, y_bottom, width, height):
     fit_pin, fit_bushing = ctx.guide_fit_labels()
     pin_meta = ctx.part_meta("guide-pin")
     bushing_meta = ctx.part_meta("guide-bushing")
-    pin_dia = clamp(pin["diaMm"], 6.0, 40.0)
-    head_dia = max(pin["headDiaMm"], pin_dia)
-    head_th = clamp(pin["headThicknessMm"], 3.0, 30.0)
-    bush_outer = max(bushing["outerDiaMm"], pin_dia)
-    bush_bore = max(bushing["boreDiaMm"], pin_dia + 0.02)
-    bush_len = clamp(bushing["lengthMm"], 10.0, 120.0)
-    bush_head = max(bushing["headDiaMm"], bush_outer)
-    bush_head_th = max(bushing["headThicknessMm"], 2.0)
-    scale = 2.0
-    total_model = head_th + bush_len + bush_head_th
-    if total_model * scale > width - 24.0:
-        scale = max(1.0, (width - 24.0) / total_model)
+    pin_dia = pin["diaMm"]
+    head_dia = pin["headDiaMm"]
+    head_th = pin["headThicknessMm"]
+    bush_outer = bushing["outerDiaMm"]
+    bush_bore = bushing.get("modelBoreDiaMm", bushing["boreDiaMm"])
+    bush_head = bushing["headDiaMm"]
+    bush_head_th = bushing["headThicknessMm"]
+    bush_len = bushing["lengthMm"] - bush_head_th
+    core = ctx.plate_by_role("core")
+    if not core or bush_len <= 0 or bush_bore >= bush_outer:
+        ctx.warnings.append("导向副缺少固定模板或导套参数不完整，请核对配合尺寸")
+        return False
+    fixed = core["zTopMm"] - core["zBottomMm"]
+    left = -fixed - head_th
+    shaft_end = pin["shaftLengthMm"] - fixed
+    total_model = max(shaft_end, bushing["lengthMm"]) - left
+    scale, label = fit_scale(total_model, max(head_dia, bush_head, bush_outer + 6),
+                             width - 24, height - 20, allow_enlargement=True)
+    sheet.detail_frame(x, y_bottom, width, height, "局部剖视 I（导柱导套配合）", label)
     box_x = x + 12.0
     plot_width = total_model * scale
-    x_start = box_x + (width - 24.0 - plot_width) / 2.0
+    x_start = box_x + (width - 24.0 - plot_width) / 2.0 - left * scale
     cy = y_bottom + height / 2.0
 
     def px(u):
@@ -4232,29 +4291,35 @@ def draw_guide_bushing_detail(ctx, sheet, x, y_bottom, width, height):
         sheet.rect("OUTLINE", px(u_plate_right), py(radius_from), bush_head_th * scale,
                    (radius_to - radius_from) * scale)
     # 导柱头与杆
-    sheet.rect("OUTLINE", px(-head_th), py(-head_dia / 2.0), head_th * scale, head_dia * scale)
-    sheet.rect("OUTLINE", px(0.0), py(-pin_dia / 2.0), bush_len * scale, pin_dia * scale)
-    sheet.line("CENTER", px(-head_th - 3.0), cy, px(u_bush_head + 5.0), cy)
+    sheet.rect("OUTLINE", px(left), py(-head_dia / 2.0), head_th * scale, head_dia * scale)
+    sheet.rect("OUTLINE", px(-fixed), py(-pin_dia / 2.0), pin["shaftLengthMm"] * scale, pin_dia * scale)
+    for a, b in ((pin_dia / 2.0, plate_top), (plate_bottom, -pin_dia / 2.0)):
+        loop = [(px(-fixed), py(a)), (px(0), py(a)), (px(0), py(b)), (px(-fixed), py(b))]
+        sheet.polyline("OUTLINE", loop, True)
+        sheet.hatch([loop], spacing=2.4, angle=-45.0)
+    sheet.line("CENTER", px(left - 3.0), cy, px(max(u_bush_head, shaft_end) + 5.0), cy)
     sheet.line("CENTER", px(0.0), py(plate_top + 4.0), px(0.0), py(-plate_top - 4.0))
     sheet.line("CENTER", px(u_plate_right), py(plate_top + 4.0), px(u_plate_right), py(-plate_top - 4.0))
     # 尺寸：长度/头部厚度用真实 DIMENSION
     sheet.active_scale = scale
     dim_base = y_bottom + 3.5
     sheet.dim_h(px(0.0), px(u_plate_right), dim_base, py(-plate_top), bush_len,
-                text="%s（导套长）" % format_mm(bush_len), size=1.8)
+                text="%s（本体）" % format_mm(bush_len), size=1.8)
     sheet.dim_h(px(u_plate_right), px(u_bush_head), dim_base, py(-plate_top), bush_head_th,
                 text=format_mm(bush_head_th), size=1.8)
-    sheet.dim_h(px(-head_th), px(0.0), dim_base, py(-head_dia / 2.0), head_th,
+    sheet.dim_h(px(-fixed), px(0.0), dim_base, py(-plate_top), fixed,
+                text="%s（固定段）" % format_mm(fixed), size=1.8)
+    sheet.dim_h(px(left), px(-fixed), dim_base, py(-head_dia / 2.0), head_th,
                 text=format_mm(head_th), size=1.8)
-    sheet.dim_v(py(-head_dia / 2.0), py(head_dia / 2.0), x + 3.0, px(-head_th),
+    sheet.dim_v(py(-head_dia / 2.0), py(head_dia / 2.0), x + 3.0, px(left),
                 head_dia, text="Φ%s" % format_mm(head_dia), size=1.8)
     sheet.active_scale = 1.0
     # 配合 / 粗糙度 / 热处理注记（真实 LEADER + MTEXT）：放在图框右侧空白带，避免压住剖面
     pin_material = pin_meta.get("material") or pin.get("material") or "标准件目录"
-    pin_standard = pin_meta.get("standard") or pin.get("standard") or "GB/T 4169.4（参考）"
+    pin_standard = pin_meta.get("standard") or pin.get("standard") or "GB/T 4169.4-2006（参考）"
     pin_hardness = pin_meta.get("hardnessHRC") or pin.get("hardnessHRC") or ""
     bush_material = bushing_meta.get("material") or bushing.get("material") or "标准件目录"
-    bush_standard = bushing_meta.get("standard") or "GB/T 4169.5（参考）"
+    bush_standard = bushing_meta.get("standard") or bushing.get("standard") or "GB/T 4169.3-2006（参考）"
     bush_hardness = bushing_meta.get("hardnessHRC") or ""
     # 短引线注记放在剖面上方空白带，完整说明放在图框下方文字块
     sheet.annotate([(px(u_plate_right * 0.45), py(pin_dia / 2.0)),
@@ -4271,8 +4336,8 @@ def draw_guide_bushing_detail(ctx, sheet, x, y_bottom, width, height):
     notes = [
         "导柱 Φ%s %s，Ra%s（%s，%s）" % (format_mm(pin_dia), fit_pin,
                                         ctx.tolerance["roughness"], pin_material, pin_standard),
-        "导套 Φ%s %s 压入，Ra%s（%s，%s）" % (format_mm(bush_outer), fit_bushing,
-                                            ctx.tolerance["roughness"], bush_material, bush_standard),
+        "导套 Φ%s %s 压入，总长 %s，Ra%s（%s，%s）" % (format_mm(bush_outer), fit_bushing,
+                  format_mm(bushing["lengthMm"]), ctx.tolerance["roughness"], bush_material, bush_standard),
         "热处理：%s；%s" % (
             ("导柱淬火回火 %s HRC" % pin_hardness) if pin_hardness
             else "导柱按 %s 供货，热处理后复核" % pin_standard,
@@ -4284,117 +4349,109 @@ def draw_guide_bushing_detail(ctx, sheet, x, y_bottom, width, height):
     return True
 
 
+def axial_section(ctx, part_id):
+    """
+    取同轴回转件的实体截面与两端孔径，外缘倒角不影响最大直径
+    """
+    entry = ctx.find_part([part_id])
+    shape = ctx.load_solid(entry["path"]) if entry else None
+    loops = section_loops(cut_half(shape, 0.0, "above")) if shape is not None else []
+    if not loops:
+        return None
+    points = [(abs(x), z) for loop in loops for x, z in loop]
+    bottom = min(z for r, z in points)
+    top = max(z for r, z in points)
+    radius = max(r for r, z in points)
+    inlet = min(r for r, z in points if abs(z - top) < 0.001)
+    outlet = min(r for r, z in points if abs(z - bottom) < 0.001)
+    if min(inlet, outlet, radius - max(inlet, outlet), top - bottom) <= 0.001:
+        return None
+    ctx.parts_used.append(entry["id"])
+    return {"loops": loops, "points": points, "bottom": bottom, "top": top,
+            "radius": radius, "inlet": inlet, "outlet": outlet}
+
+
 def draw_sprue_locating_detail(ctx, sheet, x, y_bottom, width, height):
     """
-    局部放大 II：浇口套 / 定位圈配合剖视（1:1）
-
-    按 plan.sprueBushing、plan.locatingRing 与模板板叠绘制，缺数据时返回 False。
-    配合/粗糙度/热处理的数值均带标准号或“参考/需复核”标注。
+    用实际轴向剖面生成局部剖视，孔腔内不能出现材料剖面线
     """
-    plates = ctx.plate_stack()
-    if not plates:
-        ctx.warnings.append("A1 局部放大 II（浇口套/定位圈）缺少模板板叠数据，已降级为文字说明")
+    data = ctx.sprue_bushing()
+    sleeve = axial_section(ctx, data["partId"])
+    ring = axial_section(ctx, "locating-ring")
+    name = "热浇口套" if data["hot"] else "浇口套"
+    title = "局部剖视 II（%s / 定位圈）" % name
+    if not sleeve or not ring:
+        missing = "、".join(label for label, section in [(name, sleeve), ("定位圈", ring)] if not section)
+        message = "缺少%s有效剖面，请重新生成逐件三维模型后复核。" % missing
+        ctx.warnings.append(title + message)
+        sheet.rect("BOM", x, y_bottom, width, height)
+        sheet.text("TEXT", x + 5, y_bottom + height - 8, title, 2.6)
+        sheet.text("TEXT", x + 5, y_bottom + height - 16, message, 2.5)
         return False
-    sprue_bushing = ctx.sprue_bushing()
-    locating = ctx.locating_ring()
-    top_plate = plates[-1]
-    top_bottom = top_plate["zBottomMm"]
-    top_top = top_plate["zTopMm"]
-    bushing_meta = ctx.part_meta("sprue-bushing")
-    ring_meta = ctx.part_meta("locating-ring")
-    scale = 1.0
-    z_min = min(0.0, sprue_bushing["bottomZmm"])
-    z_max = max(top_top, locating["bottomZmm"] + locating["thicknessMm"])
-    model_height = max(1.0, z_max - z_min)
-    if model_height * scale > height - 22.0:
-        scale = max(0.6, (height - 22.0) / model_height)
-    cx = x + width / 2.0
-    y_base = y_bottom + 10.0
+    radius = max(ring["radius"], sleeve["radius"])
+    low = min(ring["bottom"], sleeve["bottom"])
+    high = max(ring["top"], sleeve["top"])
+    scale, label = fit_scale(2 * radius, high - low, width - 100, height - 34)
+    sheet.detail_frame(x, y_bottom, width, height, title, label)
+    cx = x + width * 0.45
 
     def py(z):
-        return y_base + (finite(z) - z_min) * scale
+        return y_bottom + height / 2 + (z - (low + high) / 2) * scale
 
     def px(offset):
-        return cx + finite(offset) * scale
+        return cx + scale * offset
 
-    plate_half = min(width / 2.0 - 22.0, 62.0)
-    # 定模板（A 板）与定模座板剖面
-    for z_from, z_to in ((min(0.0, top_bottom - 22.0), top_bottom), (top_bottom, top_top)):
-        loop = [(px(-plate_half), py(z_from)), (px(plate_half), py(z_from)),
-                (px(plate_half), py(z_to)), (px(-plate_half), py(z_to))]
-        sheet.polyline("OUTLINE", loop, True)
-        sheet.hatch([loop], spacing=3.0, angle=45.0)
-    # 浇口套：本体 + 法兰 + 内锥孔
-    body_outer = sprue_bushing["outerDiaMm"] / 2.0
-    flange_outer = sprue_bushing["flangeDiaMm"] / 2.0
-    flange_th = sprue_bushing["flangeThicknessMm"]
-    bushing_bottom = sprue_bushing["bottomZmm"]
-    bushing_top = sprue_bushing["topZmm"]
-    flange_bottom = bushing_top - flange_th
-    for sign in (-1.0, 1.0):
-        body_loop = [(px(sign * body_outer), py(bushing_bottom)),
-                     (px(sign * body_outer), py(flange_bottom)),
-                     (px(sign * flange_outer), py(flange_bottom)),
-                     (px(sign * flange_outer), py(bushing_top)),
-                     (px(sign * (sprue_bushing["boreMm"] / 2.0 + 1.0)), py(bushing_top)),
-                     (px(sign * (sprue_bushing["boreMm"] / 2.0)), py(bushing_bottom))]
-        sheet.polyline("OUTLINE", body_loop, True)
-    sprue = ctx.sprue()
-    if sprue["bigRadiusMm"] > 0 and sprue["smallRadiusMm"] > 0:
-        sheet.line("GATE", px(-sprue["bigRadiusMm"]), py(sprue["topZmm"] - 2.0),
-                   px(-sprue["smallRadiusMm"]), py(sprue["partingZmm"] + 2.0))
-        sheet.line("GATE", px(sprue["bigRadiusMm"]), py(sprue["topZmm"] - 2.0),
-                   px(sprue["smallRadiusMm"]), py(sprue["partingZmm"] + 2.0))
-    # 定位圈：外圈 + 内孔
-    ring_outer = locating["outerDiaMm"] / 2.0
-    ring_inner = locating["innerDiaMm"] / 2.0
-    ring_bottom = locating["bottomZmm"]
-    ring_top = ring_bottom + locating["thicknessMm"]
-    for sign in (-1.0, 1.0):
-        sheet.rect("OUTLINE", px(sign * ring_inner) if sign > 0 else px(-ring_outer),
-                   py(ring_bottom), (ring_outer - ring_inner) * scale,
-                   (ring_top - ring_bottom) * scale)
-    sheet.line("CENTER", cx, py(z_min) - 4.0, cx, py(z_max) + 4.0)
+    for section, angle in [(sleeve, 45), (ring, 135)]:
+        mapped = [[(px(r), py(z)) for r, z in loop] for loop in section["loops"]]
+        for loop in mapped:
+            sheet.polyline("OUTLINE", loop, True)
+        sheet.hatch(mapped, spacing=2.2, angle=angle)
+    sheet.line("CENTER", cx, py(low) - 3, cx, py(high) + 3)
+    # 取法兰以下直段的实测半径，热浇口套无独立法兰。
+    body_z = sleeve["bottom"] + 0.25 * (sleeve["top"] - sleeve["bottom"])
+    body = max(r for r, z in sleeve["points"] if z <= body_z + 0.001)
+    plane = ctx.locating_ring()["bottomZmm"]
+    outer = ring["radius"]
     sheet.active_scale = scale
-    sheet.dim_h(px(-ring_outer), px(ring_outer), py(z_max) + 9.0, py(z_max) + 5.0,
-                locating["outerDiaMm"], text="Φ%s" % format_mm(locating["outerDiaMm"]), size=1.9)
-    sheet.dim_h(px(-flange_outer), px(flange_outer), py(z_max) + 4.0, py(z_max) + 1.0,
-                sprue_bushing["flangeDiaMm"],
-                text="Φ%s" % format_mm(sprue_bushing["flangeDiaMm"]), size=1.8)
-    sheet.dim_h(px(-body_outer), px(body_outer), py(bushing_bottom) - 4.0, py(bushing_bottom) - 1.0,
-                sprue_bushing["outerDiaMm"],
-                text="Φ%s" % format_mm(sprue_bushing["outerDiaMm"]), size=1.8)
-    sheet.dim_v(py(top_bottom), py(top_top), x + 8.0, px(-plate_half),
-                top_plate["thicknessMm"], text=format_mm(top_plate["thicknessMm"]), size=1.8)
-    sheet.dim_v(py(bushing_bottom), py(bushing_top), x + 18.0, px(-plate_half),
-                sprue_bushing["lengthMm"], text=format_mm(sprue_bushing["lengthMm"]), size=1.8)
+
+    def diameter(r, z, base):
+        sheet.dim_h(px(-r), px(r), base, py(z), 2 * r, text="Φ" + format_mm(2 * r, 2), size=2.0)
+
+    diameter(ring["inlet"], ring["top"], py(high) + 5)
+    diameter(outer, ring["top"], py(high) + 12)
+    diameter(sleeve["outlet"], sleeve["bottom"], py(low) - 5)
+    diameter(body, sleeve["bottom"], py(low) - 12)
+    length = sleeve["top"] - sleeve["bottom"]
+    sheet.dim_v(py(sleeve["bottom"]), py(sleeve["top"]), px(-radius) - 18, px(-body),
+                length, text=format_mm(length, 2), size=2.0)
+    ring_height = ring["top"] - ring["bottom"]
+    sheet.dim_v(py(ring["bottom"]), py(ring["top"]), px(-radius) - 8, px(-outer),
+                ring_height, text=format_mm(ring_height, 2), size=2.0)
     sheet.active_scale = 1.0
-    bushing_material = bushing_meta.get("material") or "SCM415"
-    ring_material = ring_meta.get("material") or "45#"
-    bushing_standard = bushing_meta.get("standard") or "厂标（参考）"
-    ring_standard = ring_meta.get("standard") or "厂标（参考）"
-    sheet.annotate([(px(body_outer), py(30.0)),
-                    (px(body_outer) + 10.0, py(ring_top) + 4.0),
-                    (px(body_outer) + 12.0, py(ring_top) + 5.0)],
-                   "Φ%s H7/g6" % format_mm(sprue_bushing["outerDiaMm"]), size=1.5,
-                   text_point=(px(body_outer) + 14.0, py(ring_top) + 6.0))
-    sheet.annotate([(px(ring_outer - 3.0), py(ring_top)),
-                    (px(ring_outer) + 6.0, py(ring_top) + 6.0),
-                    (px(ring_outer) + 8.0, py(ring_top) + 7.0)],
-                   "Φ%s H7/g6 同轴 Φ0.05" % format_mm(locating["outerDiaMm"]), size=1.5,
-                   text_point=(px(ring_outer) + 10.0, py(ring_top) + 8.0))
-    note_y = y_bottom - 6.0
+    target_x = px(radius) + 20
+    for anchor, offset, text in [
+        ((px(body), py(body_z)), -12, name + " Φ" + format_mm(2 * body, 2)),
+        ((px(outer), py((plane + ring["top"]) / 2)), 12, "定位圈 Φ" + format_mm(2 * outer, 2)),
+    ]:
+        ty = y_bottom + height / 2 + offset
+        sheet.annotate([anchor, (target_x - 7, ty), (target_x, ty)], text,
+                       size=2.0, text_point=(target_x + 2, ty + 0.8))
+
+    top_plate = max(ctx.plate_stack(), key=lambda p: p["zTopMm"], default=None)
+    holes = ctx.plate_hole_records(top_plate["id"]) if top_plate else []
+    seats = ["%s Φ%s 深 %s" % (h["purpose"], format_mm(h["diaMm"], 2), format_mm(h["depthMm"], 2))
+             for h in holes if "浇口套" in h["purpose"] or "定位圈" in h["purpose"]]
+    inlet = format_mm(2 * sleeve["inlet"], 2)
+    outlet = format_mm(2 * sleeve["outlet"], 2)
     notes = [
-        "浇口套 Φ%s H7/g6，内锥 Ra%s，%s（%s）" % (
-            format_mm(sprue_bushing["outerDiaMm"]), ctx.tolerance["cavityRoughness"],
-            bushing_material, bushing_standard),
-        "定位圈 Φ%s H7/g6，与浇口套同轴 Φ0.05，%s（%s）" % (
-            format_mm(locating["outerDiaMm"]), ring_material, ring_standard),
-        "配合面 Ra%s，装配后与注塑机定模板定位孔研配，1.0 MPa 试压" % ctx.tolerance["roughness"],
-        "热处理数据未提供，按标准件目录复核；本图不替代正式签图",
+        ("热浇口套直孔 Φ%s，接口与热膨胀余量按供应商图复核。" % inlet
+         if data["hot"] and inlet == outlet else "浇口套内锥，喷嘴侧 Φ%s，分型面侧 Φ%s。" % (inlet, outlet)),
+        "定位圈外露 %s mm，止口深 %s mm。" % (format_mm(ring["top"] - plane, 2), format_mm(plane - ring["bottom"], 2)),
+        "定模座板参考孔系　" + ("，".join(seats) or "待核"),
+        "配合等级、同轴度与热处理须按注塑机接口及供应商图复核。",
     ]
     for index, line in enumerate(notes):
-        sheet.text("TEXT", x + 6.0, note_y - index * 4.6, line, 1.5, mtext=True)
+        sheet.text("TEXT", x + 4, y_bottom - 6 - index * 4.6, line, 2.0, mtext=True)
     return True
 
 
@@ -4417,65 +4474,119 @@ def draw_insert_pocket_detail(ctx, sheet, kind, x, y_bottom, width, height):
     pocket = insert.get("pocket") if isinstance(insert.get("pocket"), dict) else {}
     flange_x = finite(flange.get("xMm"), size["xMm"] + 14.0)
     flange_z = finite(flange.get("zMm"), 8.8)
-    body_z = max(0.0, finite(size["zMm"], 25.0) - flange_z)
     backing = finite(pocket.get("backingMm"), 0.0)
-    model_width = max(size["xMm"], flange_x) + 24.0
-    model_height = finite(plate["thicknessMm"], 40.0) + size["zMm"] + 10.0
-    scale = min((width - 26.0) / max(1.0, model_width), (height - 14.0) / max(1.0, model_height))
-    scale = clamp(scale, 0.2, 2.0)
+    plate_top = finite(plate["thicknessMm"])
+    pocket_body = pocket.get("body") or {}
+    pocket_flange = pocket.get("flange") or {}
+    recess = finite(pocket_body.get("xMm"), size["xMm"])
+    shoulder = finite(pocket_flange.get("xMm"), flange_x)
+    if abs(plate_top - size["zMm"] - backing) > 0.01 or backing < 0:
+        raise DrawingsError("模板厚度与镶件、背衬尺寸不闭合")
+    model_width = max(recess, shoulder) + 24.0
+    scale, label = fit_scale(model_width, plate_top, width - 28, height - 20, allow_enlargement=True)
+    sheet.detail_frame(x, y_bottom, width, height,
+                       "局部剖视 %s（镶件沉台配合）" % ("III" if kind == "cavity" else "IV"), label)
     cx = x + width / 2.0
-    y_base = y_bottom + 6.0
 
     def px(offset):
-        return cx + finite(offset) * scale
+        return cx + offset * scale
 
     def py(z):
-        return y_base + finite(z) * scale
+        return y_bottom + (height - plate_top * scale) / 2 + z * scale
 
-    plate_top = finite(plate["thicknessMm"], 40.0)
-    # 模板（A/B 板）剖面：两侧板料 + 底部背衬，形成镶件沉台缺口
-    for sign in (-1.0, 1.0):
-        if sign < 0:
-            loop = [(px(-model_width / 2.0), py(0.0)), (px(-flange_x / 2.0), py(0.0)),
-                    (px(-flange_x / 2.0), py(plate_top)), (px(-model_width / 2.0), py(plate_top))]
-        else:
-            loop = [(px(flange_x / 2.0), py(0.0)), (px(model_width / 2.0), py(0.0)),
-                    (px(model_width / 2.0), py(plate_top)), (px(flange_x / 2.0), py(plate_top))]
+    # 截面沿分型面向背面展开，背衬为模板的一部分，孔台阶按加工计划而非镶件外形画。
+    step = plate_top - flange_z
+    body_half, flange_half, half = recess / 2, shoulder / 2, model_width / 2
+    plate_path = [(-half, 0), (half, 0), (half, plate_top), (flange_half, plate_top),
+                  (flange_half, step), (body_half, step), (body_half, backing),
+                  (-body_half, backing), (-body_half, step), (-flange_half, step),
+                  (-flange_half, plate_top), (-half, plate_top)]
+    body_half, flange_half = size["xMm"] / 2, flange_x / 2
+    insert_path = [(-body_half, backing), (body_half, backing), (body_half, step), (flange_half, step),
+                   (flange_half, plate_top), (-flange_half, plate_top), (-flange_half, step), (-body_half, step)]
+    for path, angle in ((plate_path, 45), (insert_path, -45)):
+        loop = [(px(u), py(v)) for u, v in path]
         sheet.polyline("OUTLINE", loop, True)
-        sheet.hatch([loop], spacing=2.6, angle=45.0)
-    backing_loop = [(px(-flange_x / 2.0), py(0.0)), (px(flange_x / 2.0), py(0.0)),
-                    (px(flange_x / 2.0), py(-8.0)), (px(-flange_x / 2.0), py(-8.0))]
-    sheet.polyline("OUTLINE", backing_loop, True)
-    sheet.hatch([backing_loop], spacing=2.6, angle=-45.0)
-    # 镶件法兰与本体（坐在沉台里）
-    sheet.rect("OUTLINE", px(-flange_x / 2.0), py(plate_top - flange_z), flange_x * scale, flange_z * scale)
-    sheet.rect("OUTLINE", px(-size["xMm"] / 2.0), py(plate_top - size["zMm"]),
-               size["xMm"] * scale, body_z * scale)
-    sheet.line("CENTER", px(-flange_x / 2.0 - 4.0), py(plate_top), px(flange_x / 2.0 + 4.0), py(plate_top))
-    sheet.line("CENTER", cx, py(-8.0), cx, py(plate_top + size["zMm"] + 4.0))
-    sheet.active_scale = scale
-    sheet.dim_h(px(-flange_x / 2.0), px(flange_x / 2.0), py(plate_top + size["zMm"] + 6.0),
-                py(plate_top + size["zMm"] + 2.0), flange_x,
+        sheet.hatch([loop], spacing=2.6, angle=angle)
+    sheet.line("CENTER", cx, py(0) - 2, cx, py(plate_top) + 2)
+    sheet.dim_h(px(-flange_half), px(flange_half), py(plate_top) + 5.0, py(plate_top), flange_x,
                 text="%s（法兰）" % format_mm(flange_x), size=1.9)
-    sheet.dim_h(px(-size["xMm"] / 2.0), px(size["xMm"] / 2.0), py(plate_top + size["zMm"] + 14.0),
-                py(plate_top + size["zMm"] + 10.0), size["xMm"],
+    sheet.dim_h(px(-body_half), px(body_half), py(0) - 3.0, py(backing), size["xMm"],
                 text="%s（本体）" % format_mm(size["xMm"]), size=1.9)
-    sheet.dim_v(py(plate_top - flange_z), py(plate_top), px(-flange_x / 2.0) - 12.0,
-                px(-flange_x / 2.0), flange_z, text=format_mm(flange_z), size=1.7)
+    sheet.dim_v(py(step), py(plate_top), px(-half) - 5, px(-flange_half), flange_z,
+                text=format_mm(flange_z), size=1.7)
     if backing > 0:
-        sheet.dim_v(py(0.0), py(-8.0), cx + 58.0, px(model_width / 2.0), 8.0,
+        sheet.dim_v(py(0.0), py(backing), px(half) + 5, px(half), backing,
                     text="背衬 %s" % format_mm(backing), size=1.7)
-    sheet.active_scale = 1.0
-    fit = ctx.tolerance["fit"]
+    fit = "按沉台尺寸复核"
     material = ctx.insert_material_label(kind)
     hardness = ctx.insert_hardness_label(kind)
     heat = ctx.insert_heat_label(kind)
     sheet.text("TEXT", x + 4.0, y_bottom - 4.0,
-               "沉台单边配合 0.01，外形配合 %s；配合面 %s，型面 %s；%s %s HRC，%s" % (
-                   fit, ctx.tolerance["roughness"], ctx.tolerance["cavityRoughness"], material, hardness,
+               "本体单边间隙 %s，%s。配合面 %s，型面 %s，%s %s HRC，%s" % (
+                   format_mm((recess - size["xMm"]) / 2, 3), fit, ctx.tolerance["roughness"],
+                   ctx.tolerance["cavityRoughness"], material, hardness,
                    ("热处理 " + heat) if "供货态" not in heat else "供货态（热处理待定）"),
                1.4, mtext=True)
     return True
+
+
+def draw_fit_table(sheet, plan):
+    rows = []
+    for pair in plan.get("guideFits") or []:
+        for key, label in (("running", "导柱 / 导套"), ("pinSeat", "导柱 / 模板"), ("seat", "导套 / 模板")):
+            fit = pair.get(key)
+            if fit:
+                row = [label, fit["fit"], " ~ ".join(f"{v:.3f}" for v in fit["holeMm"]),
+                       " ~ ".join(f"{v:.3f}" for v in fit["shaftMm"]),
+                       " ~ ".join(str(v) for v in fit["diametralClearanceUm"])]
+                if row not in rows:
+                    rows.append(row)
+    if rows:
+        columns = [{"title": title, "width": width} for title, width in
+                   (("部件", 42), ("配合", 40), ("孔极限 mm", 58), ("轴极限 mm", 58), ("直径间隙 μm", 52))]
+        sheet.draw_table(455, 226, columns, rows, row_height=7, header_height=7, font_size=2.5,
+                         heading="导向件设计极限  GB/T 1800.2 / ISO 286-2（负间隙表示过盈）", max_height=60)
+
+
+def draw_open_base(ctx, sheet):
+    if ctx.sliders() or ctx.lifters() or not ctx.manifest:
+        return
+    width, length, _ = ctx.mold_size()
+    separation = max(35.0, 0.28 * min(width, length))
+    shapes = []
+    for plate in ctx.plate_stack():
+        record = ctx.find_part([plate["id"], plate["id"].replace("-", "_")])
+        if not record:
+            return
+        shape = ctx.load_solid(record["path"])
+        if shape is None:
+            return
+        shapes.append(translate_shape(shape, 0, 0, separation) if plate["zBottomMm"] >= 0 else shape)
+    for kind in ("cavity", "core"):
+        entry = ctx.find_part(["insert-" + kind, kind + "-insert"])
+        shape = ctx.load_solid(entry["path"]) if entry else None
+        if shape is None:
+            return
+        shapes.append(translate_shape(shape, 0, 0, separation) if kind == "cavity" else shape)
+    result = hlr_of(shapes, "iso", with_hidden=False)
+    visible = result["visible"]
+    vertices = [p for curve in visible["lines"] + visible["polylines"] for p in curve]
+    for cx, cy, radius in visible["circles"]:
+        vertices.extend([(cx - radius, cy - radius), (cx + radius, cy + radius)])
+    if not vertices:
+        raise DrawingsError("开模轴测未获得可见轮廓")
+    xs, ys = zip(*vertices)
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    ratio, label = fit_scale(w, h, 196, 222)
+    mapper = make_mapper((min(xs), min(ys)), (max(xs), max(ys)),
+                         340 - w * ratio / 2, 308 - h * ratio / 2, ratio)
+    counts = draw_hlr(sheet, result, mapper, include_hidden=False)
+    sheet.stats["views"] += 1
+    sheet.stats["visibleEdges"] += counts["visible"]
+    sheet.stats["hlrMs"] += result["ms"]
+    sheet.view_label(340, mapper["y"] - 10, "模架与镶件轴测  " + label,
+                     "分型面展开示意，省略标准件，不表示开模行程")
 
 
 def build_sheet_assembly(ctx, sheet_index):
@@ -4484,7 +4595,7 @@ def build_sheet_assembly(ctx, sheet_index):
     z_min = plates[0]["zBottomMm"] if plates else -height / 2.0
     z_max = plates[-1]["zTopMm"] if plates else height / 2.0
     scale, scale_label = fit_scale(width, z_max - z_min, 150.0, 200.0)
-    sheet = Sheet("01-mold-assembly", "模具总装图", "A1",
+    sheet = Sheet("01-模具总装图", "模具总装图", "A1",
                   "MD-%s-01" % ctx.drawing_prefix, sheet_index, 5, scale_label)
     draw_furniture(ctx, sheet, "模具总装图")
 
@@ -4536,7 +4647,7 @@ def build_sheet_assembly(ctx, sheet_index):
                *map_point(top_mapper, width / 2.0 + 12.0, 0.0))
     for y_offset in (-length / 2.0 + 5.0, length / 2.0 - 5.0):
         point = map_point(top_mapper, 0.0, y_offset)
-        sheet.text("TEXT", point[0], point[1] - 1.0, "A", 3.0, anchor="middle", bold=True)
+        sheet.text("TEXT", point[0] + 4, point[1] - 1.0, "A", 3.0, anchor="middle", bold=True)
     sheet.line("DIM", *map_point(top_mapper, 0.0, length / 2.0 - 2.0),
                *map_point(top_mapper, 0.0, length / 2.0 + 6.0))
     sheet.line("DIM", *map_point(top_mapper, 0.0, -length / 2.0 + 2.0),
@@ -4603,12 +4714,14 @@ def build_sheet_assembly(ctx, sheet_index):
             "circle": (252.0, 425.0),
         }
     std_anchors["sprue-bushing"] = {
-        "anchor": map_point(section_mapper, 0.0, sprue_bushing["topZmm"] - 6.0),
+        "anchor": map_point(section_mapper, (sprue_bushing["outerDiaMm"] + sprue_bushing["boreMm"]) / 4,
+                            (sprue_bushing["topZmm"] + sprue_bushing["bottomZmm"]) / 2),
         "elbow": (196.0, section_top + 16.0),
         "circle": (236.0, 545.0),
     }
     std_anchors["locating-ring"] = {
-        "anchor": map_point(section_mapper, 0.0, locating["bottomZmm"] + locating["thicknessMm"] * 0.5),
+        "anchor": map_point(section_mapper, (locating["outerDiaMm"] + locating["innerDiaMm"]) / 4,
+                            locating["bottomZmm"] + locating["thicknessMm"] * 0.5),
         "elbow": (200.0, section_bottom - 20.0),
         "circle": (232.0, 300.0),
     }
@@ -4675,7 +4788,7 @@ def build_sheet_assembly(ctx, sheet_index):
         {"title": "规格 / 尺寸", "width": 52.0},
         {"title": "材料", "width": 24.0},
         {"title": "数量", "width": 12.0, "align": "middle"},
-        {"title": "备注（标准号 / 来源）", "width": 42.0},
+        {"title": "备注（标准号 / 来源）", "width": 76.0},
     ]
     bom_items = []
     for plate in plates:
@@ -4722,7 +4835,7 @@ def build_sheet_assembly(ctx, sheet_index):
     if len(bom_items) > BOM_ROW_LIMIT:
         truncated = len(bom_items) - BOM_ROW_LIMIT
         bom_items = bom_items[:BOM_ROW_LIMIT]
-        ctx.warnings.append("A1 明细表按图幅高度保留前 %d 行，其余 %d 项见 standard-parts.csv"
+        ctx.warnings.append("A1 明细表按图幅高度保留前 %d 行，其余 %d 项见《标准件清单》"
                             % (BOM_ROW_LIMIT, truncated))
     bom_rows = [[str(index + 1), item["name"], item["spec"], item["material"], item["qty"], item["remark"]]
                 for index, item in enumerate(bom_items)]
@@ -4799,18 +4912,20 @@ def build_sheet_assembly(ctx, sheet_index):
 
     # ---- P0-C：局部放大 I（导柱导套配合）与 II（浇口套/定位圈）----
     try:
-        sheet.detail_frame(220.0, 62.0, 172.0, 88.0, "局部放大 I（导柱导套配合）", "2:1")
         draw_guide_bushing_detail(ctx, sheet, 220.0, 62.0, 172.0, 88.0)
     except Exception as exc:
         ctx.warnings.append("A1 局部放大 I（导柱导套配合）生成失败：" + str(exc)[:160])
     try:
-        sheet.detail_frame(404.0, 62.0, 244.0, 88.0, "局部放大 II（浇口套 / 定位圈）", "1:1")
         draw_sprue_locating_detail(ctx, sheet, 404.0, 62.0, 244.0, 88.0)
     except Exception as exc:
         ctx.warnings.append("A1 局部放大 II（浇口套/定位圈）生成失败：" + str(exc)[:160])
 
     # ---- P1：机构剖视（滑块/斜顶/热流道）+ 行程标注 ----
     draw_assembly_mechanism_views(ctx, sheet)
+    try:
+        draw_open_base(ctx, sheet)
+    except Exception as exc:
+        ctx.warnings.append("模架开模轴测生成失败，请核对逐件几何。" + str(exc)[:160])
 
     cavity_plate = ctx.plate_by_role("cavity")
     core_plate = ctx.plate_by_role("core")
@@ -4822,24 +4937,31 @@ def build_sheet_assembly(ctx, sheet_index):
             format_mm(core_plate["thicknessMm"]) if core_plate else "—"),
         "装配顺序：底板 → 顶针板/推板 → 方铁/支承板 → B 板与型芯镶件 → A 板与型腔镶件 → "
         "面板/浇口套/定位圈 → 导柱导套 → 顶针/回针/弹簧 → 水路件；合模前复核分型面与配合面研配。",
-        "型腔 / 型芯镶件按 H7/h6 装入沉台，单边配合间隙 0.01 mm，背衬板厚按加工计划。",
-        "导柱导套配合 %s / %s，压入端涂红丹研配；顶针与孔 %s，顶出板动作 3–5 次无卡滞。" % (
-            fit_pin, fit_bushing, "H7/g6"),
-        "试模：T0 空模试合模确认无干涉 → T1 短射确认填充 → T2 按 1.0 MPa 冷却保压 30 min，"
-        "首件全尺寸检验并记录工艺窗口。",
-        "冷却水路 Φ%s mm，距型面约 1.8D，装配后按 1.0 MPa 保压 30 min 试压。" % (
-            format_mm(ctx.cooling_circuits()[0]["diaMm"]) if ctx.cooling_circuits() else "8"),
-        "浇口套 %s，定位圈 Φ%s，与注塑机 %s 匹配；定位圈与浇口套同轴 Φ0.05。" % (
-            str(ctx.design.get("gating", {}).get("sprue", {}).get("spec") or "A 型 Φ16"),
-            format_mm(locating["outerDiaMm"]),
+        "镶件与沉台尺寸见局部剖面，按实测外形配作。压入端、背衬与定位方式须专项复核。",
+        "导柱导套配合 %s / %s。顶针工作段配合须另行审定，顶出板须全行程无卡滞。" % (
+            fit_pin, fit_bushing),
+        "试模前复核开合模运动与顶出行程，首件全尺寸检验并记录工艺窗口。",
+        "水路孔径与布置见冷却图，按批准的试验规程确定试压压力和保压时间。",
+        "%s外径 %s，定位圈外径 %s，复核注塑机 %s 接口与同轴要求。" % (
+            "热浇口套" if sprue_bushing["hot"] else "浇口套",
+            "Φ" + format_mm(sprue_bushing["outerDiaMm"], 2) if sprue_bushing["outerDiaMm"] else "待核",
+            "Φ" + format_mm(locating["outerDiaMm"], 2) if locating["outerDiaMm"] else "待核",
             str(ctx.design.get("machine", {}).get("modelHint") or "—")),
-        "未注公差按 %s，未注倒角 C0.5，锐边倒钝；配合面 Ra%s，型面 Ra%s。" % (
+        "未注线性尺寸公差按 %s，倒角按批准图样。建议配合面 Ra%s，型面 Ra%s。" % (
             ctx.tolerance["label"], ctx.tolerance["roughness"], ctx.tolerance["cavityRoughness"]),
+        "总装质量按钢材密度 7.85 g/cm³ 估算，不含产品，吊装前须实测。",
         "未做模流 / CAE 分析，加工前须复核流道、水路与顶出布置；本图为 L3-A 加工级几何结果，"
         "不替代正式模具设计签图。",
     ]
-    # 明细表底部在 y=446，注释框顶必须让出 2 mm 间隙（P1 保留区校验会报重叠）
-    sheet.draw_notes_box(455.0, 444.0, 370.0, 108.0, "技术要求", notes, base_size=2.0)
+    sliders = ctx.sliders()
+    blocked = [s for s in sliders if s["insert"]["strokeInsufficient"]]
+    if blocked:
+        worst = max(blocked, key=lambda s: s["insert"]["engagementMm"] - s["strokeMm"])
+        notes[4] = "禁止按当前方案开模。%s 侧孔有效长度 %s mm，抽芯行程仅 %s mm。共 %d 处行程不足，须重设抽芯机构。" % (
+            worst["id"], format_mm(worst["insert"]["engagementMm"], 3), format_mm(worst["strokeMm"]), len(blocked))
+    elif any(not s["insert"]["axisVerified"] for s in sliders):
+        notes[4] = "侧孔轴线或有效长度未确认，须逐腔复核抽芯方向、行程与脱离余量，确认前禁止开模。"
+    sheet.draw_notes_box(455.0, 426.0, 370.0, 90.0, "技术要求", notes, base_size=2.7)
 
     param_columns = [
         {"title": "项目", "width": 78.0},
@@ -4862,7 +4984,7 @@ def build_sheet_assembly(ctx, sheet_index):
         ["顶出", "顶针 %d 支，KO 孔 %d 个" % (len(ctx.ejector_pins()), len(ctx.ko_holes()))],
         ["注塑机", str(ctx.design.get("machine", {}).get("modelHint") or "—")],
         ["精度等级", ctx.tolerance["label"]],
-        ["图纸来源", "design + machining-plan + 逐件 STEP（OCC HLR）"],
+        ["图纸来源", "方案设计、加工计划与逐件三维模型（真实投影）"],
         ["机构", "滑块 %d / 斜顶 %d / 热喷嘴 %d / 隔水片 %d / 集水块 %d；最小间隙 %s mm" % (
             len(ctx.sliders()), len(ctx.lifters()), len(ctx.hot_runner().get("nozzles") or []),
             len(ctx.cooling_baffles()["baffles"]) + len(ctx.cooling_baffles()["bubblers"]),
@@ -4872,7 +4994,9 @@ def build_sheet_assembly(ctx, sheet_index):
     ]
     sheet.draw_table(455.0, 334.0, param_columns, param_rows, row_height=5.0, header_height=6.0,
                      heading="方案参数摘要", font_size=2.1)
-    sheet.draw_notes_box(455.0, 272.0, 370.0, 112.0, "L3-A 能力边界（必读）", BOUNDARIES, base_size=2.1)
+    sheet.draw_notes_box(455.0, 272.0, 370.0, 43.0, "加工前复核", BOUNDARIES, base_size=2.5)
+    draw_linear_table(sheet, ctx.tolerance, 718, 226)
+    draw_fit_table(sheet, ctx.plan)
     draw_layer_legend(sheet, 32.0, 112.0, 180.0)
     return sheet
 
@@ -4885,26 +5009,29 @@ def build_sheet_insert(ctx, kind, sheet_index):
     center = insert["center"]
     is_cavity = kind == "cavity"
     title = "型腔镶件加工图" if is_cavity else "型芯镶件加工图"
-    sheet_id = "02-cavity-insert" if is_cavity else "03-core-insert"
+    sheet_id = "02-型腔镶件图" if is_cavity else "03-型芯镶件图"
     sheet_suffix = "02" if is_cavity else "03"
-    sheet = Sheet(sheet_id, title, "A2", "MD-%s-%s" % (ctx.drawing_prefix, sheet_suffix), sheet_index, 5, "1:1")
+    flange = insert.get("flange") or {}
+    full_x = finite(flange.get("xMm"), size["xMm"])
+    full_y = finite(flange.get("yMm"), size["yMm"])
+    view_box_width = 150.0
+    view_scale, view_scale_label = fit_scale(max(full_x, full_y), max(full_y, size["zMm"] * 3),
+                                             view_box_width, 157.0)
+    sheet = Sheet(sheet_id, title, "A2", "MD-%s-%s" % (ctx.drawing_prefix, sheet_suffix),
+                  sheet_index, 5, view_scale_label)
     draw_furniture(ctx, sheet, title, material=ctx.insert_material_label(kind))
     solid = ctx.insert_solid(insert)
     z_bottom = center["zMm"] - size["zMm"] / 2.0
     z_top = center["zMm"] + size["zMm"] / 2.0
 
-    view_box_width = 162.0
-    view_scale, view_scale_label = fit_scale(max(size["xMm"], size["yMm"]), size["yMm"],
-                                             view_box_width, 165.0)
-    front_x = 30.0 + (view_box_width - size["xMm"] * view_scale) / 2.0
-    top_x = 30.0 + (view_box_width - size["xMm"] * view_scale) / 2.0
-    front_mapper = make_mapper((-size["xMm"] / 2.0, z_bottom), (size["xMm"] / 2.0, z_top),
+    front_x = 30.0 + (view_box_width - full_x * view_scale) / 2.0
+    top_x = front_x
+    front_mapper = make_mapper((-full_x / 2.0, z_bottom), (full_x / 2.0, z_top),
                                front_x, 320.0, view_scale)
-    top_mapper = make_mapper((-size["xMm"] / 2.0, -size["yMm"] / 2.0),
-                             (size["xMm"] / 2.0, size["yMm"] / 2.0),
-                             top_x, 122.0, view_scale)
-    side_x = 194.0 + (view_box_width + 2.0 - size["yMm"] * view_scale) / 2.0
-    side_mapper = make_mapper((-size["yMm"] / 2.0, z_bottom), (size["yMm"] / 2.0, z_top),
+    top_mapper = make_mapper((-full_x / 2.0, -full_y / 2.0), (full_x / 2.0, full_y / 2.0),
+                             top_x, 205 - full_y * view_scale / 2, view_scale)
+    side_x = 196.0 + (view_box_width - full_y * view_scale) / 2.0
+    side_mapper = make_mapper((-full_y / 2.0, z_bottom), (full_y / 2.0, z_top),
                               side_x, 320.0, view_scale)
     if solid is not None:
         for view, mapper, key in (("front", front_mapper, "front"), ("top", top_mapper, "top"),
@@ -4916,7 +5043,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
             sheet.stats["hiddenEdges"] += counts["hidden"]
             sheet.stats["hlrMs"] += result.get("ms", 0.0)
     else:
-        ctx.warnings.append(title + "缺少 STEP 实体，三视图退化为外形框")
+        ctx.warnings.append(title + "缺少三维实体，三视图退化为外形框")
         sheet.rect("OUTLINE", front_mapper["x"], front_mapper["y"], front_mapper["widthMm"],
                    front_mapper["heightMm"])
         sheet.rect("OUTLINE", top_mapper["x"], top_mapper["y"], top_mapper["widthMm"],
@@ -4937,7 +5064,10 @@ def build_sheet_insert(ctx, kind, sheet_index):
             ry = px * math.sin(radians) + py * math.cos(radians)
             points.append(map_point(top_mapper, cx + rx, cy + ry))
         sheet.polyline("CENTER", points, True)
-        sheet.text("TEXT", *map_point(top_mapper, cx + footprint[0] / 2.0 + 2.0, cy), instance["label"], 2.6)
+        end = max(points, key=lambda p: (p[0], p[1]))
+        label_x = top_mapper["x"] + top_mapper["widthMm"] + 10
+        sheet.leader(end, (label_x - 3, end[1] + 4), (label_x, end[1] + 4),
+                     instance["label"] + " 腔位", size=2.6)
 
     gate = ctx.gates()[0] if ctx.gates() else None
     if gate and abs(finite(gate["xMm"])) <= size["xMm"] / 2.0 + 6.0 \
@@ -4952,11 +5082,11 @@ def build_sheet_insert(ctx, kind, sheet_index):
                  "型腔轮廓 %s×%s（含收缩）" % (format_mm(footprint[0]), format_mm(footprint[1])), size=2.2)
 
     sheet.view_label(front_mapper["x"] + front_mapper["widthMm"] / 2.0, 356.0,
-                     "主视（沿 -Y）", "比例 %s" % view_scale_label)
+                     "主视（第一角法）", "比例 %s" % view_scale_label)
     sheet.view_label(side_mapper["x"] + side_mapper["widthMm"] / 2.0, 356.0,
-                     "侧视（沿 +X）", "比例 %s" % view_scale_label)
+                     "左视（从 -X 观察）", "比例 %s" % view_scale_label)
     sheet.view_label(top_mapper["x"] + top_mapper["widthMm"] / 2.0, 300.0,
-                     "俯视（型腔侧）", "比例 %s" % view_scale_label)
+                     "俯视（%s）" % ("背面" if is_cavity else "分型面"), "比例 %s" % view_scale_label)
     sheet.line("CENTER", *map_point(top_mapper, 0.0, -size["yMm"] / 2.0 - 8.0),
                *map_point(top_mapper, 0.0, size["yMm"] / 2.0 + 8.0))
     sheet.line("CENTER", *map_point(top_mapper, -size["xMm"] / 2.0 - 8.0, 0.0),
@@ -4964,25 +5094,43 @@ def build_sheet_insert(ctx, kind, sheet_index):
     sheet.line("CENTER", *map_point(front_mapper, 0.0, z_bottom - 6.0),
                *map_point(front_mapper, 0.0, z_top + 6.0))
 
-    sheet.active_scale = view_scale
-    sheet.dim_h(front_mapper["x"], front_mapper["x"] + front_mapper["widthMm"],
-                front_mapper["y"] - 12.0, front_mapper["y"], size["xMm"], size=3.0)
+    if solid is not None:
+        result = ctx.hlr("insert-" + kind + "-iso", [solid], "iso-bottom" if is_cavity else "iso")
+        half_w = (full_x + full_y) / math.sqrt(8)
+        half_h = (full_x + full_y + 2 * size["zMm"]) / math.sqrt(24)
+        ratio, label = fit_scale(2 * half_w, 2 * half_h, 126, 121)
+        z_center = center["zMm"] * math.sqrt(2 / 3)
+        iso_mapper = make_mapper((-half_w, z_center - half_h), (half_w, z_center + half_h),
+                                 283 - half_w * ratio, 208 - half_h * ratio, ratio)
+        counts = draw_hlr(sheet, result, iso_mapper, include_hidden=False)
+        sheet.stats["views"] += 1
+        sheet.stats["visibleEdges"] += counts["visible"]
+        sheet.stats["hlrMs"] += result.get("ms", 0)
+        sheet.text("TEXT", 283, 132, "分型面轴测  " + label, 3.5, anchor="middle")
+    body_base = front_mapper["y"] + (front_mapper["heightMm"] if is_cavity else 0)
+    sheet.dim_h(map_point(front_mapper, -size["xMm"] / 2, 0)[0], map_point(front_mapper, size["xMm"] / 2, 0)[0],
+                body_base + (8 if is_cavity else -8), body_base, size["xMm"], size=2.5)
     sheet.dim_v(front_mapper["y"], front_mapper["y"] + front_mapper["heightMm"],
                 front_mapper["x"] + front_mapper["widthMm"] + 10.0,
                 front_mapper["x"] + front_mapper["widthMm"], size["zMm"], size=2.8)
     sheet.dim_h(top_mapper["x"], top_mapper["x"] + top_mapper["widthMm"],
-                top_mapper["y"] - 12.0, top_mapper["y"], size["xMm"], size=3.0)
+                top_mapper["y"] - 10.0, top_mapper["y"], full_x, text=format_mm(full_x, 3), size=3.0)
     sheet.dim_v(top_mapper["y"], top_mapper["y"] + top_mapper["heightMm"],
                 top_mapper["x"] + top_mapper["widthMm"] + 10.0,
-                top_mapper["x"] + top_mapper["widthMm"], size["yMm"], size=3.0)
-    sheet.dim_h(side_mapper["x"], side_mapper["x"] + side_mapper["widthMm"],
-                side_mapper["y"] - 12.0, side_mapper["y"], size["yMm"], size=3.0)
-    pocket_depth = finite(ctx.design.get("product", {}).get("cavityDepthMm"), 9.2)
-    pocket_bottom = z_top - pocket_depth
-    sheet.dim_v(map_point(front_mapper, 0.0, pocket_bottom)[1], map_point(front_mapper, 0.0, z_top)[1],
-                base_x=37.0, ref_x=front_mapper["x"], value=pocket_depth,
-                text="深%s" % format_mm(pocket_depth), size=2.2)
-    sheet.active_scale = 1.0
+                top_mapper["x"] + top_mapper["widthMm"], full_y, text=format_mm(full_y, 3), size=3.0)
+    sheet.dim_h(map_point(side_mapper, -size["yMm"] / 2, 0)[0], map_point(side_mapper, size["yMm"] / 2, 0)[0],
+                body_base + (8 if is_cavity else -8), body_base, size["yMm"], size=2.5)
+    measured = [finite(record.get("depthMm")) for record in (ctx.plan.get("cavityVerification") or {}).get("checks", [])
+                if record.get("partId") == "insert-" + kind]
+    pocket_depth = max(measured, default=0)
+    if pocket_depth > 0:
+        end_z = pocket_depth if is_cavity else -pocket_depth
+        sheet.dim_v(map_point(front_mapper, 0, 0)[1], map_point(front_mapper, 0, end_z)[1],
+                    base_x=front_mapper["x"] - 10, ref_x=front_mapper["x"], value=pocket_depth,
+                    text="深%s" % format_mm(pocket_depth, 3), size=2.2)
+    else:
+        ctx.warnings.append(title + " 缺少产品分型实测深度，未标注估算值")
+    depth_text = format_mm(pocket_depth, 3) + " mm" if pocket_depth else "待复核"
 
     columns = [
         {"title": "项目", "width": 62.0},
@@ -4995,11 +5143,11 @@ def build_sheet_insert(ctx, kind, sheet_index):
     rows = [
         ["材料", ctx.insert_material_label(kind)],
         ["硬度", "%s HRC" % ctx.insert_hardness_label(kind)],
-        ["毛坯尺寸", "%s×%s×%s mm" % (format_mm(size["xMm"]), format_mm(size["yMm"]),
+        ["法兰外形 × 总厚", "%s×%s×%s mm" % (format_mm(full_x), format_mm(full_y),
                                      format_mm(size["zMm"]))],
         ["型腔数", "%d（%s）" % (int(finite(ctx.design.get("cavity", {}).get("count"), 1)),
                                 str(ctx.design.get("cavity", {}).get("layout") or "1x1"))],
-        ["型腔深度", "%s mm" % format_mm(pocket_depth)],
+        ["分型面最大切深", depth_text],
         ["浇口", "%s / %s×%s mm" % (
             str(ctx.design.get("gating", {}).get("gate", {}).get("kind") or "侧浇口"),
             format_mm(gate["widthMm"]) if gate else "—",
@@ -5008,7 +5156,6 @@ def build_sheet_insert(ctx, kind, sheet_index):
         ["精度等级", ctx.tolerance["label"]],
     ]
     if not is_cavity:
-        rows[4] = ["型芯高度", "%s mm" % format_mm(finite(ctx.design.get("product", {}).get("coreHeightMm"), 12.9))]
         rows[5] = ["顶针", "%d 支 Φ%s" % (len(ctx.ejector_pins()),
                                         format_mm(ctx.ejector_pins()[0]["diaMm"]) if ctx.ejector_pins() else "4")]
     sheet.draw_table(364.0, 400.0, columns, rows, row_height=5.4, header_height=6.0,
@@ -5019,7 +5166,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
         {"title": "参考公差 / 要求", "width": 108.0},
     ]
     tolerance_rows = [
-        ["镶件外形配合", "%s（沉台单边 0.01）" % ctx.tolerance["fit"]],
+        ["镶件与沉台", "按实测外形配作，间隙见局部剖面"],
         ["型腔 / 型芯轮廓", ctx.tolerance["pocket"]],
         ["孔位（顶针、螺钉）", ctx.tolerance["hole"]],
         ["平面度 / 平行度", "%s / %s" % (ctx.tolerance["flatness"], ctx.tolerance["parallelism"])],
@@ -5028,8 +5175,6 @@ def build_sheet_insert(ctx, kind, sheet_index):
     ]
     # ---- P0-C：局部放大（镶件沉台配合）+ 公差注释 + 孔表 ----
     try:
-        sheet.detail_frame(364.0, 278.0, 220.0, 58.0,
-                           "局部放大 %s（镶件沉台配合）" % ("III" if is_cavity else "IV"), "1:1")
         draw_insert_pocket_detail(ctx, sheet, kind, 364.0, 278.0, 220.0, 58.0)
     except Exception as exc:
         ctx.warnings.append(title + " 局部放大（沉台配合）生成失败：" + str(exc)[:160])
@@ -5063,7 +5208,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
     else:
         ctx.warnings.append(title + "没有可用的模板孔位数据，孔表已降级为文字说明")
         sheet.draw_notes_box(364.0, 230.0, 220.0, 24.0, "孔表 / HOLE TABLE",
-                             ["加工计划缺少 %s 的孔位特征，孔表见加工计划 JSON。" % plate_label],
+                             ["加工计划缺少 %s 的孔位特征，孔表见加工计划。" % plate_label],
                              base_size=1.9)
     minimum_rows = HOLE_TABLE_MINIMUMS.get(sheet_id, 10)
     if len(hole_records) < minimum_rows:
@@ -5093,7 +5238,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
         "加工前须按 DFM 复核拔模角（当前最小 %s°），型面抛光方向沿脱模方向。" % (
             format_mm(ctx.design.get("product", {}).get("draftMinDeg"), 1)),
         "未做模流 / CAE 分析，冷却与变形风险需在正式设计阶段校核。",
-        "未注公差按 %s，未注圆角 R0.5，锐边倒钝。" % ctx.tolerance["label"],
+        "未注线性尺寸公差按 %s，圆角与锐边处理按批准图样。" % ctx.tolerance["label"],
         "材料与硬度为设计选型值，热处理后需复检硬度并做探伤。",
     ]
     sheet.draw_notes_box(45.0, 106.0, 305.0, 70.0, "技术要求", notes, base_size=2.0)
@@ -5130,14 +5275,10 @@ def draw_water_fitting_detail(ctx, sheet, x, y_bottom, width, height):
     plug = ctx.part_meta("water-plug")
     fitting_spec = fitting.get("spec") or "1/4″（1/4 英寸）"
     plug_spec = plug.get("spec") or fitting_spec
-    scale = 1.0
     model_width = 140.0
     model_height = max(36.0, distance + 18.0)
-    if model_width * scale > width - 20.0:
-        scale = (width - 20.0) / model_width
-    if model_height * scale > height - 14.0:
-        scale = min(scale, (height - 14.0) / model_height)
-    scale = clamp(scale, 0.3, 2.0)
+    scale, label = fit_scale(model_width, model_height, width - 20, height - 14)
+    sheet.detail_frame(x, y_bottom, width, height, "局部剖视 V（水路 / 水嘴 / 堵头）", label)
     cx = x + width / 2.0
     y_surface = y_bottom + height - 12.0
 
@@ -5211,20 +5352,25 @@ def draw_slider_section(ctx, sheet, x, y_bottom, width, height, entry):
     motion = entry["motion"]
     stroke = clamp(entry["strokeMm"], 1.0, 200.0)
     angle = clamp(angle_pin["angleDeg"] or entry["angleDeg"], 3.0, 35.0)
-    body_x = clamp(body["xMm"], 24.0, 200.0)
-    body_z = clamp(body["zMm"], 16.0, 140.0)
-    insert_x = clamp(insert["xMm"], 3.0, 60.0)
-    insert_z = clamp(insert["zMm"], 3.0, 60.0)
+    along = "yMm" if "Y" in entry["direction"] else "xMm"
+    body_x = body[along]
+    body_z = body["zMm"]
+    insert_x = insert[along]
+    insert_z = insert["zMm"]
     pocket_gap = 3.0
     cavity_top = 26.0
     pocket_depth = body_z + 14.0
     core_bottom = -(pocket_depth + 18.0)
     model_left = -(body_x / 2.0 + insert_x + 24.0)
-    model_right = body_x / 2.0 + max(30.0, body_x * 0.4) + 18.0
+    model_right = body_x / 2.0 + max(30.0, body_x * 0.4, stroke) + 18.0
     model_bottom = core_bottom - 14.0
     model_top = cavity_top + 18.0
     scale, px, py = mechanism_frame_mapper(x, y_bottom, width, height, model_left, model_right,
                                            model_bottom, model_top)
+    # 滑块图框内的留白用于行程、孔径和引线，只将实际剖切区域登记为避让区。
+    if sheet.view_boxes and sheet.view_boxes[-1][:4] == (x, y_bottom, x + width, y_bottom + height):
+        sheet.view_boxes[-1] = (px(model_left), py(core_bottom), px(model_right), py(cavity_top),
+                               sheet.view_boxes[-1][4])
     pin_dia = clamp(angle_pin["diaMm"], 6.0, 40.0)
     pin_half = max(3.0, pin_dia / 2.0 + 1.2)
     pin_top_u = -body_x * 0.1
@@ -5240,7 +5386,7 @@ def draw_slider_section(ctx, sheet, x, y_bottom, width, height, entry):
     pocket_right = body_x / 2.0 + pocket_gap
     pocket_floor = -pocket_gap - pocket_depth
     for loop in (
-        [(px(model_left), py(0.0)), (px(pocket_left), py(0.0)), (px(pocket_left), py(core_bottom)),
+        [(px(model_left), py(-pocket_gap - insert_z)), (px(pocket_left), py(-pocket_gap - insert_z)), (px(pocket_left), py(core_bottom)),
          (px(model_left), py(core_bottom))],
         [(px(pocket_right), py(0.0)), (px(model_right), py(0.0)), (px(model_right), py(core_bottom)),
          (px(pocket_right), py(core_bottom))],
@@ -5285,35 +5431,38 @@ def draw_slider_section(ctx, sheet, x, y_bottom, width, height, entry):
         sheet.line("OUTLINE", px(pin_top_u + nx * pin_half * sign), py(cavity_top + ny * pin_half * sign),
                    px(pin_bottom_u + nx * pin_half * sign), py(pin_bottom_v + ny * pin_half * sign))
     sheet.line("CENTER", px(pin_top_u), py(cavity_top + 3.0), px(pin_bottom_u), py(pin_bottom_v - 3.0))
-    sheet.line("CENTER", px(-body_x / 2.0 - insert_x - 4.0), py(-pocket_gap - body_z / 2.0),
-               px(pocket_right + seat_width + 12.0), py(-pocket_gap - body_z / 2.0))
+    sheet.line("CENTER", px(-body_x / 2.0 - insert_x - 4.0), py(-pocket_gap - insert_z / 2.0),
+               px(pocket_right + seat_width + 12.0), py(-pocket_gap - insert_z / 2.0))
     # 行程与倒扣尺寸
     sheet.active_scale = scale
     stroke_x1 = px(-body_x / 2.0 - insert_x)
     stroke_x2 = px(-body_x / 2.0 - insert_x + stroke)
-    sheet.dim_h(stroke_x1, stroke_x2, py(model_bottom) - 2.0, py(-pocket_gap - body_z),
-                stroke, text="%s（抽芯行程）" % format_mm(stroke), size=1.9)
+    sheet.dim_h(stroke_x1, stroke_x2, py(model_bottom) + 1.0, py(-pocket_gap - insert_z),
+                stroke, text="%s（抽芯行程）" % format_mm(stroke), size=1.9, label_right=True)
     undercut = finite(entry["undercut"].get("sizeMm"))
     if undercut <= 0:
         undercut = insert_z
-    sheet.dim_v(py(-pocket_gap - insert_z), py(-pocket_gap), px(model_left) + 8.0,
+    sheet.dim_v(py(-pocket_gap - undercut), py(-pocket_gap), px(model_left) - 5.0,
                 px(-body_x / 2.0 - insert_x), undercut, text="倒扣 %s" % format_mm(undercut), size=1.8)
     sheet.active_scale = 1.0
     # 角度与间隙注记
     pin_mid = (px((pin_top_u + pin_bottom_u) / 2.0), py((cavity_top + pin_bottom_v) / 2.0))
-    sheet.annotate([pin_mid, (pin_mid[0] + 14.0, pin_mid[1] + 8.0), (pin_mid[0] + 18.0, pin_mid[1] + 9.0)],
-                   "斜导柱 Φ%s / %s°" % (format_mm(pin_dia), format_mm(angle, 1)), size=1.5,
-                   text_point=(pin_mid[0] + 20.0, pin_mid[1] + 10.0), anchor="end")
+    label_y = y_bottom + height - 10
+    sheet.leader_line([pin_mid, (pin_mid[0] - 8, label_y), (pin_mid[0] - 14, label_y)])
+    sheet.text("DIM", pin_mid[0] - 16, label_y - 0.8, "斜导柱 Φ%s / %s°" % (
+        format_mm(pin_dia), format_mm(angle, 1)), 2.2, anchor="end", mtext=True)
     clearance = motion.get("minClearanceMm")
-    clearance_text = "间隙未采样" if clearance is None else "全行程最小间隙 %s mm" % format_mm(clearance, 2)
-    anchor = (px(body_x / 2.0 - 4.0), py(-pocket_gap - body_z - wear))
-    sheet.annotate([anchor, (anchor[0] + 12.0, anchor[1] - 8.0), (anchor[0] + 16.0, anchor[1] - 9.0)],
-                   clearance_text, size=1.5, text_point=(anchor[0] + 18.0, anchor[1] - 10.0), anchor="end")
-    sheet.text("TEXT", x + 4.0, y_bottom + 4.0,
-               "滑块体 %s×%s×%s，镶件 %s×%s，%s" % (
-                   format_mm(body["xMm"]), format_mm(body["yMm"]), format_mm(body["zMm"]),
-                   format_mm(insert["xMm"]), format_mm(insert["zMm"]),
-                   entry["direction"]), 1.6)
+    clearance_text = "间隙未采样" if clearance is None else "障碍物采样净距 %s mm" % format_mm(clearance, 2)
+    sheet.text("TEXT", x + 4, label_y - 0.8, "抽芯行程 %s mm，%s" % (
+        format_mm(stroke), clearance_text), 2.2, mtext=True)
+    caption = "%s 抽芯 %s，型芯长 %s mm" % (entry["id"], entry["direction"], format_mm(insert_x, 2))
+    if insert["axisVerified"]:
+        caption += "，侧孔有效长度 %s mm" % format_mm(insert["engagementMm"], 3)
+        if insert["strokeInsufficient"]:
+            caption += "，行程不足，禁止开模"
+    else:
+        caption += "，侧孔位置与脱离行程待核"
+    sheet.text("TEXT", x + 4.0, y_bottom + 4.0, caption, 2.2)
     ctx.mechanism_views["slider"] = True
     ctx.mechanism_views["sliderStrokeAnnotated"] = True
     return True
@@ -5343,6 +5492,10 @@ def draw_lifter_section(ctx, sheet, x, y_bottom, width, height, entry):
     scale, px, py = mechanism_frame_mapper(x, y_bottom, width, height, model_left, model_right,
                                            model_bottom, model_top)
     shift = math.tan(math.radians(angle)) * body_z
+    lateral = math.tan(math.radians(angle)) * stroke
+    if sheet.view_boxes and sheet.view_boxes[-1][:4] == (x, y_bottom, x + width, y_bottom + height):
+        sheet.view_boxes[-1] = (px(model_left), py(ejector_bottom), px(model_right), py(0.0),
+                               sheet.view_boxes[-1][4])
     # 动模板与顶出板（两级）剖切
     for loop in (
         [(px(model_left), py(0.0)), (px(model_right), py(0.0)), (px(model_right), py(core_bottom)),
@@ -5372,29 +5525,27 @@ def draw_lifter_section(ctx, sheet, x, y_bottom, width, height, entry):
     slot_width = body_x + 10.0
     for sign in (-1.0, 1.0):
         sheet.line("HIDDEN", px(sign * slot_width / 2.0), py(0.0), px(sign * slot_width / 2.0), py(core_bottom))
-    sheet.rect("OUTLINE", px(-slot_width / 2.0 - 3.0), py(core_bottom + 6.0), 3.0 * scale, 16.0 * scale)
-    sheet.rect("OUTLINE", px(slot_width / 2.0), py(core_bottom + 6.0), 3.0 * scale, 16.0 * scale)
+    if entry["wearPlateCount"]:
+        sheet.rect("OUTLINE", px(slot_width / 2.0), py(core_bottom + 6.0), 3.0 * scale, 16.0 * scale)
     sheet.line("CENTER", px(0.0), py(model_bottom + 4.0), px(0.0), py(model_top - 4.0))
     # 顶出行程（顶出板位移）与斜顶角度标注
     sheet.active_scale = scale
-    sheet.dim_v(py(ejector_bottom + 20.0), py(ejector_bottom + 20.0 + stroke), px(model_right) - 4.0,
+    sheet.dim_v(py(ejector_bottom + 20.0), py(ejector_bottom + 20.0 + stroke), px(model_right) + 6.0,
                 px(body_x + 30.0), stroke, text="顶出行程 %s" % format_mm(stroke), size=1.8)
-    sheet.dim_h(px(-body_x / 2.0), px(-body_x / 2.0 + max(shift, 4.0)), py(model_top) - 4.0, py(0.0),
-                round_to(shift, 2), text="偏移 %s" % format_mm(shift), size=1.7)
+    if lateral > 0:
+        sheet.dim_h(px(-body_x / 2.0), px(-body_x / 2.0 + lateral), py(model_top) - 4.0, py(0.0),
+                    lateral, text="侧移 %s" % format_mm(lateral, 3), size=1.8)
     sheet.active_scale = 1.0
-    pin_mid = (px(shift / 2.0 + pin_dia), py((head_bottom + rod_bottom) / 2.0))
-    sheet.annotate([pin_mid, (pin_mid[0] + 12.0, pin_mid[1] - 6.0), (pin_mid[0] + 16.0, pin_mid[1] - 7.0)],
-                   "斜顶 %s° / 杆 Φ%s" % (format_mm(angle, 1), format_mm(pin_dia)), size=1.5,
-                   text_point=(pin_mid[0] + 18.0, pin_mid[1] - 8.0))
+    pin_mid = (px((shift - pin_dia) / 2.0), py((head_bottom + rod_bottom) / 2.0))
+    label_y = y_bottom + height - 12
+    sheet.leader_line([pin_mid, (px(model_left) - 5, label_y), (px(model_left) - 9, label_y)])
+    sheet.text("DIM", px(model_left) - 11, label_y - 0.8, "斜顶 %s° / 杆 Φ%s" % (
+        format_mm(angle, 1), format_mm(pin_dia)), 2.2, anchor="end", mtext=True)
     clearance = motion.get("minClearanceMm")
     clearance_text = "间隙未采样" if clearance is None else "最小间隙 %s mm" % format_mm(clearance, 2)
-    anchor = (px(-slot_width / 2.0 - 2.0), py(core_bottom + 12.0))
-    sheet.annotate([anchor, (anchor[0] - 12.0, anchor[1] + 8.0), (anchor[0] - 16.0, anchor[1] + 9.0)],
-                   clearance_text, size=1.5, anchor="end",
-                   text_point=(anchor[0] - 18.0, anchor[1] + 10.0))
     sheet.text("TEXT", x + 4.0, y_bottom + 4.0,
-               "斜顶行程 %s，导滑槽 %s×%s，耐磨板 2 件" % (
-                   format_mm(stroke), format_mm(body_x + 10.0), format_mm(body_z)), 1.6)
+               "斜顶行程 %s mm，理论侧移 %s mm，耐磨板 %d 件，采样%s" % (
+                   format_mm(stroke), format_mm(lateral, 3), entry["wearPlateCount"], clearance_text), 2.2)
     ctx.mechanism_views["lifter"] = True
     ctx.mechanism_views["lifterStrokeAnnotated"] = True
     return True
@@ -5459,8 +5610,8 @@ def draw_hot_runner_section(ctx, sheet, x, y_bottom, width, height, hot_runner):
                                    (px(center_u + body_half), py(-nozzle_len))], True)
         sheet.line("GATE", px(center_u - gate / 2.0), py(0.0), px(center_u + gate / 2.0), py(0.0))
         sheet.line("CENTER", px(center_u), py(cavity_top), px(center_u), py(-nozzle_len - 2.0))
-        sheet.text("TEXT", px(center_u), py(-nozzle_len) - 2.2, "Φ%s/浇口 Φ%s" % (format_mm(tip), format_mm(gate)),
-                   1.4, anchor="middle")
+        sheet.text("TEXT", px(center_u), py(-nozzle_len - 6) - 3, "Φ%s/浇口 Φ%s" % (format_mm(tip), format_mm(gate)),
+                   1.8, anchor="middle")
     for index, pin in enumerate(hot_runner.get("valvePins") or []):
         pin_u = finite(pin.get("xMm"))
         if pin_u == 0.0 and centers:
@@ -5516,8 +5667,6 @@ def draw_baffle_section(ctx, sheet, x, y_bottom, width, height):
     bubbler = baffles["bubblers"][0] if baffles["bubblers"] else {}
     dia = clamp(finite(baffle.get("diaMm"), finite(bubbler.get("diaMm"), 10.0)), 4.0, 20.0)
     depth = clamp(abs(finite(baffle.get("zTopMm"), -20.0) - finite(baffle.get("zBottomMm"), -70.0)), 16.0, 120.0)
-    if not baffles["baffles"] and not baffles["bubblers"]:
-        depth = 50.0
     model_w = 150.0
     model_h = depth + 24.0
     scale, px, py = mechanism_frame_mapper(x, y_bottom, width, height, -model_w / 2.0, model_w / 2.0,
@@ -5528,7 +5677,8 @@ def draw_baffle_section(ctx, sheet, x, y_bottom, width, height):
     sheet.polyline("OUTLINE", plate_loop, True)
     sheet.hatch([plate_loop], spacing=2.6, angle=45.0)
     bore_radius = dia / 2.0
-    for center_u, kind in ((-34.0, "baffle"), (34.0, "bubbler")):
+    entries = [kind for kind, item in (("baffle", baffle), ("bubbler", bubbler)) if item]
+    for center_u, kind in zip((-34.0, 34.0), entries):
         for sign in (-1.0, 1.0):
             sheet.line("COOLING", px(center_u + sign * bore_radius), py(0.0),
                        px(center_u + sign * bore_radius), py(-depth))
@@ -5536,28 +5686,21 @@ def draw_baffle_section(ctx, sheet, x, y_bottom, width, height):
         if kind == "baffle" and baffle:
             sheet.line("COOLING", px(center_u), py(-6.0), px(center_u), py(-depth + 3.0))
             sheet.line("OUTLINE", px(center_u - 1.3), py(-8.0), px(center_u + 1.3), py(-8.0))
-            sheet.text("TEXT", px(center_u), py(-depth - 4.0), "隔水片", 1.5, anchor="middle")
+            sheet.text("TEXT", px(center_u), py(-depth - 2.0) - 4, "隔水片", 1.8, anchor="middle")
         elif kind == "bubbler" and bubbler:
             sheet.line("COOLING", px(center_u - 2.0), py(-6.0), px(center_u - 2.0), py(-depth + 4.0))
             sheet.line("COOLING", px(center_u + 2.0), py(-6.0), px(center_u + 2.0), py(-depth + 4.0))
-            sheet.text("TEXT", px(center_u), py(-depth - 4.0), "喷泉管", 1.5, anchor="middle")
-        else:
-            sheet.text("TEXT", px(center_u), py(-depth - 4.0), "常规直孔", 1.4, anchor="middle")
+            sheet.text("TEXT", px(center_u), py(-depth - 2.0) - 4, "喷泉管", 1.8, anchor="middle")
     sheet.active_scale = scale
     sheet.dim_h(px(-34.0 - bore_radius), px(-34.0 + bore_radius), py(2.0) + 2.0, py(0.0),
                 dia, text="Φ%s" % format_mm(dia), size=1.5)
     sheet.dim_v(py(0.0), py(-depth), px(-model_w / 2.0) - 4.0, px(-model_w / 2.0),
                 depth, text="深 %s" % format_mm(depth), size=1.5)
     sheet.active_scale = 1.0
-    if not baffles["baffles"] and not baffles["bubblers"]:
-        sheet.text("TEXT", x + 6.0, y_bottom + 10.0,
-                   "加工计划未包含隔水片/喷泉管：当前为常规直孔水路，深腔/型芯冷却需人工确认", 1.5)
-        ctx.warnings.append("A3 隔水片/喷泉管剖视降级：加工计划没有 baffles/bubblers 数据")
-    else:
-        ctx.mechanism_views["baffle"] = True
-        sheet.text("TEXT", x + 4.0, y_bottom + 4.0,
-                   "隔水片 %d / 喷泉管 %d，Φ%s 深 %s" % (
-                       len(baffles["baffles"]), len(baffles["bubblers"]), format_mm(dia), format_mm(depth)), 1.5)
+    ctx.mechanism_views["baffle"] = True
+    sheet.text("TEXT", x + 4.0, y_bottom + 4.0,
+               "隔水片 %d / 喷泉管 %d，Φ%s 深 %s" % (
+                   len(baffles["baffles"]), len(baffles["bubblers"]), format_mm(dia), format_mm(depth)), 1.5)
     return True
 
 
@@ -5647,8 +5790,6 @@ def draw_assembly_mechanism_views(ctx, sheet):
             draw_hot_runner_section(ctx, sheet, 651.0, 76.0, 178.0, 72.0, hot_runner)
         except Exception as exc:
             ctx.warnings.append("A1 热流道剖视生成失败：" + str(exc)[:160])
-    if not sliders and not lifters and not hot_runner.get("enabled"):
-        ctx.warnings.append("A1 机构剖视：方案没有滑块/斜顶/热流道机构，未绘制机构剖视")
 
 
 def draw_cooling_mechanism_views(ctx, sheet):
@@ -5658,8 +5799,21 @@ def draw_cooling_mechanism_views(ctx, sheet):
     图线说明移到图幅上方空带，底部两框放机构剖视，避免与水泵/堵头局部放大重叠。
     """
     try:
-        sheet.detail_frame(32.0, 14.0, 94.0, 66.0, "局部放大 VI（隔水片 / 喷泉管）", "示意")
-        draw_baffle_section(ctx, sheet, 32.0, 14.0, 94.0, 66.0)
+        baffles = ctx.cooling_baffles()
+        if baffles["baffles"] or baffles["bubblers"]:
+            sheet.detail_frame(32, 14, 94, 66, "冷却机构剖视（隔水片 / 喷泉管）", "示意")
+            draw_baffle_section(ctx, sheet, 32, 14, 94, 66)
+        else:
+            records = ctx.cooling_bore_records()
+            rows = [[circuit["id"], "定模" if circuit["side"] == "cavity" else "动模",
+                     str(len(circuit["bores"])), format_mm(sum(
+                         item["depthMm"] for item in records if item["circuit"] == circuit["id"]), 2)]
+                    for circuit in ctx.cooling_circuits()]
+            if rows:
+                sheet.draw_table(32, 79, [{"title": name, "width": width} for name, width in
+                                 (("回路", 21), ("位置", 18), ("孔段数", 20), ("段长合计 mm", 35))],
+                                 rows, row_height=5, header_height=6, font_size=2.2,
+                                 heading="直钻水路汇总（未配置隔水片与喷泉管）", max_height=60)
     except Exception as exc:
         ctx.warnings.append("A3 局部放大 VI（隔水片/喷泉管）生成失败：" + str(exc)[:160])
     try:
@@ -5671,7 +5825,7 @@ def draw_cooling_mechanism_views(ctx, sheet):
 def build_sheet_ejector(ctx, sheet_index):
     width, length, _height = ctx.mold_size()
     scale, scale_label = fit_scale(width, length, 108.0, 128.0)
-    sheet = Sheet("04-ejector-layout", "顶针布置图", "A3",
+    sheet = Sheet("04-顶针布置图", "顶针布置图", "A3",
                   "MD-%s-04" % ctx.drawing_prefix, sheet_index, 5, scale_label)
     draw_furniture(ctx, sheet, "顶针布置图")
     core_plate = ctx.plate_by_role("core")
@@ -5723,41 +5877,41 @@ def build_sheet_ejector(ctx, sheet_index):
                     base_y=map_point(mapper, 0.0, 0.0)[1] - 10.0,
                     ref_y=map_point(mapper, 0.0, 0.0)[1], value=max(xs), size=2.2)
         sheet.dim_v(map_point(mapper, 0.0, 0.0)[1], map_point(mapper, 0.0, max(ys))[1],
-                    base_x=map_point(mapper, 0.0, 0.0)[0] - 10.0,
+                    base_x=mapper["x"] - 6.0,
                     ref_x=map_point(mapper, 0.0, 0.0)[0], value=max(ys), size=2.2)
     sheet.active_scale = 1.0
 
     # ---- P0-C：孔表（顶针 + KO + 回针，坐标/直径/深度/公差/用途）----
     records = ctx.ejector_hole_records()
-    row_limit = 12
+    row_limit = 16
     shown_records = records[:row_limit]
     columns = [
         {"title": "序号", "width": 9.0, "align": "middle"},
         {"title": "用途", "width": 40.0},
-        {"title": "直径", "width": 15.0, "align": "end"},
-        {"title": "深度", "width": 15.0, "align": "end"},
-        {"title": "X", "width": 18.0, "align": "end"},
-        {"title": "Y", "width": 18.0, "align": "end"},
-        {"title": "公差", "width": 24.0, "align": "middle"},
+        {"title": "孔径 / 外径", "width": 28, "align": "end"},
+        {"title": "长度", "width": 20, "align": "end"},
+        {"title": "X", "width": 22, "align": "end"},
+        {"title": "Y", "width": 22, "align": "end"},
+        {"title": "长度含义", "width": 27, "align": "middle"},
     ]
     rows = [[str(index + 1), record["purpose"], "Φ%s" % format_mm(record["diaMm"], 2),
-             format_mm(record["depthMm"]), format_mm(record["xMm"]), format_mm(record["yMm"]),
-             str(record["tolerance"])]
+             format_mm(record["lengthMm"], 2), format_mm(record["xMm"], 2), format_mm(record["yMm"], 2),
+             record["lengthKind"]]
             for index, record in enumerate(shown_records)]
-    hole_heading = "孔表 / HOLE TABLE（顶针 + KO + 回针，坐标自模具中心）"
+    hole_heading = "顶出孔位与零件长度（模具中心为原点，针总长与自由长不作孔深）"
     if len(records) > row_limit:
-        hole_heading += " 共 %d 行，图示前 %d 行" % (len(records), row_limit)
+        hole_heading += " 前 %d / %d 行，余见出图报告" % (row_limit, len(records))
     if rows:
         # 图框顶部刻线伸入 4 mm，孔表顶从 285 下移到 281.5，避免表头压刻线
-        sheet.hole_table(165.0, 281.5, hole_heading, columns, rows, row_height=5.0,
+        sheet.hole_table(165.0, 281.5, hole_heading, columns, rows, row_height=4.2,
                          header_height=6.0, font_size=1.8, plate_id="ejector")
     else:
         ctx.warnings.append("顶针布置图没有可用的顶出孔位数据，孔表已降级为文字说明")
         sheet.draw_notes_box(165.0, 285.0, 240.0, 20.0, "孔表 / HOLE TABLE",
-                             ["加工计划缺少顶针/回针/KO 孔位置，孔表见加工计划 JSON。"], base_size=1.9)
-    if len(records) < HOLE_TABLE_MINIMUMS["04-ejector-layout"]:
+                             ["加工计划缺少顶针/回针/KO 孔位置，孔表见加工计划。"], base_size=1.9)
+    if len(records) < HOLE_TABLE_MINIMUMS["04-顶针布置图"]:
         ctx.warnings.append("顶针布置图孔表只有 %d 行（契约下限 %d 行），已按现有加工计划降级"
-                            % (len(records), HOLE_TABLE_MINIMUMS["04-ejector-layout"]))
+                            % (len(records), HOLE_TABLE_MINIMUMS["04-顶针布置图"]))
     summary_rows = [
         ["顶针总数", "%d 支" % len(pins)],
         ["顶针直径", "Φ%s mm" % format_mm(pins[0]["diaMm"]) if pins else "—"],
@@ -5768,29 +5922,30 @@ def build_sheet_ejector(ctx, sheet_index):
         ["顶出行程", "按产品高度 %s mm + 10 mm 校核" % format_mm(
             ctx.design.get("product", {}).get("heightMm"), 1)],
     ]
-    # 孔表底在 y=209.5，摘要表顶下移到 208.5，避免两张表重叠
-    sheet.draw_table(165.0, 208.5, [
+    sheet.draw_table(165.0, 200.0, [
         {"title": "项目", "width": 52.0},
         {"title": "数值", "width": 114.0},
-    ], summary_rows, row_height=5.6, header_height=6.0, heading="顶出系统摘要", font_size=2.0)
+    ], summary_rows, row_height=4.6, header_height=6.0, heading="顶出系统摘要", font_size=2.0)
     ejector_meta = ctx.part_meta("ejector-pin")
     return_meta = ctx.part_meta("return-pin")
     spring_meta = ctx.part_meta("spring")
     notes = [
         "顶针布置按产品投影面积与脱模力经验布点，图中坐标自模具中心 (0,0) 起算。",
-        "顶针避开产品孔位、滑块与镶件拼缝；试模顶出白印时允许 ±1 mm 微调。",
+        "复核产品孔位、滑块及镶件拼缝，顶针移位须重新校核薄壁和顶出受力。",
         "顶针 / 回针 / 弹簧材料与标准号按标准件目录：顶针 %s（%s），回针 %s（%s），弹簧 %s（%s）；"
         "硬度以供应商实物复检为准。" % (
             ejector_meta.get("material") or "—", ejector_meta.get("standard") or "—",
             return_meta.get("material") or "—", return_meta.get("standard") or "—",
             spring_meta.get("material") or "—", spring_meta.get("standard") or "—"),
-        "KO 孔位置须与注塑机顶棍间距核对；顶针板导柱与回针配合 %s。" % ctx.tolerance["fit"],
+        "KO 孔位置须与注塑机顶棍间距核对。避空孔不作导向，顶针与镶件工作段配合须另行审定。",
         "未注公差按 %s，顶针孔 Ra%s；未做模流 / 脱模力仿真，数量与直径加工前须复核。" % (
             ctx.tolerance["label"], ctx.tolerance["roughness"]),
     ]
-    # 顶出系统摘要底部在 y=168.5，注释框顶下移到 166.5 留 2 mm 间隙
-    sheet.draw_notes_box(165.0, 166.5, 240.0, 42.0, "技术要求", notes, base_size=1.9)
-    # 注释框底在 y=124.5，图线说明顶下移到 122.5，避免与注记框相切
+    pending = next((s for s in ctx.plan.get("springs", []) if s.get("selectionRequired")), None)
+    if pending:
+        notes[2] = "复位弹簧目录外径 Φ%s 与回针冲突，模型按 Φ%s 避空。须按负载、行程与压并长度重选，禁止据此采购。" % (
+            format_mm(pending["libraryOuterDiaMm"]), format_mm(pending["outerDiaMm"]))
+    sheet.draw_notes_box(165.0, 163.0, 240.0, 38.5, "技术要求", notes, base_size=1.9)
     draw_layer_legend(sheet, 165.0, 122.5, 190.0)
     return sheet
 
@@ -5798,7 +5953,7 @@ def build_sheet_ejector(ctx, sheet_index):
 def build_sheet_cooling(ctx, sheet_index):
     width, length, _height = ctx.mold_size()
     scale, scale_label = fit_scale(width, length, 108.0, 128.0)
-    sheet = Sheet("05-cooling", "冷却水路图", "A3",
+    sheet = Sheet("05-冷却水路图", "冷却水路图", "A3",
                   "MD-%s-05" % ctx.drawing_prefix, sheet_index, 5, scale_label)
     draw_furniture(ctx, sheet, "冷却水路图")
     circuits = ctx.cooling_circuits()
@@ -5878,49 +6033,39 @@ def build_sheet_cooling(ctx, sheet_index):
 
     # ---- P0-C：水路钻孔表（坐标/孔径/长度/公差/用途）----
     bore_records = ctx.cooling_bore_records()
-    row_limit = 9
-    shown_records = bore_records[:row_limit]
-    bore_columns = [
-        {"title": "序号", "width": 9.0, "align": "middle"},
-        {"title": "回路", "width": 15.0, "align": "middle"},
-        {"title": "孔径", "width": 15.0, "align": "end"},
-        {"title": "X", "width": 18.0, "align": "end"},
-        {"title": "Y", "width": 18.0, "align": "end"},
-        {"title": "孔长", "width": 16.0, "align": "end"},
-        {"title": "用途", "width": 37.0},
-    ]
+    row_limit = 18
+    bore_columns = [{"title": title, "width": width, "align": align} for title, width, align in (
+        ("序号", 9, "middle"), ("回路", 15, "middle"), ("孔径", 13, "end"), ("X", 18, "end"),
+        ("Y", 18, "end"), ("Z", 18, "end"), ("方向", 14, "middle"), ("段长", 20, "end"))]
     bore_rows = [[str(index + 1), record["circuit"], "Φ%s" % format_mm(record["diaMm"], 2),
-                  format_mm(record["xMm"]), format_mm(record["yMm"]), format_mm(record["depthMm"]),
-                  record["purpose"]]
-                 for index, record in enumerate(shown_records)]
-    bore_heading = "水路钻孔表（坐标自模具中心）"
+                  format_mm(record["xMm"], 3), format_mm(record["yMm"], 3), format_mm(record["zMm"], 3),
+                  record["direction"], format_mm(record["depthMm"], 3)]
+                 for index, record in enumerate(bore_records[:row_limit])]
+    bore_heading = "水路钻孔表（起点自模具中心，Z=0 为分型面）"
     if len(bore_records) > row_limit:
-        bore_heading += " 共 %d 段，图示前 %d 段" % (len(bore_records), row_limit)
+        bore_heading += " 前 %d / %d 段，余见出图报告" % (row_limit, len(bore_records))
     if bore_rows:
-        # 图框顶部刻线伸入 4 mm，孔表顶从 285 下移到 281.5，避免表头压刻线
-        # 孔表右移 12 mm，避开局部放大 V 的竖向尺寸箭头，防止表格首列文字压箭头
-        sheet.hole_table(282.0, 281.5, bore_heading, bore_columns, bore_rows, row_height=4.8,
-                         header_height=6.0, font_size=1.8, plate_id="cooling")
+        sheet.hole_table(280, 281.5, bore_heading, bore_columns, bore_rows, row_height=4.0,
+                         header_height=5.5, font_size=1.8, plate_id="cooling")
     else:
         ctx.warnings.append("冷却水路图没有可用的钻孔数据，孔表已降级为文字说明")
         sheet.draw_notes_box(270.0, 285.0, 132.0, 20.0, "水路钻孔表",
-                             ["加工计划缺少冷却钻孔数据，孔表见加工计划 JSON。"], base_size=1.9)
-    if len(bore_records) < HOLE_TABLE_MINIMUMS["05-cooling"]:
+                             ["加工计划缺少冷却钻孔数据，孔表见加工计划。"], base_size=1.9)
+    if len(bore_records) < HOLE_TABLE_MINIMUMS["05-冷却水路图"]:
         ctx.warnings.append("冷却水路图孔表只有 %d 行（契约下限 %d 行），已按现有加工计划降级"
-                            % (len(bore_records), HOLE_TABLE_MINIMUMS["05-cooling"]))
+                            % (len(bore_records), HOLE_TABLE_MINIMUMS["05-冷却水路图"]))
     fitting_rows = []
     for fitting in ctx.water_fittings()[:4]:
         fitting_rows.append([fitting["id"], fitting["spec"],
                              "X%s / Y%s" % (format_mm(fitting["xMm"]), format_mm(fitting["yMm"]))])
     if fitting_rows:
-        # 钻孔表底在 y=226.3，水嘴表顶下移到 225.5 留间隙
-        sheet.draw_table(282.0, 225.5, [
-            {"title": "水嘴编号", "width": 44.0},
-            {"title": "规格", "width": 34.0},
-            {"title": "位置（mm）", "width": 54.0},
-        ], fitting_rows, row_height=4.8, header_height=6.0, heading="水路件位置（水嘴 / 堵头）", font_size=1.8)
+        sheet.draw_table(280, 197, [
+            {"title": "水嘴编号", "width": 40},
+            {"title": "规格", "width": 31},
+            {"title": "位置（mm）", "width": 54},
+        ], fitting_rows, row_height=4.6, header_height=5.5, heading="水路件位置（水嘴 / 堵头）", font_size=1.8)
     notes = [
-        "水路 Φ%s mm，距型面约 %s mm，孔距 %s mm；装配后 1.0 MPa 保压 30 min 试压。" % (
+        "水路 Φ%s mm，距型面约 %s mm，孔距 %s mm。按批准规程逐回路试压并记录。" % (
             format_mm(circuits[0]["diaMm"]) if circuits else "8",
             format_mm(finite(ctx.design.get("cooling", {}).get("distanceToSurfaceMm"), 14.4)),
             format_mm(finite(ctx.design.get("cooling", {}).get("pitchMm"), 24))),
@@ -5937,26 +6082,9 @@ def build_sheet_cooling(ctx, sheet_index):
         "钻孔去毛刺，水路内壁不得残留铁屑；O 形密封圈按 GB/T 3452.1。",
         "未做冷却仿真，距型面/孔距与流量需按模流结果复核。",
     ]
-    sheet.draw_notes_box(270.0, 189.0, 132.0, 24.0, "水路 / 接头注记", notes, base_size=1.5)
-    summary_rows = [
-        ["水路孔径", "Φ%s mm" % (format_mm(circuits[0]["diaMm"]) if circuits else "8")],
-        ["距型面", "%s mm（约 1.8D）" % format_mm(
-            finite(ctx.design.get("cooling", {}).get("distanceToSurfaceMm"), 14.4))],
-        ["孔距", "%s mm（约 3D）" % format_mm(finite(ctx.design.get("cooling", {}).get("pitchMm"), 24))],
-        ["回路数", "%d 路（%d 侧）" % (len(circuits), len({circuit["side"] for circuit in circuits}))],
-        ["标准件", "水嘴 %d / 堵头 %d" % (
-            len([item for item in ctx.design.get("cooling", {}).get("fittings") or []
-                 if str(item.get("category")) == "water-fitting"]),
-            len([item for item in ctx.design.get("cooling", {}).get("fittings") or []
-                 if str(item.get("category")) == "water-plug"]))],
-    ]
-    sheet.draw_table(270.0, 161.0, [
-        {"title": "项目", "width": 46.0},
-        {"title": "数值", "width": 86.0},
-    ], summary_rows, row_height=4.2, header_height=6.0, heading="冷却参数摘要", font_size=1.8)
-    # ---- P0-C：局部放大 V（水路 / 水嘴 / 堵头）----
+    notes.append("表中段长取模型中心线长度，含布尔延伸。实际钻深、交叉孔及封堵位置须按板边复核。")
+    sheet.draw_notes_box(270, 164, 135, 35, "水路 / 接头注记", notes, base_size=1.8)
     try:
-        sheet.detail_frame(270.0, 76.0, 140.0, 44.0, "局部放大 V（水路 / 水嘴 / 堵头）", "1:1")
         draw_water_fitting_detail(ctx, sheet, 270.0, 76.0, 140.0, 44.0)
     except Exception as exc:
         ctx.warnings.append("冷却水路图局部放大 V 生成失败：" + str(exc)[:160])
@@ -6064,23 +6192,23 @@ def write_sheet_outputs(ctx, sheet, formats):
     except DependencyError:
         raise
     except Exception as exc:
-        raise DrawingsError("DXF 构造失败：" + str(exc)[:200])
+        raise DrawingsError("二维图纸生成失败")
     if failed_dims:
         ctx.warnings.append("图纸 " + sheet.id + " 有 %d 个标注实体渲染失败，已保留引线文本" % failed_dims)
     if failed_leaders:
-        ctx.warnings.append("图纸 " + sheet.id + " 有 %d 条 LEADER 实体写入失败，SVG 折线仍保留" % failed_leaders)
+        ctx.warnings.append("图纸 " + sheet.id + " 有 %d 条引线标注写入失败，矢量预览仍保留" % failed_leaders)
     try:
         document.saveas(dxf_path)
         make_dxf_deterministic(dxf_path)
     except Exception as exc:
-        raise DrawingsError("DXF 写入失败：" + str(exc)[:200])
+        raise DrawingsError("二维图纸写入失败")
     timings["dxfMs"] = (time.time() - started) * 1000.0
 
     started = time.time()
     try:
         write_svg(sheet, svg_path)
     except Exception as exc:
-        ctx.warnings.append("图纸 " + sheet.id + " 的 SVG 生成失败：" + str(exc)[:160])
+        ctx.warnings.append("图纸 " + sheet.id + " 的矢量预览生成失败")
     timings["svgMs"] = (time.time() - started) * 1000.0
 
     pdf_result = None
@@ -6092,7 +6220,7 @@ def write_sheet_outputs(ctx, sheet, formats):
             if font_warning and font_warning not in ctx.warnings:
                 ctx.warnings.append(font_warning)
         except Exception as exc:
-            ctx.warnings.append("图纸 " + sheet.id + " 的 PDF/PNG 渲染失败：" + str(exc)[:200])
+            ctx.warnings.append("图纸 " + sheet.id + " 的打印版与图片生成失败")
             try:
                 import matplotlib.pyplot as plt
                 plt.close("all")
@@ -6102,34 +6230,30 @@ def write_sheet_outputs(ctx, sheet, formats):
         if os.path.isfile(pdf_path) and os.path.getsize(pdf_path) > 400:
             pdf_result = check_pdf_page(pdf_path, sheet.width_mm, sheet.height_mm)
             if pdf_result.get("checked") and not pdf_result.get("ok"):
-                ctx.warnings.append("图纸 " + sheet.id + " 的 PDF 页幅与 %s 不符" % sheet.sheet_size)
+                ctx.warnings.append("图纸 " + sheet.id + " 的打印版页幅与 %s 不符" % sheet.sheet_size)
         elif "pdf" in formats:
-            ctx.warnings.append("图纸 " + sheet.id + " 没有生成有效 PDF")
+            ctx.warnings.append("图纸 " + sheet.id + " 没有生成有效打印版")
         if os.path.isfile(png_path):
             png_result = check_png(png_path)
             if not png_result.get("ok"):
-                ctx.warnings.append("图纸 " + sheet.id + " 的 PNG 体积过小")
+                ctx.warnings.append("图纸 " + sheet.id + " 的图片文件过小")
         elif "png" in formats:
-            ctx.warnings.append("图纸 " + sheet.id + " 没有生成有效 PNG")
+            ctx.warnings.append("图纸 " + sheet.id + " 没有生成有效图片")
 
-    stats = {}
-    try:
-        stats = read_dxf_stats(dxf_path)
-    except Exception as exc:
-        ctx.warnings.append("图纸 " + sheet.id + " 的 DXF 回读失败：" + str(exc)[:160])
-    dim_count = stats.get("dimCount", len(sheet.dimensions))
+    stats = read_dxf_stats(dxf_path, sheet.dimensions)
+    dim_count = stats["dimCount"]
     if dim_count < 4:
-        ctx.warnings.append("图纸 " + sheet.id + " 的真实 DIMENSION 实体只有 %d 个（要求 ≥ 4）" % dim_count)
+        ctx.warnings.append("图纸 " + sheet.id + " 的尺寸标注只有 %d 处（要求 ≥ 4）" % dim_count)
     missing_layers = [name for name in ("FRAME", "TITLE", "DIM") if name not in stats.get("layerNames", [])]
     if missing_layers:
         ctx.warnings.append("图纸 " + sheet.id + " 缺少图层：" + "/".join(missing_layers))
     if stats.get("insUnits") != 4:
-        ctx.warnings.append("图纸 " + sheet.id + " 的 $INSUNITS 不是 4（毫米）")
+        ctx.warnings.append("图纸 " + sheet.id + " 的图纸单位不是毫米")
     svg_result = check_svg_text(svg_path) if os.path.isfile(svg_path) else {"ok": False}
     if not svg_result.get("ok"):
-        ctx.warnings.append("图纸 " + sheet.id + " 的 SVG 校验未通过")
+        ctx.warnings.append("图纸 " + sheet.id + " 的矢量预览校验未通过")
     if svg_result.get("hasScript"):
-        ctx.warnings.append("图纸 " + sheet.id + " 的 SVG 含脚本，已标记为不合规")
+        ctx.warnings.append("图纸 " + sheet.id + " 的矢量预览含有可执行内容，已标记为不合规")
 
     entry = {
         "id": sheet.id,
@@ -6144,6 +6268,8 @@ def write_sheet_outputs(ctx, sheet, formats):
         "png": os.path.abspath(png_path) if os.path.isfile(png_path) else None,
         "viewCount": int(sheet.stats["views"]),
         "dimCount": int(dim_count),
+        "verifiedDimensions": stats["verifiedDimensions"],
+        "maxDimensionErrorMm": stats["maxDimensionErrorMm"],
         "entityCount": int(stats.get("entityCount", len(sheet.entities))),
         "balloonCount": len(sheet.balloons),
         "holeTableRows": sum(int(table.get("rows", 0)) for table in sheet.hole_tables),
@@ -6270,11 +6396,11 @@ def build_report(ctx, entries, details, timings, started_at):
     total_mtexts = sum(int(detail.get("mtextCount", 0)) for detail in details)
     total_details = sum(int(detail.get("detailViewCount", 0)) for detail in details)
     sheets_by_id = {detail["id"]: detail for detail in details}
-    assembly_detail = sheets_by_id.get("01-mold-assembly") or {}
-    cavity_detail = sheets_by_id.get("02-cavity-insert") or {}
-    core_detail = sheets_by_id.get("03-core-insert") or {}
-    ejector_detail = sheets_by_id.get("04-ejector-layout") or {}
-    cooling_detail = sheets_by_id.get("05-cooling") or {}
+    assembly_detail = sheets_by_id.get("01-模具总装图") or {}
+    cavity_detail = sheets_by_id.get("02-型腔镶件图") or {}
+    core_detail = sheets_by_id.get("03-型芯镶件图") or {}
+    ejector_detail = sheets_by_id.get("04-顶针布置图") or {}
+    cooling_detail = sheets_by_id.get("05-冷却水路图") or {}
 
     def hole_rows_of(detail):
         return int(detail.get("holeTableRows", 0))
@@ -6283,10 +6409,10 @@ def build_report(ctx, entries, details, timings, started_at):
         return hole_rows_of(detail) >= minimum
 
     balloons_ok = int(assembly_detail.get("balloonCount", 0)) >= 8
-    hole_tables_ok = (table_ok(cavity_detail, HOLE_TABLE_MINIMUMS["02-cavity-insert"])
-                      and table_ok(core_detail, HOLE_TABLE_MINIMUMS["03-core-insert"])
-                      and table_ok(ejector_detail, HOLE_TABLE_MINIMUMS["04-ejector-layout"])
-                      and table_ok(cooling_detail, HOLE_TABLE_MINIMUMS["05-cooling"]))
+    hole_tables_ok = (table_ok(cavity_detail, HOLE_TABLE_MINIMUMS["02-型腔镶件图"])
+                      and table_ok(core_detail, HOLE_TABLE_MINIMUMS["03-型芯镶件图"])
+                      and table_ok(ejector_detail, HOLE_TABLE_MINIMUMS["04-顶针布置图"])
+                      and table_ok(cooling_detail, HOLE_TABLE_MINIMUMS["05-冷却水路图"]))
     # A1 至少两个局部放大/剖视（导柱导套配合、浇口套/定位圈），A2 各一个，A3 至少一个
     assembly_details = int(assembly_detail.get("detailViewCount", 0))
     a3_detail_count = int(ejector_detail.get("detailViewCount", 0)) + int(cooling_detail.get("detailViewCount", 0))
@@ -6302,11 +6428,11 @@ def build_report(ctx, entries, details, timings, started_at):
     if not detail_views_ok:
         ctx.warnings.append("局部放大视图不足（A1 ≥2、A2 各 ≥1、A3 ≥1），部分视图已降级为文字注记")
     if not leaders_ok:
-        ctx.warnings.append("真实 LEADER 引线只有 %d 条（目标 ≥20）" % total_leaders)
+        ctx.warnings.append("引线标注只有 %d 条（目标 ≥20）" % total_leaders)
     if not mtexts_ok:
-        ctx.warnings.append("MTEXT 注记只有 %d 条（目标 ≥30）" % total_mtexts)
+        ctx.warnings.append("文字注记只有 %d 条（目标 ≥30）" % total_mtexts)
     if not audit_ok:
-        ctx.warnings.append("有图纸 DXF 未通过 ezdxf audit，需检查实体引用")
+        ctx.warnings.append("有图纸未通过出图校验，需检查图元引用")
     return {
         "schema": SCHEMA_REPORT,
         "detail": "machining",
@@ -6327,6 +6453,12 @@ def build_report(ctx, entries, details, timings, started_at):
             "hlrEngine": "OCP HLRBRep（可见线 VCompound + 轮廓线 OutLineVCompound）",
         },
         "sheets": details,
+        "coordinateTables": {
+            "unit": "mm", "origin": "模具中心，分型面 Z=0",
+            "ejector": ctx.ejector_hole_records(), "cooling": ctx.cooling_bore_records(),
+            "waterFittings": ctx.water_fittings(),
+            "plates": {plate["id"]: ctx.plate_hole_records(plate["id"]) for plate in ctx.plate_stack()},
+        },
         "totals": {
             "sheets": len(entries),
             "dimensionEntities": total_dims,
@@ -6418,27 +6550,27 @@ def run_drawings(request):
     formats = request.get("formats") if isinstance(request.get("formats"), list) else []
     formats = [str(item).lower() for item in formats] or ["dxf", "svg", "pdf", "png"]
     builders = [
-        ("01-mold-assembly", lambda: build_sheet_assembly(ctx, 1)),
-        ("02-cavity-insert", lambda: build_sheet_insert(ctx, "cavity", 2)),
-        ("03-core-insert", lambda: build_sheet_insert(ctx, "core", 3)),
-        ("04-ejector-layout", lambda: build_sheet_ejector(ctx, 4)),
-        ("05-cooling", lambda: build_sheet_cooling(ctx, 5)),
+        ("01-模具总装图", lambda: build_sheet_assembly(ctx, 1)),
+        ("02-型腔镶件图", lambda: build_sheet_insert(ctx, "cavity", 2)),
+        ("03-型芯镶件图", lambda: build_sheet_insert(ctx, "core", 3)),
+        ("04-顶针布置图", lambda: build_sheet_ejector(ctx, 4)),
+        ("05-冷却水路图", lambda: build_sheet_cooling(ctx, 5)),
     ]
     build_started = time.time()
     sheets = []
     for sheet_id, builder in builders:
         if ctx.budget_left() < 8.0:
-            ctx.warnings.append("2D 图纸时间预算不足，跳过剩余图幅：" + sheet_id)
+            ctx.warnings.append("二维图纸时间预算不足，跳过剩余图幅：" + sheet_id)
             break
         try:
             sheets.append(builder())
         except DrawingsError as exc:
-            ctx.warnings.append("图纸 " + sheet_id + " 生成失败：" + str(exc)[:220])
+            ctx.warnings.append("图纸 " + sheet_id + " 生成失败")
         except Exception as exc:
-            ctx.warnings.append("图纸 " + sheet_id + " 生成异常：" + str(exc)[:220])
+            ctx.warnings.append("图纸 " + sheet_id + " 生成异常")
     build_ms = (time.time() - build_started) * 1000.0
     if not sheets:
-        raise DrawingsError("5 张加工图全部生成失败：" + "；".join(ctx.warnings[-3:]))
+        raise DrawingsError("5 张加工图全部生成失败，请检查设计方案、加工计划与逐件模型")
 
     write_started = time.time()
     entries = []
@@ -6450,22 +6582,23 @@ def run_drawings(request):
         except DependencyError:
             raise
         except Exception as exc:
-            ctx.warnings.append("图纸 " + sheet.id + " 落盘失败：" + str(exc)[:220])
+            ctx.warnings.append("图纸 " + sheet.id + " 保存失败")
             continue
         entries.append(entry)
         details.append(detail)
     timings["writeMs"] = (time.time() - write_started) * 1000.0
     if not entries:
-        raise DrawingsError("5 张加工图全部落盘失败：" + "；".join(ctx.warnings[-3:]))
+        raise DrawingsError("5 张加工图全部保存失败，请检查输出目录权限")
 
     if ctx.synthetic_plates:
-        ctx.warnings.append("有 %d 块模板没有匹配到逐件 STEP，轮廓按设计尺寸合成（孔与镶件框不可见）"
+        ctx.warnings.append("有 %d 块模板没有匹配到逐件模型，轮廓按设计尺寸合成（孔与镶件框不可见）"
                             % ctx.synthetic_plates)
     if ctx.synthetic_inserts:
-        ctx.warnings.append("有 %d 件镶件没有匹配到逐件 STEP，剖面按毛坯长方体合成" % ctx.synthetic_inserts)
+        ctx.warnings.append("有 %d 件镶件没有匹配到逐件模型，剖面按毛坯长方体合成" % ctx.synthetic_inserts)
     report = build_report(ctx, entries, details, timings, started_at)
     if len(entries) < len(builders):
-        report["warnings"].append("只生成了 %d / %d 张图纸" % (len(entries), len(builders)))
+        missing = [name for name, _ in builders if name not in {entry["id"] for entry in entries}]
+        raise DrawingsError("加工图不完整，缺少 " + "、".join(missing) + "；请检查设计方案、加工计划与逐件模型")
     return {
         "ok": True,
         "sheets": entries,

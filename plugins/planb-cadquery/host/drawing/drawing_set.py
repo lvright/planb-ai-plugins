@@ -2,7 +2,7 @@
 iuniva 图纸集审计（图纸集 → 3D 流水线的阶段 A）。
 
 输入：一个 PDF 目录（CAXA/其它 CAD 导出的机械图纸集）。
-输出：写入指定输出目录的 audit.json / audit.md / bom.json，以及 stdout 上一行
+输出：写入指定输出目录的 audit.json / 图纸集审计报告.md / bom.json，以及 stdout 上一行
 PLANB_DRAWINGSET_RESULT JSON。
 
 本阶段对图纸目录只读，提取：
@@ -887,7 +887,7 @@ def audit(folder):
 
 def render_markdown(result):
     lines = []
-    lines.append("# 图纸集审计报告（阶段 A）")
+    lines.append("# 图纸集审计报告")
     lines.append("")
     lines.append("- 目录：`" + result["folder"] + "`")
     lines.append("- PDF 数量：" + str(result["summary"]["pdfFiles"]))
@@ -901,11 +901,11 @@ def render_markdown(result):
     lines.append("")
     lines.append("## 图纸清单")
     lines.append("")
-    lines.append("| 文件 | 图号 | 名称 | 材料 | 比例 | 视图(approx) | 轮廓线宽 |")
+    lines.append("| 文件 | 图号 | 名称 | 材料 | 比例 | 近似视图数 | 轮廓线宽 |")
     lines.append("| --- | --- | --- | --- | --- | --- | --- |")
     for sheet in result["sheets"]:
         if sheet.get("error"):
-            lines.append("| " + sheet["file"] + " | - | - | - | - | - | 读取失败：" + sheet["error"][:60] + " |")
+            lines.append("| " + sheet["file"] + " | - | - | - | - | - | 读取失败，请检查图纸文件是否完整 |")
             continue
         lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (
             sheet["file"], sheet.get("titleNumber") or "-", sheet.get("name") or "-",
@@ -938,7 +938,8 @@ def render_markdown(result):
         for item in result["conflicts"]:
             detail = item.get("detail") or ""
             target = item.get("file") or item.get("code") or ""
-            lines.append("- [" + item["type"] + "] " + str(target) + "：" + detail)
+            type_labels = {"filename-vs-title": "文件名与图号不一致", "duplicate-title": "重复图号", "missing-title-number": "缺少图号"}
+            lines.append("- " + type_labels.get(item.get("type"), "图纸冲突") + "：" + str(target) + "，" + detail)
     else:
         lines.append("- 未发现明显冲突。")
     lines.append("")
@@ -950,8 +951,8 @@ def render_markdown(result):
     lines.append("")
     lines.append("1. 先确认缺失图/借用图（口琴管、散热带等标准件可用参数化模板替代）。")
     lines.append("2. 按零件族逐件建模：集流管/边板/管堵/接头/进出管/侧板/隔离片/垫片。")
-    lines.append("3. 用本报告中的比例、材料、重量做每件自检（包围盒/孔数/体积 vs 重量）。")
-    lines.append("4. 装配后重投影 2D 与源图对比，按差异迭代。")
+    lines.append("3. 用本报告中的比例、材料、重量做每件自检（外形尺寸、孔数、体积与重量核对）。")
+    lines.append("4. 装配后做重投影对比，按差异迭代。")
     return "\n".join(lines)
 
 
@@ -970,7 +971,7 @@ def main():
             json.dump(result, handle, ensure_ascii=False, indent=2)
         with open(os.path.join(output_dir, "bom.json"), "w", encoding="utf-8") as handle:
             json.dump(result["bom"], handle, ensure_ascii=False, indent=2)
-        with open(os.path.join(output_dir, "audit.md"), "w", encoding="utf-8") as handle:
+        with open(os.path.join(output_dir, "图纸集审计报告.md"), "w", encoding="utf-8") as handle:
             handle.write(render_markdown(result))
     print(MARKER + json.dumps({
         "ok": True,
@@ -987,5 +988,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print(MARKER + json.dumps({"ok": False, "error": str(exc), "trace": traceback.format_exc(limit=2)}, ensure_ascii=False))
+        print(MARKER + json.dumps({"ok": False, "error": '图纸集审计未完成，请检查图纸是否完整可读。'}, ensure_ascii=False))
         sys.exit(1)

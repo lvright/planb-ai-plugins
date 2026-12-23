@@ -545,7 +545,7 @@ export function listSalesOutbounds(db, query = {}) {
   const from = ' FROM sales_outbounds o LEFT JOIN customers c ON c.id = o.customer_id' + where
   const totals = countAndSum(db, 'SELECT COUNT(*) AS count, COALESCE(SUM(o.amount), 0) AS amount, COALESCE(SUM(o.cost_amount), 0) AS cost_amount' + from, params, ['amount', 'cost_amount'])
   const rows = all(db, 'SELECT o.*, c.code AS customer_code, c.name AS customer_name, c.short_name AS customer_short_name, ' +
-    'w.name AS warehouse_name, so.number AS order_number FROM sales_outbounds o ' +
+    'w.name AS warehouse_name, so.number AS order_number, so.status AS order_status FROM sales_outbounds o ' +
     'LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN warehouses w ON w.id = o.warehouse_id ' +
     'LEFT JOIN sales_orders so ON so.id = o.order_id' + where + ' ORDER BY o.date DESC, o.id DESC LIMIT ? OFFSET ?', [...params, pageSize, offset])
   return { rows, total: totals.count, page, pageSize, summary: { amount: totals.amount, cost_amount: totals.cost_amount, count: totals.count } }
@@ -553,7 +553,7 @@ export function listSalesOutbounds(db, query = {}) {
 
 export function getSalesOutbound(db, id) {
   const row = get(db, 'SELECT o.*, c.code AS customer_code, c.name AS customer_name, c.short_name AS customer_short_name, ' +
-    'w.name AS warehouse_name, so.number AS order_number FROM sales_outbounds o ' +
+    'w.name AS warehouse_name, so.number AS order_number, so.status AS order_status FROM sales_outbounds o ' +
     'LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN warehouses w ON w.id = o.warehouse_id ' +
     'LEFT JOIN sales_orders so ON so.id = o.order_id WHERE o.id = ?', [int(id)])
   if (!row) throw new Error('销售出库单不存在。')
@@ -774,7 +774,8 @@ export function listSalesInvoices(db, query = {}) {
   const totals = countAndSum(db, 'SELECT COUNT(*) AS count, COALESCE(SUM(i.amount), 0) AS amount, ' +
     'COALESCE(SUM(i.tax_amount), 0) AS tax_amount, COALESCE(SUM(i.total), 0) AS total' + from, params, ['amount', 'tax_amount', 'total'])
   const rows = all(db, 'SELECT i.*, c.code AS customer_code, c.name AS customer_name, c.short_name AS customer_short_name, ' +
-    'so.number AS order_number, r.number AS receivable_number FROM sales_invoices i ' +
+    'so.number AS order_number, so.status AS order_status, r.number AS receivable_number, ' +
+    'CASE WHEN i.status = \'posted\' AND COALESCE(r.received_amount, 0) <= 0.004 THEN 1 ELSE 0 END AS voidable FROM sales_invoices i ' +
     'LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN sales_orders so ON so.id = i.order_id ' +
     'LEFT JOIN receivables r ON r.id = i.receivable_id' + where + ' ORDER BY i.date DESC, i.id DESC LIMIT ? OFFSET ?', [...params, pageSize, offset])
   return { rows, total: totals.count, page, pageSize, summary: { amount: totals.amount, tax_amount: totals.tax_amount, total: totals.total, count: totals.count } }
@@ -782,7 +783,8 @@ export function listSalesInvoices(db, query = {}) {
 
 export function getSalesInvoice(db, id) {
   const row = get(db, 'SELECT i.*, c.code AS customer_code, c.name AS customer_name, c.short_name AS customer_short_name, ' +
-    'so.number AS order_number, r.number AS receivable_number FROM sales_invoices i ' +
+    'so.number AS order_number, so.status AS order_status, r.number AS receivable_number, ' +
+    'CASE WHEN i.status = \'posted\' AND COALESCE(r.received_amount, 0) <= 0.004 THEN 1 ELSE 0 END AS voidable FROM sales_invoices i ' +
     'LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN sales_orders so ON so.id = i.order_id ' +
     'LEFT JOIN receivables r ON r.id = i.receivable_id WHERE i.id = ?', [int(id)])
   if (!row) throw new Error('销售发票不存在。')
@@ -1170,4 +1172,3 @@ export function deleteSalesReturn(db, id) {
   })
   return { deleted: true, id: doc.id }
 }
-

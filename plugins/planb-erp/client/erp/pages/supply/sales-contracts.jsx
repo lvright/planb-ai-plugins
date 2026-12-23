@@ -17,14 +17,15 @@ import {
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
 import { ApprovalWorkflowDrawer } from '../../approval-flow.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { date, money, periodLabel, qty, statusLabel } from '../../format.js'
 import {
-  ApprovalLaunchModal, ApprovalStatusBadge, approvalStatusMeta, canLaunchApproval,
+  ApprovalLaunchModal, ApprovalStatusBadge, approvalStatusMeta,
   requireBusinessApproval, submitApprovalBatch,
 } from './approval-launch.jsx'
 import {
   LinesTable, LinesTotal, addDays, defaultDateOf, downloadCsv, labelOptions, newLine,
-  recalcOrderLines, sumOf, useLookups,
+  recalcOrderLines, sumOf, useLookups, usePeriodGuard,
 } from './kit.jsx'
 
 const APPROVAL_DOC_TYPE = 'sales_contract'
@@ -104,6 +105,8 @@ function emptyForm(period) {
 
 export default function SalesContractsPage() {
   const { toast, confirm, navigate, currentPeriod, currentUser, refreshBootstrap } = useErp()
+  const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed })
   const lookups = useLookups({ customers: true, materials: true, employees: true })
 
   const [keyword, setKeyword] = useState('')
@@ -155,7 +158,16 @@ export default function SalesContractsPage() {
   }, [latestQuery.data])
   const latestOf = (row) => (row ? latestMap.get(String(row.id)) || null : null)
   const activateRequiresApproval = Boolean(contractFlow && contractFlow.enabled && contractFlow.require_approval)
-  const activateBlockedByApproval = (row) => activateRequiresApproval && String((row && row.approval_status) || 'none') !== 'approved'
+  // 审批流程要求审核时，激活合同必须先审批通过；待审批一律视为未通过
+  const approvalAllowed = (row) => !activateRequiresApproval || String((row && row.approval_status) || 'none') === 'approved'
+  const hasApprovalRecord = (row) => Boolean(row) && (Boolean(latestOf(row)) || String(row.approval_status || 'none') !== 'none')
+  const canLaunch = (row) => allow({ statuses: ['draft'], approval: 'launchable' }, row)
+  const canEditDraft = (row) => allow({ statuses: ['draft'], approval: 'not_pending' }, row)
+  const canDeleteDraft = (row) => allow({ statuses: ['draft'], approval: 'not_pending' }, row)
+  const canActivate = (row) => allow({ statuses: ['draft'], approval: 'not_pending', when: (item) => approvalAllowed(item) }, row)
+  const canComplete = (row) => allow({ statuses: ['active'] }, row)
+  const canTerminate = (row) => allow({ statuses: ['active', 'completed'] }, row)
+  const canCreate = canWrite && !guard.currentClosed
   const reloadApprovals = () => { latestQuery.reload() }
   /** 就地打开当前合同的审批流抽屉，不再跳审批中心总列表。 */
   const openApprovalFor = (row) => {
@@ -376,26 +388,26 @@ export default function SalesContractsPage() {
   const actionItems = (row) => {
     const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
     // 未提交审核 / 已驳回 / 已撤销可再次提交审核
-    if (canLaunchApproval(row.approval_status)) {
+    if (canLaunch(row)) {
       items.push({ key: 'approval-launch', label: '提交审核', onClick: () => setApprovalRow(row) })
     }
-    // 「查看审批」仅待审批申请显示；已通过 / 已驳回 / 已撤销只保留审批状态徽标，不再提供审批动作
-    if (row.approval_status === 'pending') {
+    // 「查看审批」是只读动作，存在审批记录即可查看
+    if (hasApprovalRecord(row)) {
       items.push({ key: 'approval-view', label: '查看审批', onClick: () => openApprovalFor(row) })
     }
-    if (row.status === 'draft') {
+    if (canEditDraft(row)) {
       items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEditRow(row) })
-      items.push({
-        key: 'activate', label: activateBlockedByApproval(row) ? '需审批通过后激活' : '激活合同',
-        disabled: activateBlockedByApproval(row), onClick: () => runActivate(row),
-      })
+    }
+    if (canActivate(row)) {
+      items.push({ key: 'activate', label: '激活合同', onClick: () => runActivate(row) })
+    }
+    if (canDeleteDraft(row)) {
       items.push({ key: 'delete', label: '删除草稿', danger: true, onClick: () => removeContract(row) })
     }
-    if (row.status === 'active') {
+    if (canComplete(row)) {
       items.push({ key: 'complete', label: '标记完成', onClick: () => runComplete(row) })
-      items.push({ key: 'terminate', label: '终止合同', danger: true, onClick: () => openTerminate(row) })
     }
-    if (row.status === 'completed') {
+    if (canTerminate(row)) {
       items.push({ key: 'terminate', label: '终止合同', danger: true, onClick: () => openTerminate(row) })
     }
     return items
@@ -421,7 +433,7 @@ export default function SalesContractsPage() {
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const launchers = list.filter((row) => canLaunchApproval(row.approval_status))
+    const launchers = list.filter((row) => canLaunch(row))
     if (!launchers.length) return []
     return [{ key: 'approval-launch', label: '批量提交审核', onClick: async () => { await runApprovalBatch(launchers, helpers) } }]
   }
@@ -472,6 +484,12 @@ export default function SalesContractsPage() {
   const detailRow = detail && detail.row ? detail.row : null
   const detailLines = detail && Array.isArray(detail.lines) ? detail.lines : []
   const detailOrders = detail && Array.isArray(detail.orders) ? detail.orders : []
+  // 合同仍存在未下单数量时才允许下推销售订单；下推新建订单属于当前期间动作
+  const detailHasRemaining = detailLines.some((line) => {
+    const remaining = line.remaining_qty !== undefined ? Number(line.remaining_qty) : Number(line.qty) - Number(line.ordered_qty || 0)
+    return remaining > 0.004
+  })
+  const canPushOrder = Boolean(detailRow) && allow({ statuses: ['active'], when: () => detailHasRemaining }, detailRow, { closed: guard.currentClosed })
 
   return (
     <div>
@@ -481,7 +499,7 @@ export default function SalesContractsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} title="新增销售合同">新增合同</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate} title="新增销售合同">新增合同</Button> : null}
           </>
         )}
       />
@@ -532,7 +550,7 @@ export default function SalesContractsPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的销售合同"
           emptyDescription="调整筛选条件，或新建一张合同作为销售订单的执行依据。"
-          emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增合同</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增合同</Button> : undefined}
         />
       )}
 
@@ -600,30 +618,17 @@ export default function SalesContractsPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            {canLaunchApproval(detailRow.approval_status) ? (
+            {canLaunch(detailRow) ? (
               <Button icon="send" onClick={() => setApprovalRow(detailRow)}>提交审核</Button>
             ) : null}
-            {detailRow.approval_status === 'pending' ? (
+            {hasApprovalRecord(detailRow) ? (
               <Button icon="check-circle" onClick={() => openApprovalFor(detailRow)}>查看审批</Button>
             ) : null}
-            {detailRow.status === 'draft' ? (
-              <>
-                <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
-                <Button icon="trash" variant="outline" onClick={() => removeContract(detailRow)}>删除</Button>
-                <Button icon="check-circle" variant="primary" disabled={activateBlockedByApproval(detailRow)}
-                  title={activateBlockedByApproval(detailRow) ? '需审批通过后才能激活合同' : '激活合同'}
-                  onClick={() => runActivate(detailRow)}>{activateBlockedByApproval(detailRow) ? '需审批通过后激活' : '激活合同'}</Button>
-              </>
-            ) : null}
-            {detailRow.status === 'active' ? (
-              <>
-                <Button icon="x-circle" variant="outline" onClick={() => openTerminate(detailRow)}>终止合同</Button>
-                <Button icon="check-circle" variant="primary" onClick={() => runComplete(detailRow)}>标记完成</Button>
-              </>
-            ) : null}
-            {detailRow.status === 'completed' ? (
-              <Button icon="x-circle" variant="outline" onClick={() => openTerminate(detailRow)}>终止合同</Button>
-            ) : null}
+            {canEditDraft(detailRow) ? <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button> : null}
+            {canDeleteDraft(detailRow) ? <Button icon="trash" variant="outline" onClick={() => removeContract(detailRow)}>删除</Button> : null}
+            {canActivate(detailRow) ? <Button icon="check-circle" variant="primary" onClick={() => runActivate(detailRow)}>激活合同</Button> : null}
+            {canComplete(detailRow) ? <Button icon="check-circle" variant="primary" onClick={() => runComplete(detailRow)}>标记完成</Button> : null}
+            {canTerminate(detailRow) ? <Button icon="x-circle" variant="outline" onClick={() => openTerminate(detailRow)}>终止合同</Button> : null}
           </>
         ) : null}
       >
@@ -662,11 +667,13 @@ export default function SalesContractsPage() {
             <div className="erp-row" style={{ marginBottom: 6 }}>
               <div className="erp-small erp-strong">关联销售订单（{detailOrders.length} 张）</div>
               <span className="erp-tool-spacer" />
-              <Button size="xs" icon="arrow-right" title="到销售订单页面新建订单并选择本合同，保存后回写已下单金额" onClick={() => { setDetailId(0); navigate('sales-orders') }}>下推销售订单</Button>
+              {canPushOrder ? (
+                <Button size="xs" icon="arrow-right" title="到销售订单页面新建订单并选择本合同，保存后回写已下单金额" onClick={() => { setDetailId(0); navigate('sales-orders') }}>下推销售订单</Button>
+              ) : null}
             </div>
             <DataTable dense rows={detailOrders} rowKey="id" loading={false} columns={ORDER_COLUMNS}
               emptyTitle="还没有关联销售订单"
-              emptyDescription="点「下推销售订单」到销售订单页面新建订单并选择本合同，保存后订单即回挂此处。" />
+              emptyDescription={canPushOrder ? '点「下推销售订单」到销售订单页面新建订单并选择本合同，保存后订单即回挂此处。' : '当前合同没有可下推的未执行数量，或合同不在执行中。'} />
           </>
         ) : <ErrorBlock error="未返回销售合同数据" />}
       </Drawer>

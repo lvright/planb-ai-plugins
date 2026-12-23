@@ -13,6 +13,7 @@
 import React, { useMemo, useState } from 'react'
 import { api, describeError } from '../../api.js'
 import { useDebounced, useErp, useQuery } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, Checkbox, DataTable, Drawer, EmptyState, ErrorBlock, Field, FormGrid, Input,
   PageHeader, SearchInput, Segmented, Select, StatusBadge, Textarea, Toolbar,
@@ -103,6 +104,10 @@ function stopClick(event) {
 export default function ShortageAnalysisPage() {
   const { toast, navigate, currentUser } = useErp()
   const guard = usePeriodGuard()
+  // 生成生产工单 / 生成采购申请属于写操作：仅业务写权限且当前期间未结账时显示；
+  // 缺料分析本身与结果查看、导出保持只读，不受影响。
+  const { allow, canWrite } = useActionGate({ closedOf: () => guard.currentClosed })
+  const canGenerate = allow({})
   const lookups = useLookups({ departments: true })
 
   const [type, setType] = useState('sales_order')
@@ -554,6 +559,17 @@ export default function ShortageAnalysisPage() {
         )}
       />
 
+      {!canWrite || guard.currentClosed ? (
+        <div className="erp-warning-box is-info" style={{ marginBottom: 10 }}>
+          <Icon name={guard.currentClosed ? 'lock' : 'info'} size={14} />
+          <span>
+            {guard.currentClosed
+              ? '当前期间 ' + guard.currentPeriod + ' 已结账，只能查看缺料分析结果，不能生成生产工单或采购申请。'
+              : '当前账号没有「业务单据」写权限，只能查看缺料分析结果，不能生成生产工单或采购申请。'}
+          </span>
+        </div>
+      ) : null}
+
       <div className="erp-card" style={{ padding: '8px 10px', marginBottom: 10 }}>
         <Toolbar
           left={(
@@ -705,7 +721,7 @@ export default function ShortageAnalysisPage() {
               { label: '本单采购量', value: qty(demandQuantity) },
               { label: '本单金额', value: money(demandAmount) },
             ]}
-            footer={(
+            footer={canGenerate ? (
               <div className="erp-row" style={{ gap: 8 }}>
                 <Button
                   variant="secondary"
@@ -721,13 +737,13 @@ export default function ShortageAnalysisPage() {
                   disabled={!selectedPlan.buyRows.length}
                 >生成采购申请（{selectedPlan.buyRows.length}）</Button>
               </div>
-            )}
+            ) : undefined}
           />
         </>
       )}
 
       <Drawer
-        open={drawerOpen}
+        open={drawerOpen && canGenerate}
         width="wide"
         title="生成采购申请"
         subtitle={'按勾选的采购缺口行生成采购申请草稿，数量默认取净需求（计划订单量）；自制缺口行（含多级展开出的中间自制件）请走「生成生产工单」；单价取最近采购价（无采购历史时取物料参考进价）。'}

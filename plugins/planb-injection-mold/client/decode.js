@@ -1044,30 +1044,29 @@ function normalizeProduct(rawProduct) {
  */
 export function decodeScene(input) {
   if (input === null || input === undefined) {
-    throw new MoldSceneError('方案文件内容为空', '请确认 .mold 文件已生成并被正确打开。', 'empty')
+    throw new MoldSceneError('方案文件内容为空', '请确认模具方案文件已生成并重新打开。', 'empty')
   }
   let data = input
   if (typeof input === 'string') {
     const source = input.trim()
-    if (!source) throw new MoldSceneError('方案文件内容为空', '请重新生成 .mold 文件后再打开。', 'empty')
+    if (!source) throw new MoldSceneError('方案文件内容为空', '请重新生成模具方案后再打开。', 'empty')
     try {
       data = JSON.parse(source)
     } catch (error) {
       throw new MoldSceneError(
-        '方案文件不是合法的 JSON',
-        '文件可能在传输或保存时被截断；请重新生成，或检查 ' + (error instanceof Error ? error.message : String(error)),
+        '方案文件内容无法识别',
+        '文件可能在传输或保存时被截断；请重新生成模具方案后再打开。',
         'not-json',
       )
     }
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new MoldSceneError('方案文件结构不正确', '顶层必须是 JSON 对象。', 'not-object')
+    throw new MoldSceneError('方案文件结构不正确', '请重新生成模具方案后再打开。', 'not-object')
   }
-  const actualSchema = typeof data.schema === 'string' ? data.schema : '（缺失）'
   if (data.schema !== SCENE_SCHEMA) {
     throw new MoldSceneError(
-      '不是 planb-injection-mold 方案文件',
-      '期望 schema ' + SCENE_SCHEMA + '，实际为 ' + actualSchema + '。请用 mold_scheme_generate 重新生成 .mold 方案。',
+      '方案文件版本不兼容',
+      '当前文件不是可用的注塑模具方案（文件版本不匹配）；请重新生成模具方案后再打开。',
       'schema',
     )
   }

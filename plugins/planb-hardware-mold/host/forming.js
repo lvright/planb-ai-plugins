@@ -7,6 +7,19 @@
  * 展开毛坯沿用 P0 的面积/中性层估算并在 assumptions/warnings 标注置信度与非均匀壁厚风险。
  * 旧 flat 冲压路径不经过本模块。
  */
+import { thicknessSourceLabel } from './wording.js'
+
+const CONFIDENCE_TEXT = { low: '低', medium: '中', high: '高' }
+
+function confidenceText(value) {
+  return CONFIDENCE_TEXT[String(value || '').toLowerCase()] || '低'
+}
+
+function blankMethodText(value) {
+  const text = String(value || '').trim()
+  if (!text || text === 'surface-area/neutral-layer') return '表面积/中性层法'
+  return text
+}
 
 const DESIGN_SCHEMA = 'planb-hardware-mold/design/v1'
 const STEEL_DENSITY_KG_PER_MM3 = 0.00000785
@@ -72,12 +85,12 @@ const FALLBACK_PRESSES = [
 
 /** 目录不可用时的国标模架兜底档（尺寸/参考价与 data/die-bases.json 同量级）。 */
 const FALLBACK_DIE_BASES = [
-  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: '国标 GB/T 2851.1', code: '200×160', wMm: 200, lMm: 160, hMm: 200, upperShoeMm: 30, lowerShoeMm: 35, guidePostDiaMm: 25, guidePostCount: 2, material: 'Q235/45#', weightKg: 74, priceCny: 1440 },
-  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: '国标 GB/T 2851.1', code: '250×200', wMm: 250, lMm: 200, hMm: 220, upperShoeMm: 32, lowerShoeMm: 38, guidePostDiaMm: 30, guidePostCount: 2, material: 'Q235/45#', weightKg: 102, priceCny: 1960 },
-  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: '国标 GB/T 2851.1', code: '315×250', wMm: 315, lMm: 250, hMm: 240, upperShoeMm: 35, lowerShoeMm: 42, guidePostDiaMm: 30, guidePostCount: 2, material: 'Q235/45#', weightKg: 152, priceCny: 2900 },
-  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: '国标 GB/T 2851.1', code: '400×315', wMm: 400, lMm: 315, hMm: 265, upperShoeMm: 40, lowerShoeMm: 48, guidePostDiaMm: 35, guidePostCount: 2, material: 'Q235/45#', weightKg: 250, priceCny: 4700 },
-  { seriesId: 'GB-T2851-2', seriesName: '对角导柱模架', brand: '国标 GB/T 2851.2', code: '315×250', wMm: 315, lMm: 250, hMm: 240, upperShoeMm: 35, lowerShoeMm: 42, guidePostDiaMm: 30, guidePostCount: 2, material: 'Q235/45#', weightKg: 155, priceCny: 3050 },
-  { seriesId: 'GB-T2851-4', seriesName: '四导柱模架', brand: '国标 GB/T 2851.4', code: '315×250', wMm: 315, lMm: 250, hMm: 250, upperShoeMm: 36, lowerShoeMm: 44, guidePostDiaMm: 30, guidePostCount: 4, material: 'Q235/45#', weightKg: 168, priceCny: 3560 },
+  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: 'GB/T 2851-2008', code: '200×160', wMm: 200, lMm: 160, hMm: 200, upperShoeMm: 30, lowerShoeMm: 35, guidePostDiaMm: 25, guidePostCount: 2, material: 'Q235/45#', weightKg: 74, priceCny: 1440 },
+  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: 'GB/T 2851-2008', code: '250×200', wMm: 250, lMm: 200, hMm: 220, upperShoeMm: 32, lowerShoeMm: 38, guidePostDiaMm: 30, guidePostCount: 2, material: 'Q235/45#', weightKg: 102, priceCny: 1960 },
+  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: 'GB/T 2851-2008', code: '315×250', wMm: 315, lMm: 250, hMm: 240, upperShoeMm: 35, lowerShoeMm: 42, guidePostDiaMm: 30, guidePostCount: 2, material: 'Q235/45#', weightKg: 152, priceCny: 2900 },
+  { seriesId: 'GB-T2851-1', seriesName: '后侧导柱模架', brand: 'GB/T 2851-2008', code: '400×315', wMm: 400, lMm: 315, hMm: 265, upperShoeMm: 40, lowerShoeMm: 48, guidePostDiaMm: 35, guidePostCount: 2, material: 'Q235/45#', weightKg: 250, priceCny: 4700 },
+  { seriesId: 'GB-T2851-2', seriesName: '对角导柱模架', brand: 'GB/T 2851-2008', code: '315×250', wMm: 315, lMm: 250, hMm: 240, upperShoeMm: 35, lowerShoeMm: 42, guidePostDiaMm: 30, guidePostCount: 2, material: 'Q235/45#', weightKg: 155, priceCny: 3050 },
+  { seriesId: 'GB-T2851-4', seriesName: '四导柱模架', brand: 'GB/T 2851-2008', code: '315×250', wMm: 315, lMm: 250, hMm: 250, upperShoeMm: 36, lowerShoeMm: 44, guidePostDiaMm: 30, guidePostCount: 4, material: 'Q235/45#', weightKg: 168, priceCny: 3560 },
 ]
 
 /** 目录不可用时的标准件兜底（名称/规格/参考价取公开资料常见档）。 */
@@ -86,7 +99,7 @@ const FALLBACK_PARTS = {
   'guide-bushing': { name: '导套', spec: 'Φ30×58', standard: 'GB/T 2861.3', material: '20 钢 渗碳淬火', unit: '件', unitPriceCny: 58 },
   'die-spring': { name: '模具弹簧', spec: 'Φ40×80', standard: 'JIS B 5012', material: '60Si2Mn', unit: '件', unitPriceCny: 38 },
   screw: { name: '内六角圆柱头螺钉', spec: 'M10×30', standard: 'GB/T 70.1', material: '40Cr 12.9 级', unit: '件', unitPriceCny: 2.6 },
-  'dowel-pin': { name: '圆柱销', spec: 'Φ10×30', standard: 'GB/T 119.1', material: '45# 淬硬', unit: '件', unitPriceCny: 3.5 },
+  'dowel-pin': { name: '圆柱销', spec: 'Φ10×30', standard: 'GB/T 119.2-2000', material: '45# 淬硬', unit: '件', unitPriceCny: 3.5 },
   'stripper-bolt': { name: '卸料螺钉', spec: 'M12×65', standard: 'JB/T 7650.5', material: '45# 淬硬', unit: '件', unitPriceCny: 13 },
   'limit-block': { name: '限位柱', spec: 'Φ30×50', standard: '企业标准', material: '45# 淬硬', unit: '件', unitPriceCny: 45 },
 }
@@ -489,7 +502,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
     blankMethod = 'surface-area/neutral-layer'
     blankConfidence = 'low'
     blankAllowanceMm = 4
-    warningList.push('缺少 P0 毛坯估算，已按表面积/中性层估算毛坯，置信度 low')
+    warningList.push('缺少前期毛坯估算，已按表面积/中性层估算毛坯，置信度低')
   }
   const shellBboxRaw = shell.bboxMm && typeof shell.bboxMm === 'object' ? shell.bboxMm : product.bboxMm
   const shellBbox = Array.isArray(shellBboxRaw)
@@ -621,7 +634,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
 
   // 标准件：模架成套 + 导柱导套 + 压边/顶件弹簧 + 紧固销钉
   const standardParts = []
-  const dieBaseBrand = text(entry.brand) || '国标 GB/T 2851.1'
+  const dieBaseBrand = text(entry.brand) || 'GB/T 2851-2008'
   standardParts.push({
     id: 'die-base', no: 1, category: 'die-base', name: '标准模架（上下模座 + 导柱导套）',
     spec: [dieBaseBrand, text(entry.code)].filter(Boolean).join(' ') + ' · ' + round1(finite(entry.hMm, 0)) + ' mm',
@@ -686,7 +699,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
 
   const processPlan = {
     operations: [
-      { seq: 1, id: 'blank', name: '落料', station: 1, note: '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm（' + (blankMethod || '面积估算') + '，置信度 ' + (blankConfidence || 'low') + '）' },
+      { seq: 1, id: 'blank', name: '落料', station: 1, note: '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm（' + blankMethodText(blankMethod) + '，置信度 ' + confidenceText(blankConfidence) + '）' },
       { seq: 2, id: 'draw', name: '拉深', station: 2, note: '拉深深度 ' + drawDepthMm + ' mm、拉深比 ' + drawRatio + '（极限 ' + limitingDrawRatio + '，' + drawCount + ' 次），压边力 ' + blankHolderKn + ' kN' },
       { seq: 3, id: 'trim', name: '修边', station: 2, note: '修边余量 ' + (blankAllowanceMm || 4) + ' mm，修边凸模与凹模配作' },
       { seq: 4, id: 'pierce', name: '冲孔', station: 2, note: '工位预留；外壳未识别到整圆轴向通孔，本件不生成冲孔凸模' },
@@ -700,33 +713,33 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const pushRisk = (severity, code, title, detail, suggestion) => risks.push({ severity, code, title, detail, suggestion })
   pushRisk('high', 'non-uniform-wall', '壁厚非均匀，不能直接当等料厚钣金',
     '外壳壁厚采样 ' + wall.min + '–' + wall.max + ' mm（面积加权中位 ' + round2(finite(shell.measuredThicknessMm, wall.median))
-    + ' mm，样本 ' + wall.sampleCount + '），有效料厚按 2V/A = ' + thicknessMm + ' mm 取用；该 STEP 可能是热仿真/装配简化实体，非真实料厚。',
+    + ' mm，样本 ' + wall.sampleCount + '），有效料厚按体积与表面积折算为 ' + thicknessMm + ' mm 取用；该三维模型可能是热仿真/装配简化实体，非真实料厚。',
     '提供实际料厚/展开图；模具结构、拉深力与间隙只按名义板厚 ' + thicknessMm + ' mm 估算，正式开模前必须复核或改用压铸/机加/注塑工艺')
   pushRisk('medium', 'blank-estimate-low', '展开毛坯为面积/中性层估算',
-    '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm、面积 ' + blankAreaMm2 + ' mm²，方法 ' + (blankMethod || 'surface-area/neutral-layer')
-    + '、置信度 ' + (blankConfidence || 'low') + '、修边余量 ' + (blankAllowanceMm || 4) + ' mm；矩形近似未逐段还原法兰与让位。',
-    '按工艺展开图或 flatmat/DIN 6935 复核毛坯尺寸与修边余量，首件试模后修正')
+    '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm、面积 ' + blankAreaMm2 + ' mm²，方法 ' + blankMethodText(blankMethod)
+    + '、置信度 ' + confidenceText(blankConfidence) + '、修边余量 ' + (blankAllowanceMm || 4) + ' mm；矩形近似未逐段还原法兰与让位。',
+    '按工艺展开图或 DIN 6935 复核毛坯尺寸与修边余量，首件试模后修正')
   pushRisk('medium', 'formed-shell-assumption', '三维成形件按深拉深假设',
     '输入为装配体中的「' + (text(product.componentName) || text(formingInfo.targetComponent) || '下盖') + '」外壳，按深拉深/冲压路线估算；'
     + '拉深深度 ' + drawDepthMm + ' mm、拉深比 ' + drawRatio + '、极限 ' + limitingDrawRatio + '，' + (drawCount === 1 ? '单次拉深可行' : '需 ' + drawCount + ' 次拉深') + '。',
     '确认成形工序、料厚与展开图；若实际是压铸/机加/塑料件，请改用对应工艺重新分析')
   pushRisk('low', 'forming-no-holes', '外壳未识别到轴向通孔',
     '外壳实体上没有整圆轴向通孔，冲孔工位只预留、本方案不生成冲孔凸模；内部实体的孔/缺口未纳入。',
-    '需要冲孔时提供带孔单件 STEP 或 2D 工序图，并在分析后人工补充孔位与冲孔凸模')
+    '需要冲孔时提供带孔单件三维模型或二维工序图，并在分析后人工补充孔位与冲孔凸模')
   pushRisk('low', 'press-shut-height', '压力机档位由装模高度决定',
     '按总力只需 ' + round2(requiredLoadTonnageT) + ' T 档，但成形模闭合高度 ' + closedHeightMm + ' mm 需要 ' + press.tonnageT + ' T 档（' + press.model
     + '，装模高度 ' + press.shutHeightMinMm + '–' + press.shutHeightMm + ' mm）；公称力利用率约 ' + round2(press.tonnageT > 0 ? totalKn / (press.tonnageT * TONNAGE_KN_PER_T) * 100 : 0) + '%。',
     '投产前核对工厂压力机装模高度与台面，必要时加垫板或改选闭式压力机')
 
   const assumptions = [
-    '目标组件：' + (text(product.componentName) || text(formingInfo.targetComponent) || '下盖') + ' 外壳实体（P0 已按最大面域选外壳、忽略 '
+    '目标组件：' + (text(product.componentName) || text(formingInfo.targetComponent) || '下盖') + ' 外壳实体（已按最大面域选外壳、忽略 '
       + finite(formingInfo.ignoredSolids, shell.ignoredSolidCount) + ' 个内部实体）；成形件按深拉深/冲压假设',
-    '板厚 ' + thicknessMm + ' mm 来源 ' + thicknessSource + '，按 P0 体积/双表面积 2V/A 的有效料厚取用；P0 外壳壁厚采样 ' + wall.min + '–' + wall.max
+    '板厚 ' + thicknessMm + ' mm 来源 ' + thicknessSourceLabel(thicknessSource) + '，按体积与表面积折算的有效料厚取用；外壳壁厚采样 ' + wall.min + '–' + wall.max
       + ' mm、面积加权中位 ' + wall.median + ' mm' + (uniform ? '（判定均匀）' : '（判定非均匀）')
       + '；拉深力/间隙/模板厚度按有效料厚计算，非均匀壁厚只作风险标注',
     '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm、面积 ' + blankAreaMm2 + ' mm²、等效圆直径 ' + blankEquivalentDiameterMm
-      + ' mm；方法 ' + (blankMethod || 'surface-area/neutral-layer') + '、置信度 ' + (blankConfidence || 'low') + '、修边余量 ' + (blankAllowanceMm || 4) + ' mm',
-    '工艺判定：非平面壳体且拉深深度 ' + drawDepthMm + ' mm > max(3t, 3 mm)，按 deep-draw 走成形模；拉深比 ' + drawRatio
+      + ' mm；方法 ' + blankMethodText(blankMethod) + '、置信度 ' + confidenceText(blankConfidence) + '、修边余量 ' + (blankAllowanceMm || 4) + ' mm',
+    '工艺判定：非平面壳体且拉深深度 ' + drawDepthMm + ' mm > max(3t, 3 mm)，按深拉深成形模处理；拉深比 ' + drawRatio
       + '（毛坯/冲头等效圆直径 ' + blankEquivalentDiameterMm + '/' + punchEquivalentDiameterMm + ' mm），极限首次拉深比 ' + limitingDrawRatio + '，估算 ' + drawCount + ' 次拉深',
     '拉深力取圆筒公式与冲头周长公式较大值：' + drawingKn + ' kN；压边比压 ' + blankHolderPressureMPa + ' MPa（' + materialClass
       + ' 经验区间 ' + holderPressureTable.min + '–' + holderPressureTable.max + ' MPa）× 压边面积 ' + holderAreaMm2 + ' mm² = ' + blankHolderKn + ' kN',
@@ -740,16 +753,16 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
     '拉深凹模圆角 R' + dieRadiusMm + ' mm、凸模圆角 R' + punchRadiusMm + ' mm、单边拉深间隙 ' + drawClearanceMm + ' mm（' + drawClearanceFactor
       + '×t）；落料单边间隙 ' + blankingClearanceMm + ' mm（材料系数 ' + clearancePct + '%）；回弹/起皱/拉裂只做经验校核',
     '订单量 ' + Math.max(1, Math.round(finite(optsSafe.quantity, 20000))) + ' 件，模具费按整套报价，单件摊销仅供报价参考；报价是参数化估算，不是厂商报价单',
-    '本方案为解析式工程估算，未做 FEA/冲压仿真、材料流动/回弹补偿、成形极限、模具应力与疲劳分析，也未取得真实试模数据；2D/3D 图纸与模型为参考图',
+    '本方案为解析式工程估算，未做有限元仿真、材料流动/回弹补偿、成形极限、模具应力与疲劳分析，也未取得真实试模数据；二维图纸与三维模型为参考图',
   ]
 
   const keySpecs = [
     '目标件 ' + (text(product.componentName) || '下盖') + ' 外壳，成形件 / 深拉深',
-    '外壳 bbox ' + round1(shellBbox.x) + '×' + round1(shellBbox.y) + '×' + round2(shellBbox.z) + ' mm，拉深深度 ' + drawDepthMm
+    '外壳轮廓尺寸 ' + round1(shellBbox.x) + '×' + round1(shellBbox.y) + '×' + round2(shellBbox.z) + ' mm，拉深深度 ' + drawDepthMm
       + ' mm，表面积 ' + round1(surfaceAreaMm2) + ' mm²，体积 ' + round1(volumeMm3) + ' mm³',
-    '板厚 ' + thicknessMm + ' mm（来源 ' + thicknessSource + '，按 2V/A 有效料厚）；壁厚采样 ' + wall.min + '–' + wall.max
+    '板厚 ' + thicknessMm + ' mm（来源 ' + thicknessSourceLabel(thicknessSource) + '，按体积与表面积折算有效料厚）；壁厚采样 ' + wall.min + '–' + wall.max
       + ' mm（中位 ' + wall.median + ' mm）' + (uniform ? '' : '，非等料厚'),
-    '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm（面积 ' + blankAreaMm2 + ' mm²，' + (blankMethod || '面积估算') + '，置信度 ' + (blankConfidence || 'low') + '）',
+    '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm（面积 ' + blankAreaMm2 + ' mm²，' + blankMethodText(blankMethod) + '，置信度 ' + confidenceText(blankConfidence) + '）',
     '材料 ' + (materialInfo.displayName || materialInfo.name || materialInfo.id) + '：抗拉 ' + tensileStrengthMPa + ' MPa / 抗剪 ' + shearStrengthMPa + ' MPa',
     '拉深比 ' + drawRatio + ' < 极限 ' + limitingDrawRatio + ' → ' + drawCount + ' 次拉深；拉深力 ' + drawingKn + ' kN、压边力 ' + blankHolderKn + ' kN',
     '落料/修边冲裁力 ' + blankingKn + ' kN、卸料 ' + round2(blankStrippingKn + drawStrippingKn) + ' kN，总力 ' + totalKn + ' kN（保守叠加）',
@@ -761,7 +774,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const design = {
     schema: DESIGN_SCHEMA,
     part: {
-      name: text(product.name) || text(source.name) || 'formed-part',
+      name: text(product.name) || text(source.name) || '成形件',
       processType: 'deep-draw',
       formed: true,
       componentName: text(product.componentName) || text(formingInfo.targetComponent) || '下盖',
@@ -771,7 +784,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
       materialClassLabel: text(materialInfo.materialClassLabel) || materialClass,
       thicknessMm,
       thicknessSource,
-      thicknessMethod: '2V/A（体积 / 双表面积）',
+      thicknessMethod: '按体积与双表面积折算',
       nominalThicknessMm,
       measuredThicknessMm,
       effectiveThicknessMm: thicknessMm,
@@ -818,7 +831,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
         flangeBottomMm: 0,
         flangeTopMm: 0,
         bendCount: 0,
-        note: '成形件毛坯按表面积/中性层估算（' + (blankMethod || 'surface-area/neutral-layer') + '，置信度 ' + (blankConfidence || 'low')
+        note: '成形件毛坯按表面积/中性层估算（' + blankMethodText(blankMethod) + '，置信度 ' + confidenceText(blankConfidence)
           + '），含修边余量 ' + (blankAllowanceMm || 4) + ' mm；不是真实展开图，需工艺复核',
       },
       developed: true,

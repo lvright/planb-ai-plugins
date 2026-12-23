@@ -1,10 +1,11 @@
 {
   "schema": "planb-pack/sheets/v1",
-  "updated": "2026-12-08",
+  "updated": "2026-12-18",
   "notes": [
     "parent 是纸厂/开料的全张规格，split 是按开数切出的印刷用纸；cut 为从 parent 到 print sheet 的刀数。",
     "拼版会在所有候选 parent/split 中计算利用率，优先纹向正确、ups 多、浪费少的方案。",
-    "印刷机可承印尺寸由 process 的 maxSheet 约束；数字印刷默认只考虑 SRA3。"
+    "印刷机可承印尺寸由 process 的 maxSheet 约束；数字印刷默认只考虑 SRA3。",
+    "卷材宽度是选型用的常见规格示例，手动指定的母卷只校验设备幅宽。"
   ],
   "parents": [
     {
@@ -45,6 +46,10 @@
           "rows": 2,
           "cuts": 2
         }
+      ],
+      "families": [
+        "folding-carton",
+        "commercial"
       ]
     },
     {
@@ -85,6 +90,10 @@
           "rows": 2,
           "cuts": 2
         }
+      ],
+      "families": [
+        "folding-carton",
+        "commercial"
       ]
     },
     {
@@ -116,6 +125,10 @@
           "rows": 2,
           "cuts": 1
         }
+      ],
+      "families": [
+        "folding-carton",
+        "commercial"
       ]
     },
     {
@@ -138,6 +151,10 @@
           "rows": 1,
           "cuts": 0
         }
+      ],
+      "families": [
+        "folding-carton",
+        "commercial"
       ]
     },
     {
@@ -248,5 +265,41 @@
         }
       ]
     }
-  ]
+  ],
+  "webStocks": {
+    "flexible": [
+      330,
+      400,
+      450,
+      500,
+      550,
+      600,
+      650,
+      700,
+      750,
+      800,
+      850,
+      900,
+      950,
+      1000,
+      1050,
+      1100,
+      1200,
+      1250,
+      1300
+    ],
+    "label": [
+      160,
+      210,
+      250,
+      280,
+      300,
+      330,
+      350,
+      420,
+      450,
+      500,
+      520
+    ]
+  }
 }

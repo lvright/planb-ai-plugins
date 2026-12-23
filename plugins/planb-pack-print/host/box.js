@@ -1,3 +1,5 @@
+import { buildPouch } from './pouches.js'
+import { buildFlatProduct } from './flat-products.js'
 /**
  * 盒型几何：从归一化 spec 生成平面刀模、折叠树与折合三角网格。
  *
@@ -283,7 +285,7 @@ function applyStructureParams(setup, params, spec) {
   setup.dustClearance = round(params.dustClearanceMm || 0, 2)
   setup.lipWidth = round(params.lipWidthMm || 0, 2)
   setup.lipCorner = round(params.lipCornerMm || 0, 2)
-  setup.lipFoldDeg = Number(params.lipFoldDeg) || 180
+  setup.lipFoldDeg = Number(params.lipFoldDeg) || 90
   setup.minorInset = round(params.minorInsetMm || 0, 2)
   setup.flapGap = round(params.flapGapMm || 0, 2)
   setup.wallCornerRelief = round(params.wallCornerReliefMm || 0, 2)
@@ -357,7 +359,7 @@ function buildTrayBox(spec, catalog, warnings, structure) {
   const paths = [
     ...cuts.map((cut, index) => ({ points: cut.points, kind: 'cut', label: index === 0 ? '刀线' : '' })),
     ...creases.map((crease, index) => ({ points: crease, kind: 'crease', label: '压痕 ' + (index + 1) })),
-    { points: rect(flatMinX - bleed, flatMinY - bleed, L + D + bleed, W + D + bleed), kind: 'bleed', label: '出血线 ' + bleed + ' mm' },
+    { points: rect(flatMinX - bleed, flatMinY - bleed, L + D + bleed, W + D + bleed), kind: 'bleed', closed: true, label: '出血线 ' + bleed + ' mm' },
   ]
   const baseArea = L * W
   const wallArea = 2 * L * D + 2 * W * D
@@ -393,6 +395,8 @@ function buildTrayBox(spec, catalog, warnings, structure) {
 
 /** 生成一个盒型的盒身 + 上下闭合结构。 */
 export function buildBox(spec, catalog) {
+  if (spec.family === 'flexible') return buildPouch(spec)
+  if (['commercial', 'label'].includes(spec.family)) return buildFlatProduct(spec, catalog)
   const warnings = []
   const structure = resolveStructure(spec, catalog)
   for (const warning of structure.warnings || []) warnings.push(warning)
@@ -438,7 +442,7 @@ export function buildBox(spec, catalog) {
     if (def.parentId) node.creaseLine = [[def.x0, 0], [def.x0, D]]
     nodes.push(node)
     const center = centroid(polygon)
-    labels.push({ x: round(center[0], 2), y: round(center[1], 2), text: def.name + (def.role === 'glue' ? ' ' + setup.glueMm : ''), size: 3.2, weight: 600, anchor: 'middle' })
+    labels.push({ x: round(center[0], 2), y: round(center[1], 2), text: def.name, size: 3.2, weight: 600, anchor: 'middle' })
   }
 
   const addFlap = (definition) => {
@@ -450,7 +454,7 @@ export function buildBox(spec, catalog) {
       kind,
       role,
       polygon,
-      hinge: { origin: [round(creaseLine[0][0], 3), round(creaseLine[0][1], 3), 0], axis: role.startsWith('top') ? [1, 0, 0] : [1, 0, 0] },
+      hinge: { origin: [round(creaseLine[0][0], 3), round(creaseLine[0][1], 3), 0], axis: [1, 0, 0] },
       targetDeg,
       stage,
       color: colorFor(kind === 'panel' ? 'panel' : kind),
@@ -459,7 +463,7 @@ export function buildBox(spec, catalog) {
     }
     nodes.push(node)
     const center = centroid(polygon)
-    labels.push({ x: round(center[0], 2), y: round(center[1], 2), text: name, size: 2.8, weight: 500, anchor: 'middle' })
+    labels.push({ x: round(center[0], 2), y: round(kind === 'lip' ? creaseLine[0][1] + (role.startsWith('top') ? 1 : -2) * setup.lipDepth / 4 : center[1], 2), text: name, size: 2.8, weight: 500, anchor: 'middle' })
     return node
   }
 
@@ -505,16 +509,16 @@ export function buildBox(spec, catalog) {
       : [[x0 + chamfer, yFar], [x1 - chamfer, yFar], [x1, yBase], [x0, yBase]]
     const node = addFlap({
       id: side + '-major-' + panel,
-      name: (isTop ? '上' : '下') + (options.minor ? '主摇盖' : '插口主翼'),
+      name: (isTop ? '上' : '下') + (setup.corrugated ? '主摇盖' : '插口主翼'),
       parentId: panel,
       role: side + '-major',
-      kind: options.minor ? 'minor' : 'major',
+      kind: 'major',
       polygon,
       targetDeg: isTop ? 90 : -90,
-      stage: side + '-major',
+      stage: side + (setup.style === 'fol' && panel === 'front' ? '-outer' : '-major'),
       creaseLine: [[x0, yBase], [x1, yBase]],
     })
-    return { node, x0, x1, yBase, yFar, isTop, depth }
+    return { node, x0: x0 + chamfer, x1: x1 - chamfer, yBase, yFar, isTop, depth }
   }
 
   const addMinor = (panel, side) => {
@@ -528,9 +532,8 @@ export function buildBox(spec, catalog) {
     const chamfer = Math.min(2, depth * 0.08)
     const x0 = parent.x0 + inset
     const x1 = parent.x0 + parent.width - inset
-    const polygon = isTop
-      ? [[x0, yBase], [x1, yBase], [x1, yFar], [x1 - chamfer, yFar], [x0 + chamfer, yFar], [x0, yFar]]
-      : [[x0, yBase], [x1, yBase], [x1, yFar], [x1 - chamfer, yFar], [x0 + chamfer, yFar], [x0, yFar]]
+    const shoulder = isTop ? yFar - chamfer : yFar + chamfer
+    const polygon = [[x0, yBase], [x1, yBase], [x1, shoulder], [x1 - chamfer, yFar], [x0 + chamfer, yFar], [x0, shoulder]]
     addFlap({
       id: side + '-minor-' + panel,
       name: (isTop ? '上' : '下') + '短摇盖',
@@ -547,8 +550,8 @@ export function buildBox(spec, catalog) {
   const addLip = (major, side) => {
     if (!major || setup.corrugated) return
     const isTop = side === 'top'
-    const maxWidth = Math.max(20, (major.x1 - major.x0) - 2 * setup.lipCorner)
-    const width = Math.max(20, Math.min(setup.lipWidth > 0 ? setup.lipWidth : (major.x1 - major.x0) * 0.72, maxWidth))
+    const maxWidth = Math.max(1, (major.x1 - major.x0) - 2 * setup.lipCorner)
+    const width = Math.max(1, Math.min(setup.lipWidth > 0 ? setup.lipWidth : (major.x1 - major.x0) * 0.72, maxWidth))
     const center = (major.x0 + major.x1) / 2
     const x0 = center - width / 2
     const x1 = center + width / 2
@@ -560,8 +563,8 @@ export function buildBox(spec, catalog) {
     const xn0 = center - notchWidth / 2
     const xn1 = center + notchWidth / 2
     const polygon = isTop
-      ? [[x0, yBase], [x1, yBase], [x1, yFar], [x1 - corner, yFar], [xn1, yFar], [xn1, yFar - notchDepth], [xn0, yFar - notchDepth], [xn0, yFar], [x0 + corner, yFar], [x0, yFar]]
-      : [[x0, yBase], [x1, yBase], [x1, yFar], [x1 - corner, yFar], [xn1, yFar], [xn1, yFar + notchDepth], [xn0, yFar + notchDepth], [xn0, yFar], [x0 + corner, yFar], [x0, yFar]]
+      ? [[x0, yBase], [x1, yBase], [x1, yFar + (isTop ? -corner : corner)], [x1 - corner, yFar], [xn1, yFar], [xn1, yFar - notchDepth], [xn0, yFar - notchDepth], [xn0, yFar], [x0 + corner, yFar], [x0, yFar + (isTop ? -corner : corner)]]
+      : [[x0, yBase], [x1, yBase], [x1, yFar + (isTop ? -corner : corner)], [x1 - corner, yFar], [xn1, yFar], [xn1, yFar + notchDepth], [xn0, yFar + notchDepth], [xn0, yFar], [x0 + corner, yFar], [x0, yFar + (isTop ? -corner : corner)]]
     addFlap({
       id: side + '-lip',
       name: isTop ? '上插舌' : '下插舌',
@@ -569,14 +572,14 @@ export function buildBox(spec, catalog) {
       role: side + '-lip',
       kind: 'lip',
       polygon,
-      targetDeg: isTop ? -setup.lipFoldDeg : setup.lipFoldDeg,
+      targetDeg: isTop ? setup.lipFoldDeg : -setup.lipFoldDeg,
       stage: side + '-lip',
       creaseLine: [[x0, yBase], [x1, yBase]],
     })
   }
 
-  if (setup.style === 'rsc') {
-    for (const side of ['bottom', 'top']) {
+  if (setup.corrugated) {
+    for (const side of setup.style === 'hsc' ? ['bottom'] : ['bottom', 'top']) {
       addMajor('back', side, { depth: setup.majorDepth })
       addMajor('front', side, { depth: setup.majorDepth })
       addMinor('left', side)
@@ -596,20 +599,30 @@ export function buildBox(spec, catalog) {
   const stageDefinitions = []
   if (setup.style === 'sleeve') {
     stageDefinitions.push({ id: 'body', label: '盒身成型', start: 0, end: 1, description: '四片盒身沿竖向压痕折起，粘口内折贴合，形成上下开口的封套。' })
-  } else if (setup.style === 'rsc') {
+  } else if (setup.corrugated) {
     stageDefinitions.push({ id: 'body', label: '箱身成型', start: 0, end: 0.32, description: '四片箱身沿竖向压痕折起，接舌贴合，形成开口箱体。' })
-    stageDefinitions.push({ id: 'bottom-minor', label: '底部短摇盖', start: 0.32, end: 0.48, description: '两侧短摇盖向内折 90°，先封住底部两侧。' })
-    stageDefinitions.push({ id: 'bottom-major', label: '底部主摇盖', start: 0.48, end: 0.66, description: '前后主摇盖向内折 90°，覆盖底部开口。' })
-    stageDefinitions.push({ id: 'top-minor', label: '顶部短摇盖', start: 0.66, end: 0.82, description: '两侧短摇盖向内折 90°，形成顶部内衬。' })
-    stageDefinitions.push({ id: 'top-major', label: '顶部主摇盖', start: 0.82, end: 1, description: '前后主摇盖向内折 90°，封合箱顶。' })
+    const ends = setup.style === 'hsc' ? ['bottom'] : ['bottom', 'top']
+    const overlap = setup.style === 'fol'
+    const interval = 0.68 / ends.length / (overlap ? 3 : 2)
+    let start = 0.32
+    for (const side of ends) {
+      const end = side === 'bottom' ? '底部' : '顶部'
+      const stages = [['minor', '短摇盖'], ['major', overlap ? '内主摇盖' : '主摇盖']]
+      if (overlap) stages.push(['outer', '外主摇盖'])
+      for (const [key, title] of stages) {
+        stageDefinitions.push({ id: side + '-' + key, label: end + title, start, end: round(start + interval, 6), description: end + title + '向内折 90°。' })
+        start = round(start + interval, 6)
+      }
+    }
+    stageDefinitions.at(-1).end = 1
   } else {
     stageDefinitions.push({ id: 'body', label: '盒身折合', start: 0, end: 0.3, description: '四片盒身沿竖向压痕依次折起，粘口内折贴合正面，形成开口盒体。' })
     stageDefinitions.push({ id: 'bottom-dust', label: '底部防尘翼', start: 0.3, end: 0.42, description: '左右防尘翼向内折 90°，先封住底部两侧。' })
-    stageDefinitions.push({ id: 'bottom-major', label: '底部主翼', start: 0.42, end: 0.56, description: '插口主翼折 90° 覆盖底部。' })
-    stageDefinitions.push({ id: 'bottom-lip', label: '底部插舌', start: 0.56, end: 0.62, description: '插舌反折压入盒内，锁定底部。' })
-    stageDefinitions.push({ id: 'top-dust', label: '顶部防尘翼', start: 0.62, end: 0.74, description: '左右上防尘翼向内折，为上插口做内衬。' })
-    stageDefinitions.push({ id: 'top-major', label: '顶部主翼', start: 0.74, end: 0.88, description: '插口主翼折 90° 盖住顶部开口。' })
-    stageDefinitions.push({ id: 'top-lip', label: '顶部插舌', start: 0.88, end: 1, description: '插舌反折 180° 插入盒内，完成成型。' })
+    stageDefinitions.push({ id: 'bottom-lip', label: '预折下插舌', start: 0.42, end: 0.48, description: '下插舌相对主翼内折 90°。' })
+    stageDefinitions.push({ id: 'bottom-major', label: '底部主翼', start: 0.48, end: 0.62, description: '主翼带动已预折的插舌进入盒内。' })
+    stageDefinitions.push({ id: 'top-dust', label: '顶部防尘翼', start: 0.62, end: 0.74, description: '左右防尘翼向内折。' })
+    stageDefinitions.push({ id: 'top-lip', label: '预折上插舌', start: 0.74, end: 0.82, description: '上插舌相对主翼内折 90°。' })
+    stageDefinitions.push({ id: 'top-major', label: '顶部主翼', start: 0.82, end: 1, description: '主翼带动插舌封合盒顶。' })
   }
 
   const stageIds = new Set(stageDefinitions.map((stage) => stage.id))
@@ -645,17 +658,16 @@ export function buildBox(spec, catalog) {
 
   const minX = 0
   const maxX = totalWidth
-  const topExtent = setup.style === 'sleeve' ? 0 : Math.max(setup.dustDepth, setup.corrugated ? setup.majorDepth : setup.tuckDepth + setup.lipDepth)
-  const bottomExtent = setup.style === 'sleeve' ? 0 : Math.max(setup.dustDepth, setup.corrugated ? setup.minorDepth : setup.tuckDepth + setup.lipDepth)
-  const minY = -bottomExtent
-  const maxY = D + topExtent
+  const heights = nodes.flatMap(node => node.polygon.map(point => point[1]))
+  const minY = Math.min(...heights)
+  const maxY = Math.max(...heights)
   const flatWidth = maxX - minX
   const flatHeight = maxY - minY
   const bleed = number(spec.bleedMm, 3)
   const paths = [
     ...cuts.map((cut, index) => ({ points: cut.points, kind: 'cut', label: index === 0 ? '刀线' : '' })),
     ...creases.map((crease, index) => ({ points: crease, kind: 'crease', label: '压痕 ' + (index + 1) })),
-    { points: rect(minX - bleed, minY - bleed, maxX + bleed, maxY + bleed), kind: 'bleed', label: '出血线 ' + bleed + ' mm' },
+    { points: rect(minX - bleed, minY - bleed, maxX + bleed, maxY + bleed), kind: 'bleed', closed: true, label: '出血线 ' + bleed + ' mm' },
   ]
   const dielineAreaMm2 = round(nodes.reduce((sum, node) => sum + polygonArea(node.polygon), 0), 2)
   const glueAreaMm2 = round(polygonArea(nodes.find((node) => node.id === 'glue').polygon), 2)
@@ -672,8 +684,11 @@ export function buildBox(spec, catalog) {
       { x1: 0, y1: 0, x2: L, y2: 0, offset: 6, text: 'L ' + L, orientation: 'h' },
       { x1: 0, y1: 0, x2: 0, y2: D, offset: 6, text: 'D ' + D, orientation: 'v' },
       { x1: L, y1: 0, x2: L + W, y2: 0, offset: 6, text: 'W ' + W, orientation: 'h' },
-      { x1: 2 * L + 2 * W, y1: D / 2, x2: maxX, y2: D / 2, offset: -5, text: '粘口 ' + setup.glueMm, orientation: 'h' },
-      { x1: 0, y1: D, x2: L, y2: D, offset: -6, text: '插口深 ' + setup.tuckDepth, orientation: 'h' },
+      { x1: 2 * L + 2 * W, y1: D, x2: maxX, y2: D, offset: 12, text: String(setup.glueMm), orientation: 'h' },
+      ...(setup.style === 'sleeve' ? [] : [{
+        x1: 0, y1: 0, x2: 0, y2: -(setup.corrugated ? setup.majorDepth : setup.tuckDepth),
+        offset: -22, text: String(setup.corrugated ? setup.majorDepth : setup.tuckDepth), orientation: 'v',
+      }]),
     ],
     bleedOutline: rect(minX - bleed, minY - bleed, maxX + bleed, maxY + bleed),
     metrics: {
@@ -692,7 +707,7 @@ export function buildBox(spec, catalog) {
     styleName: styleNames[setup.style] || spec.styleName || setup.style,
     styleCode: styleCodes[setup.style] || spec.styleCode || setup.style.toUpperCase(),
     family: setup.family,
-    closure: setup.style === 'sleeve' ? 'open' : (setup.style === 'rsc' ? 'slotted' : 'tuck'),
+    closure: setup.style === 'sleeve' ? 'open' : (setup.corrugated ? 'slotted' : 'tuck'),
     tuck: setup.style === 'rte' ? 'reverse' : (setup.style === 'ste' ? 'straight' : 'none'),
     structure,
     dimensions: {

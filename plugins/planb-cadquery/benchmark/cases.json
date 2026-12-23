@@ -37,7 +37,7 @@
       "id": "dataset-cadena-mesh",
       "category": "datasets",
       "kind": "dataset",
-      "runner": "plugins/planb/planb-cadquery/benchmark/dataset_cadena.py",
+      "runner": "plugins/planb/planb-cadquery/benchmark/scripts/dataset_cadena.py",
       "manifest": "plugins/planb/planb-cadquery/benchmark/datasets/cadena/manifest.json",
       "timeoutMs": 600000,
       "note": "CADENA-Bench 子集：STL 网格 + part_id/family/prompt/ref 契约（无数据 SKIP）"
@@ -46,7 +46,7 @@
       "id": "dataset-automate-mates",
       "category": "datasets",
       "kind": "dataset",
-      "runner": "plugins/planb/planb-cadquery/benchmark/dataset_automate.py",
+      "runner": "plugins/planb/planb-cadquery/benchmark/scripts/dataset_automate.py",
       "manifest": "plugins/planb/planb-cadquery/benchmark/datasets/automate/manifest.json",
       "timeoutMs": 600000,
       "note": "AutoMate 子集：occurrences/mates（mateType 枚举、索引、mcfs 矩阵）（无数据 SKIP）"
@@ -57,7 +57,7 @@
       "kind": "suite",
       "command": "python3",
       "args": [
-        "plugins/planb/planb-cadquery/benchmark/dataset_cadena.py",
+        "plugins/planb/planb-cadquery/benchmark/scripts/dataset_cadena.py",
         "--self-test"
       ],
       "expect": "PLANB_DATASET_RESULT",
@@ -70,7 +70,7 @@
       "kind": "suite",
       "command": "python3",
       "args": [
-        "plugins/planb/planb-cadquery/benchmark/dataset_automate.py",
+        "plugins/planb/planb-cadquery/benchmark/scripts/dataset_automate.py",
         "--self-test"
       ],
       "expect": "PLANB_DATASET_RESULT",
@@ -83,7 +83,7 @@
       "kind": "suite",
       "command": "python3",
       "args": [
-        "plugins/planb/planb-cadquery/benchmark/badcases.py"
+        "plugins/planb/planb-cadquery/benchmark/scripts/badcases.py"
       ],
       "expect": "PLANB_BADCASES_RESULT",
       "timeoutMs": 180000,

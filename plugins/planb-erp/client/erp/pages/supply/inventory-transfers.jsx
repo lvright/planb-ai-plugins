@@ -11,6 +11,7 @@ import {
   PageHeader, Pagination, RowActions, SearchInput, Select, StatusBadge, Tabs, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { DocumentPrintModal } from '../../doc-print.jsx'
 import { date, money, periodLabel, qty, statusLabel } from '../../format.js'
 import {
@@ -46,6 +47,8 @@ const DETAIL_COLUMNS = [
 export default function InventoryTransfersPage() {
   const { currentPeriod, toast, confirm } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed })
+  const canCreate = canWrite && !guard.currentClosed
   const lookups = useLookups({ materials: true, warehouses: true })
 
   const [keyword, setKeyword] = useState('')
@@ -181,8 +184,8 @@ export default function InventoryTransfersPage() {
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const drafts = list.filter((row) => row.status === 'draft' && !guard.isClosed(row.period))
-    const posted = list.filter((row) => row.status === 'posted' && !guard.isClosed(row.period))
+    const drafts = list.filter((row) => allow({ statuses: ['draft'] }, row))
+    const posted = list.filter((row) => allow({ statuses: ['posted'] }, row))
     const items = []
     if (drafts.length) items.push({ key: 'post', label: '批量过账 (' + drafts.length + ')', onClick: async () => { if (await batchAction('post', drafts, '过账')) helpers.clear() } })
     if (posted.length) items.push({ key: 'void', label: '批量作废 (' + posted.length + ')', danger: true, onClick: async () => { if (await batchAction('void', posted, '作废')) helpers.clear() } })
@@ -220,26 +223,15 @@ export default function InventoryTransfersPage() {
     {
       key: 'actions', title: '操作', width: 112, align: 'center',
       render: (row) => {
-        const closed = guard.isClosed(row.period)
         const items = [
           { key: 'view', icon: 'eye', label: '查看详情', onClick: () => setDetailId(row.id) },
           { key: 'print', icon: 'printer', label: '打印', onClick: () => setPrintId(row.id) },
         ]
-        if (row.status === 'draft') {
-          items.push({
-            key: 'post', icon: 'check',
-            label: closed ? row.period + ' 期间已结账，不能过账' : '过账',
-            disabled: closed,
-            onClick: () => runAction(row, 'post'),
-          })
+        if (allow({ statuses: ['draft'] }, row)) {
+          items.push({ key: 'post', icon: 'check', label: '过账', onClick: () => runAction(row, 'post') })
         }
-        if (row.status === 'posted') {
-          items.push({
-            key: 'void', icon: 'rotate-ccw', danger: true,
-            label: closed ? row.period + ' 期间已结账，不能作废' : '作废',
-            disabled: closed,
-            onClick: () => runAction(row, 'void'),
-          })
+        if (allow({ statuses: ['posted'] }, row)) {
+          items.push({ key: 'void', icon: 'rotate-ccw', danger: true, label: '作废', onClick: () => runAction(row, 'void') })
         }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
       },
@@ -259,8 +251,7 @@ export default function InventoryTransfersPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新增调拨单' : '新增调拨单'}>新增调拨单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate} title="新增调拨单">新增调拨单</Button> : null}
           </>
         )}
       />
@@ -307,7 +298,7 @@ export default function InventoryTransfersPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的调拨单"
           emptyDescription="仓间移库时填写调拨单，过账后调出仓与调入仓库存同步变化。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增调拨单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增调拨单</Button> : undefined}
         />
       )}
 
@@ -365,10 +356,10 @@ export default function InventoryTransfersPage() {
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
             <Button icon="printer" onClick={() => setPrintId(detailRow.id)}>打印</Button>
-            {detailRow.status === 'draft' && !detailClosed ? (
+            {allow({ statuses: ['draft'] }, detailRow) ? (
               <Button icon="check-circle" variant="primary" onClick={() => runAction(detailRow, 'post')}>过账</Button>
             ) : null}
-            {detailRow.status === 'posted' && !detailClosed ? (
+            {allow({ statuses: ['posted'] }, detailRow) ? (
               <Button icon="rotate-ccw" variant="warning" onClick={() => runAction(detailRow, 'void')}>作废</Button>
             ) : null}
           </>

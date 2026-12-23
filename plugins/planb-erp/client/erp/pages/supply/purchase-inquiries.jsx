@@ -8,11 +8,13 @@
 import React, { useMemo, useState } from 'react'
 import { api } from '../../api.js'
 import { useDebounced, useErp, useQuery } from '../../hooks.js'
+import { useFocusDetail } from '../../focus.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, IconButton, Input,
   Modal, PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Textarea, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { date, money, periodLabel, qty, statusLabel } from '../../format.js'
 import { defaultDateOf, downloadCsv, labelOptions, newLine, useLookups, usePeriodGuard } from './kit.jsx'
 
@@ -115,7 +117,19 @@ const QUOTE_LINE_COLUMNS = [
 export default function PurchaseInquiriesPage() {
   const { toast, confirm, navigate } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed })
   const lookups = useLookups({ materials: true, suppliers: true })
+
+  // 草稿编辑 / 发送 / 删除；询价中与已报价可录入报价、比价与作废；已选定可下推；比价接口为 POST，同样要求写权限
+  const canCreate = canWrite && !guard.currentClosed
+  const canEditDraft = (row) => allow({ statuses: ['draft'] }, row)
+  const canSend = (row) => allow({ statuses: ['draft'] }, row)
+  const canDeleteDraft = (row) => allow({ statuses: ['draft'] }, row)
+  const canQuote = (row) => allow({ statuses: QUOTE_EDITABLE }, row)
+  const canCompare = (row) => allow({ statuses: [...QUOTE_EDITABLE, 'selected'] }, row)
+  const canSelect = (row) => allow({ statuses: SELECTABLE }, row)
+  const canConvert = (row) => allow({ statuses: ['selected'] }, row)
+  const canCancel = (row) => allow({ statuses: CANCELLABLE }, row)
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -146,6 +160,7 @@ export default function PurchaseInquiriesPage() {
   const [busy, setBusy] = useState(false)
 
   const [detailId, setDetailId] = useState(0)
+  useFocusDetail('purchase-inquiries', setDetailId)
   const detailQuery = useQuery('/purchase/inquiries/' + detailId, {}, { enabled: detailId > 0 })
   const detail = detailQuery.data
   const detailRow = detail && detail.row ? detail.row : null
@@ -494,23 +509,16 @@ export default function PurchaseInquiriesPage() {
       key: 'actions', title: '操作', width: 232, align: 'center', optional: false,
       render: (row) => {
         const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
-        if (row.status === 'draft') {
-          items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEditRow(row) })
-          items.push({ key: 'send', label: '发送询价', onClick: () => sendInquiry(row) })
-          items.push({ key: 'delete', label: '删除草稿', danger: true, onClick: () => removeInquiry(row) })
-        }
-        if (QUOTE_EDITABLE.includes(row.status)) {
-          items.push({ key: 'quote', label: '录入报价', onClick: () => openQuote('', row) })
-          items.push({ key: 'compare', label: '比价明细', onClick: () => openCompare(row) })
-        }
-        if (row.status === 'selected') {
-          items.push({ key: 'compare', label: '比价明细', onClick: () => openCompare(row) })
-          items.push({ key: 'convert', label: '下推采购订单', shortLabel: '下推', onClick: () => convertInquiry(row) })
-        }
+        if (canEditDraft(row)) items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEditRow(row) })
+        if (canSend(row)) items.push({ key: 'send', label: '发送询价', onClick: () => sendInquiry(row) })
+        if (canDeleteDraft(row)) items.push({ key: 'delete', label: '删除草稿', danger: true, onClick: () => removeInquiry(row) })
+        if (canQuote(row)) items.push({ key: 'quote', label: '录入报价', onClick: () => openQuote('', row) })
+        if (canCompare(row)) items.push({ key: 'compare', label: '比价明细', onClick: () => openCompare(row) })
+        if (canConvert(row)) items.push({ key: 'convert', label: '下推采购订单', shortLabel: '下推', onClick: () => convertInquiry(row) })
         if (row.status === 'converted') {
           items.push({ key: 'order', label: '去采购订单', onClick: () => navigate('purchase-orders') })
         }
-        if (CANCELLABLE.includes(row.status) && row.status !== 'draft') {
+        if (row.status !== 'draft' && canCancel(row)) {
           items.push({ key: 'cancel', label: '作废询价', danger: true, onClick: () => cancelInquiry(row) })
         }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
@@ -549,10 +557,10 @@ export default function PurchaseInquiriesPage() {
       key: 'actions', title: '操作', width: 150, align: 'center',
       render: (row) => {
         const items = []
-        if (QUOTE_EDITABLE.includes(detailRow && detailRow.status)) {
+        if (canQuote(detailRow)) {
           items.push({ key: 'quote', label: '录入报价', onClick: () => openQuote(row.supplier_id) })
         }
-        if (row.all_quoted && SELECTABLE.includes(detailRow && detailRow.status) && !row.selected) {
+        if (row.all_quoted && canSelect(detailRow) && !row.selected) {
           items.push({ key: 'select', label: '选定供应商', onClick: () => selectSupplier(row.supplier_id, row.supplier_name) })
         }
         return <RowActions items={items} />
@@ -563,7 +571,7 @@ export default function PurchaseInquiriesPage() {
   const compareSuppliers = compareSuppliersOf(compareData)
   const compareSummary = (compareData && compareData.summary) ? compareData.summary : {}
   const compareRows = (compareData && Array.isArray(compareData.rows)) ? compareData.rows : []
-  const canSelectInCompare = compareRow && SELECTABLE.includes(compareRow.status)
+  const canSelectInCompare = Boolean(compareRow) && canSelect(compareRow)
 
   const openDetail = (row) => {
     setDetailId(row.id)
@@ -578,7 +586,7 @@ export default function PurchaseInquiriesPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} title="新增采购询价单">新增询价单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate} title="新增采购询价单">新增询价单</Button> : null}
           </>
         )}
       />
@@ -620,7 +628,7 @@ export default function PurchaseInquiriesPage() {
             : undefined}
           emptyTitle="没有匹配的采购询价单"
           emptyDescription="调整筛选条件，或新建一张询价单：发送给供应商报价，比价选定后再下推采购订单草稿。"
-          emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增询价单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增询价单</Button> : undefined}
         />
       )}
 
@@ -705,27 +713,13 @@ export default function PurchaseInquiriesPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            {detailRow.status === 'draft' ? (
-              <>
-                <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
-                <Button icon="trash" variant="outline" onClick={() => removeInquiry(detailRow)}>删除</Button>
-                <Button icon="send" variant="primary" onClick={() => sendInquiry(detailRow)}>发送询价</Button>
-              </>
-            ) : null}
-            {QUOTE_EDITABLE.includes(detailRow.status) ? (
-              <>
-                <Button icon="message" onClick={() => openQuote('')}>录入报价</Button>
-                <Button icon="chart-bar" onClick={() => openCompare(detailRow)}>比价明细</Button>
-                <Button icon="x-circle" variant="outline" onClick={() => cancelInquiry(detailRow)}>作废</Button>
-              </>
-            ) : null}
-            {detailRow.status === 'selected' ? (
-              <>
-                <Button icon="chart-bar" onClick={() => openCompare(detailRow)}>比价明细</Button>
-                <Button icon="x-circle" variant="outline" onClick={() => cancelInquiry(detailRow)}>作废</Button>
-                <Button icon="clipboard" variant="primary" onClick={() => convertInquiry(detailRow)}>下推采购订单…</Button>
-              </>
-            ) : null}
+            {canEditDraft(detailRow) ? <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button> : null}
+            {canDeleteDraft(detailRow) ? <Button icon="trash" variant="outline" onClick={() => removeInquiry(detailRow)}>删除</Button> : null}
+            {canSend(detailRow) ? <Button icon="send" variant="primary" onClick={() => sendInquiry(detailRow)}>发送询价</Button> : null}
+            {canQuote(detailRow) ? <Button icon="message" onClick={() => openQuote('')}>录入报价</Button> : null}
+            {canCompare(detailRow) ? <Button icon="chart-bar" onClick={() => openCompare(detailRow)}>比价明细</Button> : null}
+            {canCancel(detailRow) && detailRow.status !== 'draft' ? <Button icon="x-circle" variant="outline" onClick={() => cancelInquiry(detailRow)}>作废</Button> : null}
+            {canConvert(detailRow) ? <Button icon="clipboard" variant="primary" onClick={() => convertInquiry(detailRow)}>下推采购订单…</Button> : null}
             {detailRow.status === 'converted' ? (
               <>
                 <span className="erp-small erp-muted" style={{ marginLeft: 'auto' }}>已生成采购订单：{detailRow.order_number || '—'}</span>
@@ -757,7 +751,7 @@ export default function PurchaseInquiriesPage() {
             <div className="erp-divider" />
             <div className="erp-row is-between" style={{ marginBottom: 6 }}>
               <span className="erp-small erp-strong">供应商报价（{detailSuppliers.length} 家）</span>
-              {QUOTE_EDITABLE.includes(detailRow.status)
+              {canQuote(detailRow)
                 ? <Button size="xs" icon="plus" onClick={() => openQuote('')}>录入供应商报价</Button>
                 : null}
             </div>
@@ -770,7 +764,7 @@ export default function PurchaseInquiriesPage() {
               selectable={false}
               filterable={false}
               emptyTitle="还没有供应商报价"
-              emptyDescription={QUOTE_EDITABLE.includes(detailRow.status)
+              emptyDescription={canQuote(detailRow)
                 ? '点击「录入供应商报价」，按供应商一次填齐全部物料行的价格、税率、交期与有效期。'
                 : '询价单发送后即可录入供应商报价。'}
             />
@@ -848,7 +842,7 @@ export default function PurchaseInquiriesPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeCompare}>关闭</Button>
-            {compareRow && compareRow.status === 'selected' ? (
+            {compareRow && canConvert(compareRow) ? (
               <Button icon="clipboard" variant="primary" onClick={() => { closeCompare(); convertInquiry(compareRow) }}>下推采购订单…</Button>
             ) : null}
           </>

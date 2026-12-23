@@ -5,10 +5,12 @@
  * 页面通过这里复用「已结账只读」判断、单据明细编辑与导出，避免各页各写一套。
  * 颜色与间距全部走宿主 token，不写全局选择器、不注入 document.body。
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery, useErp } from '../../hooks.js'
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { ErpContext, useQuery, useErp } from '../../hooks.js'
 import { Button, IconButton, Input, Select, Modal, Textarea, copyText } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
+import { buildPrintBrand, PrintBrandHeader, PrintFooterNote, brandHasContent } from '../../print-brand.jsx'
+import { isolatePrintArea } from '../../doc-print.jsx'
 
 export function pad2(value) {
   return String(value).padStart(2, '0')
@@ -958,40 +960,87 @@ export function LinesTotal(props) {
 /**
  * 打印纸面：替换页面正文渲染单据纸面，挂载后自动调用 window.print()。
  *
- * 打印样式由宿主 @media print 收起导航 / 工具条；这里只负责纸面版式与返回入口。
+ * 打印时以纸面为根逐层隐藏兄弟节点（含宿主外壳与工具条），只输出纸面；afterprint / 窗口聚焦后恢复，
+ * 不依赖宿主全局打印样式，也不改页面结构。
  */
 export function PrintSheet(props) {
   const { title, company, meta = [], children, onClose } = props || {}
+  // 打印与离线渲染测试都可能没有 ErpContext：用 useContext 安全读取，缺失时退回 company 参数
+  const erp = useContext(ErpContext) || {}
+  const bootstrap = erp.bootstrap || {}
+  const brand = buildPrintBrand(bootstrap.company || {}, bootstrap.printSettings, { fallbackName: company || '' })
   const printedRef = useRef(false)
+  const paperRef = useRef(null)
+  const restoreRef = useRef(null)
+
+  const runPrint = () => {
+    if (typeof window === 'undefined' || typeof window.print !== 'function') return
+    if (restoreRef.current) {
+      try { restoreRef.current() } catch (error) { /* 上一次打印的恢复失败不影响本次 */ }
+      restoreRef.current = null
+    }
+    const restore = isolatePrintArea(paperRef.current)
+    restoreRef.current = restore
+    let restored = false
+    let timer = null
+    const finish = () => {
+      if (restored) return
+      restored = true
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('afterprint', finish)
+      window.removeEventListener('focus', onFocus)
+      if (restoreRef.current === restore) restoreRef.current = null
+      restore()
+    }
+    const onFocus = () => { setTimeout(finish, 1200) }
+    timer = setTimeout(finish, 60000)
+    window.addEventListener('afterprint', finish)
+    window.addEventListener('focus', onFocus)
+    try {
+      window.print()
+    } catch (error) {
+      finish()
+    }
+  }
+
   useEffect(() => {
     if (printedRef.current) return undefined
     printedRef.current = true
-    const timer = setTimeout(() => { try { window.print() } catch { /* 打印被阻止时保留纸面 */ } }, 120)
-    return () => clearTimeout(timer)
+    const timer = setTimeout(runPrint, 120)
+    return () => {
+      clearTimeout(timer)
+      if (restoreRef.current) {
+        try { restoreRef.current() } catch (error) { /* 卸载时忽略恢复失败 */ }
+        restoreRef.current = null
+      }
+    }
   }, [])
   return (
     <div>
       <div className="erp-toolbar erp-no-print">
         <div className="erp-toolbar-left">
           <Button size="sm" icon="arrow-left" onClick={onClose}>返回列表</Button>
-          <span className="erp-small erp-muted">打印预览：浏览器打印对话框会隐藏工作台导航与工具条。</span>
+          <span className="erp-small erp-muted">打印预览：仅输出纸面，自动隐藏工作台导航、工具条与宿主外壳。</span>
         </div>
         <div className="erp-toolbar-right">
-          <Button size="sm" icon="printer" onClick={() => window.print()}>打印</Button>
+          <Button size="sm" icon="printer" onClick={runPrint}>打印</Button>
         </div>
       </div>
-      <div className="erp-report-paper">
+      <div className="erp-report-paper" ref={paperRef}>
+        {brandHasContent(brand) ? <PrintBrandHeader brand={brand} variant="report" /> : null}
         <div className="erp-report-title">{title}</div>
-        <div className="erp-report-meta">
-          <span>{company || '—'}</span>
-          {meta.map((item, index) => <span key={index}>{item}</span>)}
-        </div>
+        {meta.length ? (
+          <div className="erp-report-meta">
+            {meta.map((item, index) => <span key={index}>{item}</span>)}
+          </div>
+        ) : null}
         {children}
         <div className="erp-report-sign">
-          <span>制表：{company || '业务部门'}</span>
+          <span>制表：{brand.fullCompanyName || company || '业务部门'}</span>
           <span>审核：</span>
           <span>打印：{todayText()}</span>
         </div>
+        <PrintFooterNote brand={brand} />
       </div>
     </div>
   )

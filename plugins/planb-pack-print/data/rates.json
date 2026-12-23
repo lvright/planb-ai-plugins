@@ -1,6 +1,6 @@
 {
   "schema": "planb-pack/rates/v1",
-  "updated": "2026-12-08",
+  "updated": "2026-12-18",
   "currency": "CNY",
   "notes": [
     "地区费率为参考区间，用于规则估算；不构成供应商报价。",
@@ -133,6 +133,13 @@
     "toolingAmortizeMinQty": 1000,
     "scrapRecoveryPct": 0.15,
     "electricityPct": 0.03,
-    "packagingLossPct": 0.01
+    "packagingLossPct": 0.01,
+    "laminationCnyPerM2": 0.18,
+    "zipperCnyPerM": 0.22,
+    "labelDieBaseCny": 420,
+    "labelDieCnyPerM2": 1600,
+    "roundCornerToolCny": 180,
+    "labelCoreCny": 1.2,
+    "labelsPerRoll": 1000
   }
 }

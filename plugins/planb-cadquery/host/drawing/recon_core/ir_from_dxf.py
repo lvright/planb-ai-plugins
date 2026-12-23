@@ -29,9 +29,10 @@ import traceback
 
 MARKER = 'CORE_IR_RESULT '
 SCHEMA = 'cad-ir/v1'
-UNIT_TO_MM = {0: None, 1: 25.4, 2: 304.8, 3: 160934.4, 4: 1.0, 5: 10.0, 6: 1000.0,
-              7: 1000000.0, 8: 0.0254, 9: 0.001, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 1e-5,
-              14: 100.0, 15: 10000.0, 16: 1e11, 17: 0.0001}
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from drawing_units import UNIT_TO_MM, dimension_ratio, drawing_scale, unit_factor
+from drawing_curves import arc_angles, circle_segments, curve_points
+
 
 ODA_CANDIDATES = [
     os.environ.get('ODA_FILE_CONVERTER', '').strip(),
@@ -168,102 +169,13 @@ def load_dxf(path):
             raise RuntimeError('DXF 不可读：%s / recover: %s' % (str(error)[:200], str(error2)[:200]))
 
 
-def polyline_points(vertices, closed):
-    """
-    [(x,y,bulge)] -> 展开 bulge 圆弧后的折线点 [(x,y)]
-    """
-    if not vertices:
-        return []
-    points = [(float(vertices[0][0]), float(vertices[0][1]))]
-    count = len(vertices)
-    for index, (x, y, bulge) in enumerate(vertices):
-        if index + 1 < count:
-            nx, ny = float(vertices[index + 1][0]), float(vertices[index + 1][1])
-        elif closed and count >= 2:
-            nx, ny = float(vertices[0][0]), float(vertices[0][1])
-        else:
-            break
-        bulge = float(bulge or 0.0)
-        if abs(bulge) > 1e-9:
-            try:
-                from ezdxf.math import bulge_to_arc
-                center, start_angle, end_angle, radius = bulge_to_arc((float(x), float(y)), (nx, ny), bulge)
-                sweep = end_angle - start_angle
-                while sweep <= 0:
-                    sweep += 2 * math.pi
-                steps = max(4, int(abs(sweep) / (math.pi / 16.0)))
-                for step in range(1, steps + 1):
-                    angle = start_angle + sweep * step / steps
-                    points.append((center[0] + radius * math.cos(angle), center[1] + radius * math.sin(angle)))
-                continue
-            except Exception:  # noqa: BLE001
-                pass
-        if index + 1 < count:
-            points.append((nx, ny))
-    return points
+def entity_points(entity, unit_to_mm=1.0):
+    points, closed = curve_points(entity, unit_to_mm)
+    return ([(float(p[0]), float(p[1])) for p in points], entity.dxftype(), closed,
+            str(getattr(entity.dxf, "linetype", "") or ""))
 
 
-def entity_points(entity, explode_limit=100000):
-    """
-    实体 -> [(x,y)]（2D，忽略 z）。返回 (points, kind, closed, linetype)
-    """
-    kind = entity.dxftype()
-    layer = str(getattr(entity.dxf, 'layer', '') or '')
-    linetype = str(getattr(entity.dxf, 'linetype', '') or '')
-    points = []
-    closed = False
-    try:
-        if kind == 'LINE':
-            start, end = entity.dxf.start, entity.dxf.end
-            points = [(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))]
-        elif kind == 'LWPOLYLINE':
-            closed = bool(entity.closed)
-            points = polyline_points(list(entity.get_points('xyb')), closed)
-        elif kind == 'POLYLINE':
-            closed = bool(entity.is_closed)
-            points = polyline_points([
-                (vertex.dxf.location.x, vertex.dxf.location.y, getattr(vertex.dxf, 'bulge', 0.0))
-                for vertex in entity.vertices
-            ], closed)
-        elif kind == 'CIRCLE':
-            center = entity.dxf.center
-            radius = float(entity.dxf.radius)
-            closed = True
-            for index in range(25):
-                angle = 2 * math.pi * index / 24
-                points.append((center[0] + radius * math.cos(angle), center[1] + radius * math.sin(angle)))
-        elif kind == 'ARC':
-            center = entity.dxf.center
-            radius = float(entity.dxf.radius)
-            start = math.radians(float(entity.dxf.start_angle))
-            end = math.radians(float(entity.dxf.end_angle))
-            sweep = (end - start) % (2 * math.pi)
-            samples = max(6, int(abs(sweep) / (math.pi / 12)) + 1)
-            for index in range(samples + 1):
-                angle = start + sweep * index / samples
-                points.append((center[0] + radius * math.cos(angle), center[1] + radius * math.sin(angle)))
-        elif kind == 'ELLIPSE':
-            center = entity.dxf.center
-            major = entity.dxf.major_axis
-            ratio = float(entity.dxf.ratio)
-            closed = True
-            for index in range(33):
-                angle = 2 * math.pi * index / 32
-                points.append((center[0] + major[0] * math.cos(angle) - major[1] * ratio * math.sin(angle),
-                               center[1] + major[1] * math.cos(angle) + major[0] * ratio * math.sin(angle)))
-        elif kind == 'SPLINE':
-            # 0.5 mm 弦高在 100 mm 轮廓上就是 0.5 mm 级还原误差；按 0.02 mm 折线化
-            points = [(float(p[0]), float(p[1])) for p in entity.flattening(0.02, 2000)]
-            if len(points) > 2:
-                closed = math.hypot(points[0][0] - points[-1][0], points[0][1] - points[-1][1]) < 0.5
-        elif kind == 'LEADER':
-            points = [(float(p[0]), float(p[1])) for p in entity.vertices]
-    except Exception:  # noqa: BLE001
-        return [], kind, False, linetype
-    return points, kind, closed, linetype
-
-
-def hatch_region(entity):
+def hatch_region(entity, unit_to_mm):
     """
     HATCH -> 外边界多边形（单位：图纸单位）
     """
@@ -274,7 +186,7 @@ def hatch_region(entity):
         return None
     polygons = []
     for path in sub_paths:
-        points = [(float(point[0]), float(point[1])) for point in path.flattening(0.2)]
+        points = [(float(point[0]), float(point[1])) for point in path.flattening(0.01 / unit_to_mm)]
         if len(points) >= 2 and math.hypot(points[0][0] - points[-1][0], points[0][1] - points[-1][1]) < 1e-6:
             points = points[:-1]
         if len(points) >= 3:
@@ -308,6 +220,7 @@ def scan_doc(doc, warnings, keep_splines=False):
     扫描模型空间：几何/圆/弧/文字/尺寸/填充。返回原始（图纸单位）记录
     """
     msp = doc.modelspace()
+    unit_to_mm = UNIT_TO_MM.get(doc.header.get("$INSUNITS"), 1.0)
     geometry = []       # 线段型几何
     arcs = []           # 原生 ARC
     circles = []        # 原生 CIRCLE
@@ -348,7 +261,7 @@ def scan_doc(doc, warnings, keep_splines=False):
         layer_counts[layer] = layer_counts.get(layer, 0) + 1
         try:
             if kind == 'HATCH':
-                region = hatch_region(entity)
+                region = hatch_region(entity, unit_to_mm)
                 if region:
                     hatches.append(region)
                 continue
@@ -377,7 +290,7 @@ def scan_doc(doc, warnings, keep_splines=False):
                                 except Exception:  # noqa: BLE001
                                     pass
                                 continue
-                            points, vkind, vclosed, vlinetype = entity_points(virtual)
+                            points, vkind, vclosed, vlinetype = entity_points(virtual, unit_to_mm)
                             if points:
                                 xs = [p[0] for p in points]
                                 ys = [p[1] for p in points]
@@ -412,9 +325,7 @@ def scan_doc(doc, warnings, keep_splines=False):
                 defpoint = entity.dxf.defpoint
                 p2 = getattr(entity.dxf, 'defpoint2', None)
                 p3 = getattr(entity.dxf, 'defpoint3', None)
-                distance = None
-                if p2 is not None and p3 is not None:
-                    distance = math.hypot(p3[0] - p2[0], p3[1] - p2[1])
+                ratio = dimension_ratio(entity, unit_to_mm)
                 base_type = int(getattr(entity.dxf, 'dimtype', 0)) & 7
                 dim_text = ''
                 try:
@@ -424,7 +335,8 @@ def scan_doc(doc, warnings, keep_splines=False):
                 except Exception:  # noqa: BLE001
                     dim_text = ''
                 dimensions.append({
-                    'measurement': measurement, 'distance': distance,
+                    'measurement': measurement, 'ratio': ratio,
+                    'mmPerUnit': unit_to_mm * ratio if ratio else None,
                     'x': float(defpoint[0]), 'y': float(defpoint[1]),
                     'defpoints': [[float(p[0]), float(p[1])] for p in (defpoint, p2, p3) if p is not None],
                     'dimtype': base_type, 'text': dim_text, 'layer': layer,
@@ -432,7 +344,7 @@ def scan_doc(doc, warnings, keep_splines=False):
                 continue
             if kind == 'CIRCLE':
                 try:
-                    center = entity.dxf.center
+                    center = entity.ocs().to_wcs(entity.dxf.center)
                     radius = float(entity.dxf.radius)
                     circles.append({'x': float(center[0]), 'y': float(center[1]),
                                     'r': radius, 'layer': layer, 'source': 'native'})
@@ -449,17 +361,15 @@ def scan_doc(doc, warnings, keep_splines=False):
                 continue
             if kind == 'ARC':
                 try:
-                    center = entity.dxf.center
+                    center = entity.ocs().to_wcs(entity.dxf.center)
                     radius = float(entity.dxf.radius)
                     a0 = float(entity.dxf.start_angle) % 360.0
                     a1 = float(entity.dxf.end_angle) % 360.0
+                    if entity.dxf.extrusion.z < 0:
+                        a0, a1 = (180 - a1) % 360, (180 - a0) % 360
                     arcs.append({'cx': float(center[0]), 'cy': float(center[1]), 'r': radius,
                                  'a0': a0, 'a1': a1, 'layer': layer})
-                    sweep = (a1 - a0) % 360.0 or 360.0
-                    steps = max(4, int(sweep / 20.0) + 1)
-                    points = [(center[0] + radius * math.cos(math.radians(a0 + sweep * index / steps)),
-                               center[1] + radius * math.sin(math.radians(a0 + sweep * index / steps)))
-                              for index in range(steps + 1)]
+                    points = entity_points(entity, unit_to_mm)[0]
                     xs = [p[0] for p in points]
                     ys = [p[1] for p in points]
                     geometry.append({'kind': 'ARC', 'layer': layer, 'linetype': linetype, 'closed': False,
@@ -468,19 +378,10 @@ def scan_doc(doc, warnings, keep_splines=False):
                 except Exception:  # noqa: BLE001
                     pass
                 continue
-            if kind == 'ELLIPSE':
-                try:
-                    # DXF 椭圆没有原生类型等价物，按 0.05 mm 弦高折线化后当闭合轮廓
-                    points = [(float(point.x), float(point.y)) for point in entity.flattening(0.05)]
-                    add_geometry(points, 'ELLIPSE', True, linetype, layer)
-                except Exception as error:  # noqa: BLE001
-                    warnings.append('ELLIPSE 解析失败（%s）：%s'
-                                    % (type(error).__name__, str(error)[:120]))
-                continue
-            if kind == 'SPLINE' and not keep_splines:
+            if kind == 'SPLINE' and not keep_splines and (is_dim_layer(layer) or is_frame_layer(layer)):
                 spline_skipped[0] += 1
                 continue
-            points, kind2, closed, linetype = entity_points(entity)
+            points, kind2, closed, linetype = entity_points(entity, unit_to_mm)
             add_geometry(points, kind2, closed, linetype, layer)
         except Exception as error:  # noqa: BLE001
             # 带上异常类型：同一句「解析失败」既可能是几何不支持，也可能是代码缺陷，
@@ -503,58 +404,18 @@ def scan_doc(doc, warnings, keep_splines=False):
 
 def calibrate(doc, raw, warnings):
     units = doc.header.get('$INSUNITS')
-    unit_to_mm = UNIT_TO_MM.get(units) if units is not None else None
-    if unit_to_mm is None:
-        unit_to_mm = 1.0
-        if units is None:
-            warnings.append('DXF 未声明 $INSUNITS，按图纸单位=mm 处理（请核对比例）')
-        else:
-            warnings.append('未知 $INSUNITS=%s，按图纸单位=mm 处理' % units)
-    ratios = []
-    samples = []
-    for dim in raw['dimensions']:
-        measurement = dim.get('measurement')
-        distance = dim.get('distance')
-        if measurement and distance and measurement > 0 and distance > 0.5:
-            ratio = measurement / distance
-            if 0.01 <= ratio <= 200:
-                ratios.append(ratio)
-                samples.append(round(ratio, 4))
-    ratios.sort()
-    scale_ratio = ratios[len(ratios) // 2] if ratios else 1.0
-    source = 'dimensions' if len(ratios) >= 2 else 'units'
-    drawing_scale = None
-    if len(ratios) < 2:
-        # 标题栏比例文字（1:1 / 2:1 / 1:2）
-        for item in raw['texts']:
-            match = re.search(r'(?<!\d)(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)(?!\d)', item.get('text') or '')
-            if match:
-                try:
-                    numerator = float(match.group(1))
-                    denominator = float(match.group(2))
-                    if numerator > 0 and denominator > 0:
-                        scale_ratio = denominator / numerator
-                        drawing_scale = '%g:%g' % (numerator, denominator)
-                        source = 'title'
-                        break
-                except ValueError:
-                    continue
-    if source == 'dimensions' and abs(scale_ratio - 1.0) < 0.02:
-        source = 'units'
-    if source == 'dimensions':
-        warnings.append('按 DIMENSION 测量值反推绘图比例 %.4f（%d 个样本）' % (scale_ratio, len(ratios)))
-    factor = float(unit_to_mm) * float(scale_ratio)
-    if abs(factor - 1.0) < 1e-9:
-        confidence = 'high' if units == 4 else 'medium'
-    else:
-        confidence = 'high' if len(ratios) >= 2 else 'medium'
+    unit_to_mm = unit_factor(units, warnings)
+    ratio, source, samples, title = drawing_scale(raw["dimensions"], raw["texts"], warnings)
+    factor = unit_to_mm * ratio
+    review = units not in UNIT_TO_MM or source in ("mixed", "title")
     calibration = {
-        'mmPerUnit': round(factor, 6),
-        'source': source if source != 'title' else 'title',
-        'samples': len(ratios),
-        'confidence': confidence,
-        'drawingScale': drawing_scale,
-        'ratios': samples[:20],
+        'mmPerUnit': factor,
+        'source': source,
+        'samples': len(samples),
+        'confidence': 'low' if review else 'high' if len(samples) >= 2 or units == 4 else 'medium',
+        'drawingScale': title,
+        'ratios': [round(value, 6) for value in samples[:20]],
+        'requiresReview': review,
     }
     return calibration, factor
 
@@ -573,7 +434,7 @@ def detect_frame(raw, factor, warnings):
     span_y = max(item['box'][3] for item in geometry) - min(item['box'][1] for item in geometry)
     if span_x <= 0 or span_y <= 0:
         return None, None
-    pad = max(max(span_x, span_y) * 0.004, 0.5)
+    pad = max(max(span_x, span_y) * 0.004, 0.5 / factor)
     horizontals = []
     verticals = []
     for item in geometry:
@@ -674,7 +535,7 @@ def cluster_views(raw, factor, frame, title_box, warnings):
     active = []
     frame_pad = None
     if frame:
-        frame_pad = max((frame[2] - frame[0]) * 0.002, 0.5)
+        frame_pad = max((frame[2] - frame[0]) * 0.002, 0.5 / factor)
     for index, item in enumerate(geometry):
         if is_frame_layer(item['layer']):
             continue
@@ -701,7 +562,7 @@ def cluster_views(raw, factor, frame, title_box, warnings):
     gx1 = max(item['box'][2] for item in active_items)
     gy1 = max(item['box'][3] for item in active_items)
     span = max(gx1 - gx0, gy1 - gy0, 1e-6)
-    pad = max(span * 0.006, 0.5)
+    pad = max(span * 0.006, 0.5 / factor)
     groups = union_find_views(active_items, pad)
     clusters = []
     for indices in groups:
@@ -712,7 +573,7 @@ def cluster_views(raw, factor, frame, title_box, warnings):
         y1 = max(item['box'][3] for item in items)
         if (x1 - x0) < span * 0.015 and (y1 - y0) < span * 0.015:
             continue
-        if len(items) < 2:
+        if len(items) < 2 and not items[0]['closed']:
             continue
         clusters.append({'items': items, 'box': [x0, y0, x1, y1]})
     # 文字轮廓（SPLINE 描边）剔除：spline 占比高且无圆/弧的簇
@@ -727,8 +588,8 @@ def cluster_views(raw, factor, frame, title_box, warnings):
         total = len(cluster['items'])
         local_circles = 0
         for circle in raw['circles']:
-            if (cluster['box'][0] - 2 <= circle['x'] <= cluster['box'][2] + 2
-                    and cluster['box'][1] - 2 <= circle['y'] <= cluster['box'][3] + 2):
+            if (cluster['box'][0] - 2 / factor <= circle['x'] <= cluster['box'][2] + 2 / factor
+                    and cluster['box'][1] - 2 / factor <= circle['y'] <= cluster['box'][3] + 2 / factor):
                 local_circles += 1
         # 文字轮廓的特征是「很多很小的独立笔画」，不是「spline 占比高」：
         # 细长的曲线视图（样条板俯视 60×8）也满足后者，会被整张误删
@@ -736,7 +597,7 @@ def cluster_views(raw, factor, frame, title_box, warnings):
         for item in cluster['items']:
             box = item['box']
             diagonal = math.hypot(box[2] - box[0], box[3] - box[1])
-            if diagonal < 5.0:
+            if diagonal * factor < 5.0:
                 tiny_items += 1
         tiny_ratio = tiny_items / float(max(total, 1))
         if (tiny_ratio >= 0.8 and spline_like >= max(3, total * 0.5)
@@ -885,7 +746,7 @@ def trace_loops(segments, arcs, tol):
     return loops, open_edges, max_gap
 
 
-def build_loops(segments, arcs, circles, view_box, factor, warnings):
+def build_loops(segments, arcs, circles, view_box, warnings):
     """
     视图 -> 外轮廓/内环（Shapely 平面图 + 容差递进吸附）。
 
@@ -909,10 +770,9 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
             sweep = (arc['a1'] - arc['a0']) % 360.0
             if sweep <= 1e-9:
                 sweep = 360.0
-            steps = max(6, int(sweep / 12.0) + 1)
-            points = [(arc['cx'] + arc['r'] * math.cos(math.radians(arc['a0'] + sweep * index / steps)),
-                       arc['cy'] + arc['r'] * math.sin(math.radians(arc['a0'] + sweep * index / steps)))
-                      for index in range(steps + 1)]
+            points = [(arc['cx'] + arc['r'] * math.cos(math.radians(angle)),
+                       arc['cy'] + arc['r'] * math.sin(math.radians(angle)))
+                      for angle in arc_angles(arc['a0'], sweep, arc['r'])]
             result.append(points)
         return result
 
@@ -933,7 +793,7 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
             best = (None, [], diagnostics)
             break
         if tolerance_mm > 0 and set_precision is not None:
-            grid = tolerance_mm / max(factor, 1e-9)
+            grid = tolerance_mm
             lines = [set_precision(line, grid_size=grid) for line in lines]
             lines = [line for line in lines if not line.is_empty]
         merged = unary_union(lines)
@@ -947,9 +807,7 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
         }
         if polygon_list:
             best = (merged, polygon_list, diagnostics)
-            if tolerance_mm == 0.0 or True:
-                # 首个能生成面的容差即采用（确定性）
-                break
+            break
         best = (merged, polygon_list, diagnostics)
     merged, line_polys, diagnostics = best if best else (None, [], diagnostics)
 
@@ -979,29 +837,29 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
                 continue
             if outer_polygon is not None and outer_polygon.contains(poly.representative_point()):
                 if poly.area < outer_polygon.area * 0.6:
-                    loops.append({'points': ring_points(poly.exterior.coords, factor),
+                    loops.append({'points': ring_points(poly.exterior.coords),
                                   'kind': 'inner', 'closed': True,
-                                  'areaMm2': round(poly.area * factor * factor, 3), 'source': 'edges'})
+                                  'areaMm2': round(poly.area, 3), 'source': 'edges'})
                     for interior in poly.interiors:
-                        loops.append({'points': ring_points(interior.coords, factor),
+                        loops.append({'points': ring_points(interior.coords),
                                       'kind': 'inner', 'closed': True,
                                       'areaMm2': 0.0, 'source': 'edges'})
                 continue
             islands.append(poly)
     # 外轮廓及其内环
     if outer_polygon is not None:
-        loops.insert(0, {'points': ring_points(outer_polygon.exterior.coords, factor),
+        loops.insert(0, {'points': ring_points(outer_polygon.exterior.coords),
                          'kind': 'outer', 'closed': True,
-                         'areaMm2': round(outer_polygon.area * factor * factor, 3),
+                         'areaMm2': round(outer_polygon.area, 3),
                          'source': 'edges'})
         for interior in outer_polygon.interiors:
-            ring = ring_points(interior.coords, factor)
+            ring = ring_points(interior.coords)
             loops.append({'points': ring, 'kind': 'inner', 'closed': True,
-                          'areaMm2': round(abs(areaValue(ring)) * factor * factor, 3), 'source': 'edges'})
+                          'areaMm2': round(abs(areaValue(ring)), 3), 'source': 'edges'})
     for poly in islands:
-        loops.append({'points': ring_points(poly.exterior.coords, factor),
+        loops.append({'points': ring_points(poly.exterior.coords),
                       'kind': 'outer', 'closed': True,
-                      'areaMm2': round(poly.area * factor * factor, 3),
+                      'areaMm2': round(poly.area, 3),
                       'source': 'edges', 'island': True})
     # 圆：外圆或内孔
     outer_for_test = None
@@ -1021,7 +879,7 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
         points = circle_ring(cx, cy, radius)
         if is_outer_circle:
             loops.insert(0, {'points': points, 'kind': 'outer', 'closed': True,
-                             'areaMm2': round(area * factor * factor, 3), 'source': 'circle',
+                             'areaMm2': round(area, 3), 'source': 'circle',
                              'circle': {'cx': cx, 'cy': cy, 'r': radius}})
             outer_for_test = Polygon(points)
             diagnostics['source'] = 'circle'
@@ -1033,7 +891,7 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
                 inside = point_in_polygon(cx, cy, outer_loops[0]['points'])
             if inside:
                 loops.append({'points': points, 'kind': 'inner', 'closed': True,
-                              'areaMm2': round(area * factor * factor, 3), 'source': 'circle',
+                              'areaMm2': round(area, 3), 'source': 'circle',
                               'circle': {'cx': cx, 'cy': cy, 'r': radius}})
             # 外部圆在不规则视图里可能是其它区域的轮廓，忽略（放进 warnings 由角色判断）
     # 圆可能刚刚提供了外轮廓：这里必须重新取一次，否则纯圆视图会被判成「没有外轮廓」
@@ -1052,9 +910,9 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
             from shapely.geometry import MultiPoint
             hull = MultiPoint(points).convex_hull
             if hull.geom_type == 'Polygon' and hull.area > 1e-9:
-                loops.append({'points': ring_points(hull.exterior.coords, factor),
+                loops.append({'points': ring_points(hull.exterior.coords),
                               'kind': 'outer', 'closed': True,
-                              'areaMm2': round(hull.area * factor * factor, 3),
+                              'areaMm2': round(hull.area, 3),
                               'source': 'convex-hull-degraded'})
                 degraded = True
     diagnostics['degraded'] = degraded
@@ -1066,7 +924,7 @@ def build_loops(segments, arcs, circles, view_box, factor, warnings):
     return loops, diagnostics
 
 
-def ring_points(coords, factor):
+def ring_points(coords):
     points = []
     for coord in coords:
         x = float(coord[0])
@@ -1079,10 +937,11 @@ def ring_points(coords, factor):
     if len(points) > 2000:
         stride = max(1, len(points) // 2000)
         points = points[::stride]
-    return simplify(points, 0.01 / max(factor, 1e-9))
+    return simplify(points, 0.01)
 
 
 def circle_ring(cx, cy, radius, samples=72):
+    samples = circle_segments(radius, samples)
     points = []
     for index in range(samples):
         angle = 2.0 * math.pi * index / samples
@@ -1230,15 +1089,16 @@ def parse_dimension_entities(dimensions, factor):
     kind_map = {0: 'linear', 1: 'linear', 2: 'angle', 3: 'diameter', 4: 'radius', 5: 'angle', 6: 'linear'}
     for dim in dimensions:
         measurement = dim.get('measurement')
-        if not measurement or measurement < 0.5:
+        if not measurement or not math.isfinite(measurement):
             continue
-        if int(dim.get('dimtype') or 0) >= 128:
-            continue  # ordinate / 特殊标注，测量值不可信
+        angle = dim.get("dimtype") in (2, 5)
+        if not angle and not dim.get("mmPerUnit"):
+            continue
         result.append({
             'kind': kind_map.get(dim.get('dimtype'), 'unknown'),
             'text': dim.get('text') or '',
-            'valueMm': round(float(measurement) * factor, 4),
-            'unit': 'mm',
+            'valueMm': round(abs(float(measurement)) * (1 if angle else dim['mmPerUnit']), 4),
+            'unit': 'deg' if angle else 'mm',
             'position': [round(float(dim['x']) * factor, 2), round(float(dim['y']) * factor, 2)],
             'defpointsMm': [[round(float(point[0]) * factor, 2), round(float(point[1]) * factor, 2)]
                             for point in dim.get('defpoints') or []],
@@ -1345,7 +1205,7 @@ def build_view(cluster, order, raw, factor, frame, warnings):
     contour_segments = [segment for segment, kind in zip(segments, segment_types)
                         if kind != 'hidden']
     loops, loop_diag = build_loops(contour_segments, view_arcs, view_circles, [0, 0, width, height],
-                                   factor, warnings)
+                                   warnings)
     diagnostics.update(loop_diag)
     # 圆 -> 孔/外圆角色
     outer_loop = next((loop for loop in loops if loop['kind'] == 'outer'), None)

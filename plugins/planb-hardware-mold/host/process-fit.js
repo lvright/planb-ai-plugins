@@ -7,6 +7,7 @@
  * data/process-fit-rules.json，规则文件缺失时用内置兜底副本，保证闸门仍可用。
  */
 import { getProcessFitRules, getSheetMaterial } from './catalog.js'
+import { flatPatternSourceLabel } from './wording.js'
 
 export const PROCESS_FIT_SCHEMA = 'planb-hardware-mold/process-fit/v1'
 
@@ -47,7 +48,7 @@ const FALLBACK_RULES = {
     {
       id: 'plastic', label: '塑料',
       keywords: ['塑料', 'abs', 'pp', 'pc', 'pa66', 'pom', 'pbt', 'pmma', 'pvc', 'tpe', '尼龙', '树脂', 'plastic', 'nylon', 'acrylic'],
-      alternatives: ['注塑模（改用 planb-injection-mold 注塑模具插件）', '3D 打印手板', 'CNC 机加工'],
+      alternatives: ['注塑模（改用注塑模具方案）', '3D 打印手板', 'CNC 机加工'],
     },
     {
       id: 'rubber', label: '橡胶/硅胶',
@@ -84,7 +85,7 @@ const FALLBACK_RULES = {
     {
       id: 'spring', label: '弹簧/簧片', verdict: 'caution', code: 'spring-part', severity: 'medium',
       title: '弹簧/簧片类',
-      detail: '弹簧件材料多为 65Mn/SUS301，回弹与热处理要求高，冲压后需淬火回火与定型；插件只给规则化估算。',
+      detail: '弹簧件材料多为 65Mn/SUS301，回弹与热处理要求高，冲压后需淬火回火与定型；本流程只给规则化估算。',
       alternatives: ['弹簧专业厂（卷簧/片簧）', '调整材料与热处理后由冲压厂评审'],
     },
     {
@@ -96,7 +97,7 @@ const FALLBACK_RULES = {
     {
       id: 'deep-draw', label: '深拉深/成形件', verdict: 'block',
       title: '深拉深/复杂成形件',
-      detail: '深拉深、翻边、胀形与复杂成形超出本插件冷冲压范围（冲裁/冲孔/折弯）。',
+      detail: '深拉深、翻边、胀形与复杂成形超出本流程冷冲压范围（冲裁/冲孔/折弯）。',
       alternatives: ['拉深模/专业冲压厂', '多工位深拉深模', '液压成形'],
     },
     {
@@ -109,7 +110,7 @@ const FALLBACK_RULES = {
       id: 'plastic', label: '塑料/非金属件', verdict: 'block',
       title: '塑料/非金属件',
       detail: '塑料、橡胶、木材、玻璃与复合材料不能用冷冲压成形。',
-      alternatives: ['注塑模（planb-injection-mold）', '3D 打印手板', 'CNC 机加工'],
+      alternatives: ['注塑模', '3D 打印手板', 'CNC 机加工'],
     },
     {
       id: 'assembly', label: '多零件装配体', verdict: 'block',
@@ -119,7 +120,7 @@ const FALLBACK_RULES = {
     },
   ],
   alternatives: {
-    genericNonMetal: ['注塑模（planb-injection-mold）', '3D 打印手板', 'CNC 机加工'],
+    genericNonMetal: ['注塑模', '3D 打印手板', 'CNC 机加工'],
     genericSmallBatch: ['激光切割 + 折弯（小批量）', 'CNC 机加工', '3D 打印手板'],
     genericTooThick: ['CNC 铣削/车削', '铸造/锻造 + 机加工', '专业冲压厂厚板模具'],
     genericMultiBody: ['拆分为单件分别开模', '焊接/铆接后加工'],
@@ -130,7 +131,7 @@ const FALLBACK_RULES = {
   },
   messages: {
     refusalTitle: '不建议生成五金模具方案',
-    retryHint: '确认是金属薄板冲压件并提供材料（SPCC/SECC/SUS304/AL5052/…）、板厚、展开尺寸、订单量与产品类型后重新调用。',
+    retryHint: '确认是金属薄板冲压件并提供材料（SPCC/SECC/SUS304/AL5052/…）、板厚、展开尺寸、订单量与产品类型后重新生成。',
     noFilesNote: '未生成任何模具方案文件。',
   },
 }
@@ -471,7 +472,7 @@ export function evaluateProcessFit(input = {}) {
       addCaution(
         'stainless-springback',
         material.sheetClass === 'stainless' ? '不锈钢冲压' : '高强钢冲压',
-        '材料 ' + material.display + ' 加工硬化明显、回弹大（约 ' + (material.sheet ? finite(material.sheet.springbackDeg, 4) : 4) + '°），刃口磨损快；间隙需取大值并做回弹补偿，模具钢建议 SKD11/DC53，插件不做回弹仿真。',
+        '材料 ' + material.display + ' 加工硬化明显、回弹大（约 ' + (material.sheet ? finite(material.sheet.springbackDeg, 4) : 4) + '°），刃口磨损快；间隙需取大值并做回弹补偿，模具钢建议 SKD11/DC53，本流程不做回弹仿真。',
         [],
         'medium',
       )
@@ -489,7 +490,7 @@ export function evaluateProcessFit(input = {}) {
       addBlocker(
         'material-not-sheet-metal',
         groupLabel + '不适合冷冲压模',
-        '材料「' + material.input + '」属于' + groupLabel + '；本插件只做金属薄板冷冲压，塑料/橡胶/木材/玻璃/陶瓷/复合材料请改用对应工艺。',
+        '材料「' + material.input + '」属于' + groupLabel + '；本流程只做金属薄板冷冲压，塑料/橡胶/木材/玻璃/陶瓷/复合材料请改用对应工艺。',
         material.group ? material.group.alternatives : rules.alternatives.genericNonMetal,
       )
     }
@@ -519,7 +520,7 @@ export function evaluateProcessFit(input = {}) {
     addCaution('thickness-unknown', '板厚未解析', '分析结果没有板厚，按材料默认板厚 ' + effectiveThickness + ' mm 假设；模具间隙、力与压力机吨位都依赖真实板厚，必须由用户确认。', [])
     assumptions.push('板厚未解析，按默认 ' + effectiveThickness + ' mm 假设')
   } else if (finite(product.thicknessMm, 0) <= 0 && finite(drawing && drawing.thicknessMm, 0) > 0) {
-    assumptions.push('板厚取自 2D 图纸解析结果 ' + round(effectiveThickness, 3) + ' mm')
+    assumptions.push('板厚取自二维图纸解析结果 ' + round(effectiveThickness, 3) + ' mm')
   }
   if (effectiveThickness < finite(limits.minThicknessMm, 0.1)) {
     addBlocker('thickness-too-thin', '板厚过薄', '板厚 ' + round(effectiveThickness, 3) + ' mm 低于常规冷冲压下限（' + limits.minThicknessMm + ' mm），需要精密冲压/蚀刻等专项工艺。', rules.alternatives.genericMicro)
@@ -531,7 +532,7 @@ export function evaluateProcessFit(input = {}) {
     addCaution('thick-sheet', '厚板冲压', '板厚 ' + round(effectiveThickness, 3) + ' mm 处于 4–6 mm 厚板区间，冲裁力、模具强度与压力机吨位需专项校核。', [], 'medium')
   }
   if (sourceBase === '3d' && !thicknessKnown && finite(bbox.z, 0) > 8) {
-    addCaution('non-thin-3d', '三维件非薄板', '三维输入未识别到板厚且包围盒 Z=' + round(finite(bbox.z, 0), 1) + ' mm，可能不是薄板冲压件；请确认模型为板金件。', rules.alternatives.genericTooThick, 'medium')
+    addCaution('non-thin-3d', '三维件非薄板', '三维输入未识别到板厚且外形高度 Z=' + round(finite(bbox.z, 0), 1) + ' mm，可能不是薄板冲压件；请确认模型为板金件。', rules.alternatives.genericTooThick, 'medium')
   }
 
   // 展开尺寸 / 微型 / 超大
@@ -539,7 +540,7 @@ export function evaluateProcessFit(input = {}) {
   const blankY = Math.max(0, finite(bbox.y, 0))
   const maxBlankDim = Math.max(blankX, blankY)
   if (!(maxBlankDim > 0)) {
-    addCaution('size-unknown', '展开尺寸缺失', '分析结果没有有效包围盒，无法校核模架与压力机选型；请确认图纸外轮廓与比例。', [], 'medium')
+    addCaution('size-unknown', '展开尺寸缺失', '分析结果没有有效外形尺寸，无法校核模架与压力机选型；请确认图纸外轮廓与比例。', [], 'medium')
   } else if (maxBlankDim < finite(limits.microMaxDimMm, 5)) {
     addBlocker('micro-part', '微型件超出常规冲压能力', '展开最大边 ' + round(maxBlankDim, 2) + ' mm，小于 ' + limits.microMaxDimMm + ' mm，普通冲压模架、凸模与送料机构难以稳定生产。', rules.alternatives.genericMicro)
   } else if (maxBlankDim > finite(limits.maxHardBlankDimMm, 1500)) {
@@ -592,9 +593,9 @@ export function evaluateProcessFit(input = {}) {
     }
     if (profileOpeningCount > 0 && minProfileWidth > 0) {
       if (minProfileWidth < finite(limits.minHoleDiameterMm, 0.5)) {
-        addCaution('profile-opening-micro', '异形开口过窄', '异形开口最小宽度 ' + round(minProfileWidth, 2) + ' mm 小于 ' + limits.minHoleDiameterMm + ' mm，profile 冲头易断、需要精密冲压/蚀刻等专项工艺。', rules.alternatives.genericMicro, 'high')
+        addCaution('profile-opening-micro', '异形开口过窄', '异形开口最小宽度 ' + round(minProfileWidth, 2) + ' mm 小于 ' + limits.minHoleDiameterMm + ' mm，异形冲头易断、需要精密冲压/蚀刻等专项工艺。', rules.alternatives.genericMicro, 'high')
       } else if (minProfileWidth < effectiveThickness * finite(limits.minHoleDiameterToThickness, 1)) {
-        addCaution('profile-opening-narrow', '异形开口宽度小于板厚', '异形开口最小宽度 ' + round(minProfileWidth, 2) + ' mm 小于板厚 ' + round(effectiveThickness, 2) + ' mm，profile 冲头与凹模镶块强度、废料排出需专项校核（建议开口宽度 ≥ 板厚）。', [], 'medium')
+        addCaution('profile-opening-narrow', '异形开口宽度小于板厚', '异形开口最小宽度 ' + round(minProfileWidth, 2) + ' mm 小于板厚 ' + round(effectiveThickness, 2) + ' mm，异形冲头与凹模镶块强度、废料排出需专项校核（建议开口宽度 ≥ 板厚）。', [], 'medium')
       }
     }
   }
@@ -646,17 +647,17 @@ export function evaluateProcessFit(input = {}) {
 
   // 精度
   if (precision === 'high') {
-    addCaution('high-precision', '高精度模具', '精度等级 high 需要更严的加工、检测与钢料方案（慢走丝、光学曲线磨、三次元），本插件只给参考估算。', [], 'medium')
+    addCaution('high-precision', '高精度模具', '高精度等级需要更严的加工、检测与钢料方案（慢走丝、光学曲线磨、三次元），本流程只给参考估算。', [], 'medium')
   }
 
   // 板厚假设与输入可信度
   const thicknessSource = text(product.thicknessSource)
   if (thicknessSource === 'material-default') {
-    addCaution('thickness-assumed', '板厚为假设值', '2D 图纸没有解析到板厚，已按材料默认板厚 ' + round(effectiveThickness, 2) + ' mm 假设；必须让用户确认板厚后重算。', [], 'medium')
+    addCaution('thickness-assumed', '板厚为假设值', '二维图纸没有解析到板厚，已按材料默认板厚 ' + round(effectiveThickness, 2) + ' mm 假设；必须让用户确认板厚后重算。', [], 'medium')
   }
   const format = text(sourceInfo.format).toLowerCase()
   if (format === 'stl') {
-    addCaution('stl-mesh-input', 'STL 网格输入', 'STL 只能提供网格几何：孔、板厚与折弯不可靠，分析结果按网格近似，建议改用 STEP/IGES 或 2D 图纸。', [], 'medium')
+    addCaution('stl-mesh-input', '三维网格输入', '三维网格只能提供外形几何：孔、板厚与折弯不可靠，分析结果按网格近似，建议改用三维实体模型或二维图纸。', [], 'medium')
   }
   const approximateUnfold = warnings.some((item) => {
     const value = String(item || '')
@@ -666,13 +667,13 @@ export function evaluateProcessFit(input = {}) {
     addCaution('unfold-approximation', '展开轮廓为近似值', '图纸为成形件正投影，展开轮廓按外轮廓近似，折弯展开长度与料厚补偿需要工艺工程师复核。', [], 'medium')
   }
   if (sourceBase === '2d' && bendCount > 0 && !approximateUnfold) {
-    assumptions.push('2D 图纸只提供展开轮廓与折弯线注记，折弯角度/方向按注记与默认值补全')
+    assumptions.push('二维图纸只提供展开轮廓与折弯线注记，折弯角度/方向按注记与默认值补全')
   }
   const flatPattern = product.flatPattern && typeof product.flatPattern === 'object' ? product.flatPattern : null
   const flatMode = text(flatPattern && flatPattern.mode)
   if (flatPattern && flatPattern.developed === true && bendCount > 0) {
     addCaution('developed-flat-pattern', '弯曲件规则化展开', '图纸为弯曲件，已按中面规则化展开为 ' + round(finite(flatPattern.lengthMm, blankX), 2) + ' × ' + round(finite(flatPattern.widthMm, blankY), 2) + ' mm 平板毛坯；翼缘孔按法兰带中心映射，端部缺口与折弯让位未逐段还原，展开长度需工艺复核。', [], 'medium')
-    assumptions.push('弯曲件展开来源：' + text(flatPattern.source, 'sheetmetal-core/reconstruct') + '；展开长度为规则化结果，需工艺工程师复核')
+    assumptions.push('弯曲件展开来源：' + flatPatternSourceLabel(flatPattern.source, 'sheetmetal-core/reconstruct') + '；展开长度为规则化结果，需工艺工程师复核')
   }
 
   // 结论
@@ -778,10 +779,11 @@ export function formatProcessFitText(fit) {
   lines.push('· 材料：' + text(data.materialDisplay, '未提供') + '；板厚：' + round(finite(data.evidence && data.evidence.thicknessMm, 0), 3)
     + ' mm；订单量：' + (finite(data.evidence && data.evidence.quantity, 0) > 0 ? String(data.evidence.quantity) + ' 件' : '未提供')
     + '；产品类型：' + text(data.productTypeLabel, '自动判定'))
-  lines.push('· 建议模具类型：' + text(data.limits && data.limits.dieTypeAdvice, '由设计模块选型') + '（最终由方案设计确定）')
+  lines.push('· 建议模具类型：' + text(data.limits && data.limits.dieTypeAdvice, '由方案设计确定') + '（最终以方案设计为准）')
   if (array(data.cautions).length > 0) {
     lines.push('注意：')
-    for (const item of array(data.cautions)) lines.push('- [' + text(item.severity, 'medium') + '] ' + text(item.title) + '：' + text(item.detail))
+    const severityText = { high: '高', medium: '中', low: '低' }
+    for (const item of array(data.cautions)) lines.push('- [' + (severityText[text(item.severity)] || '中') + '] ' + text(item.title) + '：' + text(item.detail))
   }
   if (array(data.blockers).length > 0) {
     lines.push('硬性限制：')
@@ -819,7 +821,7 @@ export function formatRefusal(fit) {
     lines.push('建议工艺：')
     for (const item of alternatives) lines.push('- ' + text(item))
   }
-  lines.push('如何重试：' + text(messages.retryHint, '确认是金属薄板冲压件并提供材料、板厚、展开尺寸与订单量后重新调用。'))
+  lines.push('如何重试：' + text(messages.retryHint, '确认是金属薄板冲压件并提供材料、板厚、展开尺寸与订单量后重新生成。'))
   lines.push(text(messages.noFilesNote, '未生成任何模具方案文件。'))
   return lines.join('\n')
 }

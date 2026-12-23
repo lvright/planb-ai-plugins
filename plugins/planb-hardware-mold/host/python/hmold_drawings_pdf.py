@@ -207,7 +207,7 @@ def resolve_drawings_dir(request):
     for candidate in candidates:
         if os.path.isdir(candidate) and glob.glob(os.path.join(candidate, "*.dxf")):
             return os.path.abspath(candidate)
-    raise DrawingPdfError("还没有可转换的 2D 图纸 DXF：请先生成 2D 模具图纸（drawings/*.dxf）后重试")
+    raise DrawingPdfError("还没有可转换的二维图纸：请先生成模具图纸后重试")
 
 
 def run_render(request):
@@ -228,7 +228,7 @@ def run_render(request):
             declared_sizes[str(item.get("id"))] = str(item.get("sheetSize") or "")
     dxf_files = sorted(glob.glob(os.path.join(drawings_dir, "*.dxf")))
     if not dxf_files:
-        raise DrawingPdfError("图纸目录里没有 DXF：请先生成 2D 模具图纸")
+        raise DrawingPdfError("图纸目录里没有二维图纸文件：请先生成模具图纸后重试")
     files = []
     for dxf_path in dxf_files:
         stem = os.path.splitext(os.path.basename(dxf_path))[0]

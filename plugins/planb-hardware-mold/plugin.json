@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "planb-hardware-mold",
   "name": "五金模具工程",
-  "version": "0.1.0",
-  "description": "由板件图纸（DXF/DWG/PDF/STEP/IGES/STL）生成冷冲压五金模具方案：展开分析、冲裁/冲孔/折弯工艺判定、模架与板件结构、排样、冲裁/折弯力与压力机校核、GB/T 标准件库与 BOM、制造工艺与交期、参数化报价、2D 模具图纸与 3D 装配；detail=machining 时输出加工级装配（板件开孔、冲头/凹模实体、XCAF 装配 STEP、HLR 加工图与干涉检查）；本轮 P0–P3 增加成形件（深拉深）假设链路：STEP 装配选下盖外壳、2V/A 有效料厚、面积/中性层毛坯、拉深模结构与拉深力/压边力解析校核、成形模 26 零件 3D 装配与 4 张成形参考图，并可用 CalculiX 生成/实跑成形 deck（结果为位移驱动简化模型）；八个 hardware_* 工具与 .hmold 交互方案预览。",
+  "version": "0.1.1",
+  "description": "由板件图纸或三维模型生成冷冲压五金模具方案：展开分析、冲裁/冲孔/折弯工艺判定、模架与板件结构、排样、冲裁/折弯力与压力机校核、标准件与物料清单、制造工艺与交期、参数化报价、二维模具图纸与三维装配；加工级会输出板件开孔、冲头与凹模实体、逐件三维零件、加工图纸与干涉检查；深拉深成形件按成形模方案估算毛坯、拉深力/压边力与拉深模结构，并做成形参考图与成形仿真准备。交付文件使用中文文件名；八个工具与五金模具方案交互预览。",
   "author": "iuniva",
   "icon": "hammer",
   "accent": "amber",
@@ -31,17 +31,17 @@
   "configFields": [
     {
       "key": "pythonPath",
-      "label": "Python 解释器",
+      "label": "几何计算环境解释器",
       "type": "text",
       "default": "",
-      "description": "需要 cadquery、OCP、ezdxf、numpy；PDF 输入另需 PyMuPDF，DXF 转 PDF 另需 matplotlib。留空自动探测，失败时填绝对路径，如 /opt/anaconda3/bin/python3。"
+      "description": "用于板件几何分析、三维装配与二维图纸生成；还需图纸读取与转换组件，用于 PDF 图纸识别和图纸打印版输出。留空自动探测，失败时可填写本机解释器的绝对路径。"
     },
     {
       "key": "vendorCatalogPath",
-      "label": "供应商 STEP 目录索引",
+      "label": "供应商标准件目录索引",
       "type": "text",
       "default": "",
-      "description": "可选：index.json 绝对路径。目录内放标准件 STEP，条目带 code/category/spec/step；留空使用参数化标准件。"
+      "description": "可选：标准件目录索引文件路径。目录内放标准件三维模型，留空时使用内置标准件参数。"
     },
     {
       "key": "timeoutSeconds",
@@ -51,22 +51,22 @@
       "min": 60,
       "max": 1800,
       "unit": "秒",
-      "description": "单次几何/出图超时；加工级装配与 HLR 图纸较慢，默认 600 秒。"
+      "description": "单次几何建模或出图的最长等待时间；加工级装配与图纸较慢，默认 600 秒。"
     },
     {
       "key": "detailLevel",
       "label": "默认几何精细度",
       "type": "select",
-      "default": "schematic",
-      "description": "schematic 为快速示意（示意图纸与示意装配，约 10–30 秒）；machining 为加工级（板件开孔、冲头/凹模实体、XCAF 装配、HLR 加工图、干涉检查，较慢）。单次工具调用可用 detail 覆盖。",
+      "default": "machining",
+      "description": "默认生成带孔系、冲头、凹模、装配模型和加工图纸的复核方案，耗时较长；需要快速示意时可选快速示意。",
       "options": [
         {
-          "label": "快速示意（schematic，默认）",
-          "value": "schematic"
+          "label": "加工级（默认）",
+          "value": "machining"
         },
         {
-          "label": "加工级（machining）",
-          "value": "machining"
+          "label": "快速示意",
+          "value": "schematic"
         }
       ]
     },

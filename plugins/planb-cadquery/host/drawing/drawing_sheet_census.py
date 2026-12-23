@@ -16,7 +16,7 @@
 
 输出：
 <outputDir>/sheet-census.json
-<outputDir>/sheet-census.md
+<outputDir>/图纸张次报告.md
 stdout 末行：`PLANB_SHEETCENSUS_RESULT {json}`
 
 CLI:
@@ -648,12 +648,12 @@ def pages_text(pages: Sequence[int]) -> str:
 def render_markdown(result: Dict[str, Any]) -> str:
     summary = result["summary"]
     lines: List[str] = []
-    lines.append("# 图纸张次 / 缺页审计（sheet census）")
+    lines.append("# 图纸张次与缺页审计")
     lines.append("")
     lines.append("- 图纸目录：`%s`" % result["folder"])
     lines.append("- PDF 数量：%d｜解析到「共N张 第M张」：%d｜解析到标题栏图号：%d" % (
         summary["pdfFiles"], summary["sheetsWithTitleBlock"], summary["sheetsWithTitleNumber"]))
-    lines.append("- **产品套口径**：「共N张」是产品级图纸套的张数，同一 productCode 的 N 张跨多个图号。")
+    lines.append("- **产品套口径**：「共N张」是产品级图纸套的张数，同一产品代号的 N 张跨多个图号。")
     lines.append("")
     lines.append("## 一、整包结论（产品套口径）")
     lines.append("")
@@ -707,7 +707,7 @@ def render_markdown(result: Dict[str, Any]) -> str:
             ("%.1f%%" % (float(bucket["coverage"] or 0) * 100)),
             "是" if bucket.get("primary") else "否", mapping))
     lines.append("")
-    lines.append("## 三、按图号明细（同一 productCode 的 N 张跨多张图，组内缺页不是整包缺页）")
+    lines.append("## 三、按图号明细（同一产品代号的 N 张跨多张图，组内缺页不是整包缺页）")
     lines.append("")
     lines.append("| 图号 | 产品代号 | 本图号共N张 | 本图号页次 | 本图号缺页 | 整包页次 | 整包缺页 | 文件 |")
     lines.append("|---|---|---|---|---|---|---|---|")
@@ -726,7 +726,7 @@ def render_markdown(result: Dict[str, Any]) -> str:
     if not result["unknown"]:
         lines.append("（无）")
     else:
-        lines.append("| 文件 | 原因 | 共N张 | 页次 | audit 图号 | 备注 |")
+        lines.append("| 文件 | 原因 | 共N张 | 页次 | 审计图号 | 备注 |")
         lines.append("|---|---|---|---|---|---|")
         for item in result["unknown"]:
             dup = ("；疑似与 %s 重复副本" % ", ".join(item["likelyDuplicateOf"])
@@ -746,14 +746,14 @@ def render_markdown(result: Dict[str, Any]) -> str:
     lines.append("")
     lines.append("## 五、方法与口径")
     lines.append("")
-    lines.append("- 图号取自标题栏区域（共/第 行附近、页面右侧），优先取字号最大的 code-like 文本；"
-                 "取不到时记为 unknown，不用文件名猜图号。")
-    lines.append("- N/M 用两种方法解析并互相兜底：①整行文本正则 ②按 x 排序后 共→数字→张/页、第→数字→张/页。")
-    lines.append("- 产品套 = productCode（图号去掉最后段，R-8015B 与 R-8015 不合并）+ 该产品的主「共N张」；"
-                 "同一 productCode 的 N 张会把各图号的第 M 张合并起来判断覆盖。")
+    lines.append("- 图号取自标题栏区域（共/第 行附近、页面右侧），优先取字号最大的类似图号的文字；"
+                 "取不到时记为未判定，不用文件名猜图号。")
+    lines.append("- N/M 通过两种方式交叉核对：整行文字识别，以及按位置顺序读取「共…张」「第…张」。")
+    lines.append("- 产品套按产品代号划分（图号去掉最后一段，R-8015B 与 R-8015 不合并），并采用该产品的主「共N张」；"
+                 "同一产品代号的 N 张会把各图号的第 M 张合并起来判断覆盖。")
     lines.append("- 借用件/外购件子套（如 R-6019D / R-8009 / R-8006 / R-8015）是独立产品套，"
                  "它们在主产品里作为借用件出现，本目录通常只有少数几张（借用单页），因此缺页多。")
-    lines.append("- 缺页是**证据**而非失败：下游对依赖缺页图纸的参数标显式假设（assumption），"
+    lines.append("- 缺页是**证据**而非失败：后续对依赖缺页图纸的参数会标注明确假设，"
                  "例如 TBF 阀/G77 的装配/配合页缺失 → 阀组安装方向只能按族关系假设。")
     lines.append("")
     return "\n".join(lines)
@@ -773,7 +773,7 @@ def run(config: Dict[str, Any]) -> Dict[str, Any]:
 
     os.makedirs(output_dir, exist_ok=True)
     json_path = os.path.abspath(os.path.join(output_dir, "sheet-census.json"))
-    md_path = os.path.abspath(os.path.join(output_dir, "sheet-census.md"))
+    md_path = os.path.abspath(os.path.join(output_dir, "图纸张次报告.md"))
     with open(json_path, "w", encoding="utf-8") as handle:
         json.dump(result, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
@@ -828,8 +828,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(MARKER + " " + json.dumps(recap, ensure_ascii=False))
         return 0
     except Exception as exc:  # noqa: BLE001
-        payload = {"ok": False, "error": str(exc),
-                   "trace": traceback.format_exc(limit=3)}
+        payload = {"ok": False, "error": '图纸张次统计未完成，请检查图纸文件是否完整可读。'}
         print(MARKER + " " + json.dumps(payload, ensure_ascii=False))
         return 1
 

@@ -3,6 +3,7 @@
  *
  * 列表数据来自 /budget/budgets 的实时归集（执行额由已过账凭证按科目与部门计算），
  * 新增与修改走 upsert，年 + 期间 + 部门 + 科目 唯一；已结账期间只读。
+ * 行编辑/删除与新增/保存按行期间结账状态与写权限直接隐藏，无权限时只保留查看与导出。
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -16,6 +17,7 @@ import { money, pctRaw } from '../../format.js'
 import {
   ClosedPeriodNotice, isPeriodClosed, monthOptionsOf, yearOptionsOf,
 } from '../reports/report-common.jsx'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const CONTROL_OPTIONS = [
   { value: 'warn', label: '提示超支' },
@@ -44,6 +46,11 @@ function rateBadge(row) {
 
 export default function BudgetsPage() {
   const { bootstrap, currentPeriod, toast, confirm } = useErp()
+  const { allow, canPermission } = useActionGate({
+    permission: ACTION_PERMISSIONS.business,
+    closedOf: (row) => isPeriodClosed(bootstrap, row && row.period),
+  })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
   const company = (bootstrap && bootstrap.company) || {}
   const [year, setYear] = useState(() => Number(String(currentPeriod || '').slice(0, 4)) || new Date().getFullYear())
   const [period, setPeriod] = useState(currentPeriod || '')
@@ -93,6 +100,8 @@ export default function BudgetsPage() {
   const annualSummary = (annualQuery.data && annualQuery.data.summary) || {}
   const pagedRows = rows.slice((page - 1) * pageSize, page * pageSize)
   const addClosed = isPeriodClosed(bootstrap, effectivePeriod)
+  const canAdd = canWrite && !addClosed
+  const canEditRow = (row) => allow({}, row)
 
   const openCreate = () => {
     setEditing(null)
@@ -208,8 +217,9 @@ export default function BudgetsPage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
+    if (!canWrite) return []
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    const deletable = list.filter((row) => !isPeriodClosed(bootstrap, row.period))
+    const deletable = list.filter((row) => canEditRow(row))
     if (!deletable.length) return []
     return [{
       key: 'delete',
@@ -255,12 +265,12 @@ export default function BudgetsPage() {
     {
       key: 'actions', title: '操作', align: 'center', width: 80,
       render: (row) => {
-        const closed = isPeriodClosed(bootstrap, row.period)
+        if (!canEditRow(row)) return <RowActions items={[]} />
         return (
           <div onClick={(event) => event.stopPropagation()}>
             <RowActions items={[
-              { key: 'edit', icon: 'edit', label: closed ? '已结账不可编辑' : '编辑', disabled: closed, onClick: () => openEdit(row) },
-              { key: 'delete', icon: 'trash', label: closed ? '已结账不可删除' : '删除', danger: true, disabled: closed, onClick: () => remove(row) },
+              { key: 'edit', icon: 'edit', label: '编辑', onClick: () => openEdit(row) },
+              { key: 'delete', icon: 'trash', label: '删除', danger: true, onClick: () => remove(row) },
             ]} />
           </div>
         )
@@ -275,8 +285,7 @@ export default function BudgetsPage() {
       actions={(
         <>
           <Button icon="refresh" onClick={() => { annualQuery.reload(); listQuery.reload() }}>刷新</Button>
-          <Button icon="plus" variant="primary" onClick={openCreate} disabled={addClosed}
-            title={addClosed ? '当前期间已结账，不能新增预算' : '新增预算'}>新增预算</Button>
+          {canAdd ? <Button icon="plus" variant="primary" onClick={openCreate}>新增预算</Button> : null}
         </>
       )}
     />
@@ -341,6 +350,12 @@ export default function BudgetsPage() {
       />
 
       <ClosedPeriodNotice period={effectivePeriod} closed={addClosed} />
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，新增、编辑与删除预算操作已隐藏。</span>
+        </div>
+      ) : null}
 
       <DataTable
         dense
@@ -348,7 +363,7 @@ export default function BudgetsPage() {
         rows={pagedRows}
         rowKey="id"
         loading={listQuery.loading}
-        onRowClick={(row) => { if (!isPeriodClosed(bootstrap, row.period)) openEdit(row) }}
+        onRowClick={(row) => { if (canEditRow(row)) openEdit(row) }}
         batchActions={batchActions}
         summary={[
           { label: '筛选预算合计', value: money(summary.amount) },
@@ -359,7 +374,7 @@ export default function BudgetsPage() {
         footer={<Pagination page={page} pageSize={pageSize} total={rows.length} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />}
         emptyTitle="还没有预算记录"
         emptyDescription="按期间与费用科目录入预算后，系统会用已过账凭证自动归集执行数。"
-        emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate} disabled={addClosed}>新增预算</Button>}
+        emptyAction={canAdd ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增预算</Button> : undefined}
       />
 
       <Drawer
@@ -370,8 +385,9 @@ export default function BudgetsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeDrawer} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy}
-              disabled={isPeriodClosed(bootstrap, form.period)}>保存预算</Button>
+            {canWrite && !isPeriodClosed(bootstrap, form.period) ? (
+              <Button variant="primary" onClick={save} busy={busy}>保存预算</Button>
+            ) : null}
           </>
         )}
       >

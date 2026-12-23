@@ -136,7 +136,7 @@ function readJson(file) {
  */
 export async function runPythonHelper({ helperPath, request, pythonPath, timeoutMs = 180000, logger = null }) {
   if (!helperPath || !fs.existsSync(helperPath)) {
-    return { ok: false, payload: null, stdout: '', stderr: '找不到 Python 辅助脚本：' + String(helperPath), code: -1 }
+    return { ok: false, payload: null, stdout: '', stderr: '几何计算组件不完整，请重新安装插件后再试', code: -1 }
   }
   const command = pythonPath || (resolvePython(null, logger) || {}).command || 'python3'
   const stamp = process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)
@@ -145,7 +145,7 @@ export async function runPythonHelper({ helperPath, request, pythonPath, timeout
   try {
     fs.writeFileSync(requestFile, JSON.stringify(request), 'utf8')
   } catch (error) {
-    return { ok: false, payload: null, stdout: '', stderr: '写入 Python 请求失败：' + (error instanceof Error ? error.message : String(error)), code: -1 }
+    return { ok: false, payload: null, stdout: '', stderr: '几何计算准备失败，请检查临时目录写入权限后重试', code: -1 }
   }
   const cleanup = () => {
     for (const file of [requestFile, resultFile]) {
@@ -173,7 +173,7 @@ export async function runPythonHelper({ helperPath, request, pythonPath, timeout
         windowsHide: true,
       })
     } catch (error) {
-      finish({ ok: false, payload: null, stdout: '', stderr: '无法启动 Python：' + (error instanceof Error ? error.message : String(error)), code: -1 })
+      finish({ ok: false, payload: null, stdout: '', stderr: '无法启动几何计算环境，请检查插件设置中的计算环境配置', code: -1 })
       return
     }
     const capture = (chunk) => {
@@ -184,11 +184,11 @@ export async function runPythonHelper({ helperPath, request, pythonPath, timeout
     child.stdout.on('data', capture)
     child.stderr.on('data', capture)
     child.on('error', (error) => {
-      finish({ ok: false, payload: null, stdout, stderr: stderr + '无法启动 Python：' + (error instanceof Error ? error.message : String(error)), code: -1 })
+      finish({ ok: false, payload: null, stdout, stderr: stderr + '无法启动几何计算环境，请检查插件设置中的计算环境配置', code: -1 })
     })
     timer = setTimeout(() => {
       try { child.kill('SIGKILL') } catch { /* 进程可能已退出 */ }
-      finish({ ok: false, payload: null, stdout, stderr: stderr + 'Python 处理超时（' + Math.round(timeoutMs / 1000) + ' 秒）', code: -2 })
+      finish({ ok: false, payload: null, stdout, stderr: stderr + '几何计算超时（' + Math.round(timeoutMs / 1000) + ' 秒）', code: -2 })
     }, Math.max(5000, Number(timeoutMs) || 180000))
     child.on('close', (code) => {
       if (settled) return
@@ -199,6 +199,9 @@ export async function runPythonHelper({ helperPath, request, pythonPath, timeout
         return
       }
       const detail = String(stderr || '').trim().slice(-1200)
+      if (logger && typeof logger.warn === 'function' && detail) {
+        logger.warn('几何计算子进程输出', { helper: path.basename(helperPath), code, detail: detail.slice(-800) })
+      }
       finish({
         ok: false,
         payload: null,
@@ -206,8 +209,8 @@ export async function runPythonHelper({ helperPath, request, pythonPath, timeout
         stderr,
         code: code === null ? -1 : code,
         error: code === 2
-          ? 'Python 依赖缺失：' + (detail || '需要 cadquery / OCP / ezdxf / numpy')
-          : 'Python 辅助进程失败（退出码 ' + String(code) + '）：' + (detail || '没有输出结果文件'),
+          ? '缺少几何分析所需组件，请完成几何环境配置后重试'
+          : '几何计算未完成（退出状态 ' + String(code) + '），请检查图纸或模型内容后重试',
       })
     })
   })

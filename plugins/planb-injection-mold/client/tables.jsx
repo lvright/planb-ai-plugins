@@ -122,13 +122,13 @@ export function BomTable({ rows }) {
   }, [visible])
 
   if (source.length === 0) {
-    return <TableEmpty title="BOM 为空" desc="方案 JSON 的 bom 字段没有标准件明细；请重新生成方案，或用 mold_scheme_generate 输出完整方案。" />
+    return <TableEmpty title="物料清单为空" desc="方案中没有标准件明细；请重新生成方案后查看物料清单。" />
   }
 
   return (
     <div className="fmold-bom">
       <div className="fmold-table-toolbar fmold-bom-toolbar">
-        <div className="fmold-chips" role="group" aria-label="BOM 类别过滤">
+        <div className="fmold-chips" role="group" aria-label="物料清单类别过滤">
           <button type="button" className={'fmold-chip is-sm' + (category === 'all' ? ' is-on' : '')} onClick={() => setCategory('all')}>
             全部 {source.length}
           </button>
@@ -207,7 +207,7 @@ export function ProcessTable({ route, leadTimeDays }) {
   }, [rows])
 
   if (rows.length === 0) {
-    return <TableEmpty title="工艺路线为空" desc="方案 JSON 的 process 字段没有工序；请重新生成方案后查看模具加工工艺。" />
+    return <TableEmpty title="工艺路线为空" desc="方案中还没有工序数据；请重新生成方案后查看模具加工工艺。" />
   }
 
   return (
@@ -340,7 +340,7 @@ export function QuotePanel({ cost }) {
   const assumptions = Array.isArray(data.assumptions) ? data.assumptions : []
 
   if (lines.length === 0 && groups.length === 0 && totalCny === 0 && !estimate) {
-    return <TableEmpty title="报价数据为空" desc="方案 JSON 的 cost 字段没有明细；请重新生成方案后查看模具报价。" />
+    return <TableEmpty title="报价数据为空" desc="方案中还没有报价明细；请重新生成方案后查看模具报价。" />
   }
 
   const groupTotal = groups.reduce((sum, group) => sum + (Number(group.amountCny) || 0), 0)

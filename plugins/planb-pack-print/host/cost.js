@@ -34,6 +34,7 @@ const GROUP_NAMES = {
 }
 const CATEGORY_NAMES = {
   board: '纸板',
+  stock: '承印材料',
   ink: '油墨',
   plate: '印版',
   die: '刀模',
@@ -41,7 +42,7 @@ const CATEGORY_NAMES = {
   packaging: '包装材料',
   consumable: '辅料',
 }
-const CARTON_PIECES = { 'folding-carton': 500, corrugated: 20 }
+const CARTON_PIECES = { 'folding-carton': 500, corrugated: 20, flexible: 1000, label: 10000, commercial: 1000 }
 const GLUE_GRAMS_PER_PIECE = { 'folding-carton': 0.5, corrugated: 2.5 }
 const GLUE_PRICE_CNY_PER_KG = { 'folding-carton': 28, corrugated: 6 }
 const CARTON_WEIGHT_KG = 0.85
@@ -52,6 +53,10 @@ const LABOR_LINES = [
   { key: 'prepress', name: '印前与制版工时', ids: ['prepress', 'plate-making'] },
   { key: 'die-cutting', name: '模切开槽工时', ids: ['die-cutting'] },
   { key: 'gluing', name: '糊盒/粘箱工时', ids: ['gluing', 'bundling'] },
+  { key: 'film', name: '复合与制袋工时', ids: ['laminating', 'bag-making'] },
+  { key: 'slitting', name: '分切与复卷工时', ids: ['slitting', 'rewinding'] },
+  { key: 'kiss-cut', name: '半穿模切与排废工时', ids: ['kiss-cut'] },
+  { key: 'trimming', name: '裁切与折页工时', ids: ['trimming', 'rounding', 'folding'] },
   { key: 'packing', name: '检验包装工时', ids: ['packing'] },
   { key: 'other', name: '其他工时', ids: [] },
 ]
@@ -165,7 +170,8 @@ function billingContext({ box, spec, imposition, printing, catalog }) {
   const totalSheets = printedSheets + makeReadySheets
   const boardPricePerM2 = cat.boardPricePerM2 ? toNumber(cat.boardPricePerM2(board), 0) : toNumber(board && board.priceCnyPerM2, 0)
   const boardWeightKgPerM2 = cat.boardWeightKgPerM2 ? toNumber(cat.boardWeightKgPerM2(board), 0) : toNumber(board && board.gsm, 0) / 1000
-  const boardAreaM2 = round3(totalSheets * sheetAreaM2)
+  const roll = imposition?.roll
+  const boardAreaM2 = round3(printedSheets * sheetAreaM2)
   let dielineAreaM2 = (toNumber(imposition && imposition.dielineWidthMm, 0) * toNumber(imposition && imposition.dielineHeightMm, 0)) / 1000000
   if (!(dielineAreaM2 > 0)) dielineAreaM2 = toNumber(boxData.flat && boxData.flat.metrics && boxData.flat.metrics.dielineAreaMm2, 0) / 1000000
   if (!(dielineAreaM2 > 0)) dielineAreaM2 = toNumber(imposition && imposition.pieceAreaM2, 0)
@@ -174,7 +180,11 @@ function billingContext({ box, spec, imposition, printing, catalog }) {
   const colorTotal = Math.max(0, Math.round(toNumber(plan.colors && plan.colors.total, 0)))
   const plateCount = Math.max(0, Math.round(toNumber(plan.colors && plan.colors.plateCount, 0)))
   const finishings = Array.isArray(plan.finishing) ? plan.finishing : []
-  const dieCostCny = round2(toNumber(region.dieBaseCny, 900) + dielineAreaM2 * toNumber(region.dieCnyPerM2, 4000))
+  const rules = cat.COST_RULES
+  let dieCostCny = round2(toNumber(region.dieBaseCny, 900) + dielineAreaM2 * toNumber(region.dieCnyPerM2, 4000))
+  if (family === 'label') dieCostCny = round2(rules.labelDieBaseCny + sheetAreaM2 * rules.labelDieCnyPerM2)
+  if (family === 'flexible') dieCostCny = 0
+  if (family === 'commercial') dieCostCny = input.style === 'card' && input.cornerRadiusMm > 0 ? rules.roundCornerToolCny : 0
   const piecesPerParent = Math.max(1, Math.round(toNumber(imposition && imposition.piecesPerParent, 1)))
   const parentSheets = Math.max(1, Math.ceil(totalSheets / piecesPerParent))
   const parent = imposition && imposition.parent ? imposition.parent : {}
@@ -182,12 +192,15 @@ function billingContext({ box, spec, imposition, printing, catalog }) {
   const piecesPerCarton = CARTON_PIECES[family] || 200
   const packagingLossPct = toNumber(cat.COST_RULES && cat.COST_RULES.packagingLossPct, 0.01) * 100
   const cartonCount = Math.max(1, Math.ceil((quantity / piecesPerCarton) * (1 + packagingLossPct / 100)))
-  const finishedWeightKg = round3(quantity * dielineAreaM2 * boardWeightKgPerM2)
+  const linerAreaM2 = family === 'label' ? Math.max(0, roll.laneWidthMm * roll.pitchMm / 1e6 - pieceAreaM2) : 0
+  const finishedWeightKg = round3(quantity * (pieceAreaM2 * boardWeightKgPerM2 + linerAreaM2 * (board?.linerGsm || 0) / 1000))
   const freightWeightKg = round3(finishedWeightKg + cartonCount * CARTON_WEIGHT_KG)
   const glueGrams = quantity * (GLUE_GRAMS_PER_PIECE[family] || 1)
   const gluePrice = GLUE_PRICE_CNY_PER_KG[family] || 20
   return {
     cat,
+    roll,
+    rules,
     family,
     input,
     plan,
@@ -245,32 +258,34 @@ function bomRow(row) {
 /** BOM：纸板、油墨、印版、刀模、表面整饰、包装与糊盒辅料。 */
 export function buildBom({ box, spec, imposition, printing, catalog } = {}) {
   const context = billingContext({ box, spec, imposition, printing, catalog })
+  const { roll, rules, family } = context
+  const stock = roll || family === 'commercial' ? 'stock' : 'board'
   const rows = []
   const boardName = String((context.board && context.board.name) || context.input.boardName || '纸板')
   if (context.boardAreaM2 > 0 && context.boardPricePerM2 > 0) {
     rows.push(bomRow({
       id: 'board-main',
-      category: 'board',
+      category: stock,
       name: boardName,
-      spec: context.sheetText + ' / ' + context.parentText,
+      spec: roll ? roll.webWidthMm + ' mm × ' + roll.runLengthM + ' m' : context.sheetText + ' / ' + context.parentText,
       unit: 'm²',
       quantity: context.boardAreaM2,
       unitPriceCny: context.boardPricePerM2,
       amountCny: round2(context.boardAreaM2 * context.boardPricePerM2),
-      note: '含放数损耗的印刷用纸 ' + context.printedSheets + ' 张 × ' + round4(context.sheetAreaM2) + ' m²，折合全张约 ' + context.parentSheets + ' 张。',
+      note: roll ? '按运行米数计，含损耗和修边，调机另列。' : '含放数损耗的印刷用纸 ' + context.printedSheets + ' 张 × ' + round4(context.sheetAreaM2) + ' m²，含调机约需全张 ' + context.parentSheets + ' 张。',
     }))
     if (context.makeReadySheets > 0) {
       const area = round3(context.makeReadySheets * context.sheetAreaM2)
       rows.push(bomRow({
         id: 'board-makeready',
-        category: 'board',
-        name: boardName + '（过版纸）',
+        category: stock,
+        name: boardName + (roll ? '（调机料）' : '（过版纸）'),
         spec: context.sheetText,
         unit: 'm²',
         quantity: area,
         unitPriceCny: context.boardPricePerM2,
         amountCny: round2(area * context.boardPricePerM2),
-        note: '调机与套准用纸 ' + context.makeReadySheets + ' 张，计入一次性损耗。',
+        note: roll ? '调机与套准用料 ' + roll.setupLengthM + ' m。' : '调机与套准用纸 ' + context.makeReadySheets + ' 张，计入一次性损耗。',
       }))
     }
   }
@@ -294,16 +309,47 @@ export function buildBom({ box, spec, imposition, printing, catalog } = {}) {
     rows.push(bomRow({
       id: 'plate',
       category: 'plate',
-      name: '印版（CTP / 柔版）',
+      name: context.methodId === 'gravure' ? '凹印版辊' : context.methodId === 'offset' ? '胶印版' : '柔性印版',
       spec: String(context.plan.methodName || context.methodId),
-      unit: '块',
+      unit: context.methodId === 'gravure' ? '支' : '块',
       quantity: context.plateCount,
       unitPriceCny: plateCost,
       amountCny: round2(context.plateCount * plateCost),
       note: '按 ' + context.colorTotal + ' 色、' + (context.plan.passes || 1) + ' 面计算；一次性工装，计入本单。',
     }))
   }
-  rows.push(bomRow({
+  if (family === 'label') {
+    const cores = Math.ceil(context.quantity / rules.labelsPerRoll)
+    rows.push(bomRow({
+      id: 'core', category: 'packaging', name: '复卷卷芯', spec: '每卷 ' + rules.labelsPerRoll + ' 枚',
+      unit: '个', quantity: cores, unitPriceCny: rules.labelCoreCny, amountCny: cores * rules.labelCoreCny,
+      note: '按参考枚数估算，卷芯内径、最大卷径及尾卷数量需与贴标机确认。',
+    }))
+  }
+  if (family === 'flexible') {
+    const layers = context.board.plies - 1
+    const area = round3(context.totalSheets * context.sheetAreaM2 * layers)
+    rows.push(bomRow({
+      id: 'lamination', category: 'consumable', name: '复合胶黏剂', spec: layers + ' 道复合',
+      unit: 'm²', quantity: area, unitPriceCny: rules.laminationCnyPerM2, amountCny: area * rules.laminationCnyPerM2,
+      note: '按含损耗膜面积及复合道数估算，胶量及熟化条件需确认。',
+    }))
+    if (spec.style === 'zipper-pouch') {
+      const lengthM = round3(roll.runLengthM * roll.lanes)
+      rows.push(bomRow({
+        id: 'zipper', category: 'consumable', name: '自封拉链', spec: '热封层 ' + context.board.sealLayer,
+        unit: 'm', quantity: lengthM, unitPriceCny: rules.zipperCnyPerM, amountCny: lengthM * rules.zipperCnyPerM,
+        note: '按各道连续走料长度估算，核对链条与热封层兼容性。',
+      }))
+    }
+  } else if (context.dieCostCny > 0 && (family === 'commercial' || family === 'label')) {
+    rows.push(bomRow({
+      id: 'die', category: 'die', name: roll ? '标签半穿刀模' : '圆角刀具',
+      spec: roll ? '单版周 ' + round4(context.sheetAreaM2) + ' m²' : '半径 ' + spec.cornerRadiusMm + ' mm',
+      unit: '套', quantity: 1, unitPriceCny: context.dieCostCny, amountCny: context.dieCostCny,
+      note: roll ? '按单版周面积估算，底纸需保留。' : '参考刀具费，已有刀具可复核减免。',
+    }))
+  } else if (context.dieCostCny > 0) rows.push(bomRow({
     id: 'die',
     category: 'die',
     name: '刀模（含压痕线）',
@@ -340,7 +386,7 @@ export function buildBom({ box, spec, imposition, printing, catalog } = {}) {
     note: '含 ' + round2(context.packagingLossPct) + '% 包装损耗。',
   }))
   const glueKg = context.glueGrams / 1000
-  rows.push(bomRow({
+  if (GLUE_GRAMS_PER_PIECE[context.family]) rows.push(bomRow({
     id: 'glue',
     category: 'consumable',
     name: context.family === 'corrugated' ? '淀粉胶 / 打包带' : '糊盒胶',
@@ -397,10 +443,23 @@ export function buildProcessPlan({ box, spec, imposition, printing, catalog } = 
   const plan = context.plan
   const laborRate = toNumber(context.region.laborHourCny, 65)
   const pressRate = toNumber(context.region.printHourCny, 620)
+  if (context.roll || context.family === 'commercial') {
+    return plan.steps.map((step) => {
+      const setupHours = step.setupHours
+      let values = { setupHours, runHours: step.hours - setupHours, rateCnyPerHour: laborRate, amountCny: step.hours * laborRate, costKind: 'labor' }
+      if (step.id === 'printing') {
+        values = { setupHours: plan.makeReady.hours, runHours: plan.run.hours, rateCnyPerHour: pressRate, amountCny: plan.makeReady.costCny + plan.run.costCny, costKind: 'press' }
+      } else if (step.id === 'surface') {
+        values = { ...values, rateCnyPerHour: 0, amountCny: sumBy(context.finishings, (item) => item.amountCny + item.setupCny), costKind: 'finishing' }
+      }
+      return processRow({ seq: step.seq, template: step, quantity: step.quantity, note: step.note, ...values })
+    })
+  }
   const templates = templateList(context)
   const rows = []
   let seq = 0
   for (const template of templates) {
+    if (plan.blank && ['plate-making', 'printing'].includes(template.id)) continue
     seq += 1
     const id = String(template.id || 'step-' + seq)
     if (id === 'prepress') {
@@ -612,7 +671,7 @@ export function buildCost({ box, spec, imposition, printing, bom, process, catal
   const laborRate = toNumber(context.region.laborHourCny, 65)
   const lines = []
 
-  const materialRows = bomRows.filter((row) => row && (row.category === 'board' || row.category === 'consumable'))
+  const materialRows = bomRows.filter((row) => row && ['board', 'stock', 'consumable'].includes(row.category))
   for (const row of materialRows) {
     lines.push(costLine({
       id: 'material-' + String(row.id || ''),
@@ -641,7 +700,7 @@ export function buildCost({ box, spec, imposition, printing, bom, process, catal
 
   const makeReady = plan.makeReady || {}
   const run = plan.run || {}
-  lines.push(costLine({
+  if (!plan.blank) lines.push(costLine({
     id: 'printing-makeready',
     group: 'printing',
     name: '印刷调机与过版',
@@ -649,9 +708,9 @@ export function buildCost({ box, spec, imposition, printing, bom, process, catal
     unit: 'h',
     unitPriceCny: toNumber(plan.press && plan.press.hourRateCny, toNumber(context.region.printHourCny, 620)),
     amountCny: toNumber(makeReady.costCny, 0),
-    note: '过版纸 ' + Math.round(toNumber(makeReady.sheets, 0)) + ' 张已计入材料费；' + String(plan.methodName || context.methodId) + ' ' + textOf(plan.reason, ''),
+    note: (context.roll ? '调机卷材 ' + context.roll.setupLengthM + ' m' : '过版纸 ' + Math.round(toNumber(makeReady.sheets, 0)) + ' 张') + '已计入材料费。' + textOf(plan.reason, ''),
   }))
-  lines.push(costLine({
+  if (!plan.blank) lines.push(costLine({
     id: 'printing-run',
     group: 'printing',
     name: '印刷运行',
@@ -659,7 +718,7 @@ export function buildCost({ box, spec, imposition, printing, bom, process, catal
     unit: 'h',
     unitPriceCny: toNumber(plan.press && plan.press.hourRateCny, toNumber(context.region.printHourCny, 620)),
     amountCny: toNumber(run.costCny, 0),
-    note: '按 ' + context.printedSheets + ' 张 × ' + (plan.passes || 1) + ' 面估算。',
+    note: context.roll ? '按 ' + context.roll.runLengthM + ' m、' + plan.press.speedMPerMinute + ' m/min 估算。' : '按 ' + context.printedSheets + ' 张 × ' + (plan.passes || 1) + ' 面估算。',
   }))
   const inkRow = bomRows.find((row) => row && row.category === 'ink')
   if (inkRow) {
@@ -828,12 +887,17 @@ export function buildCost({ box, spec, imposition, printing, bom, process, catal
   const toolingPerUnitCny = quantity > 0 ? round6(toolingCny / quantity) : 0
   const assumptions = [
     '报价按' + textOf(context.region.name, '地区') + '地区费率与 2026 年参考价格规则估算，不是供应商正式报价。',
-    '纸板按标称克重/厚度与每平方米采购价估算，材料按印刷用纸面积 × 张数（含放数与过版纸）计，未含最小起订量与回潮波动。',
-    '拼版按 ' + context.ups + ' ups、印刷用纸 ' + context.sheetText + '（全张 ' + context.parentText + '）计算，含出血与间距，未含切纸边料。',
-    '一次性工装（刀模 ' + context.dieCostCny.toFixed(2) + ' 元 + 印版 ' + round2(sumBy(plateRows, (row) => toNumber(row.amountCny, 0))).toFixed(2) + ' 元' + (finishingSetupCny > 0 ? ' + 整饰版费 ' + finishingSetupCny.toFixed(2) + ' 元' : '') + '）全部计入本单；订单量低于 ' + context.toolingMinQuantity + ' 件时刀模费用通常需单独确认。',
+    ...(context.roll ? [
+      '卷材按母卷 ' + context.roll.webWidthMm + ' mm × ' + context.roll.grossLengthM + ' m 估算，已含调机、运行损耗和边料，未含最小采购量。',
+      context.family === 'flexible' ? '基材按整套膜层计价，复合胶与制袋工时单列。交期需另加材料熟化、性能验证及试装时间。' : '不干胶基材含底纸，按每卷 ' + context.rules.labelsPerRoll + ' 枚估算卷芯，复核实际卷径及交付卷数。',
+    ] : [
+      '承印纸张按标称克重与每平方米采购价估算。含放数与过版纸，未含最小起订量与回潮波动。',
+      '拼版按每张 ' + context.ups + ' 件、印刷用纸 ' + context.sheetText + '（全张 ' + context.parentText + '）计算，含出血与间距，未含切纸边料。',
+    ]),
+    '一次性工装总额 ' + toolingCny.toFixed(2) + ' 元，全部计入本单。印版与刀具复用需自行核减。',
     '管理费 ' + managementPct + '% 按直接成本计提，利润 ' + profitPct + '% 按（直接成本 + 管理费）计提，增值税 ' + taxPct + '%；含税总价 = 不含税价 × ' + round2(1 + taxPct / 100) + '。',
     '表面整饰按面积/件计价并含最低收费；烫金/击凸/贴窗等版费已单列，不含专色墨费与打样费。',
-    '报价不含加急费、模具/刀模修改费、运输保险与纸板废料回收收益；交期不含打样与排产等待。',
+    '报价不含加急费、工装修改费、运输保险与废料回收收益。交期不含打样与排产等待。',
   ]
   const quote = quoteNumber(context)
   const bomSummary = {
@@ -886,7 +950,7 @@ export function buildCost({ box, spec, imposition, printing, bom, process, catal
       currency: 'CNY',
       taxRatePct: taxPct,
       taxNote: '报价为含 ' + taxPct + '% 增值税价；不含税价 = 含税价 ÷ ' + round2(1 + taxPct / 100) + '，仅用于成本核算。',
-      toolingNote: '一次性工装 ' + toolingCny.toFixed(2) + ' 元，按订单量 ' + quantity + ' 件摊薄约 ' + toolingPerUnitCny.toFixed(4) + ' 元/件；低于 ' + context.toolingMinQuantity + ' 件时刀模通常单独报价。',
+      toolingNote: '一次性工装 ' + toolingCny.toFixed(2) + ' 元，按订单量 ' + quantity + ' 件摊薄约 ' + toolingPerUnitCny.toFixed(4) + ' 元/件。',
       quoteValidityDays: Math.max(1, Math.round(termDays)),
     },
     quoteNo: quote,

@@ -498,7 +498,7 @@
     {
       "id": "assembly-cooling",
       "stage": "装配",
-      "operation": "水路装配与 0.6 MPa 试压",
+      "operation": "水路装配与逐回路试压",
       "equipment": "钳工台 / 试压泵",
       "workshop": "装配车间",
       "setupHours": 0,
@@ -518,7 +518,7 @@
         "surface-polish"
       ],
       "condition": null,
-      "note": "装水嘴、堵头与 O 圈，按回路逐一试压并记录"
+      "note": "装水嘴、堵头与 O 圈，按批准规程逐回路试压，记录压力、保压时间和渗漏情况"
     },
     {
       "id": "assembly-fit",

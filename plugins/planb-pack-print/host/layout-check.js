@@ -129,8 +129,11 @@ export function validateImposition(box, plan) {
   if (!plan || !Array.isArray(plan.placements) || polygons.length === 0) return { ok: true, checked: 0, overlaps: [], outOfBounds: [], bounds: [] }
   const sheetWidth = number(plan.printSheet && plan.printSheet.widthMm)
   const sheetHeight = number(plan.printSheet && plan.printSheet.heightMm)
-  const margin = number(plan.margins && plan.margins.leftMm, 0)
-  const grip = number(plan.margins && plan.margins.gripMm, 0)
+  const margins = plan.margins || {}
+  const left = number(margins.leftMm)
+  const right = number(margins.rightMm, left)
+  const bottom = number(margins.bottomMm, number(margins.gripMm))
+  const top = number(margins.topMm, left)
   const transformed = plan.placements.map((placement, index) => {
     const transformedPolygons = polygons.map((polygon) => polygon.map((point) => transformPoint(point, placement)))
     const points = transformedPolygons.flat()
@@ -139,7 +142,7 @@ export function validateImposition(box, plan) {
   const outOfBounds = []
   for (const item of transformed) {
     const b = item.bounds
-    if (b.minX < margin - 0.02 || b.maxX > sheetWidth - margin + 0.02 || b.minY < grip - 0.02 || b.maxY > sheetHeight - margin + 0.02) {
+    if (b.minX < left - 0.02 || b.maxX > sheetWidth - right + 0.02 || b.minY < bottom - 0.02 || b.maxY > sheetHeight - top + 0.02) {
       outOfBounds.push({ index: item.index, minX: Number(b.minX.toFixed(2)), maxX: Number(b.maxX.toFixed(2)), minY: Number(b.minY.toFixed(2)), maxY: Number(b.maxY.toFixed(2)) })
     }
   }

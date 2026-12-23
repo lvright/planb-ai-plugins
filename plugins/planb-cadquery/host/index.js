@@ -213,9 +213,16 @@ function clampTimeout(config, args) {
 }
 
 function safeName(input) {
-  const base = typeof input === 'string' && input.trim() !== '' ? input.trim() : 'model'
+  const base = typeof input === 'string' && input.trim() !== '' ? input.trim() : '模型'
   const cleaned = base.replace(/[^\w\u4e00-\u9fa5.-]+/g, '_').replace(/^[._]+/, '').slice(0, 64)
-  return cleaned === '' ? 'model' : cleaned
+  return cleaned === '' ? '模型' : cleaned
+}
+
+const FORMAT_LABELS = { step: '三维模型', stl: '三维网格', dxf: '二维图纸', svg: '二维轮廓图', png: '预览图' }
+const ROLE_LABELS = { front: '主视', back: '后视', top: '俯视', bottom: '仰视', left: '左视', right: '右视', iso: '轴测' }
+const TEMPLATE_NAMES = {
+  bent_plate: '折弯板', rect_tube: '口型管', flat_plate: '平板件', extrude_profile: '轮廓拉伸件',
+  revolve_profile: '回转件', multi_profile: '多轮廓件', visual_hull: '轮廓包络件',
 }
 
 function safeSubdir(input) {
@@ -319,34 +326,34 @@ async function generate(args, ctx, config, runnerPath) {
   const logger = pluginLogger(ctx)
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区，无法写入 CAD 文件', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法写入模型文件', durationMs: Date.now() - startedAt }
   }
   if (ctx.permission === 'readonly') {
-    return { ok: false, output: '', error: '当前权限模式为只读，无法写入 CAD 文件；请切换到工作区写入模式', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '当前权限模式为只读，无法写入模型文件；请切换到工作区写入模式', durationMs: Date.now() - startedAt }
   }
   const script = typeof args.script === 'string' ? args.script : ''
   if (script.trim() === '') {
-    return { ok: false, output: '', error: '缺少参数：script（CADQuery Python 代码）', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少建模内容，请补充要生成的零件或图纸描述后重试。', durationMs: Date.now() - startedAt }
   }
   if (script.length > MAX_SCRIPT_CHARS) {
-    return { ok: false, output: '', error: 'CADQuery 脚本过长（上限 ' + MAX_SCRIPT_CHARS + ' 字符）', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '建模内容过长，请精简后再试。', durationMs: Date.now() - startedAt }
   }
   if (!fs.existsSync(runnerPath)) {
-    return { ok: false, output: '', error: '插件缺少 runner.py，无法执行 CADQuery', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法生成模型；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolvePython(config, logger)
   if (python === null) {
     return {
       ok: false,
       output: '',
-      error: '未找到可用的 CADQuery 环境。请安装：python3 -m pip install cadquery，或在插件设置里填写 Python 解释器路径；也可设置环境变量 PLANB_CADQUERY_PYTHON。',
+      error: '未找到可用的建模环境。请在插件设置中指定可用的建模环境，或按插件说明安装 CADQuery 建模组件后重试。',
       durationMs: Date.now() - startedAt,
     }
   }
   const subdir = safeSubdir(config && config.outputSubdir)
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录不在会话工作区内，已拒绝写入', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录不在当前会话工作区内，无法写入。', durationMs: Date.now() - startedAt }
   }
   const name = safeName(args.name)
   const formats = normalizeFormats(args.formats)
@@ -364,19 +371,19 @@ async function generate(args, ctx, config, runnerPath) {
       signal: ctx.signal,
     })
     if (result.timedOut) {
-      return { ok: false, output: '', error: 'CADQuery 生成超过 ' + Math.round(timeoutMs / 1000) + ' 秒，已终止', durationMs: Date.now() - startedAt }
+      return { ok: false, output: '', error: '模型生成超过 ' + Math.round(timeoutMs / 1000) + ' 秒，已终止；请简化模型或分批生成后重试。', durationMs: Date.now() - startedAt }
     }
     const payload = readResultLine(result.stdout)
     if (payload === null) {
       return {
         ok: false,
-        output: tail(result.stdout, 1500),
-        error: 'CADQuery runner 没有返回结果。\nSTDERR:\n' + tail(result.stderr, 3000),
+        output: '',
+        error: '模型生成没有返回结果。请确认建模环境可用，并检查模型尺寸与特征是否合理后重试。',
         durationMs: Date.now() - startedAt,
       }
     }
     if (payload.ok !== true) {
-      return { ok: false, output: tail(result.stdout, 1200), error: String(payload.error || 'CADQuery 生成失败'), durationMs: Date.now() - startedAt }
+      return { ok: false, output: '', error: String(payload.error || '模型生成未通过，请核对尺寸、孔位与特征关系后重试。'), durationMs: Date.now() - startedAt }
     }
     const files = Array.isArray(payload.files) ? payload.files.filter((file) => file && typeof file.path === 'string') : []
     const insideFiles = []
@@ -392,20 +399,27 @@ async function generate(args, ctx, config, runnerPath) {
       return {
         ok: false,
         output: '',
-        error: 'CADQuery 没有生成可用的文件。' + (formatErrors !== '' ? '\n' + formatErrors : ''),
+        error: '没有生成可用的模型文件，请检查几何尺寸与特征是否合理后重试。' + (formatErrors !== '' ? '\n' + formatErrors : ''),
         durationMs: Date.now() - startedAt,
       }
     }
     const relative = (file) => path.relative(workspacePath, file.path).split(path.sep).join('/')
-    const lines = insideFiles.map((file) => '· ' + relative(file) + ' (' + file.format.toUpperCase() + ', ' + formatBytes(file.bytes) + ')')
+    const lines = insideFiles.map((file) => '· ' + relative(file) + '（' + (FORMAT_LABELS[file.format] || '模型文件') + '，' + formatBytes(file.bytes) + '）')
     const meta = payload.meta && typeof payload.meta === 'object' ? payload.meta : {}
     const metaLines = []
+    const readback = meta.checks?.stepReadback
+    if (readback?.valid) {
+      metaLines.push('模型回读检查通过：' + readback.solids + ' 个实体，最大外形偏差 ' + readback.maxBoundsDeltaMm + ' mm')
+    }
+    if (meta.checks?.dxf?.view === 'top') {
+      metaLines.push('二维图纸为 1∶1 俯视可见轮廓（毫米），盲孔深度和其他视图请核对三维模型或生成工程图。')
+    }
     if (typeof meta.volume === 'number') metaLines.push('体积：' + meta.volume + ' mm³')
     if (meta.bbox && typeof meta.bbox === 'object') {
-      metaLines.push('包围盒：' + [meta.bbox.x, meta.bbox.y, meta.bbox.z].map((value) => Math.round(Number(value) * 100) / 100).join(' × ') + ' mm')
+      metaLines.push('外形尺寸：' + [meta.bbox.x, meta.bbox.y, meta.bbox.z].map((value) => Math.round(Number(value) * 100) / 100).join(' × ') + ' mm')
     }
     const errors = Array.isArray(payload.errors) ? payload.errors.filter((item) => typeof item === 'string' && item !== '') : []
-    const summary = typeof args.summary === 'string' && args.summary.trim() !== '' ? args.summary.trim() : name + '（CADQuery 生成）'
+    const summary = typeof args.summary === 'string' && args.summary.trim() !== '' ? args.summary.trim() : name + '（三维建模）'
     const primary = pickDeliverableFile(insideFiles)
     const kindMap = { png: 'image', svg: 'image', jpg: 'image', jpeg: 'image', dxf: 'drawing', step: 'drawing', stp: 'drawing', stl: 'other' }
     const deliverable = {
@@ -420,20 +434,18 @@ async function generate(args, ctx, config, runnerPath) {
     const is2dResult = insideFiles.every((file) => file.format === 'dxf' || file.format === 'svg')
     // 脚本里的 print（自检、干涉检查、逐件体积）原先只在失败时回传，成功时会丢，
     // 模型只能再写文件读回来。这里去掉结果行后一并返回，保留末尾 4000 字符。
-    const scriptStdout = scriptOutputText(result.stdout)
     const output = [
-      'CADQuery 已生成「' + name + '」（' + (is2dResult || payload.kind === '2d' ? '2D 图纸' : '3D 实体') + '）',
+      '已生成「' + name + '」（' + (is2dResult || payload.kind === '2d' ? '二维图纸' : '三维实体') + '）',
       ...lines,
       ...(metaLines.length > 0 ? ['', ...metaLines] : []),
-      ...(scriptStdout !== '' ? ['', '脚本输出：', tail(scriptStdout, 4000)] : []),
-      ...(errors.length > 0 ? ['', '部分格式未导出：', ...errors.map((item) => '· ' + item)] : []),
+      ...(errors.length > 0 ? ['', '部分内容未生成：', ...errors.map((item) => '· ' + item)] : []),
       '',
       '文件已写入当前工作区，可在右侧预览用「工作区文件」或交付物卡片打开。',
     ].join('\n')
     logger.info('CADQuery 生成完成', { name, kind: payload.kind, formats: insideFiles.map((file) => file.format), workspace: workspacePath })
     return { ok: true, output, durationMs: Date.now() - startedAt, deliverable }
   } catch (error) {
-    return { ok: false, output: '', error: 'CADQuery 执行失败：' + (error instanceof Error ? error.message : String(error)), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '模型生成未能完成，请稍后重试；若反复失败，请简化模型或检查建模环境。', durationMs: Date.now() - startedAt }
   } finally {
     await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
   }
@@ -554,28 +566,28 @@ async function extractDrawingProfile(args, ctx, config, pluginDir) {
   const logger = pluginLogger(ctx)
   const viewsJson = typeof args.viewsJson === 'string' ? args.viewsJson.trim() : ''
   if (viewsJson === '') {
-    return { ok: false, output: '', error: '缺少参数：viewsJson（阶段 B 视图 JSON）', durationMs: 0 }
+    return { ok: false, output: '', error: '缺少视图数据，请先提取图纸视图后再提取轮廓。', durationMs: 0 }
   }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法保存轮廓结果。', durationMs: Date.now() - startedAt }
   }
   const resolvedJson = path.isAbsolute(viewsJson) ? viewsJson : path.resolve(workspacePath, viewsJson)
   if (!fs.existsSync(resolvedJson)) {
-    return { ok: false, output: '', error: '视图 JSON 不存在：' + resolvedJson, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '找不到视图数据文件：' + resolvedJson, durationMs: Date.now() - startedAt }
   }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_profile.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 drawing_profile.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法提取轮廓；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolveAuditPython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到可导入 OpenCV 的 Python', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的图像识别环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/profiles')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   const running = await runProcess(python, [scriptPath, JSON.stringify({
     viewsJson: resolvedJson,
@@ -587,19 +599,19 @@ async function extractDrawingProfile(args, ctx, config, pluginDir) {
   const stdout = String(running.stdout || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_PROFILE_RESULT '))
   if (!line) {
-    return { ok: false, output: tailText(stdout, 800), error: '轮廓提取没有返回结果' + (running.stderr ? '：' + tailText(running.stderr, 600) : ''), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '轮廓提取没有返回结果，请确认视图数据完整后重试。', durationMs: Date.now() - startedAt }
   }
   let payload = null
   try { payload = JSON.parse(line.slice('PLANB_PROFILE_RESULT '.length)) } catch (error) {
-    return { ok: false, output: '', error: '轮廓结果解析失败：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '轮廓提取结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: '轮廓提取失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '轮廓提取未成功：' + String((payload && payload.error) || '请检查视图是否闭合完整。'), durationMs: Date.now() - startedAt }
   }
   const output = [
     '轮廓提取完成：' + payload.viewIndex + ' 号视图；点数 ' + payload.points,
     '· 面积：' + payload.areaMm2 + ' mm²；外包尺寸：' + payload.bboxMm[0] + ' × ' + payload.bboxMm[1] + ' mm',
-    '· 输出：' + path.relative(workspacePath, payload.output),
+    '· 轮廓数据：' + path.relative(workspacePath, payload.output),
     '· 注意：只取最大外轮廓，内孔/槽需单独作为孔特征添加。',
     ...(payload.warnings || []).map((item) => '· ' + item),
   ].join('\n')
@@ -613,24 +625,24 @@ async function auditDxfDrawings(args, ctx, config, pluginDir) {
   const logger = pluginLogger(ctx)
   const folder = typeof args.path === 'string' ? args.path.trim() : ''
   if (folder === '' || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
-    return { ok: false, output: '', error: '需要存在的 DWG/DXF 目录：' + folder, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '请提供存在的 DWG/DXF 图纸目录。', durationMs: Date.now() - startedAt }
   }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法保存审计结果。', durationMs: Date.now() - startedAt }
   }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_dxf_audit.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 drawing_dxf_audit.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法审计图纸集；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolveDxfPython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到可导入 ezdxf 的 Python（DWG 还需 dwg2dxf）', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的图纸识别环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/vector-audit')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   const running = await runProcess(python, [scriptPath, JSON.stringify({ path: folder, outputDir: outDir })], {
     timeoutMs: 600000,
@@ -642,22 +654,22 @@ async function auditDxfDrawings(args, ctx, config, pluginDir) {
   const stdout = String(running.stdout || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_DXF_AUDIT_RESULT '))
   if (!line) {
-    return { ok: false, output: tailText(stdout, 1200), error: 'DWG/DXF 审计没有返回结果' + (running.stderr ? '：' + tailText(running.stderr, 800) : ''), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸集审计没有返回结果，请确认图纸可正常读取后重试。', durationMs: Date.now() - startedAt }
   }
   let payload = null
   try { payload = JSON.parse(line.slice('PLANB_DXF_AUDIT_RESULT '.length)) } catch (error) {
-    return { ok: false, output: '', error: '审计结果解析失败：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸集审计结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: 'DWG/DXF 审计失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸集审计未成功：' + String((payload && payload.error) || '请检查图纸是否完整可读。'), durationMs: Date.now() - startedAt }
   }
   const summary = payload.summary || {}
   const output = [
-    'DWG/DXF 图纸集审计完成：' + summary.files + ' 个文件，解析成功 ' + summary.parsed + '，失败 ' + summary.failed,
+    '图纸集审计完成：' + summary.files + ' 个文件，解析成功 ' + summary.parsed + '，失败 ' + summary.failed,
     '· 机械件 ' + summary.mechanicalItems + '；有图 ' + summary.withDrawings + '；缺图 ' + summary.missing + '；冲突 ' + summary.conflicts,
     '· 无 BOM ' + summary.noBom + '；无图号 ' + summary.noTitle + '；BOM 来源：' + (summary.bomSource || '未识别'),
-    '· 输出：' + path.join(subdir, 'dxf-audit.md') + '、dxf-audit.json、dxf-bom.json',
-    '注意：DWG/DXF 标题栏/BOM 依赖文字实体；minimal DXF 会丢失块属性和部分文字。',
+    '· 审计报告：' + path.join(subdir, '图纸集审计报告.md'),
+    '注意：部分简化图纸可能缺失标题栏或明细表文字，请以原图核对。',
   ].join('\n')
   logger.info('DWG/DXF 审计完成', { folder, summary })
   return { ok: true, output, durationMs: Date.now() - startedAt }
@@ -673,11 +685,11 @@ function deliverDrawingOutput(args, ctx) {
   const startedAt = Date.now()
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') return { ok: false, output: '', error: '缺少会话工作区', durationMs: 0 }
-  const name = safeName(args && args.name ? args.name : 'drawing-3d-delivery')
-  const defaultRoot = path.join(os.homedir(), 'Downloads', 'iuniva', name)
+  const name = safeName(args && args.name ? args.name : '图纸三维交付')
+  const defaultRoot = path.join(os.homedir(), 'Downloads', 'Planb', name)
   const requested = args && typeof args.outDir === 'string' ? args.outDir.trim() : ''
   if (requested !== '' && !path.isAbsolute(requested)) {
-    return { ok: false, output: '', error: 'outDir 必须是绝对路径：' + requested, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '交付目录必须填写绝对路径：' + requested, durationMs: Date.now() - startedAt }
   }
   const root = requested !== '' ? path.resolve(requested) : defaultRoot
   if (root === path.parse(root).root || root === os.homedir()) {
@@ -687,7 +699,7 @@ function deliverDrawingOutput(args, ctx) {
     return {
       ok: false,
       output: '',
-      error: '禁止在项目/会话工作区内创建交付物目录：' + root + '。请传入工作区之外的 outDir（绝对路径），或省略 outDir 使用默认下载目录 ' + defaultRoot,
+      error: '禁止在项目或会话工作区内创建交付物目录：' + root + '。请指定工作区之外的交付目录（绝对路径），或省略交付目录使用默认下载位置 ' + defaultRoot,
       durationMs: Date.now() - startedAt,
     }
   }
@@ -696,12 +708,22 @@ function deliverDrawingOutput(args, ctx) {
   const includeDirs = ['drawing-set', 'cad']
   const copied = []
   const files = []
+  const copyVisible = (source, target) => {
+    fs.mkdirSync(target, { recursive: true })
+    for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+      if (entry.name === '_extract' || entry.name.startsWith('.')) continue
+      const from = path.join(source, entry.name)
+      const to = path.join(target, entry.name)
+      if (entry.isDirectory()) copyVisible(from, to)
+      else if (entry.isFile() && !entry.name.toLowerCase().endsWith('.json')) fs.copyFileSync(from, to)
+    }
+  }
   for (const dir of includeDirs) {
     const source = path.join(workspacePath, dir)
     if (!fs.existsSync(source)) continue
     const target = path.join(root, dir)
     try {
-      fs.cpSync(source, target, { recursive: true })
+      copyVisible(source, target)
       const walk = (folder) => {
         for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
           const full = path.join(folder, entry.name)
@@ -712,11 +734,11 @@ function deliverDrawingOutput(args, ctx) {
       walk(target)
       copied.push(dir)
     } catch (error) {
-      return { ok: false, output: '', error: '复制失败：' + String(error), durationMs: Date.now() - startedAt }
+      return { ok: false, output: '', error: '收集交付文件时失败，请确认目标目录可写后重试。', durationMs: Date.now() - startedAt }
     }
   }
   const report = [
-    '# 图纸集 → 3D 交付包',
+    '# 图纸重建交付包',
     '',
     '- 名称：' + name,
     '- 生成时间：' + new Date().toISOString(),
@@ -724,17 +746,18 @@ function deliverDrawingOutput(args, ctx) {
     '',
     '## 内容',
     '',
-    ...copied.map((dir) => '- `' + dir + '/`'),
+    ...copied.map((dir) => '- ' + dir + ' 目录'),
     '',
     '## 文件清单',
     '',
-    ...files.map((file) => '- `' + path.relative(root, file) + '`（' + Math.round(fs.statSync(file).size / 1024) + ' KB）'),
+    ...files.map((file) => '- ' + path.relative(root, file) + '（' + Math.round(fs.statSync(file).size / 1024) + ' KB）'),
     '',
     '## 说明',
     '',
-    '- 本包由 iuniva 图纸集流水线自动收集；复杂零件的近似/假设请以 reports 与对比 overlay 为准。',
+    '- 本包由 iuniva 自动收集；复杂零件的近似与假设请以《重建报告》和重投影对比图为准。',
+    '- 标记为需人工确认的零件请先复核，再用于后续工作。',
   ].join('\n')
-  fs.writeFileSync(path.join(root, 'DELIVERY.md'), report, 'utf8')
+  fs.writeFileSync(path.join(root, '交付说明.md'), report, 'utf8')
   let zipPath = null
   try {
     if (files.length > 0) {
@@ -749,8 +772,8 @@ function deliverDrawingOutput(args, ctx) {
     '交付包已生成：' + root + '/',
     '· 收集目录：' + (copied.join('、') || '无'),
     '· 文件数：' + files.length,
-    '· 说明：' + path.join(root, 'DELIVERY.md'),
-    ...(zipPath ? ['· ZIP：' + zipPath] : []),
+    '· 说明：' + path.join(root, '交付说明.md'),
+    ...(zipPath ? ['· 压缩包：' + zipPath] : []),
   ].join('\n')
   return { ok: true, output, durationMs: Date.now() - startedAt }
 }
@@ -760,22 +783,22 @@ async function inspectStepPart(args, ctx, config, pluginDir) {
   const startedAt = Date.now()
   const logger = pluginLogger(ctx)
   const target = typeof args.path === 'string' ? args.path.trim() : ''
-  if (target === '') return { ok: false, output: '', error: '缺少参数：path（STEP 文件）', durationMs: 0 }
+  if (target === '') return { ok: false, output: '', error: '缺少三维模型文件路径。', durationMs: 0 }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   const filePath = path.isAbsolute(target) ? target : path.resolve(workspacePath || process.cwd(), target)
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    return { ok: false, output: '', error: 'STEP 文件不存在：' + filePath, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '三维模型文件不存在：' + filePath, durationMs: Date.now() - startedAt }
   }
   if (!/\.(step|stp)$/i.test(filePath)) {
-    return { ok: false, output: '', error: '只支持 .step/.stp：' + path.basename(filePath), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '只支持三维模型文件：' + path.basename(filePath), durationMs: Date.now() - startedAt }
   }
   const scriptPath = path.join(pluginDir, 'host', 'step', 'step_inspect.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 step_inspect.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法识别模型特征；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolvePython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到含 CADQuery/OCP 的 Python；请安装：python3 -m pip install cadquery，或在插件设置里填写解释器路径。', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的三维模型识别环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const running = await runProcess(python, [scriptPath, JSON.stringify({ path: filePath })], {
     timeoutMs: 120000,
@@ -787,19 +810,19 @@ async function inspectStepPart(args, ctx, config, pluginDir) {
   const stdout = String(running.stdout || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_STEP_INSPECT_RESULT '))
   if (!line) {
-    return { ok: false, output: '', error: 'STEP 识别没有返回结果' + (running.stderr ? '：' + tailText(running.stderr, 600) : ''), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '模型特征识别没有返回结果，请确认模型文件完整后重试。', durationMs: Date.now() - startedAt }
   }
   let payload = null
   try { payload = JSON.parse(line.slice('PLANB_STEP_INSPECT_RESULT '.length)) } catch (error) {
-    return { ok: false, output: '', error: '识别结果解析失败：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '模型特征识别结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: 'STEP 识别失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '模型特征识别未成功：' + String((payload && payload.error) || '请确认模型文件完整可读。'), durationMs: Date.now() - startedAt }
   }
   const features = Array.isArray(payload.features) ? payload.features : []
   const lines = [
-    'STEP 特征识别：' + path.basename(filePath),
-    '· 包围盒：' + (payload.bboxMm || []).map((value) => fmtNumber(value)).join(' × ') + ' mm'
+    '三维模型特征识别：' + path.basename(filePath),
+    '· 外形尺寸：' + (payload.bboxMm || []).map((value) => fmtNumber(value)).join(' × ') + ' mm'
       + '；体积 ' + fmtNumber(payload.volumeMm3) + ' mm³'
       + '；实体 ' + payload.solidCount + '；面 ' + payload.faceCount,
   ]
@@ -809,8 +832,9 @@ async function inspectStepPart(args, ctx, config, pluginDir) {
     if (Number.isFinite(item.diameterMm)) size.push('Ø' + fmtNumber(item.diameterMm))
     if (Array.isArray(item.extentMm)) size.push(item.extentMm.map((value) => fmtNumber(value)).join('×'))
     size.push('深 ' + fmtNumber(item.depthMm))
-    lines.push('· ' + (STEP_FEATURE_LABELS[item.class] || item.class) + ' ' + size.join(' ')
-      + ' mm · ' + item.faceCount + ' 面 · ' + item.confidence)
+    const level = { high: '可信度高', medium: '需复核', low: '仅作线索' }[item.confidence] || '需复核'
+    lines.push('· ' + (STEP_FEATURE_LABELS[item.class] || '其他特征') + ' ' + size.join(' ')
+      + ' mm · ' + item.faceCount + ' 面 · ' + level)
   }
   if (features.length > 24) lines.push('· 其余 ' + (features.length - 24) + ' 个特征略')
   const healing = payload.healing
@@ -821,7 +845,7 @@ async function inspectStepPart(args, ctx, config, pluginDir) {
       + (healing.accepted ? '' : '；未通过闸门，已用原始几何'))
   }
   for (const warning of payload.warnings || []) lines.push('· 提醒：' + warning)
-  lines.push('· 识别基于几何规则（MFCAD++ 2000 件评测：面级准确率 80.2%）；high 可直接用，medium 需复核，low 只作线索。')
+  lines.push('· 识别基于几何规则：可信度高的可直接使用，需复核的请结合图纸核对，仅作线索的不要直接用于交付。')
   logger.info('STEP 特征识别完成', { file: filePath, features: features.length })
   return { ok: true, output: lines.join('\n'), durationMs: Date.now() - startedAt }
 }
@@ -831,30 +855,30 @@ async function healStepFile(args, ctx, config, pluginDir) {
   const startedAt = Date.now()
   const logger = pluginLogger(ctx)
   const target = typeof args.path === 'string' ? args.path.trim() : ''
-  if (target === '') return { ok: false, output: '', error: '缺少参数：path（STEP 文件）', durationMs: 0 }
+  if (target === '') return { ok: false, output: '', error: '缺少三维模型文件路径。', durationMs: 0 }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   const filePath = path.isAbsolute(target) ? target : path.resolve(workspacePath || process.cwd(), target)
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    return { ok: false, output: '', error: 'STEP 文件不存在：' + filePath, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '三维模型文件不存在：' + filePath, durationMs: Date.now() - startedAt }
   }
   if (!/\.(step|stp)$/i.test(filePath)) {
-    return { ok: false, output: '', error: '只支持 .step/.stp：' + path.basename(filePath), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '只支持三维模型文件：' + path.basename(filePath), durationMs: Date.now() - startedAt }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== ''
     ? args.outputSubdir
     : 'cad/healed')
   const outDir = path.resolve(workspacePath || process.cwd(), subdir)
   if (workspacePath !== '' && !isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
-  const outputPath = path.join(outDir, path.basename(filePath, path.extname(filePath)) + '-healed.step')
+  const outputPath = path.join(outDir, path.basename(filePath, path.extname(filePath)) + '-修复.step')
   const scriptPath = path.join(pluginDir, 'host', 'step', 'step_heal.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 step_heal.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法清理模型；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolvePython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到含 CADQuery/OCP 的 Python；请安装：python3 -m pip install cadquery，或在插件设置里填写解释器路径。', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的三维模型处理环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const running = await runProcess(python, [scriptPath, JSON.stringify({
     path: filePath,
@@ -870,18 +894,18 @@ async function healStepFile(args, ctx, config, pluginDir) {
   const stdout = String(running.stdout || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_STEP_HEAL_RESULT '))
   if (!line) {
-    return { ok: false, output: '', error: '几何清理没有返回结果' + (running.stderr ? '：' + tailText(running.stderr, 600) : ''), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '模型几何清理没有返回结果，请确认模型文件完整后重试。', durationMs: Date.now() - startedAt }
   }
   let payload = null
   try { payload = JSON.parse(line.slice('PLANB_STEP_HEAL_RESULT '.length)) } catch (error) {
-    return { ok: false, output: '', error: '清理结果解析失败：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '模型几何清理结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: '几何清理失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '模型几何清理未成功：' + String((payload && payload.error) || '请确认模型文件完整可读。'), durationMs: Date.now() - startedAt }
   }
   const stats = payload.stats || {}
   const lines = [
-    'STEP 几何清理：' + path.basename(filePath),
+    '三维模型几何清理：' + path.basename(filePath),
     '· 修复前：' + shapeStatsText(stats.before),
     '· 修复后：' + shapeStatsText(stats.after) + '（体积 Δ' + fmtNumber(stats.volumeDeltaPct) + '%）',
     '· 合并共面/共圆柱碎面 ' + (stats.facesMerged || 0) + ' 个；容差 ' + fmtNumber(stats.toleranceMm) + ' mm',
@@ -906,30 +930,30 @@ async function cleanDxfFile(args, ctx, config, pluginDir) {
   const startedAt = Date.now()
   const logger = pluginLogger(ctx)
   const target = typeof args.path === 'string' ? args.path.trim() : ''
-  if (target === '') return { ok: false, output: '', error: '缺少参数：path（DXF 文件）', durationMs: 0 }
+  if (target === '') return { ok: false, output: '', error: '缺少二维图纸文件路径。', durationMs: 0 }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   const filePath = path.isAbsolute(target) ? target : path.resolve(workspacePath || process.cwd(), target)
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    return { ok: false, output: '', error: 'DXF 文件不存在：' + filePath, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '二维图纸文件不存在：' + filePath, durationMs: Date.now() - startedAt }
   }
   if (!/\.dxf$/i.test(filePath)) {
-    return { ok: false, output: '', error: '只支持 .dxf（DWG 请先转换）：' + path.basename(filePath), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '只支持 DXF 二维图纸（DWG 请先转换）：' + path.basename(filePath), durationMs: Date.now() - startedAt }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== ''
     ? args.outputSubdir
     : 'cad/cleaned')
   const outDir = path.resolve(workspacePath || process.cwd(), subdir)
   if (workspacePath !== '' && !isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
-  const outputPath = path.join(outDir, path.basename(filePath, path.extname(filePath)) + '-clean.dxf')
+  const outputPath = path.join(outDir, path.basename(filePath, path.extname(filePath)) + '-清理.dxf')
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'dxf_clean.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 dxf_clean.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法清理二维图纸；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolveDxfPython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到可导入 ezdxf 的 Python；请安装：python3 -m pip install ezdxf', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的二维图纸处理环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const running = await runProcess(python, [scriptPath, JSON.stringify({
     path: filePath,
@@ -946,22 +970,22 @@ async function cleanDxfFile(args, ctx, config, pluginDir) {
   const stdout = String(running.stdout || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_DXF_CLEAN_RESULT '))
   if (!line) {
-    return { ok: false, output: '', error: 'DXF 清理没有返回结果' + (running.stderr ? '：' + tailText(running.stderr, 600) : ''), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '二维图纸清理没有返回结果，请确认图纸文件完整后重试。', durationMs: Date.now() - startedAt }
   }
   let payload = null
   try { payload = JSON.parse(line.slice('PLANB_DXF_CLEAN_RESULT '.length)) } catch (error) {
-    return { ok: false, output: '', error: '清理结果解析失败：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '二维图纸清理结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: 'DXF 清理失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '二维图纸清理未成功：' + String((payload && payload.error) || '请确认图纸文件完整可读。'), durationMs: Date.now() - startedAt }
   }
   const snapped = payload.snapped || {}
   const units = payload.units || {}
   const removed = payload.removed || {}
   const lines = [
-    'DXF 几何清理：' + path.basename(filePath),
-    '· 单位：' + (units.name || 'unknown') + '（$INSUNITS=' + units.insunits + '）'
-      + (units.applied ? '，已缩放到 mm' : ''),
+    '二维图纸几何清理：' + path.basename(filePath),
+    '· 图纸单位：' + (units.name || '未声明')
+      + (units.applied ? '，已缩放到毫米' : ''),
     '· 实体：' + ((payload.before || {}).entities) + ' → ' + ((payload.after || {}).entities),
     '· 删除重复 ' + (removed.duplicates || 0) + ' 个 / 退化 ' + (removed.degenerate || 0) + ' 个'
       + '；线框开口端点 ' + (snapped.openEndsBefore || 0) + ' → ' + (snapped.openEnds || 0),
@@ -984,14 +1008,14 @@ async function extractDxfDrawings(args, ctx, config, pluginDir) {
   const logger = pluginLogger(ctx)
   const target = typeof args.path === 'string' ? args.path.trim() : ''
   if (target === '') {
-    return { ok: false, output: '', error: '缺少参数：path（DWG/DXF 文件或目录）', durationMs: 0 }
+    return { ok: false, output: '', error: '缺少图纸文件或目录路径。', durationMs: 0 }
   }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区，无法写入提取结果', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法保存图纸提取结果。', durationMs: Date.now() - startedAt }
   }
   if (!fs.existsSync(target)) {
-    return { ok: false, output: '', error: '文件或目录不存在：' + target, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸文件或目录不存在：' + target, durationMs: Date.now() - startedAt }
   }
   let files = []
   if (fs.statSync(target).isDirectory()) {
@@ -1000,20 +1024,20 @@ async function extractDxfDrawings(args, ctx, config, pluginDir) {
     files = [target]
   }
   if (files.length === 0) {
-    return { ok: false, output: '', error: '目录中没有 .dxf/.dwg 文件', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '所选目录中没有 DWG/DXF 图纸文件。', durationMs: Date.now() - startedAt }
   }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_dxf.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 drawing_dxf.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法提取图纸；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolveDxfPython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到可导入 ezdxf 的 Python；请安装：python3 -m pip install ezdxf（DWG 还需要 dwg2dxf / LibreDWG）', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的图纸识别环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/vector')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   fs.mkdirSync(outDir, { recursive: true })
   const results = []
@@ -1034,27 +1058,30 @@ async function extractDxfDrawings(args, ctx, config, pluginDir) {
     const stdout = String(running.stdout || '')
     const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_DXF_RESULT '))
     if (!line) {
-      results.push({ file: path.basename(filePath), ok: false, error: tailText(stdout || running.stderr, 500) })
+      results.push({ file: path.basename(filePath), ok: false, error: '图纸解析未返回结果' })
       continue
     }
     try {
       const payload = JSON.parse(line.slice('PLANB_DXF_RESULT '.length))
       results.push({ file: path.basename(filePath), ...payload })
     } catch (error) {
-      results.push({ file: path.basename(filePath), ok: false, error: '结果解析失败：' + String(error) })
+      results.push({ file: path.basename(filePath), ok: false, error: '图纸解析结果无法读取' })
     }
   }
   const okCount = results.filter((item) => item.ok === true).length
   const lines = [
-    'DWG/DXF 提取完成：成功 ' + okCount + '/' + files.length + ' 个文件。',
-    '· 输出目录：' + subdir + '（每文件 <图名>.json）',
+    '图纸提取完成：成功 ' + okCount + '/' + files.length + ' 个文件。',
+    '· 输出目录：' + subdir + '（每张图生成一份视图数据）',
   ]
   for (const item of results) {
     if (!item.ok) {
-      lines.push('  - ' + item.file + '：失败 ' + String(item.error || '').slice(0, 200))
+      lines.push('  - ' + item.file + '：未能识别，请检查图纸是否完整或格式是否受支持。')
       continue
     }
-    lines.push('  - ' + item.file + '：' + item.views + ' 个视图；比例 ' + JSON.stringify(item.calibration) + (item.warnings && item.warnings.length ? '；warning ' + item.warnings.length + ' 条' : ''))
+    const scale = item.calibration && item.calibration.drawingScale
+      ? '比例 ' + item.calibration.drawingScale
+      : '按图纸单位换算'
+    lines.push('  - ' + item.file + '：' + item.views + ' 个视图；' + scale + (item.warnings && item.warnings.length ? '；提示 ' + item.warnings.length + ' 条' : ''))
   }
   logger.info('DWG/DXF 提取完成', { target, files: files.length, ok: okCount })
   return { ok: okCount > 0, output: lines.join('\n'), error: okCount > 0 ? undefined : '全部文件提取失败', durationMs: Date.now() - startedAt }
@@ -1062,7 +1089,7 @@ async function extractDxfDrawings(args, ctx, config, pluginDir) {
 
 /**
  * 图纸 → 3D 确定性重建：DWG/DXF/PDF（目录或单文件）→ cad-ir/v1 → 重建核心 → STEP/STL/PNG
- * + 2D 重投影 overlay + recon.json / recon-report.md。
+ * + 重投影对比图 + 内部重建数据 + 重建报告.md。
  *
  * 与「让模型自由写 CadQuery」严格区分：几何来自图纸提取与重建核心，不靠 LLM 猜；
  * needsReview=true 时只作为待确认结果，工具输出里明确禁止声称已自检/可制造。
@@ -1072,14 +1099,14 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
   const logger = pluginLogger(ctx)
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区，无法写入重建结果', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法保存重建结果。', durationMs: Date.now() - startedAt }
   }
   if (ctx && ctx.permission === 'readonly') {
-    return { ok: false, output: '', error: '当前权限模式为只读，无法写入重建结果；请切换到工作区写入模式', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '当前权限模式为只读，无法保存重建结果；请切换到工作区写入模式', durationMs: Date.now() - startedAt }
   }
   const target = typeof args.path === 'string' ? args.path.trim() : ''
   if (target === '') {
-    return { ok: false, output: '', error: '缺少参数：path（DWG/DXF/PDF 文件或目录）', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少图纸路径。', durationMs: Date.now() - startedAt }
   }
   const absolute = path.isAbsolute(target)
   const resolved = absolute ? path.resolve(target) : path.resolve(workspacePath, target)
@@ -1087,7 +1114,7 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
     return {
       ok: false,
       output: '',
-      error: '图纸路径不存在：' + target + '\n下一步：确认路径是工作区相对路径或可读绝对路径；目录请输入包含 .dwg/.dxf/.pdf 的文件夹。',
+      error: '图纸路径不存在：' + target + '\n下一步：确认路径是工作区内的相对路径或可读的绝对路径；输入目录时请选择包含图纸的文件夹。',
       durationMs: Date.now() - startedAt,
     }
   }
@@ -1096,12 +1123,12 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
     try { workspaceRoot = fs.realpathSync(workspacePath) } catch {}
     const realTarget = fs.realpathSync(resolved)
     if (!isInside(workspaceRoot, realTarget)) {
-      return { ok: false, output: '', error: '相对路径不能超出当前工作区：' + target + '；外部图纸请改用绝对路径（只读输入）。', durationMs: Date.now() - startedAt }
+      return { ok: false, output: '', error: '相对路径不能超出当前工作区：' + target + '；外部图纸请改用绝对路径。', durationMs: Date.now() - startedAt }
     }
   }
   const stat = fs.statSync(resolved)
   if (!stat.isFile() && !stat.isDirectory()) {
-    return { ok: false, output: '', error: '输入不是文件或目录：' + target, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输入的图纸路径既不是文件也不是目录：' + target, durationMs: Date.now() - startedAt }
   }
   const strategy = ['auto', 'profile_extrude', 'multi_view', 'section_sweep', 'revolve'].includes(String(args.strategy || 'auto'))
     ? String(args.strategy || 'auto')
@@ -1110,7 +1137,7 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
   if (args.thickness !== undefined && args.thickness !== null && args.thickness !== '') {
     const value = Number(args.thickness)
     if (!Number.isFinite(value) || value <= 0 || value > 10000) {
-      return { ok: false, output: '', error: 'thickness 必须是 0-10000 之间的正数（mm）：' + String(args.thickness), durationMs: Date.now() - startedAt }
+      return { ok: false, output: '', error: '板厚必须是 0–10000 之间的正数（毫米）：' + String(args.thickness), durationMs: Date.now() - startedAt }
     }
     thickness = value
   }
@@ -1120,7 +1147,7 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/recon')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   try {
     fs.mkdirSync(outDir, { recursive: true })
@@ -1129,7 +1156,7 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
     return {
       ok: false,
       output: '',
-      error: '工作区输出目录不可写（' + String(error && error.message || error) + '）。请切换到可写工作区，或在 macOS 隐私设置里允许 iuniva 访问该目录后重试。',
+      error: '工作区输出目录不可写。请切换到可写工作区，或在系统隐私设置里允许 iuniva 访问该目录后重试。',
       durationMs: Date.now() - startedAt,
     }
   }
@@ -1138,13 +1165,13 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
     return {
       ok: false,
       output: '',
-      error: '未找到图纸重建依赖环境（需要 cadquery / OCP / ezdxf / numpy / Pillow）。\n下一步：在插件设置里填写 Python 解释器路径，或执行 /opt/anaconda3/bin/python3 -m pip install cadquery ezdxf numpy pillow（PDF 另需 pymupdf）；也可设置环境变量 PLANB_CADQUERY_PYTHON。',
+      error: '未找到可用的图纸重建环境。\n下一步：请在插件设置中指定可用的建模环境，或按插件说明补齐图纸重建所需组件后重试。',
       durationMs: Date.now() - startedAt,
     }
   }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_reconstruct.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 host/drawing/drawing_reconstruct.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法重建图纸；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const timeoutSeconds = Math.min(900, Math.max(120, clampTimeout(config, args)))
   const labCore = (typeof config.reconCorePath === 'string' && config.reconCorePath.trim() !== '')
@@ -1171,7 +1198,7 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
     return {
       ok: false,
       output: '',
-      error: '图纸重建超过 ' + timeoutSeconds + ' 秒被终止。下一步：先对单件图纸运行；大图纸集请按目录/零件分开跑，或传较小的 part 过滤。',
+      error: '图纸重建超过 ' + timeoutSeconds + ' 秒被终止。下一步：先对单件图纸运行；整套图纸建议拆分成小批处理，或按零件名称筛选后重试。',
       durationMs: Date.now() - startedAt,
     }
   }
@@ -1179,20 +1206,21 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
   if (payload === null) {
     return {
       ok: false,
-      output: tail(run.stdout, 1200),
-      error: '图纸重建脚本没有返回结果（退出码 ' + String(run.code) + '）。\nSTDERR 摘要：' + (tail(run.stderr, 1200) || '（空）') + '\n下一步：先运行 drawing_dxf_extract 确认图纸可解析；扫描件/照片改走 image_cad_ocr + image_cad_to_3d。',
+      output: '',
+      error: '图纸重建没有返回结果。\n下一步：请先确认图纸能正常解析；扫描件或照片请改用图片转模型流程。',
       durationMs: Date.now() - startedAt,
     }
   }
   const parts = Array.isArray(payload.parts) ? payload.parts : []
   const lines = []
   const summary = payload.summary || {}
-  lines.push('图纸确定性重建完成：共 ' + (summary.parts || parts.length) + ' 件（成功 ' + (summary.ok || 0) + ' / 失败 ' + (summary.failed || 0) + ' / needsReview ' + (summary.needsReview || 0) + '）；策略 ' + String(strategy) + '。')
-  lines.push('说明：几何来自图纸提取 + 重建核心，不靠 LLM 猜几何；needsReview=是 的零件必须人工确认。')
+  const strategyLabels = { auto: '自动', profile_extrude: '轮廓拉伸', multi_view: '多视图', section_sweep: '截面扫掠', revolve: '回转' }
+  lines.push('图纸重建完成：共 ' + (summary.parts || parts.length) + ' 件（成功 ' + (summary.ok || 0) + '，待人工确认 ' + (summary.needsReview || 0) + '，失败 ' + (summary.failed || 0) + '）；重建方式：' + (strategyLabels[strategy] || '自动') + '。')
+  lines.push('说明：模型按图纸几何重建，不靠猜测；标记为需人工确认的零件必须由人工复核后再使用。')
   for (const part of parts) {
     const bbox = Array.isArray(part.bboxMm) ? part.bboxMm.map((value) => Math.round(Number(value) * 100) / 100).join(' × ') + ' mm' : '-'
     if (part.ok) {
-      lines.push('· [ok] ' + part.name + '：bbox ' + bbox + '；体积 ' + (part.volumeMm3 !== undefined && part.volumeMm3 !== null ? Math.round(Number(part.volumeMm3) * 10) / 10 + ' mm³' : '-') + '；孔 ' + (part.holeCount === undefined || part.holeCount === null ? '-' : part.holeCount) + '；重投影 IoU ' + (part.iou === undefined || part.iou === null ? '-' : part.iou) + '；needsReview ' + (part.needsReview ? '是' : '否'))
+      lines.push('· ' + part.name + '：外形尺寸 ' + bbox + '；体积 ' + (part.volumeMm3 !== undefined && part.volumeMm3 !== null ? Math.round(Number(part.volumeMm3) * 10) / 10 + ' mm³' : '-') + '；孔 ' + (part.holeCount === undefined || part.holeCount === null ? '-' : part.holeCount) + ' 个；轮廓重合度 ' + (part.iou === undefined || part.iou === null ? '-' : part.iou) + '；需人工确认：' + (part.needsReview ? '是' : '否'))
       if (Array.isArray(part.assumptions) && part.assumptions.length > 0) {
         lines.push('  - 假设：' + part.assumptions.join('；'))
       }
@@ -1200,18 +1228,17 @@ async function drawingReconstruct(args, ctx, config, pluginDir) {
         lines.push('  - 待确认：' + part.reviewReasons.join('；'))
       }
     } else {
-      lines.push('· [失败] ' + part.name + '：' + String(part.error || '未知错误'))
+      lines.push('· ' + part.name + '：重建未成功，' + String(part.error || '请检查图纸是否完整可读。'))
       if (part.suggestion) lines.push('  - 建议：' + part.suggestion)
     }
   }
   if (typeof payload.reportPath === 'string') lines.push('· 报告：' + path.relative(workspacePath, payload.reportPath))
-  if (typeof payload.reconPath === 'string') lines.push('· 数据：' + path.relative(workspacePath, payload.reconPath))
   if (payload.ok !== true) {
     const firstError = parts.find((part) => part && !part.ok && part.error)
     return {
       ok: false,
       output: lines.join('\n'),
-      error: firstError ? String(firstError.error) : '图纸重建失败：所有零件都未产出 3D',
+      error: firstError ? String(firstError.error) : '图纸重建未成功：所有零件都未产出三维模型。',
       durationMs: Date.now() - startedAt,
     }
   }
@@ -1251,30 +1278,30 @@ async function compareDrawingProjection(args, ctx, config, pluginDir) {
   const logger = pluginLogger(ctx)
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区，无法写入对比结果', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法保存对比结果。', durationMs: Date.now() - startedAt }
   }
   const stepArg = typeof args.step === 'string' ? args.step.trim() : ''
   const pngArg = typeof args.drawingPng === 'string' ? args.drawingPng.trim() : ''
   if (stepArg === '' || pngArg === '') {
-    return { ok: false, output: '', error: '缺少参数：step 与 drawingPng', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少三维模型文件与图纸视图图片。', durationMs: Date.now() - startedAt }
   }
   const step = path.isAbsolute(stepArg) ? stepArg : path.resolve(workspacePath, stepArg)
   const drawingPng = path.isAbsolute(pngArg) ? pngArg : path.resolve(workspacePath, pngArg)
   if (!fs.existsSync(step) || !fs.existsSync(drawingPng)) {
-    return { ok: false, output: '', error: 'STEP 或图纸视图 PNG 不存在', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '找不到三维模型文件或图纸视图图片，请确认路径后重试。', durationMs: Date.now() - startedAt }
   }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_compare.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 drawing_compare.py', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法做投影对比；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolvePython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到可导入 cadquery 的 Python，无法做投影对比', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的投影对比环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/compare')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   const running = await runProcess(python, [scriptPath, JSON.stringify({
     step,
@@ -1286,22 +1313,23 @@ async function compareDrawingProjection(args, ctx, config, pluginDir) {
   const stdout = String(running.stdout || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_DRAWCOMPARE_RESULT '))
   if (!line) {
-    return { ok: false, output: tailText(stdout, 1200), error: '投影对比脚本没有返回结果' + (running.stderr ? '：' + tailText(running.stderr, 800) : ''), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '投影对比没有返回结果，请确认模型与图纸视图可正常读取后重试。', durationMs: Date.now() - startedAt }
   }
   let payload = null
   try { payload = JSON.parse(line.slice('PLANB_DRAWCOMPARE_RESULT '.length)) } catch (error) {
-    return { ok: false, output: '', error: '对比结果无法解析：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '投影对比结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: '投影对比失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '投影对比未成功：' + String((payload && payload.error) || '请检查模型与图纸视图是否匹配。'), durationMs: Date.now() - startedAt }
   }
   const metrics = payload.metrics || {}
+  const directionLabels = { front: '主视', back: '后视', top: '俯视', bottom: '仰视', left: '左视', right: '右视', iso: '轴测' }
   const output = [
-    '3D → 2D 投影对比完成（阶段 D 原型，视图方向 ' + (payload.direction || 'front') + '）。',
-    '· 重叠率 IoU：' + metrics.iou + '；图纸边线覆盖率：' + (metrics.coverageDrawing * 100).toFixed(1) + '%；模型投影覆盖率：' + (metrics.coverageModel * 100).toFixed(1) + '%',
-    '· 图纸→模型平均边线距离：' + metrics.chamferDrawingPx + ' px（视图像素）；旋转对齐：' + metrics.rotation + '°',
-    '· 输出：' + path.join(subdir, 'overlay.png') + '、' + path.join(subdir, 'compare.json'),
-    '注意：指标用于发现明显轮廓偏差，不能替代人工查看 overlay；内部特征/隐藏线未计。',
+    '投影对比完成（视图方向：' + (directionLabels[payload.direction] || '主视') + '）。',
+    '· 轮廓重合度：' + metrics.iou + '；图纸边线覆盖率：' + (metrics.coverageDrawing * 100).toFixed(1) + '%；模型投影覆盖率：' + (metrics.coverageModel * 100).toFixed(1) + '%',
+    '· 图纸与模型平均边线偏差：' + metrics.chamferDrawingPx + ' 像素；旋转对齐：' + metrics.rotation + '°',
+    '· 对比图：' + path.join(subdir, '重投影对比.png') + '；模型投影：' + path.join(subdir, '模型投影.png'),
+    '注意：对比指标用于发现明显轮廓偏差，不能替代人工查看重投影对比图；内部特征与隐藏线未计入。',
   ].join('\n')
   logger.info('3D→2D 对比完成', { step, drawingPng, metrics })
   return { ok: true, output, durationMs: Date.now() - startedAt }
@@ -1313,30 +1341,30 @@ async function extractDrawingViews(args, ctx, config, pluginDir) {
   const logger = pluginLogger(ctx)
   const folder = typeof args.path === 'string' ? args.path.trim() : ''
   if (folder === '') {
-    return { ok: false, output: '', error: '缺少参数：path（图纸目录绝对路径）', durationMs: 0 }
+    return { ok: false, output: '', error: '缺少图纸目录路径。', durationMs: 0 }
   }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区，无法写入视图提取结果', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法保存视图提取结果。', durationMs: Date.now() - startedAt }
   }
   if (ctx.permission === 'readonly') {
-    return { ok: false, output: '', error: '当前权限为只读，无法写入视图提取结果；请切换到可写权限后重试', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '当前权限为只读，无法保存视图提取结果；请切换到可写权限后重试', durationMs: Date.now() - startedAt }
   }
   if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
-    return { ok: false, output: '', error: '图纸目录不存在或不是目录：' + folder, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸目录不存在或不是有效目录：' + folder, durationMs: Date.now() - startedAt }
   }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_views.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 drawing_views.py，无法提取视图', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法提取图纸视图；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolveAuditPython(config, logger)
   if (python === null) {
-    return { ok: false, output: '', error: '未找到可导入 PyMuPDF 的 Python；请在该 Python 环境执行：python3 -m pip install pymupdf pdfplumber', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '未找到可用的图纸视图提取环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/views')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   const files = Array.isArray(args.files) ? args.files.filter((item) => typeof item === 'string' && item.trim() !== '') : []
   const running = await runProcess(python, [scriptPath, JSON.stringify({ path: folder, outputDir: outDir, files })], {
@@ -1350,22 +1378,22 @@ async function extractDrawingViews(args, ctx, config, pluginDir) {
   const stderr = String(running.stderr || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_DRAWINGVIEWS_RESULT '))
   if (!line) {
-    return { ok: false, output: tailText(stdout, 1500), error: '视图提取脚本没有返回结果' + (stderr.trim() ? '：' + tailText(stderr, 1200) : ''), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸视图提取没有返回结果，请确认图纸文件可正常读取后重试。', durationMs: Date.now() - startedAt }
   }
   let payload = null
   try {
     payload = JSON.parse(line.slice('PLANB_DRAWINGVIEWS_RESULT '.length))
   } catch (error) {
-    return { ok: false, output: '', error: '视图提取结果无法解析：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸视图提取结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: '视图提取失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸视图提取未成功：' + String((payload && payload.error) || '请确认图纸文件完整可读。'), durationMs: Date.now() - startedAt }
   }
   const failed = (payload.results || []).filter((item) => item.error)
   const lines = [
-    '视图提取完成（阶段 B 原型，按每张图自己的标注比例校准）。',
+    '图纸视图提取完成（按每张图自身的标注比例校准）。',
     '· 处理文件：' + payload.files + ' 张；提取视图：' + payload.views,
-    '· 输出目录：' + subdir + '（每图 <图名>.json + <图名>-vN.png）',
+    '· 输出目录：' + subdir + '（每张图生成视图数据与视图图片）',
   ]
   for (const item of payload.results || []) {
     lines.push('  - ' + item.file + '：' + (item.error ? '失败 ' + String(item.error).slice(0, 160) : item.views + ' 个视图'))
@@ -1381,35 +1409,35 @@ async function auditDrawingSet(args, ctx, config, pluginDir) {
   const logger = pluginLogger(ctx)
   const folder = typeof args.path === 'string' ? args.path.trim() : ''
   if (folder === '') {
-    return { ok: false, output: '', error: '缺少参数：path（图纸目录绝对路径）', durationMs: 0 }
+    return { ok: false, output: '', error: '缺少图纸目录路径。', durationMs: 0 }
   }
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   if (workspacePath === '') {
-    return { ok: false, output: '', error: '缺少会话工作区，无法写入审计报告', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少会话工作区，无法保存审计报告。', durationMs: Date.now() - startedAt }
   }
   if (ctx.permission === 'readonly') {
-    return { ok: false, output: '', error: '当前权限为只读，审计报告无法写入工作区；请切换到可写权限后重试', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '当前权限为只读，无法保存审计报告；请切换到可写权限后重试', durationMs: Date.now() - startedAt }
   }
   if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
-    return { ok: false, output: '', error: '图纸目录不存在或不是目录：' + folder, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸目录不存在或不是有效目录：' + folder, durationMs: Date.now() - startedAt }
   }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_set.py')
   if (!fs.existsSync(scriptPath)) {
-    return { ok: false, output: '', error: '插件缺少 drawing_set.py，无法审计图纸集', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '插件组件不完整，无法审计图纸集；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   }
   const python = resolveAuditPython(config, logger)
   if (python === null) {
     return {
       ok: false,
       output: '',
-      error: '未找到可导入 PyMuPDF + pdfplumber 的 Python。请在该 Python 环境执行：python3 -m pip install pymupdf pdfplumber（也可在插件配置里指定 pythonPath）。',
+      error: '未找到可用的图纸集审计环境，请在插件设置中指定可用的建模环境后重试。',
       durationMs: Date.now() - startedAt,
     }
   }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   const running = await runProcess(python, [scriptPath, JSON.stringify({ path: folder, outputDir: outDir })], {
     timeoutMs: 300000,
@@ -1424,8 +1452,8 @@ async function auditDrawingSet(args, ctx, config, pluginDir) {
   if (!line) {
     return {
       ok: false,
-      output: tailText(stdout, 1500),
-      error: '图纸集审计脚本没有返回结果' + (stderr.trim() ? '：' + tailText(stderr, 1200) : ''),
+      output: '',
+      error: '图纸集审计没有返回结果，请确认图纸文件可正常读取后重试。',
       durationMs: Date.now() - startedAt,
     }
   }
@@ -1433,19 +1461,19 @@ async function auditDrawingSet(args, ctx, config, pluginDir) {
   try {
     payload = JSON.parse(line.slice('PLANB_DRAWINGSET_RESULT '.length))
   } catch (error) {
-    return { ok: false, output: '', error: '图纸集审计结果无法解析：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸集审计结果无法读取，请重试。', durationMs: Date.now() - startedAt }
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, output: '', error: '图纸集审计失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '图纸集审计未成功：' + String((payload && payload.error) || '请确认图纸文件完整可读。'), durationMs: Date.now() - startedAt }
   }
   const summary = payload.summary || {}
   const output = [
-    '图纸集审计完成（阶段 A，只读，未建 3D）。',
+    '图纸集审计完成（只读，未生成三维模型）。',
     '· 图纸目录：' + payload.folder,
     '· PDF：' + summary.pdfFiles + ' 张；机械件 ' + summary.mechanicalItems + '（零件图覆盖 ' + summary.partsWithDrawings + '，缺图 ' + summary.partsMissingDrawings + '）；外购件 ' + summary.purchasedItems,
     '· BOM 来源：' + summary.bomSources + ' 张；冲突/异常：' + summary.conflicts,
     '· 缺失零件图：' + ((payload.missingDrawings || []).join('、') || '无'),
-    '· 报告文件：' + path.join(subdir, 'audit.md') + '、' + path.join(subdir, 'audit.json') + '、' + path.join(subdir, 'bom.json'),
+    '· 审计报告：' + path.join(subdir, '图纸集审计报告.md'),
     '下一步：先人工确认缺图/借用件与 BOM 数量，再按零件族逐件建模；不要直接以总成图整体建模。',
   ].join('\n')
   logger.info('图纸集审计完成', { folder, summary })
@@ -1461,27 +1489,27 @@ async function runSheetCensus(args, runCtx, config, pluginDir) {
   const logger = pluginLogger(runCtx || {})
   const workspacePath = runCtx && typeof runCtx.workspacePath === 'string' ? runCtx.workspacePath : ''
   const folder = typeof args.path === 'string' ? args.path.trim() : ''
-  if (folder === '') return { ok: false, output: '', error: '缺少参数：path（图纸目录绝对路径）', durationMs: Date.now() - startedAt }
-  if (workspacePath === '') return { ok: false, output: '', error: '缺少会话工作区，无法写张次报告', durationMs: Date.now() - startedAt }
-  if (runCtx && runCtx.permission === 'readonly') return { ok: false, output: '', error: '当前权限为只读，张次报告无法写入工作区', durationMs: Date.now() - startedAt }
-  if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return { ok: false, output: '', error: '图纸目录不存在或不是目录：' + folder, durationMs: Date.now() - startedAt }
+  if (folder === '') return { ok: false, output: '', error: '缺少图纸目录路径。', durationMs: Date.now() - startedAt }
+  if (workspacePath === '') return { ok: false, output: '', error: '缺少会话工作区，无法保存张次报告。', durationMs: Date.now() - startedAt }
+  if (runCtx && runCtx.permission === 'readonly') return { ok: false, output: '', error: '当前权限为只读，无法保存张次报告；请切换到可写权限后重试', durationMs: Date.now() - startedAt }
+  if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return { ok: false, output: '', error: '图纸目录不存在或不是有效目录：' + folder, durationMs: Date.now() - startedAt }
   const scriptPath = path.join(pluginDir, 'host', 'drawing', 'drawing_sheet_census.py')
-  if (!fs.existsSync(scriptPath)) return { ok: false, output: '', error: '插件缺少 drawing_sheet_census.py', durationMs: Date.now() - startedAt }
+  if (!fs.existsSync(scriptPath)) return { ok: false, output: '', error: '插件组件不完整，无法统计图纸张次；请重新安装插件后重试。', durationMs: Date.now() - startedAt }
   const python = resolveAuditPython(config, logger)
-  if (python === null) return { ok: false, output: '', error: '未找到可导入 PyMuPDF 的 Python', durationMs: Date.now() - startedAt }
+  if (python === null) return { ok: false, output: '', error: '未找到可用的图纸张次识别环境，请在插件设置中指定可用的建模环境后重试。', durationMs: Date.now() - startedAt }
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/sheet-census')
   const outDir = path.resolve(workspacePath, subdir)
-  if (!isInside(workspacePath, outDir)) return { ok: false, output: '', error: '输出目录越界：' + subdir, durationMs: Date.now() - startedAt }
+  if (!isInside(workspacePath, outDir)) return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   fs.mkdirSync(outDir, { recursive: true })
   const request = { path: folder, outputDir: outDir, ...(typeof args.auditJson === 'string' && args.auditJson.trim() !== '' ? { auditJson: args.auditJson.trim() } : {}) }
   const running = await runProcess(python, [scriptPath, JSON.stringify(request)], { timeoutMs: 300000, maxBuffer: 32 * 1024 * 1024, env: childEnv(), encoding: 'utf8', windowsHide: true })
   const stdout = String(running.stdout || '')
   const stderr = String(running.stderr || '')
   const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith('PLANB_SHEETCENSUS_RESULT '))
-  if (!line) return { ok: false, output: tailText(stdout, 2000), error: '张次审计脚本没有返回结果' + (stderr.trim() ? '：' + tailText(stderr, 1200) : ''), durationMs: Date.now() - startedAt }
+  if (!line) return { ok: false, output: '', error: '图纸张次识别没有返回结果，请确认图纸文件可正常读取后重试。', durationMs: Date.now() - startedAt }
   let payload = null
-  try { payload = JSON.parse(line.slice('PLANB_SHEETCENSUS_RESULT '.length)) } catch (error) { return { ok: false, output: '', error: '张次审计结果无法解析：' + String(error), durationMs: Date.now() - startedAt } }
-  if (!payload || payload.ok !== true) return { ok: false, output: tailText(stdout, 1500), error: '张次审计失败：' + String((payload && payload.error) || '未知错误'), durationMs: Date.now() - startedAt }
+  try { payload = JSON.parse(line.slice('PLANB_SHEETCENSUS_RESULT '.length)) } catch (error) { return { ok: false, output: '', error: '图纸张次结果无法读取，请重试。', durationMs: Date.now() - startedAt } }
+  if (!payload || payload.ok !== true) return { ok: false, output: '', error: '图纸张次统计未成功：' + String((payload && payload.error) || '请确认图纸文件完整可读。'), durationMs: Date.now() - startedAt }
   const summary = payload.summary || {}
   const groups = Array.isArray(payload.groups) ? payload.groups : []
   const missing = groups.filter((group) => Array.isArray(group.missingPages) && group.missingPages.length > 0)
@@ -1494,7 +1522,7 @@ async function runSheetCensus(args, runCtx, config, pluginDir) {
     lines.push('· ' + (group.titleNumber || group.label || '?') + '：共 ' + (group.totalSheets || '?') + ' 张，已有 ' + (Array.isArray(group.presentPages) ? group.presentPages.join(',') : '?') + '，缺页 ' + group.missingPages.join(','))
   }
   if (Array.isArray(payload.unknown) && payload.unknown.length > 0) lines.push('· 无法判定：' + payload.unknown.slice(0, 8).join('、'))
-  lines.push('· 报告：' + path.join(subdir, 'sheet-census.json') + '、' + path.join(subdir, 'sheet-census.md'))
+  lines.push('· 报告：' + path.join(subdir, '图纸张次报告.md'))
   return { ok: true, output: lines.join('\n'), durationMs: Date.now() - startedAt }
 }
 
@@ -1506,7 +1534,7 @@ function tailText(value, max) {
 /** Phase C 原型：由图纸参数驱动的参数化零件模板。 */
 function buildAssemblyPlanScript(plan, workspacePath) {
   const parts = Array.isArray(plan && plan.parts) ? plan.parts : []
-  if (parts.length === 0) throw new Error('装配计划缺少 parts 数组')
+  if (parts.length === 0) throw new Error('装配计划缺少零件清单')
   const lines = [
     'import cadquery as cq',
     '',
@@ -1560,9 +1588,9 @@ function buildAssemblyPlanScript(plan, workspacePath) {
         const radius = Number(spec.radius || 5)
         push(itemLabel, 'cq.Solid.makeSphere(' + radius + ', cq.Vector(' + pos.join(', ') + '))')
       } else if (kind === 'step') {
-        if (typeof spec.path !== 'string' || spec.path.trim() === '') throw new Error('STEP 零件缺少 path：' + label)
+        if (typeof spec.path !== 'string' || spec.path.trim() === '') throw new Error('装配零件缺少模型文件路径：' + label)
         const absolute = path.isAbsolute(spec.path) ? spec.path : path.resolve(workspacePath || '.', spec.path)
-        if (!fs.existsSync(absolute)) throw new Error('STEP 零件不存在：' + absolute)
+        if (!fs.existsSync(absolute)) throw new Error('装配零件模型文件不存在：' + absolute)
         lines.push('_p = cq.importers.importStep(' + JSON.stringify(absolute) + ').val()')
         if (rotation.some((value) => Number(value) !== 0)) {
           lines.push('_bb0 = _p.BoundingBox()')
@@ -2031,19 +2059,19 @@ function inferPartPlan(args, ctx) {
   const workspacePath = ctx && typeof ctx.workspacePath === 'string' ? ctx.workspacePath : ''
   const rawPath = typeof args.viewsJson === 'string' ? args.viewsJson.trim() : ''
   if (!workspacePath || rawPath === '') {
-    return { ok: false, output: '', error: '需要 workspace 与 viewsJson（阶段 B 生成的视图 JSON）', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '缺少视图数据，请先提取图纸视图。', durationMs: Date.now() - startedAt }
   }
   const filePath = path.isAbsolute(rawPath) ? rawPath : path.resolve(workspacePath, rawPath)
   if (!fs.existsSync(filePath)) {
-    return { ok: false, output: '', error: '视图 JSON 不存在：' + filePath, durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '找不到视图数据文件：' + filePath, durationMs: Date.now() - startedAt }
   }
   let payload = null
   try { payload = JSON.parse(fs.readFileSync(filePath, 'utf8')) } catch (error) {
-    return { ok: false, output: '', error: '视图 JSON 解析失败：' + String(error), durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '视图数据无法读取，请重新提取图纸视图。', durationMs: Date.now() - startedAt }
   }
   const views = Array.isArray(payload.views) ? payload.views : []
   if (views.length === 0) {
-    return { ok: false, output: '', error: '视图 JSON 里没有 views', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '视图数据中没有可用视图，请重新提取图纸视图。', durationMs: Date.now() - startedAt }
   }
   const dims = []
   for (const view of views) {
@@ -2051,7 +2079,7 @@ function inferPartPlan(args, ctx) {
     if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) dims.push({ w, h, area: w * h, index: view.index })
   }
   if (dims.length === 0) {
-    return { ok: false, output: '', error: '视图尺寸无效', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '视图尺寸无效，请重新提取图纸视图后再试。', durationMs: Date.now() - startedAt }
   }
   dims.sort((a, b) => b.area - a.area)
   const largest = dims[0]
@@ -2068,7 +2096,7 @@ function inferPartPlan(args, ctx) {
   const weightG = Number(args.weightG) > 0 ? Number(args.weightG) : 0
   const density = Number(args.density) > 0 ? Number(args.density) : 2.7
   const notes = []
-  if (!thickness) notes.push('未提供厚度/材料中的 T 值，平板/折弯板候选的 thickness 需人工确认')
+  if (!thickness) notes.push('未提供厚度或材料中的厚度值，平板与折弯板候选的板厚需人工确认')
   const candidates = []
   // 平板候选：最大视图轮廓 + 材料厚度
   candidates.push({
@@ -2082,7 +2110,7 @@ function inferPartPlan(args, ctx) {
       density,
       ...(weightG > 0 ? { targetMass: weightG } : {}),
     },
-    notes: ['按最大视图的外包尺寸；孔/槽/圆角需要从视图 texts/segments 再补充'],
+    notes: ['按最大视图的外包尺寸；孔、槽与圆角需结合图纸标注补充'],
   })
   // 管件候选：长度取最大尺寸，截面取其余不同尺寸
   if (uniqueSizes.length >= 3) {
@@ -2109,7 +2137,7 @@ function inferPartPlan(args, ctx) {
         template: 'rect_tube',
         confidence: 0.65,
         params: { width: Math.round(tubeW * 10) / 10, height: Math.round(tubeH * 10) / 10, length: Math.round(length * 10) / 10, wall, density, ...(weightG > 0 ? { targetMass: weightG } : {}) },
-        notes: ['按“最长尺寸 + 两个截面尺寸”推断；槽/孔数量需从图纸 dimensions 再补充'],
+        notes: ['按最长尺寸与两个截面尺寸推断；槽孔数量需结合图纸标注补充'],
       })
     }
   }
@@ -2129,7 +2157,7 @@ function inferPartPlan(args, ctx) {
           density,
           ...(weightG > 0 ? { targetMass: weightG } : {}),
         },
-        notes: ['折弯板候选为低置信度：flange 取视图中较小的第三尺寸，需按侧视图确认折边/圆角'],
+        notes: ['折弯板候选可信度较低：折边尺寸取视图中的较小尺寸，需按侧视图确认折边与圆角'],
       })
     }
   }
@@ -2146,19 +2174,20 @@ function inferPartPlan(args, ctx) {
   const subdir = safeSubdir(typeof args.outputSubdir === 'string' && args.outputSubdir.trim() !== '' ? args.outputSubdir : 'drawing-set/part-plans')
   const outDir = path.resolve(workspacePath, subdir)
   if (!isInside(workspacePath, outDir)) {
-    return { ok: false, output: '', error: '输出目录越界', durationMs: Date.now() - startedAt }
+    return { ok: false, output: '', error: '输出目录超出当前会话工作区，请检查输出位置设置。', durationMs: Date.now() - startedAt }
   }
   fs.mkdirSync(outDir, { recursive: true })
-  const stem = safeName(args.name || payload.file || path.basename(filePath, '.json')).replace(/\.json$/i, '')
-  const outPath = path.join(outDir, stem + '.plan.json')
+  const stem = safeName(args.name || payload.file || path.basename(filePath, '.json') || '零件计划').replace(/\.json$/i, '')
+  const outPath = path.join(outDir, stem + '-零件计划.json')
   fs.writeFileSync(outPath, JSON.stringify(plan, null, 2), 'utf8')
   const lines = [
-    '阶段 B 视图 → 零件计划候选（通用启发式，需人工/Agent 复核）：' + payload.file,
+    '零件计划候选（按通用规则推断，需人工复核）：' + payload.file,
     '· 视图数：' + views.length + '；最大视图：' + largest.w + ' × ' + largest.h + ' mm',
     '· 候选数：' + candidates.length,
   ]
   for (const candidate of candidates) {
-    lines.push('  - ' + candidate.template + '（置信度 ' + candidate.confidence + '）：' + JSON.stringify(candidate.params))
+    const confidence = Math.round(Number(candidate.confidence || 0) * 100)
+    lines.push('  - ' + (TEMPLATE_NAMES[candidate.template] || '零件模板') + '（可信度 ' + confidence + '%）' + (candidate.notes && candidate.notes.length ? '：' + candidate.notes.join('；') : ''))
   }
   for (const note of notes) lines.push('  · ' + note)
   lines.push('· 计划文件：' + path.relative(workspacePath, outPath))
@@ -2264,21 +2293,18 @@ function registerTools(ctx, config, pluginDir) {
       let pocketInfo = ''
       if (typeof args.profileJson === 'string' && args.profileJson.trim() !== '') {
         if (template !== 'extrude_profile' && template !== 'multi_profile') {
-          return { ok: false, output: '', error: 'profileJson 支持 extrude_profile / multi_profile 模板', durationMs: Date.now() - startedAt }
+          return { ok: false, output: '', error: '当前零件模板不支持自动填入轮廓数据，请改用轮廓拉伸或多轮廓模板。', durationMs: Date.now() - startedAt }
         }
         const profilePath = path.isAbsolute(args.profileJson) ? args.profileJson : path.resolve((runCtx && runCtx.workspacePath) || '.', args.profileJson)
         if (!fs.existsSync(profilePath)) {
-          return { ok: false, output: '', error: '轮廓 JSON 不存在：' + profilePath, durationMs: Date.now() - startedAt }
+          return { ok: false, output: '', error: '找不到轮廓数据文件：' + profilePath, durationMs: Date.now() - startedAt }
         }
         let profile = null
         try { profile = JSON.parse(fs.readFileSync(profilePath, 'utf8')) } catch (error) {
-          return { ok: false, output: '', error: '轮廓 JSON 解析失败：' + String(error), durationMs: Date.now() - startedAt }
+          return { ok: false, output: '', error: '轮廓数据无法读取，请重新提取轮廓后重试。', durationMs: Date.now() - startedAt }
         }
         if (profile.profileClosed === false) {
-          const source = String(profile.profileSource || 'unknown')
-          const openEnds = Number.isFinite(Number(profile.openEnds)) ? Number(profile.openEnds) : '?'
-          const suggested = Number(profile.suggestedToleranceMm) > 0 ? '（建议 toleranceMm ≥ ' + Number(profile.suggestedToleranceMm) + '）' : ''
-          return { ok: false, output: '', error: '轮廓未闭合（来源 ' + source + '，开口端点 ' + openEnds + '）：拒绝用降级轮廓自动拉伸' + suggested + '。请重跑 drawing_dxf_extract 并开启 clean=true 或提高 toleranceMm，再重新生成轮廓', durationMs: Date.now() - startedAt }
+          return { ok: false, output: '', error: '轮廓未闭合，暂不能用该轮廓自动拉伸。请重新提取图纸并开启几何清理，或放宽清理容差后再提取轮廓。', durationMs: Date.now() - startedAt }
         }
         const ranks = { low: 0, medium: 1, high: 2 }
         const minRank = ranks[String(args.minConfidence || 'high')] !== undefined ? ranks[String(args.minConfidence || 'high')] : 2
@@ -2334,10 +2360,10 @@ function registerTools(ctx, config, pluginDir) {
             }
             if (best) {
               selectedPockets = best.chosen
-              pocketSearchInfo = 'pocket 子集搜索：目标体积 ' + targetVolume.toFixed(1) + ' mm³，选 ' + selectedPockets.length + ' / ' + pocketCandidates.length + '，估计体积 ' + best.volume.toFixed(1) + '（误差 ' + (best.error / Math.max(1, targetVolume) * 100).toFixed(1) + '%）'
+              pocketSearchInfo = '按目标体积 ' + targetVolume.toFixed(1) + ' mm³ 选取 ' + selectedPockets.length + ' / ' + pocketCandidates.length + ' 个空腔，估计体积 ' + best.volume.toFixed(1) + ' mm³（误差 ' + (best.error / Math.max(1, targetVolume) * 100).toFixed(1) + '%）'
             }
           }
-          pocketInfo = 'pocket ' + selectedPockets.length + ' / ' + pocketCandidates.length + (pocketSearchInfo ? '（' + pocketSearchInfo + '）' : '')
+          pocketInfo = '空腔 ' + selectedPockets.length + ' / ' + pocketCandidates.length + (pocketSearchInfo ? '（' + pocketSearchInfo + '）' : '')
           for (const pocket of selectedPockets) {
             subtract.push({ profile: pocket.pointsMm, thickness: holeThickness, z: -1 })
           }
@@ -2366,27 +2392,28 @@ function registerTools(ctx, config, pluginDir) {
           params.holes = holes
           params.slots = includeSlots ? slots : []
         }
-        profileInfo = '轮廓来源：' + path.basename(profilePath) + '；采纳孔 ' + holes.length + ' / ' + (profile.holes || []).length + (pocketInfo ? '，' + pocketInfo : '') + (includeSlots ? '，槽 ' + slots.length + ' / ' + (profile.slots || []).length : '，槽默认不采纳') + '（阈值 ' + String(args.minConfidence || 'high') + '）'
+        const confidenceLabel = { high: '高', medium: '中', low: '低' }[String(args.minConfidence || 'high')] || '高'
+        profileInfo = '轮廓来源：' + path.basename(profilePath) + '；采纳孔 ' + holes.length + ' / ' + (profile.holes || []).length + (pocketInfo ? '，' + pocketInfo : '') + (includeSlots ? '，槽 ' + slots.length + ' / ' + (profile.slots || []).length : '，槽默认不采纳') + '（置信度要求：' + confidenceLabel + '）'
       }
       const script = partTemplateScript(template, params)
       if (script === '') {
-        return { ok: false, output: '', error: '未知模板：' + template + '（可用 bent_plate / rect_tube / flat_plate / extrude_profile / revolve_profile / multi_profile / visual_hull）', durationMs: Date.now() - startedAt }
+        return { ok: false, output: '', error: '不支持该零件模板，请从工具说明中选择可用的模板后重试。', durationMs: Date.now() - startedAt }
       }
       const expected = expectedMass(template, params)
-      const name = safeName(args.name || template)
+      const name = safeName(args.name || TEMPLATE_NAMES[template] || '零件')
       const summary = typeof args.summary === 'string' && args.summary.trim() !== '' ? args.summary.trim() : name + '（图纸参数化模板）'
       logger.info('drawing_part_build 模板生成', { template, params })
       const result = await generate({ script, name, formats: ['step', 'stl'], summary }, { ...(runCtx || {}), logger }, config, runnerPathFor(pluginDir))
       if (!result || typeof result !== 'object') {
-        return { ok: false, output: '', error: '模板执行没有返回结果', durationMs: Date.now() - startedAt }
+        return { ok: false, output: '', error: '零件生成没有返回结果，请检查尺寸参数与模板选择后重试。', durationMs: Date.now() - startedAt }
       }
       const lines = [
-        '模板：' + template + (profileInfo ? '；' + profileInfo : '') + (bomInfo ? '；' + bomInfo : '') + '；参数：' + JSON.stringify(params) + (expected === null ? '' : '；理论质量≈' + expected.toFixed(2) + ' g'),
+        '零件模板：' + (TEMPLATE_NAMES[template] || '参数化模板') + (profileInfo ? '；' + profileInfo : '') + (bomInfo ? '；' + bomInfo : '') + (expected === null ? '' : '；理论质量约 ' + expected.toFixed(2) + ' g'),
       ]
       if (result.ok === true) {
         const output = String(result.output || '')
         const volume = /体积：\s*([\d.]+)/.exec(output)
-        const bbox = /包围盒：\s*([^\n]+)/.exec(output)
+        const bbox = /外形尺寸：\s*([^\n]+)/.exec(output)
         const density = numberParam(params, 'density', template === 'bent_plate' ? 2.73 : 2.68)
         if (volume) {
           const mass = Number(volume[1]) * density / 1000
@@ -2397,7 +2424,7 @@ function registerTools(ctx, config, pluginDir) {
             check += '；目标 ' + target.toFixed(2) + ' g，偏差 ' + ((mass - target) / target * 100).toFixed(1) + '%'
           }
           check += expected !== null ? '）' : ''
-          if (bbox) check += '；包围盒 ' + bbox[1].trim()
+          if (bbox) check += '；外形尺寸 ' + bbox[1].trim()
           lines.push(check)
         }
         result.output = lines.join('\n') + '\n' + output
@@ -2425,11 +2452,11 @@ function registerTools(ctx, config, pluginDir) {
             plan = planArg
           }
         } catch (error) {
-          return { ok: false, output: '', error: '装配计划无法解析：' + String(error), durationMs: Date.now() - startedAt }
+          return { ok: false, output: '', error: '装配计划无法读取，请检查计划内容后重试。', durationMs: Date.now() - startedAt }
         }
       }
       if (!plan && template === '') {
-        return { ok: false, output: '', error: '需要提供 plan（通用装配计划）或 template（内置示例）之一', durationMs: Date.now() - startedAt }
+        return { ok: false, output: '', error: '缺少装配计划或内置装配模板，请补充后再试。', durationMs: Date.now() - startedAt }
       }
       const params = args.params && typeof args.params === 'object' ? args.params : {}
       let script = ''
@@ -2437,23 +2464,25 @@ function registerTools(ctx, config, pluginDir) {
         try {
           script = buildAssemblyPlanScript(plan, (runCtx && runCtx.workspacePath) || '')
         } catch (error) {
-          return { ok: false, output: '', error: '装配计划无效：' + String(error), durationMs: Date.now() - startedAt }
+          return { ok: false, output: '', error: '装配计划内容无效：' + String(error), durationMs: Date.now() - startedAt }
         }
       } else {
         script = template === 'total_assembly' ? buildTotalAssemblyScript(params) : buildCoreAssemblyScript(params)
       }
-      const name = safeName(args.name || 'core-assembly')
-      const result = await generate({ script, name, formats: ['step', 'stl'], summary: name + ' 芯体组件装配（阶段 D 原型）' }, { ...(runCtx || {}), logger }, config, runnerPathFor(pluginDir))
+      const templateNames = { core_assembly: '核心装配', total_assembly: '总成装配' }
+      const fallbackName = template === 'total_assembly' ? '总成装配' : template === 'core_assembly' ? '核心装配' : (plan && typeof plan.name === 'string' && plan.name.trim() !== '' ? plan.name : '装配体')
+      const name = safeName(args.name || fallbackName)
+      const result = await generate({ script, name, formats: ['step', 'stl'], summary: name + '（装配模型）' }, { ...(runCtx || {}), logger }, config, runnerPathFor(pluginDir))
       if (result && result.ok === true) {
-        const bbox = /包围盒：([^\n]+)/.exec(String(result.output || ''))
+        const bbox = /外形尺寸：([^\n]+)/.exec(String(result.output || ''))
         let reportLine = ''
         try {
           const reportPath = path.join((runCtx && runCtx.workspacePath) || '', 'assembly-report.json')
           if (fs.existsSync(reportPath)) {
             const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
-            reportLine = 'AABB 干涉对：' + report.aabbOverlaps + '（快速筛查）' + (report.samplePairs && report.samplePairs.length ? '；示例：' + report.samplePairs.join('、') : '') + '\n'
+            reportLine = '外形重叠检查：' + report.aabbOverlaps + ' 对（快速筛查）' + (report.samplePairs && report.samplePairs.length ? '；示例：' + report.samplePairs.join('、') : '') + '\n'
             if (typeof report.booleanIntersections === 'number') {
-              reportLine += '布尔干涉：' + report.booleanIntersections + ' 对（已检查 ' + report.checkedPairs + ' 对）；异常干涉：' + report.unexpectedIntersections + ' 对'
+              reportLine += '实体干涉：' + report.booleanIntersections + ' 对（已检查 ' + report.checkedPairs + ' 对）；异常干涉：' + report.unexpectedIntersections + ' 对'
               if (report.unexpectedSamples && report.unexpectedSamples.length) {
                 reportLine += '；示例：' + report.unexpectedSamples.map((item) => item.a + '/' + item.b + ' ' + item.volume + 'mm³').join('、')
               }
@@ -2477,7 +2506,7 @@ function registerTools(ctx, config, pluginDir) {
         } catch (error) {
           reportLine = ''
         }
-        result.output = '装配来源：' + (plan ? '通用装配计划' : '内置模板 ' + template) + (plan ? '（' + (plan.name || 'unnamed') + '）' : '；参数：' + JSON.stringify(params)) + '\n' + (bbox ? '整体包围盒：' + bbox[1] + '\n' : '') + reportLine + String(result.output || '')
+        result.output = '装配来源：' + (plan ? '通用装配计划' + (plan.name ? '（' + plan.name + '）' : '') : '内置模板 ' + (templateNames[template] || template)) + '\n' + (bbox ? '整体外形尺寸：' + bbox[1] + '\n' : '') + reportLine + String(result.output || '')
       }
       return result
     },
@@ -2533,7 +2562,7 @@ function registerTools(ctx, config, pluginDir) {
         const script = buildLocalScript(String(args.kind || ''), args.params || {})
         return generate({ ...args, script }, runCtx, config, runnerPath)
       } catch (error) {
-        return { ok: false, output: '', error: String(error && error.message || error), durationMs: 0 }
+        return { ok: false, output: '', error: '本地模板生成未成功，请检查模板类型后重试。', durationMs: 0 }
       }
     },
   }))

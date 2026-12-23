@@ -175,7 +175,7 @@ export function enrichStandardParts(design, plan) {
   const hotRunner = object(plan && plan.hotRunner)
   const cooling = object(plan && plan.cooling)
   const auxiliarySources = [
-    { keyword: '定位圈', id: 'locating-ring', fit: 'H7/h6', source: object(plan && plan.locatingRing) },
+    { keyword: '定位圈', id: 'locating-ring', fit: text(plan?.locatingRing?.fit, '止口配合待核'), source: object(plan && plan.locatingRing) },
     { keyword: '热流道系统', id: text(array(hotRunner.manifolds)[0] && array(hotRunner.manifolds)[0].id, 'hot-runner'), fit: '', source: array(hotRunner.manifolds)[0] },
     { keyword: '分流板', id: text(array(hotRunner.manifolds)[0] && array(hotRunner.manifolds)[0].id, 'hot-runner'), fit: '', source: array(hotRunner.manifolds)[0] },
     { keyword: '热喷嘴', id: text(array(object(array(hotRunner.manifolds)[0]).nozzles)[0] && object(array(hotRunner.manifolds)[0]).nozzles[0].id, ''), fit: '', source: object(array(object(array(hotRunner.manifolds)[0]).nozzles)[0]) },
@@ -312,31 +312,43 @@ export function buildDetailChecks(input = {}) {
   const plates = plateMapOf(plan)
   const checks = []
 
-  // 1) 导柱 H7/g6
   const guidePins = array(plan.guidePins)
+  const bushings = array(plan.guideBushings)
+  const limits = array(plan.guideFits)
   if (guidePins.length > 0) {
-    const fits = guidePins.map((pin) => text(pin.fit))
-    const good = fits.filter((fit) => fit.replace(/s/g, '').toUpperCase() === 'H7/G6').length
-    checks.push(check('guide-pin-fit', '导柱配合 H7/g6', good === fits.length ? 'pass' : 'warn',
-      '导柱 ' + fits.length + ' 支，配合 ' + (good === fits.length ? '全部为 H7/g6' : fits.map((fit) => fit || '未标注').join(' / '))
-        + '；杆径 ' + guidePins.map((pin) => round(finite(pin.diaMm), 1)).join(' / ') + ' mm',
-      good, fits.length, { fit: 'H7/g6', source: 'plan.guidePins', dataQuality: 'reference' }))
+    const failed = []
+    const gaps = []
+    for (const [index, pin] of guidePins.entries()) {
+      const pair = limits[index]
+      const fit = pair?.running
+      const shaft = pin.modelShaftDiaMm
+      const bore = bushings[index]?.modelBoreDiaMm
+      if (text(pin.fit).replace(/\s/g, '') !== 'H7/g6' || !fit || !Number.isFinite(shaft) || !Number.isFinite(bore)) continue
+      if (shaft < fit.shaftMm[0] || shaft > fit.shaftMm[1] || bore < fit.holeMm[0] || bore > fit.holeMm[1] ||
+          fit.basicMm !== pin.diaMm) failed.push(pin.id)
+      else if (!pair.needsReview) gaps.push(round((bore - shaft) * 1000, 2))
+    }
+    const complete = gaps.length === guidePins.length && guidePins.length === bushings.length
+    checks.push(check('guide-pin-fit', '导柱配合 H7/g6', failed.length ? 'fail' : complete ? 'pass' : 'warn',
+      '已核对 ' + gaps.length + ' / ' + guidePins.length + ' 对，模型直径间隙 ' +
+      (gaps.length ? gaps.join(' / ') + ' µm' : '待确认') +
+      (failed.length ? '，超差 ' + failed.join('、') : complete ? '' : '，请核对导向副尺寸和目录规格'),
+      gaps.length, guidePins.length, { fit: 'H7/g6', source: 'plan.guideFits', dataQuality: 'reference' }))
   } else {
     checks.push(check('guide-pin-fit', '导柱配合 H7/g6', 'warn', '加工计划没有导柱配合数据', null, null, { fit: 'H7/g6' }))
   }
 
   // 2) 导套 H7/r6 压入
-  const bushings = array(plan.guideBushings)
   if (bushings.length > 0) {
     let bad = 0
     const ratios = []
-    for (const bushing of bushings) {
+    for (const [index, bushing] of bushings.entries()) {
       const plate = plates[text(bushing.plateId)]
-      const pressFit = text(bushing.pressFit).replace(/s/g, '').toUpperCase()
+      const pressFit = text(bushing.pressFit).replace(/\s/g, '')
       const length = finite(bushing.pressFitLengthMm, finite(bushing.lengthMm))
       const ratio = plate && plate.thicknessMm > 0 ? length / plate.thicknessMm : 0
       ratios.push(round(ratio, 2))
-      if (pressFit !== 'H7/R6' || ratio < 0.8) bad += 1
+      if (pressFit !== 'H7/r6' || ratio < 0.8 || limits[index]?.seat?.type !== 'interference') bad += 1
     }
     checks.push(check('guide-bushing-press-fit', '导套压入 H7/r6', bad === 0 ? 'pass' : 'warn',
       '导套 ' + bushings.length + ' 件；压入长度/板厚 ' + ratios.join(' / ') + '，要求 ≥0.8 且配合 H7/r6',
@@ -348,9 +360,9 @@ export function buildDetailChecks(input = {}) {
   // 3) 销 H7/m6
   const dowelPins = array(plan.dowelPins)
   if (dowelPins.length > 0) {
-    const good = dowelPins.filter((pin) => text(pin.tolerance).toUpperCase() === 'M6' && text(pin.pressPlateId) !== '').length
+    const good = dowelPins.filter((pin) => text(pin.tolerance) === 'm6' && text(pin.pressPlateId) !== '').length
     checks.push(check('dowel-pin-fit', '销配合 H7/m6', good === dowelPins.length ? 'pass' : 'warn',
-      '销 ' + dowelPins.length + ' 支；m6 压入 ' + good + ' 支；直径 ' + dowelPins.map((pin) => round(finite(pin.diaMm), 1)).join(' / ') + ' mm',
+      '销 ' + dowelPins.length + ' 支，H7/m6 过渡配合 ' + good + ' 支，直径 ' + dowelPins.map((pin) => round(finite(pin.diaMm), 1)).join(' / ') + ' mm',
       good, dowelPins.length, { fit: 'H7/m6', source: 'plan.dowelPins', dataQuality: 'reference' }))
   } else {
     checks.push(check('dowel-pin-fit', '销配合 H7/m6', 'warn', '加工计划没有销数据', null, null, { fit: 'H7/m6' }))
@@ -452,16 +464,16 @@ export function buildDetailChecks(input = {}) {
   // 11) 标准件元数据完整性
   const standardRows = array(design.standardParts)
   const missingMeta = standardRows.filter((row) => !text(row.code) || !text(row.standard) || !text(row.dataQuality)).length
-  checks.push(check('standard-meta', '标准件元数据完整', missingMeta === 0 ? 'pass' : 'warn',
-    'BOM ' + standardRows.length + ' 行；缺 code/标准号/dataQuality ' + missingMeta + ' 行；dataQuality 只到 reference，需供应商复核',
+  checks.push(check('standard-meta', '标准件信息完整', missingMeta === 0 ? 'pass' : 'warn',
+    'BOM ' + standardRows.length + ' 行；缺编号、标准号或数据来源 ' + missingMeta + ' 行；数据为参考值，需供应商复核',
     missingMeta, 0, { dataQuality: 'reference', source: 'design.standardParts' }))
 
   // 12) 加工特征计数一致性
   const featureSummary = featureSummaryOf(plan)
   checks.push(check('feature-count-consistency', '加工特征计数一致', featureSummary.featureCount === 0 ? 'warn' : (featureSummary.countsMatch ? 'pass' : 'warn'),
     featureSummary.featureCount === 0
-      ? '加工计划没有 features[]（旧版本或未开加工级）'
-      : 'features ' + featureSummary.featureCount + ' 条 / ' + featureSummary.plateCount + ' 块板；与 holes/counterbores/pockets 计数'
+      ? '加工计划没有加工特征明细（旧版本或未开加工级）'
+      : '加工特征 ' + featureSummary.featureCount + ' 条 / ' + featureSummary.plateCount + ' 块板；与孔、沉头、沉台计数'
         + (featureSummary.countsMatch ? '一致' : '不一致：' + featureSummary.mismatches.join('；')),
     featureSummary.featureCount, null, { source: 'plan.detailFeatureSummary' }))
 
@@ -498,6 +510,6 @@ export function buildDetailChecks(input = {}) {
       dataQuality: 'reference',
     },
     assemblyParts: Math.round(finite(assemblyReport.partsCount)),
-    note: 'P1–P3 细节校核为规则级工程检查，不替代模具厂审图；warn/fail 项需要人工复核，不确定项以 warn 标注，未伪造 pass。',
+    note: '细节校核为规则级工程检查，不替代模具厂审图；警告与失败项需要人工复核，不确定项按警告标注。',
   }
 }

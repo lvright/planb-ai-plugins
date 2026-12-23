@@ -66,10 +66,16 @@ def dxf_texts(dxf_path):
     modelspace = doc.modelspace()
     rows = []
     dim_count = 0
-    for entity in modelspace:
+    # 原生尺寸的匿名块使用图纸坐标，必须与模型空间中的文字一起比对。
+    entities = list(modelspace)
+    for entity in entities:
         kind = entity.dxftype()
         if kind == "DIMENSION":
             dim_count += 1
+            if entity.dxf.layer in ("DIMENSIONS", "DIM"):
+                block = entity.get_geometry_block()
+                if block is not None:
+                    entities.extend(block.query("TEXT MTEXT"))
             continue
         if kind == "TEXT":
             content = entity.plain_text()

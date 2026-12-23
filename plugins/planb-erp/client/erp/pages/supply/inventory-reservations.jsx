@@ -13,6 +13,7 @@ import {
   Kpi, Modal, PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Textarea, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { dateTime, qty, statusLabel } from '../../format.js'
 import { downloadCsv, labelOptions, useLookups } from './kit.jsx'
 
@@ -58,6 +59,8 @@ function stockInfoOf(query, materialId, warehouseId, fallbackUnit) {
 export default function InventoryReservationsPage() {
   const { bootstrap, toast, confirm } = useErp()
   const company = (bootstrap && bootstrap.company) || {}
+  // 预留不涉及会计期间，仅按有效状态与业务写权限决定是否显示调整 / 释放 / 新建
+  const { allow, canWrite } = useActionGate({})
   const lookups = useLookups({ materials: true, warehouses: true })
 
   const [keyword, setKeyword] = useState('')
@@ -235,7 +238,7 @@ export default function InventoryReservationsPage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
-    const list = (Array.isArray(selectedRows) ? selectedRows : []).filter((row) => row.status === 'active')
+    const list = (Array.isArray(selectedRows) ? selectedRows : []).filter((row) => allow({ statuses: ['active'] }, row))
     if (!list.length) return []
     return [{
       key: 'release',
@@ -329,14 +332,17 @@ export default function InventoryReservationsPage() {
     },
     {
       key: 'actions', title: '操作', width: 96, align: 'center', optional: false,
-      render: (row) => (
-        <div onClick={(event) => event.stopPropagation()}>
-          <RowActions items={row.status === 'active' ? [
-            { key: 'adjust', label: '调整数量', onClick: () => openAdjust(row) },
-            { key: 'release', label: '释放预留', danger: true, onClick: () => releaseOne(row) },
-          ] : []} />
-        </div>
-      ),
+      render: (row) => {
+        const visible = allow({ statuses: ['active'] }, row)
+        return (
+          <div onClick={(event) => event.stopPropagation()}>
+            <RowActions items={visible ? [
+              { key: 'adjust', label: '调整数量', onClick: () => openAdjust(row) },
+              { key: 'release', label: '释放预留', danger: true, onClick: () => releaseOne(row) },
+            ] : []} />
+          </div>
+        )
+      },
     },
   ]
 
@@ -349,7 +355,7 @@ export default function InventoryReservationsPage() {
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
             <Button icon="refresh" onClick={() => listQuery.reload()}>刷新</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate}>新建预留</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新建预留</Button> : null}
           </>
         )}
       />
@@ -405,7 +411,7 @@ export default function InventoryReservationsPage() {
           emptyDescription={statusTab === 'released'
             ? '释放后的预留会保留在这里，便于追溯锁库历史。'
             : '为销售订单、生产工单或客户承诺锁定可用库存；可用量 = 现存量 - 有效预留。'}
-          emptyAction={statusTab === '' ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建预留</Button> : undefined}
+          emptyAction={statusTab === '' && canWrite ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建预留</Button> : undefined}
         />
       )}
 

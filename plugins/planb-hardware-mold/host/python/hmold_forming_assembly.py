@@ -698,14 +698,14 @@ def run_forming_assembly(request):
     base.write_json(plan_path, plan)
     files["formingPlan"] = os.path.abspath(plan_path)
     files["machiningPlan"] = os.path.abspath(plan_path)
-    step_out = os.path.join(out_dir, "die-assembly.step")
+    step_out = os.path.join(out_dir, "模具装配.step")
     try:
         base.write_xcaf_assembly_step(cq, components, str(request.get("name") or "forming"), step_out, warnings)
         files["step"] = os.path.abspath(step_out)
     except Exception as exc:
         warnings.append("成形模 XCAF 装配 STEP 导出失败：" + str(exc)[:240])
     solids = [component["shape"] for component in components]
-    stl_path = os.path.join(out_dir, "die-assembly.stl")
+    stl_path = os.path.join(out_dir, "模具装配.stl")
     try:
         base.export_stl(cq, solids, stl_path)
         if os.path.isfile(stl_path):

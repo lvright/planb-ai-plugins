@@ -26,7 +26,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '../../../../..')
 const pluginRoot = path.resolve(here, '../..')
 const require = createRequire(import.meta.url)
-const defaultScene = path.join('/tmp', 'planb-injection-mold-verify-l3', 'workspace', 'mold', 'verify-l3', 'verify-l3.mold')
+const defaultScene = path.join('/tmp', 'planb-injection-mold-verify-l3', 'workspace', 'mold', 'verify-l3', '模具方案.mold')
 const defaultOut = path.join('/tmp', 'planb-injection-mold-ui-shots-l3')
 
 function parseArgs(argv) {

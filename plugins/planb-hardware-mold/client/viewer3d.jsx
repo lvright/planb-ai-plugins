@@ -912,7 +912,7 @@ export function Viewer3D({ scene, docPath = '' }) {
             <div className="fhmold-canvas-fallback" role="status">
               <div className="fhmold-canvas-fallback-title">暂无可显示的 3D 网格</div>
               <div className="fhmold-canvas-fallback-desc">
-                方案 JSON 的 parts 没有有效网格数据；请确认生成方案时开启了 3D 构建，或查看 2D 图纸页签。
+                方案中没有可显示的三维模型；请确认生成方案时开启了三维构建，或查看二维图纸页签。
               </div>
             </div>
           ) : null}
@@ -933,7 +933,7 @@ export function Viewer3D({ scene, docPath = '' }) {
           {parts.length === 0 ? (
             <div className="fhmold-empty" style={{ minHeight: 120 }}>
               <div className="fhmold-empty-title">没有零件</div>
-              <div className="fhmold-empty-desc">方案 JSON 的 parts 为空。</div>
+              <div className="fhmold-empty-desc">方案中没有三维装配零件。</div>
             </div>
           ) : parts.map((part) => {
             const hidden = visibleMap.get(part.id) === false
@@ -1139,7 +1139,7 @@ function buildStepScene(scene, result, mode = 'hardware') {
 }
 
 /**
- * 模具 3D 页：保留原有 Viewer3D 的全部功能，只把预览网格替换为 3d/die-assembly.step 的完整装配网格。
+ * 模具 3D 页：保留原有 Viewer3D 的全部功能，只把预览网格替换为 3d/模具装配.step 的完整装配网格。
  * 模型来自与右侧 STEP 预览同一个文件，因此零件数、颜色、位置与生成 STEP 一致。
  */
 export function Mold3DView({ scene, docPath = '' }) {
@@ -1176,7 +1176,7 @@ export function Mold3DView({ scene, docPath = '' }) {
     return (
       <div className="fhmold-native3d">
         <div className="fhmold-native3d-bar"><span className="fhmold-native3d-title">模具 3D · 正在读取完整 STEP 装配…</span></div>
-        <div className="fhmold-loading"><span className="fhmold-spinner" />解析 3d/die-assembly.step 的完整零件网格</div>
+        <div className="fhmold-loading"><span className="fhmold-spinner" />加载完整装配零件模型</div>
       </div>
     )
   }

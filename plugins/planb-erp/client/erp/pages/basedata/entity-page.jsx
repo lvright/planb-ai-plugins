@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useFocusDetail } from '../../focus.js'
 import { ENTITY_PAGES } from './configs.js'
 import {
   Badge, Button, DataTable, Drawer, EmptyState, ErrorBlock, Field, FormGrid,
@@ -116,6 +117,8 @@ export default function EntityPage(props) {
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
   const [lastGenerated, setLastGenerated] = useState(null)
+  const [focusTarget, setFocusTarget] = useState(0)
+  useFocusDetail(entity, (id) => setFocusTarget(Number(id) || 0))
 
   // 编码留空时按宿主编码规则自动生成；币别等以 code 为主键的实体保持手工编码。
   const autoCode = Boolean(config && config.codeField === 'code' && config.keyField !== 'code')
@@ -140,6 +143,35 @@ export default function EntityPage(props) {
 
   const rows = (listQuery.data && Array.isArray(listQuery.data.rows)) ? listQuery.data.rows : []
   const total = listQuery.data && Number.isFinite(Number(listQuery.data.total)) ? Number(listQuery.data.total) : rows.length
+
+  // 跨页面深链（如追溯里的物料 / 上下游单据）：列表已加载就直接打开该行编辑抽屉，未命中再按主键补取
+  useEffect(() => {
+    if (!config || !focusTarget) return undefined
+    const keyField = config.keyField || 'id'
+    const row = rows.find((item) => Number(item.id) === focusTarget || String(item[keyField]) === String(focusTarget))
+    if (row) {
+      setForm(formValuesOf(config, row, related))
+      setEditing(row)
+      setFormError('')
+      setDrawerOpen(true)
+      setFocusTarget(0)
+      return undefined
+    }
+    if (listQuery.loading) return undefined
+    let alive = true
+    api.get('/basedata/' + apiEntity + '/' + encodeURIComponent(String(focusTarget))).then((data) => {
+      if (!alive) return
+      const fetched = data && data.row
+      if (fetched) {
+        setForm(formValuesOf(config, fetched, related))
+        setEditing(fetched)
+        setFormError('')
+        setDrawerOpen(true)
+      }
+      setFocusTarget(0)
+    }).catch(() => { if (alive) setFocusTarget(0) })
+    return () => { alive = false }
+  }, [focusTarget, rows, listQuery.loading])
 
   if (!config) return <ErrorBlock error={'未知基础资料：' + entity} />
 

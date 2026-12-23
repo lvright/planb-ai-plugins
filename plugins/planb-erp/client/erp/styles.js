@@ -211,8 +211,8 @@ export const STYLE_TEXT = `
   mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
 }
 .erp-tabbar::-webkit-scrollbar { display: none; height: 0; width: 0; }
-.erp-tab-menu { position: fixed; z-index: 95; width: 176px; padding: 5px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-lg); }
-.erp-tab-menu-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 7px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 12px; text-align: left; cursor: pointer; }
+.erp-tab-menu { position: fixed; z-index: 1000; width: 176px; padding: 5px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-lg); max-height: min(420px, calc(100vh - 16px)); overflow-y: auto; }
+.erp-tab-menu-item { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 12px; text-align: left; cursor: pointer; white-space: nowrap; }
 .erp-tab-menu-item:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .erp-tab-menu-item:disabled { color: var(--ink-4); cursor: not-allowed; }
 .erp-tab-menu-hint { font-size: 12px; color: var(--ink-4); margin-left: 8px; }
@@ -1539,7 +1539,7 @@ export const STYLE_TEXT = `
 
 @media print {
   .erp-root { position: fixed !important; inset: 0 !important; height: auto !important; overflow: visible !important; background: #fff !important; }
-  .erp-topbar, .erp-nav, .erp-toolbar, .erp-pagination, .erp-page-actions, .erp-no-print, .erp-table-foot { display: none !important; }
+  .erp-topbar, .erp-nav, .erp-toolbar, .erp-pagination, .erp-page-actions, .erp-no-print, .erp-table-foot, .erp-tab-menu, .erp-date-pop, .erp-search-select-pop { display: none !important; }
   .erp-body, .erp-main, .erp-main-scroll { overflow: visible !important; height: auto !important; padding: 0 !important; }
   .erp-report-paper, .erp-card { border: 0 !important; box-shadow: none !important; padding: 0 !important; }
 }
@@ -1831,4 +1831,147 @@ export const STYLE_TEXT = `
 .erp-wh3d-compass span::before { content: ''; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 8px solid var(--danger); margin-bottom: 2px; }
 .erp-wh3d .erp-wh-legend { gap: 10px; }
 .erp-wh-chip b { flex: 0 0 auto; font-size: 11px; font-weight: 700; color: #fff; background: var(--danger); border-radius: 999px; padding: 1px 6px; line-height: 16px; }
+
+/* 全局打印品牌：Logo + 公司抬头 + 信息项 + 页脚，供财务 / 单据 / 凭证 / 报表 / 生产纸面共用 */
+.erp-print-brand { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 0 0 6px; color: #0f172a; text-align: center; break-inside: avoid; }
+.erp-print-brand-logo { flex: 0 0 auto; display: block; width: auto; height: auto; max-width: 190px; max-height: 48px; object-fit: contain; }
+.erp-print-brand-main { min-width: 0; }
+.erp-print-brand-name { font-size: 16px; font-weight: 700; letter-spacing: 0.08em; line-height: 1.35; overflow-wrap: anywhere; }
+.erp-print-brand-info { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; margin-top: 2px; font-size: 10.5px; line-height: 1.55; color: #555; }
+.erp-print-brand-info span { overflow-wrap: anywhere; }
+.erp-print-brand-footer { margin-top: 10px; padding-top: 6px; border-top: 1px dashed #b6bfca; font-size: 10.5px; line-height: 1.55; color: #555; white-space: pre-line; break-inside: avoid; }
+.erp-fin-print-sheet .erp-print-brand { margin-bottom: 2px; gap: 12px; }
+.erp-fin-print-sheet .erp-print-brand-logo { max-height: 44px; max-width: 170px; }
+.erp-fin-print-sheet .erp-print-brand-name { font-size: 15px; letter-spacing: 0.08em; }
+.erp-fin-print-sheet .erp-print-brand-info { font-size: 10px; gap: 1px 12px; color: #444; }
+.erp-doc-print-company .erp-print-brand { margin-bottom: 0; gap: 12px; }
+.erp-doc-print-company .erp-print-brand-logo { max-height: 52px; max-width: 180px; }
+.erp-doc-print-company .erp-print-brand-name { font-size: 1.4em; letter-spacing: 0.06em; }
+.erp-doc-print-company .erp-print-brand-info { font-size: 0.72em; gap: 2px 12px; margin-top: 3px; color: #555; }
+.erp-doc-print-sheet.is-a5 .erp-print-brand-logo { max-height: 36px; max-width: 120px; }
+.erp-doc-print-sheet.is-a5 .erp-print-brand { gap: 8px; }
+.erp-report-paper .erp-print-brand { margin-bottom: 8px; }
+.erp-report-paper .erp-print-brand-logo { max-height: 44px; max-width: 170px; }
+.erp-report-paper .erp-print-brand-name { font-size: 14.5px; }
+.erp-report-paper .erp-print-brand-info { font-size: 11px; }
+.erp-inspection-report-paper .erp-print-brand { margin-bottom: 6px; }
+.erp-voucher-paper .erp-voucher-brand { padding-right: 150px; }
+.erp-voucher-paper .erp-print-brand-voucher { justify-content: flex-start; text-align: left; gap: 10px; margin-bottom: 4px; }
+.erp-voucher-paper .erp-print-brand-voucher .erp-print-brand-logo { max-height: 38px; max-width: 140px; }
+.erp-voucher-paper .erp-print-brand-voucher .erp-print-brand-name { font-size: 14px; letter-spacing: 0.04em; }
+.erp-voucher-paper .erp-print-brand-voucher .erp-print-brand-info { justify-content: flex-start; font-size: 10.5px; gap: 1px 10px; }
+.erp-voucher-paper .erp-print-brand-footer { margin-top: 10px; }
+.erp-print-brand-left { justify-content: flex-start; text-align: left; }
+.erp-print-brand-left .erp-print-brand-info { justify-content: flex-start; }
+
+/* 打印设置页：Logo 上传、显示开关、公司信息项与实时预览 */
+.erp-print-settings-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: var(--ink-3); }
+.erp-print-settings-meta > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.erp-print-settings-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); gap: 12px; align-items: start; }
+.erp-print-settings-main, .erp-print-settings-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.erp-print-settings-side { position: sticky; top: 12px; }
+.erp-print-settings-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 10px; }
+.erp-print-logo-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-muted); }
+.erp-print-logo-box { flex: 0 0 180px; height: 84px; border: 1px dashed var(--line-strong); border-radius: 8px; background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.erp-print-logo-box.has-logo { border-style: solid; }
+.erp-print-logo-box img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; padding: 6px; box-sizing: border-box; }
+.erp-print-logo-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--ink-3); font-size: 12px; }
+.erp-print-logo-actions { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.erp-print-logo-file { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--success); overflow-wrap: anywhere; }
+.erp-print-logo-error { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--danger); overflow-wrap: anywhere; }
+.erp-print-logo-input { display: none; }
+.erp-print-info-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin-top: 12px; }
+.erp-print-info-row { min-width: 0; }
+.erp-print-info-row.is-span-2 { grid-column: 1 / -1; }
+.erp-print-info-row-head { margin-bottom: 4px; }
+.erp-print-info-row-head .erp-check { font-size: 12px; font-weight: 500; color: var(--ink-2); }
+.erp-print-info-row-hint { margin-top: 3px; font-size: 11px; line-height: 1.5; color: var(--ink-3); overflow-wrap: anywhere; }
+.erp-print-settings-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.erp-print-scope { display: flex; flex-direction: column; gap: 8px; }
+.erp-print-scope > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.65; }
+.erp-print-scope b { color: var(--ink); font-weight: 600; }
+.erp-print-scope span { color: var(--ink-3); }
+.erp-print-preview-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.erp-print-preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface-muted); }
+.erp-print-preview-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.erp-print-preview-sub { margin-top: 2px; font-size: 11.5px; color: var(--ink-3); }
+.erp-print-preview-sheet { margin: 12px; padding: 14px 14px 12px; background: #fff; color: #111; border: 1px solid #dbe2eb; border-radius: 6px; box-shadow: var(--shadow-sm); font-family: "宋体", "SimSun", var(--font-sans); }
+.erp-print-preview-sheet .erp-print-brand { flex-direction: column; justify-content: center; margin-bottom: 8px; gap: 6px; }
+.erp-print-preview-sheet .erp-print-brand-logo { max-height: 34px; max-width: 150px; }
+.erp-print-preview-sheet .erp-print-brand-name { font-size: 13px; letter-spacing: 0.04em; }
+.erp-print-preview-sheet .erp-print-brand-info { font-size: 9.5px; gap: 2px 10px; }
+.erp-print-preview-empty { margin-bottom: 8px; padding: 6px 4px 8px; border-bottom: 1px dashed #cbd5e1; text-align: center; font-size: 11.5px; color: #666; }
+.erp-print-preview-doc-title { margin: 2px 0 8px; text-align: center; font-size: 17px; font-weight: 700; letter-spacing: 0.22em; font-family: "黑体", "SimHei", var(--font-sans); }
+.erp-print-preview-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 8px; font-size: 9.5px; color: #444; }
+.erp-print-preview-table { border-top: 1px solid #7b8794; border-left: 1px solid #7b8794; font-size: 9.5px; }
+.erp-print-preview-tr { display: grid; grid-template-columns: minmax(0, 1.6fr) 58px 88px; border-bottom: 1px solid #aab4c0; }
+.erp-print-preview-tr span { padding: 4px 6px; border-right: 1px solid #aab4c0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.erp-print-preview-tr span:nth-child(2), .erp-print-preview-tr span:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+.erp-print-preview-tr.is-head { background: #eef3f9; font-weight: 600; }
+.erp-print-preview-tr.is-total { background: #e8f1fe; font-weight: 700; }
+.erp-print-preview-footer { margin-top: 10px; padding-top: 5px; font-size: 9px; }
+.erp-print-preview-printtime { margin-top: 4px; text-align: right; font-size: 8.5px; color: #666; }
+.erp-print-company-desc { grid-template-columns: 86px minmax(0, 1fr); }
+.erp-print-company-desc dd { overflow-wrap: anywhere; }
+@container (max-width: 780px) {
+  .erp-print-settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .erp-print-settings-side { position: static; }
+}
+@container (max-width: 560px) {
+  .erp-print-info-list { grid-template-columns: minmax(0, 1fr); }
+  .erp-print-logo-row { flex-direction: column; }
+  .erp-print-logo-box { width: 100%; flex-basis: auto; }
+  .erp-print-scope > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+@media print {
+  .erp-print-brand { break-inside: avoid; }
+  .erp-print-brand-logo { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .erp-print-brand-footer { break-inside: avoid; }
+}
+
+/* 全局日期输入：年-月-日顺序的自定义控件与日历面板（替代原生 date 的 locale 格式） */
+.erp-date-field { display: inline-flex; align-items: center; width: 100%; min-width: 0; height: 32px; box-sizing: border-box; border: 1px solid var(--input); border-radius: 8px; background: var(--surface); color: var(--ink); transition: border-color 130ms ease, box-shadow 130ms ease; }
+.erp-date-field:hover:not(.is-disabled) { border-color: var(--line-strong); }
+.erp-date-field.is-focused, .erp-date-field.is-open { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent); }
+.erp-date-field.is-sm { height: 28px; }
+.erp-date-field.is-disabled { background: var(--surface-muted); color: var(--ink-3); cursor: not-allowed; }
+.erp-date-input { flex: 1 1 auto; min-width: 0; height: 100%; border: 0; background: transparent; padding: 0 0 0 9px; font: inherit; font-size: 14px; color: inherit; outline: none; text-overflow: ellipsis; }
+.erp-date-field.is-sm .erp-date-input { font-size: 12px; padding-left: 8px; }
+.erp-date-input::placeholder { color: var(--ink-4); }
+.erp-date-input:disabled { cursor: not-allowed; }
+.erp-date-trigger { flex: 0 0 auto; width: 26px; height: 100%; padding: 0 6px 0 2px; border: 0; background: transparent; color: var(--ink-3); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 0 8px 8px 0; }
+.erp-date-field.is-sm .erp-date-trigger { width: 24px; padding-right: 5px; }
+.erp-date-trigger:hover:not(:disabled) { color: var(--accent); }
+.erp-date-trigger:focus-visible { outline: none; color: var(--accent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ring) 45%, transparent); }
+.erp-date-trigger:disabled { cursor: not-allowed; opacity: .55; }
+.erp-toolbar .erp-date-field { height: 32px; }
+.erp-toolbar .erp-date-input { font-size: 14px; }
+.erp-filter-row .erp-date-field { width: 160px; }
+.erp-voucher-date .erp-date-field { width: 132px; height: 30px; }
+.erp-voucher-date .erp-date-input { font-size: 12px; padding-left: 7px; }
+.erp-voucher-date .erp-date-trigger { width: 23px; padding-right: 4px; }
+.erp-date-pop { position: fixed; z-index: 1200; box-sizing: border-box; padding: 10px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow-lg); color: var(--ink); font-size: 12px; user-select: none; }
+.erp-date-pop-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.erp-date-nav { flex: 0 0 auto; width: 26px; height: 26px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.erp-date-nav:hover { background: var(--surface-muted); border-color: var(--line); color: var(--ink); }
+.erp-date-select { height: 26px; border: 1px solid var(--input); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 12px; padding: 0 4px; outline: none; }
+.erp-date-select:focus { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 40%, transparent); }
+.erp-date-select.is-year { flex: 1 1 auto; min-width: 0; }
+.erp-date-select.is-month { flex: 0 0 68px; width: 68px; }
+.erp-date-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin: 4px 0 2px; }
+.erp-date-weekdays span { height: 22px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--ink-3); }
+.erp-date-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.erp-date-day { height: 30px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.erp-date-day:hover:not(:disabled) { background: var(--surface-muted); color: var(--ink); }
+.erp-date-day.is-outside { color: var(--ink-4); }
+.erp-date-day.is-today { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent-strong); font-weight: 600; }
+.erp-date-day.is-selected { background: var(--accent); color: #fff; font-weight: 600; box-shadow: none; }
+.erp-date-day.is-selected:hover:not(:disabled) { background: var(--accent-strong); color: #fff; }
+.erp-date-day:disabled { opacity: .35; cursor: not-allowed; }
+.erp-date-day:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 55%, transparent); }
+.erp-date-pop-foot { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.erp-date-link { border: 0; background: transparent; padding: 2px 0; font-size: 12px; color: var(--ink-3); cursor: pointer; }
+.erp-date-link:hover { color: var(--ink); }
+.erp-date-link.is-primary { color: var(--accent-strong); font-weight: 500; }
+.erp-date-pop-hint { margin-left: auto; font-size: 11px; color: var(--ink-4); }
 `

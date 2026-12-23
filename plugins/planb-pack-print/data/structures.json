@@ -1,6 +1,6 @@
 {
   "schema": "planb-pack/structures/v1",
-  "updated": "2026-12-10",
+  "updated": "2026-12-18",
   "sourceNotes": [
     "结构命名与闭合方式参考 FEFCO/ECMA 常用盒型；参数是工程估算与常见刀模做法，不是标准原文或供应商图纸。",
     "所有尺寸默认按外尺寸输入；带 t 的公式使用纸板标称厚度，实际生产需按压痕、刀模与材料回弹复核。",
@@ -37,7 +37,7 @@
           "lipMaxMm": 14,
           "lipWidthRatio": 0.72,
           "lipCornerMm": 2,
-          "foldDeg": 180
+          "foldDeg": 90
         },
         "dust": {
           "depthRatio": 0.9,
@@ -109,7 +109,7 @@
           "lipMaxMm": 14,
           "lipWidthRatio": 0.72,
           "lipCornerMm": 2,
-          "foldDeg": 180
+          "foldDeg": 90
         },
         "dust": {
           "depthRatio": 0.9,
@@ -227,8 +227,8 @@
         }
       },
       "reference": {
-        "blankFormula": "flatWidth = 2L + 2W + joint; flatHeight = D + W",
-        "note": "长摇盖深度约 W/2，短摇盖约 L/2；箱高与长宽比需做堆码校核。"
+        "blankFormula": "flatHeight = D + 2 × max(major, minor)",
+        "note": "主摇盖与短摇盖的伸出量按半箱宽扣间隙。"
       },
       "knownSample": {
         "lengthMm": 400,
@@ -237,11 +237,11 @@
         "boardThicknessMm": 3,
         "expected": {
           "flatWidthMm": 1425,
-          "flatHeightMm": 600
+          "flatHeightMm": 596
         }
       },
       "notes": [
-        "长摇盖深度按盒宽一半；短摇盖按盒长一半并留 2 mm 间隙。"
+        "主摇盖与短摇盖的伸出量按半箱宽扣间隙。"
       ]
     },
     {
@@ -276,6 +276,241 @@
       "notes": [
         "四墙折起后为开口结构，无顶盖；墙角为对接缝，纸厚与压痕位置影响缝隙。"
       ]
+    },
+    {
+      "id": "hsc",
+      "name": "半开槽无盖箱",
+      "code": "HSC",
+      "standard": "半开槽无盖箱 · 工程参考",
+      "family": "corrugated",
+      "closure": "slotted",
+      "dimensionBasis": "outside",
+      "features": {
+        "glue": {
+          "widthRatio": 0.08,
+          "minMm": 25,
+          "maxMm": 40,
+          "cornerCutMm": 2
+        },
+        "tuck": null,
+        "dust": null,
+        "major": {
+          "depthRatio": 0.5,
+          "chamferMm": 2,
+          "gapMm": 2
+        },
+        "minor": {
+          "depthRatio": 0.5,
+          "insetRatio": 0.04,
+          "gapMm": 2
+        },
+        "panel": {
+          "cornerReliefMm": 0
+        }
+      },
+      "reference": {
+        "note": "顶部敞开，底部两对摇盖，适合周转与展示。"
+      }
+    },
+    {
+      "id": "fol",
+      "name": "全叠盖瓦楞箱",
+      "code": "FOL",
+      "standard": "全叠盖瓦楞箱 · 工程参考",
+      "family": "corrugated",
+      "closure": "slotted",
+      "dimensionBasis": "outside",
+      "features": {
+        "glue": {
+          "widthRatio": 0.08,
+          "minMm": 25,
+          "maxMm": 40,
+          "cornerCutMm": 2
+        },
+        "tuck": null,
+        "dust": null,
+        "major": {
+          "depthRatio": 1,
+          "chamferMm": 2,
+          "gapMm": 2
+        },
+        "minor": {
+          "depthRatio": 0.5,
+          "insetRatio": 0.04,
+          "gapMm": 2
+        },
+        "panel": {
+          "cornerReliefMm": 0
+        }
+      },
+      "reference": {
+        "note": "前后主摇盖接近全宽，先内后外覆盖短摇盖。"
+      }
+    },
+    {
+      "id": "three-side-seal",
+      "name": "三边封平袋",
+      "code": "THREE-SIDE-SEAL",
+      "standard": "三边封平袋 · 工程参考",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "dimensionBasis": "lay-flat",
+      "features": {
+        "seal": true
+      },
+      "reference": {
+        "note": "单膜底折，两侧热封与顶封，无底褶。"
+      }
+    },
+    {
+      "id": "pillow",
+      "name": "背封枕袋",
+      "code": "PILLOW",
+      "standard": "背封枕袋 · 工程参考",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "dimensionBasis": "lay-flat",
+      "features": {
+        "seal": true
+      },
+      "reference": {
+        "note": "单膜卷筒，背部鳍封与两端横封。"
+      }
+    },
+    {
+      "id": "stand-up",
+      "name": "插底自立袋",
+      "code": "STAND-UP",
+      "standard": "插底自立袋 · 工程参考",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "dimensionBasis": "lay-flat",
+      "features": {
+        "seal": true
+      },
+      "reference": {
+        "note": "单膜折入底褶，底深为完全展开尺寸。"
+      }
+    },
+    {
+      "id": "side-gusset",
+      "name": "侧风琴背封袋",
+      "code": "SIDE-GUSSET",
+      "standard": "侧风琴背封袋 · 工程参考",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "dimensionBasis": "lay-flat",
+      "features": {
+        "seal": true
+      },
+      "reference": {
+        "note": "左右各折入半侧深，背封和端封。"
+      }
+    },
+    {
+      "id": "zipper-pouch",
+      "name": "拉链自立袋",
+      "code": "ZIPPER-POUCH",
+      "standard": "拉链自立袋 · 工程参考",
+      "family": "flexible",
+      "closure": "heat-seal",
+      "dimensionBasis": "lay-flat",
+      "features": {
+        "seal": true
+      },
+      "reference": {
+        "note": "插底结构，双面拉链带和易撕定位。"
+      }
+    },
+    {
+      "id": "roll-label",
+      "name": "圆角矩形不干胶标签",
+      "code": "ROLL-LABEL",
+      "standard": "圆角矩形不干胶标签 · 工程参考",
+      "family": "label",
+      "closure": "kiss-cut",
+      "dimensionBasis": "finished",
+      "features": {
+        "panels": 1
+      },
+      "reference": {
+        "note": "底纸连续，面材半穿模切，圆角半径可调。"
+      }
+    },
+    {
+      "id": "round-label",
+      "name": "圆形或椭圆不干胶标签",
+      "code": "ROUND-LABEL",
+      "standard": "圆形或椭圆不干胶标签 · 工程参考",
+      "family": "label",
+      "closure": "kiss-cut",
+      "dimensionBasis": "finished",
+      "features": {
+        "panels": 1
+      },
+      "reference": {
+        "note": "长宽为两轴直径，等径时生成圆形半穿线。"
+      }
+    },
+    {
+      "id": "flyer",
+      "name": "单张宣传单",
+      "code": "FLYER",
+      "standard": "单张宣传单 · 工程参考",
+      "family": "commercial",
+      "closure": "trim",
+      "dimensionBasis": "finished",
+      "features": {
+        "panels": 1
+      },
+      "reference": {
+        "note": "成品长宽，四边裁切，支持双面印刷。"
+      }
+    },
+    {
+      "id": "card",
+      "name": "圆角卡片",
+      "code": "CARD",
+      "standard": "圆角卡片 · 工程参考",
+      "family": "commercial",
+      "closure": "trim",
+      "dimensionBasis": "finished",
+      "features": {
+        "panels": 1
+      },
+      "reference": {
+        "note": "成品长宽，按指定圆角裁切。"
+      }
+    },
+    {
+      "id": "bifold",
+      "name": "对折宣传页",
+      "code": "BIFOLD",
+      "standard": "对折宣传页 · 工程参考",
+      "family": "commercial",
+      "closure": "trim",
+      "dimensionBasis": "finished",
+      "features": {
+        "panels": 2
+      },
+      "reference": {
+        "note": "折后单页尺寸，展开两联，中央折线。"
+      }
+    },
+    {
+      "id": "z-fold",
+      "name": "风琴三折页",
+      "code": "Z-FOLD",
+      "standard": "风琴三折页 · 工程参考",
+      "family": "commercial",
+      "closure": "trim",
+      "dimensionBasis": "finished",
+      "features": {
+        "panels": 3
+      },
+      "reference": {
+        "note": "折后单页尺寸，展开三等联，两道反向折线。"
+      }
     }
   ]
 }

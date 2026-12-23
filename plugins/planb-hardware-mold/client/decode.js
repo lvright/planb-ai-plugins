@@ -1276,30 +1276,29 @@ function markProfilePunches(scene) {
 
 export function decodeScene(input) {
   if (input === null || input === undefined) {
-    throw new HardwareSceneError('方案文件内容为空', '请确认 .hmold 文件已生成并被正确打开。', 'empty')
+    throw new HardwareSceneError('方案文件内容为空', '请确认五金模具方案文件已生成并被正确打开。', 'empty')
   }
   let data = input
   if (typeof input === 'string') {
     const source = input.trim()
-    if (!source) throw new HardwareSceneError('方案文件内容为空', '请重新生成 .hmold 文件后再打开。', 'empty')
+    if (!source) throw new HardwareSceneError('方案文件内容为空', '请重新生成五金模具方案后再打开。', 'empty')
     try {
       data = JSON.parse(source)
-    } catch (error) {
+    } catch {
       throw new HardwareSceneError(
-        '方案文件不是合法的 JSON',
-        '文件可能在传输或保存时被截断；请重新生成，或检查 ' + (error instanceof Error ? error.message : String(error)),
+        '方案文件内容格式不正确',
+        '文件可能不完整或已损坏，请重新生成五金模具方案后再打开。',
         'not-json',
       )
     }
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new HardwareSceneError('方案文件结构不正确', '顶层必须是 JSON 对象。', 'not-object')
+    throw new HardwareSceneError('方案文件结构不完整', '请重新生成五金模具方案后再打开。', 'not-object')
   }
-  const actualSchema = typeof data.schema === 'string' ? data.schema : '（缺失）'
   if (data.schema !== SCENE_SCHEMA) {
     throw new HardwareSceneError(
-      '不是 planb-hardware-mold 方案文件',
-      '期望 schema ' + SCENE_SCHEMA + '，实际为 ' + actualSchema + '。请用 hardware_scheme_generate 重新生成 .hmold 方案。',
+      '不是有效的五金模具方案文件',
+      '方案文件版本不兼容，请重新生成五金模具方案后再打开。',
       'schema',
     )
   }

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "planb-office",
   "name": "Office 文档",
-  "version": "0.2.0",
-  "description": "零安装依赖的 Office 文档插件：Word/Excel 直写 OOXML，PowerPoint 用内置版式引擎生成可编辑 PPTX；不需要 Office 或 LibreOffice。",
+  "version": "0.4.0",
+  "description": "零安装依赖的 Office 文档插件：Word/Excel/PDF 生成，以及 PowerPoint 内容驱动编排、自由画布和原生编辑；不需要 Office 或 LibreOffice。",
   "author": "iuniva",
   "icon": "file-text",
   "accent": "blue",
@@ -27,10 +27,10 @@
   "configFields": [
     {
       "key": "font",
-      "label": "Word 正文字体",
+      "label": "Office 中文字体",
       "type": "text",
       "default": "Microsoft YaHei",
-      "description": "写入 docx 的 ascii / eastAsia 字体；Windows 与装了 Office 的 macOS 一般都有。"
+      "description": "用于 Word、Excel 和 PowerPoint，PDF 使用独立的字体映射。"
     },
     {
       "key": "author",

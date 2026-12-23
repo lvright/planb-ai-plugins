@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-cadquery",
   "name": "CAD 图纸生成（planb_cad）",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "CADQuery 脚本 → STEP/STL/2D 工程图；图纸/图片确定性重建。直接写入当前工作区 cad/。",
   "author": "iuniva",
   "icon": "ruler",

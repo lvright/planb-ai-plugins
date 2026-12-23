@@ -72,7 +72,7 @@ function buildLocalScript(kind, params) {
     lines.push('pin = cq.Workplane("YZ").circle(' + (pin / 2) + ').extrude(' + leafLength + ').translate((-' + (leafLength / 2) + ', 0, ' + (thickness / 2) + '))')
     lines.push('result = leafA.union(leafB).union(pin)')
   } else {
-    throw new Error('unsupported local CAD template: ' + kind)
+    throw new Error('不支持的本地建模模板，请从工具说明中选择可用类型。')
   }
   lines.push('result = result')
   return lines.join('\n')

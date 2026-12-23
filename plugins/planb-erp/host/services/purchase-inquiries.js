@@ -211,6 +211,7 @@ export function getPurchaseInquiry(db, id) {
 function saveInquiry(db, body, existingId) {
   const date = documentDate(body)
   const period = periodOfDate(date)
+  assertPeriodOpen(db, period)
   const buyer = text(body && body.buyer)
   if (!buyer) throw new Error('请填写采购员。')
   const inputs = lineInputs(body.lines, '采购询价单')
@@ -270,6 +271,7 @@ export function deletePurchaseInquiry(db, id) {
   const inquiry = mustRow(db, 'purchase_inquiries', id, '采购询价单')
   if (inquiry.status === 'converted') throw new Error('采购询价单已转采购订单，不能删除。')
   if (inquiry.status !== 'draft') throw new Error('只有草稿状态的采购询价单可以删除。')
+  assertPeriodOpen(db, inquiry.period)
   transaction(db, () => {
     run(db, 'DELETE FROM purchase_inquiry_quotes WHERE inquiry_id = ?', [inquiry.id])
     run(db, 'DELETE FROM purchase_inquiry_lines WHERE inquiry_id = ?', [inquiry.id])
@@ -283,6 +285,7 @@ export function sendPurchaseInquiry(db, id) {
   if (inquiry.status === 'inquiry') throw new Error('采购询价单已发送，正在询价中。')
   if (inquiry.status !== 'draft') throw new Error('只有草稿状态的采购询价单可以发送。')
   if (!linesOf(db, inquiry.id).length) throw new Error('采购询价单没有物料行，不能发送。')
+  assertPeriodOpen(db, inquiry.period)
   run(db, 'UPDATE purchase_inquiries SET status = ?, updated_at = ? WHERE id = ?', ['inquiry', nowStamp(), inquiry.id])
   return detailOf(db, inquiry.id)
 }
@@ -297,6 +300,7 @@ export function savePurchaseInquiryQuotes(db, id, body = {}) {
   if (inquiry.status === 'selected') throw new Error('已选定供应商，不能再修改报价。')
   if (inquiry.status === 'converted') throw new Error('询价单已转采购订单，不能录入报价。')
   if (inquiry.status === 'cancelled') throw new Error('已作废的询价单不能录入报价。')
+  assertPeriodOpen(db, inquiry.period)
   const supplier = mustRow(db, 'suppliers', body.supplier_id, '供应商')
   const lines = linesOf(db, inquiry.id)
   if (!lines.length) throw new Error('采购询价单没有物料行，不能录入报价。')
@@ -432,6 +436,7 @@ export function selectPurchaseInquirySupplier(db, id, body = {}) {
   if (inquiry.status === 'draft') throw new Error('询价单尚未发送，不能选定供应商。')
   if (inquiry.status === 'converted') throw new Error('询价单已转采购订单，不能重新选定供应商。')
   if (inquiry.status === 'cancelled') throw new Error('已作废的询价单不能选定供应商。')
+  assertPeriodOpen(db, inquiry.period)
   const supplier = mustRow(db, 'suppliers', body.supplier_id, '供应商')
   const lines = linesOf(db, inquiry.id)
   if (!lines.length) throw new Error('采购询价单没有物料行，不能选定供应商。')
@@ -454,6 +459,7 @@ export function cancelPurchaseInquiry(db, id) {
   const inquiry = mustRow(db, 'purchase_inquiries', id, '采购询价单')
   if (inquiry.status === 'converted') throw new Error('采购询价单已转采购订单，不能作废。')
   if (inquiry.status === 'cancelled') throw new Error('采购询价单已作废。')
+  assertPeriodOpen(db, inquiry.period)
   run(db, 'UPDATE purchase_inquiries SET status = ?, updated_at = ? WHERE id = ?', ['cancelled', nowStamp(), inquiry.id])
   return detailOf(db, inquiry.id)
 }

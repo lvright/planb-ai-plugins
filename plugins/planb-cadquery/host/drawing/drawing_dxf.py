@@ -18,8 +18,10 @@ import tempfile
 import time
 import traceback
 
+from drawing_units import UNIT_TO_MM, dimension_ratio, drawing_scale, unit_factor
+from drawing_curves import circle_segments, curve_points
+
 MARKER = "PLANB_DXF_RESULT "
-UNIT_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 10: 914.4}
 
 
 def clean(value):
@@ -61,97 +63,8 @@ def convert_dwg(source, workdir):
     )
 
 
-def bulge_points(start, end, bulge):
-    """
-    把带 bulge 的圆弧段采样成折线（含起止点）
-    """
-    ax, ay = float(start[0]), float(start[1])
-    bx, by = float(end[0]), float(end[1])
-    if abs(float(bulge or 0)) < 1e-9 or math.hypot(bx - ax, by - ay) <= 1e-12:
-        return [(ax, ay), (bx, by)]
-    try:
-        from ezdxf.math import bulge_to_arc
-        center, start_angle, end_angle, radius = bulge_to_arc((ax, ay), (bx, by), float(bulge))
-    except Exception:
-        return [(ax, ay), (bx, by)]
-    if radius <= 0:
-        return [(ax, ay), (bx, by)]
-    sweep = end_angle - start_angle
-    while sweep <= 0:
-        sweep += 2 * math.pi
-    steps = max(4, int(abs(sweep) / (math.pi / 16.0)))
-    return [
-        (center[0] + radius * math.cos(start_angle + sweep * index / steps),
-         center[1] + radius * math.sin(start_angle + sweep * index / steps))
-        for index in range(steps + 1)
-    ]
-
-
-def polyline_points(vertices, closed):
-    """
-    [(x, y, bulge)] -> 展开圆弧后的折线点
-    """
-    if not vertices:
-        return []
-    count = len(vertices)
-    points = [(float(vertices[0][0]), float(vertices[0][1]), 0.0)]
-    for index, (x, y, bulge) in enumerate(vertices):
-        if index + 1 < count:
-            nx, ny = float(vertices[index + 1][0]), float(vertices[index + 1][1])
-        elif closed and count >= 2:
-            nx, ny = float(vertices[0][0]), float(vertices[0][1])
-        else:
-            break
-        if abs(float(bulge or 0)) > 1e-9:
-            arc = bulge_points((float(x), float(y)), (nx, ny), bulge)
-            points.extend((px, py, 0.0) for px, py in arc[1:])
-        elif index + 1 < count:
-            points.append((nx, ny, 0.0))
-    return points
-
-
-def entity_points(entity):
-    kind = entity.dxftype()
-    points = []
-    try:
-        if kind == "LINE":
-            points = [entity.dxf.start, entity.dxf.end]
-        elif kind == "LWPOLYLINE":
-            points = polyline_points(list(entity.get_points("xyb")), bool(entity.closed))
-        elif kind == "POLYLINE":
-            points = polyline_points([
-                (vertex.dxf.location.x, vertex.dxf.location.y, getattr(vertex.dxf, "bulge", 0.0))
-                for vertex in entity.vertices
-            ], bool(entity.is_closed))
-        elif kind == "CIRCLE":
-            center, radius = entity.dxf.center, entity.dxf.radius
-            # 25 点：末点回到起点，栅格描边时才会闭合
-            for index in range(25):
-                angle = 2 * math.pi * index / 24
-                points.append((center.x + radius * math.cos(angle), center.y + radius * math.sin(angle), center.z))
-        elif kind == "ARC":
-            center, radius = entity.dxf.center, entity.dxf.radius
-            start, end = math.radians(entity.dxf.start_angle), math.radians(entity.dxf.end_angle)
-            sweep = (end - start) % (2 * math.pi)
-            samples = max(6, int(abs(sweep) / (math.pi / 8)))
-            for index in range(samples + 1):
-                angle = start + sweep * index / samples
-                points.append((center.x + radius * math.cos(angle), center.y + radius * math.sin(angle), center.z))
-        elif kind == "ELLIPSE":
-            center = entity.dxf.center
-            major = entity.dxf.major_axis
-            ratio = entity.dxf.ratio
-            for index in range(25):
-                angle = 2 * math.pi * index / 24
-                x = center.x + major.x * math.cos(angle) - major.y * ratio * math.sin(angle)
-                y = center.y + major.y * math.cos(angle) + major.x * ratio * math.sin(angle)
-                points.append((x, y, center.z))
-        elif kind == "SPLINE":
-            points = list(entity.flattening(0.2))
-        elif kind == "LEADER":
-            points = list(entity.vertices)
-    except Exception:
-        return []
+def entity_points(entity, unit_to_mm=1.0):
+    points, closed = curve_points(entity, unit_to_mm)
     return [(float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0) for p in points]
 
 
@@ -163,7 +76,7 @@ def entity_box(points):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def hatch_region(entity):
+def hatch_region(entity, unit_to_mm):
     """
     HATCH 边界 -> 世界坐标面域（外边界 − 孤岛），用于剖面/厚度语义
     """
@@ -174,7 +87,7 @@ def hatch_region(entity):
         return None
     polygons = []
     for path in sub_paths:
-        points = [(float(point[0]), float(point[1])) for point in path.flattening(0.2)]
+        points = [(float(point[0]), float(point[1])) for point in path.flattening(0.01 / unit_to_mm)]
         if len(points) >= 2 and points[0] == points[-1]:
             points = points[:-1]
         if len(points) >= 3:
@@ -243,7 +156,8 @@ def loop_circle_candidates(geometry, factor):
         if item["kind"] == "CIRCLE":
             continue
         points = item["points"]
-        rounded = [(round(point[0], 1), round(point[1], 1)) for point in points]
+        rounded = [(round(point[0] * factor, 3) / factor, round(point[1] * factor, 3) / factor)
+                   for point in points]
         for a, b in zip(rounded, rounded[1:]):
             if a != b:
                 graph.add_edge(a, b)
@@ -333,7 +247,7 @@ def internal_pockets(loops, silhouette_points, x0, y0, x1, y1, factor):
     height_mm = (y1 - y0) * factor
     if width_mm <= 0 or height_mm <= 0 or not silhouette_points:
         return []
-    scale = 4.0
+    scale = min(4.0, 4096.0 / max(width_mm, height_mm))
     pad = 3
     width_px = max(8, int(round(width_mm * scale))) + 2 * pad
     height_px = max(8, int(round(height_mm * scale))) + 2 * pad
@@ -364,7 +278,7 @@ def internal_pockets(loops, silhouette_points, x0, y0, x1, y1, factor):
         for (x1v, y1v), (x2v, y2v) in zip(points, points[1:] + points[:1]):
             area += x1v * y2v - x2v * y1v
         area = abs(area) / 2
-        if area < max(3.0, outer_area * 0.01) or area > outer_area * 0.55:
+        if area < 0.5 or area > outer_area * 0.55:
             continue
         min_distance = 1e9
         inside = True
@@ -374,10 +288,10 @@ def internal_pockets(loops, silhouette_points, x0, y0, x1, y1, factor):
                 inside = False
                 break
             min_distance = min(min_distance, distance)
-        if not inside or min_distance < 1.5:
+        if not inside or min_distance < 0.1:
             continue
-        approx = cv2.approxPolyDP(np.array([[int(round(px * scale)) + pad, int(round(py * scale)) + pad] for px, py in points], dtype=np.int32), max(0.3, 0.004 * len(points)), True)
-        polygon = [[round((px - pad) / scale, 3), round((py - pad) / scale, 3)] for px, py in approx.reshape(-1, 2)]
+        # 栅格只判定包含关系，切割路径使用原始坐标，避免四分之一毫米的量化。
+        polygon = [[round(px, 4), round(py, 4)] for px, py in points]
         if len(polygon) >= 3:
             pockets.append({"pointsMm": polygon, "areaMm2": round(area, 3), "source": "inner-loop"})
     return pockets
@@ -396,7 +310,7 @@ def raster_profile_holes(points_list, x0, y0, x1, y1, factor):
     height_mm = (y1 - y0) * factor
     if width_mm <= 0 or height_mm <= 0:
         return None, []
-    scale = min(6.0, max(1.0, 1600.0 / max(width_mm, height_mm)))
+    scale = min(6.0, 4096.0 / max(width_mm, height_mm), max(1.0, 1600.0 / max(width_mm, height_mm)))
     pad = 3  # 留边：外形紧贴视图边界时，描边/膨胀不会被画布裁掉
     px_w = max(8, int(round(width_mm * scale))) + 2 * pad
     px_h = max(8, int(round(height_mm * scale))) + 2 * pad
@@ -694,6 +608,7 @@ def circle_loop(circle, factor, samples=48):
         radius_unit = float(circle.get("radius") or 0) / max(factor, 1e-9)
     if radius_unit <= 0:
         return None
+    samples = circle_segments(radius_unit * factor, samples)
     cx = float(circle.get("xUnit") or 0)
     cy = float(circle.get("yUnit") or 0)
     points = [
@@ -774,7 +689,7 @@ def union_loops_profile(loops, x0, y0, x1, y1, factor):
     height_mm = (y1 - y0) * factor
     if width_mm <= 0 or height_mm <= 0:
         return None
-    scale = min(8.0, max(1.0, 1600.0 / max(width_mm, height_mm)))
+    scale = min(8.0, 4096.0 / max(width_mm, height_mm), max(1.0, 1600.0 / max(width_mm, height_mm)))
     pad = 3  # 留边，避免贴边的外轮廓被画布裁切
     px_w = max(8, int(round(width_mm * scale))) + 2 * pad
     px_h = max(8, int(round(height_mm * scale))) + 2 * pad
@@ -817,7 +732,7 @@ def hatch_material_model(regions, profile_points):
     ys = [float(point[1]) for point in profile_points]
     width_mm = max(max(xs) - min(xs), 1e-6)
     height_mm = max(max(ys) - min(ys), 1e-6)
-    scale = min(4.0, max(1.0, 1200.0 / max(width_mm, height_mm)))
+    scale = min(4.0, 4096.0 / max(width_mm, height_mm), max(1.0, 1200.0 / max(width_mm, height_mm)))
     pad = 4
     px_w = max(8, int(round(width_mm * scale))) + 2 * pad
     px_h = max(8, int(round(height_mm * scale))) + 2 * pad
@@ -904,6 +819,25 @@ def hatch_material_model(regions, profile_points):
     }
 
 
+def model_profile(view):
+    """
+    视图图像以左上角为原点，实体草绘以左下角为原点，保留原视图供审计
+    """
+    height = float(view["heightMm"])
+
+    def model_points(points):
+        return [[float(x), round(height - float(y), 6)] for x, y in points]
+
+    result = dict(view)
+    result["profilePointsMm"] = model_points(view.get("profilePointsMm") or [])
+    for name in ("holes", "holeCandidates", "circles"):
+        result[name] = [dict(hole, y=round(height - float(hole["y"]), 6))
+                        for hole in view.get(name) or []]
+    result["pockets"] = [dict(item, pointsMm=model_points(item.get("pointsMm") or []))
+                         for item in view.get("pockets") or []]
+    return result
+
+
 def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=None):
     source = os.path.abspath(path)
     warnings = []
@@ -924,9 +858,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
             cleanup["snapped"]["moved"], cleanup["snapped"]["maxMovedMm"]))
     msp = doc.modelspace()
     units = doc.header.get("$INSUNITS")
-    unit_to_mm = UNIT_TO_MM.get(units, 1.0)
-    if units is None:
-        warnings.append("DXF 未声明单位，按 mm 处理；请核对比例")
+    unit_to_mm = unit_factor(units, warnings)
     geometry = []
     texts = []
     dimensions = []
@@ -940,7 +872,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
         layer = getattr(entity.dxf, "layer", "")
         layer_counts[layer] = layer_counts.get(layer, 0) + 1
         if kind == "HATCH":
-            region = hatch_region(entity)
+            region = hatch_region(entity, unit_to_mm)
             if region is not None:
                 hatches.append(region)
             continue
@@ -982,7 +914,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
         excluded_layer = str(layer).upper() in ("FRAME", "TITLE", "NOTES", "DIM", "DIMENSION", "HATCH")
         if kind == "CIRCLE":
             try:
-                center = entity.dxf.center
+                center = entity.ocs().to_wcs(entity.dxf.center)
                 native_circles.append({
                     "xUnit": float(center[0]), "yUnit": float(center[1]),
                     "radiusUnit": float(entity.dxf.radius),
@@ -992,18 +924,21 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
                 pass
         if kind == "DIMENSION":
             try:
-                measurement = float(entity.get_measurement())
-                p2 = entity.dxf.defpoint2
-                p3 = entity.dxf.defpoint3
-                distance = math.hypot(p3[0] - p2[0], p3[1] - p2[1])
-                dimensions.append({"value": measurement, "distance": distance, "x": float(entity.dxf.defpoint[0]), "y": float(entity.dxf.defpoint[1]), "layer": layer})
-            except Exception:
-                pass
-            points = entity_points(entity)
-        else:
-            if excluded_layer:
-                continue
-            points = entity_points(entity)
+                ratio = dimension_ratio(entity, unit_to_mm)
+                if ratio:
+                    dimensions.append({"value": abs(float(entity.get_measurement())), "ratio": ratio,
+                                       "x": float(entity.dxf.defpoint[0]), "y": float(entity.dxf.defpoint[1]),
+                                       "layer": layer})
+            except Exception as exc:
+                warnings.append("尺寸读取失败，%s" % str(exc)[:120])
+            continue
+        if excluded_layer:
+            continue
+        try:
+            points = entity_points(entity, unit_to_mm)
+        except Exception as exc:
+            warnings.append("图元 %s 读取失败，%s" % (kind, str(exc)[:100]))
+            continue
         if points and not excluded_layer:
             box = entity_box(points)
             if box:
@@ -1012,6 +947,8 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
                     closed = bool(entity.closed)
                 elif kind == "POLYLINE":
                     closed = bool(entity.is_closed)
+                elif kind in ("SPLINE", "ELLIPSE"):
+                    closed = math.dist(points[0], points[-1]) * unit_to_mm <= 1e-5
                 geometry.append({
                     "kind": kind, "layer": layer, "box": box, "points": points, "closed": closed,
                 })
@@ -1019,43 +956,21 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
         warnings.append("块引用 INSERT：" + str(insert_count) + " 个；块属性/块文字已尝试展开" + ("，失败 " + str(block_text_failures) + " 次" if block_text_failures else ""))
     if not geometry:
         raise RuntimeError("DXF 模型空间没有可识别几何实体")
-    # 比例：每个图纸单位对应的真实毫米数
-    ratios = []
-    for dim in dimensions:
-        if dim["distance"] > 0.5 and dim["value"] > 0:
-            ratio = dim["value"] / dim["distance"]
-            if 0.01 <= ratio <= 200:
-                ratios.append(ratio)
-    ratios.sort()
-    scale_ratio = ratios[len(ratios) // 2] if ratios else 1.0
+    scale_ratio, source_type, ratios, title = drawing_scale(dimensions, texts, warnings)
     factor = unit_to_mm * scale_ratio
     calibration = {
-        "source": "dimensions" if ratios else "units",
+        "source": source_type,
         "dimensionSamples": len(ratios),
-        "realPerUnit": round(factor, 6),
+        "realPerUnit": factor,
         "unitToMm": unit_to_mm,
-        "scaleRatio": round(scale_ratio, 6),
+        "insunits": units,
+        "scaleRatio": scale_ratio,
+        "requiresReview": units not in UNIT_TO_MM or source_type in ("mixed", "title"),
     }
-    if not ratios:
+    if title:
+        calibration["drawingScale"] = title
+    if source_type == "units":
         warnings.append("没有可用的 DIMENSION 标定，比例按单位换算；建议人工核对")
-    # 标题文本里的图纸比例（2:1 / 1:2），仅在尺寸标注无法标定时使用
-    drawing_scale_text = ""
-    drawing_scale = 1.0
-    if not ratios:
-        for text_item in texts:
-            match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)", text_item.get("text") or "")
-            if match:
-                try:
-                    drawing_scale = float(match.group(2)) / float(match.group(1))
-                except (ValueError, ZeroDivisionError):
-                    drawing_scale = 1.0
-                drawing_scale_text = match.group(1) + ":" + match.group(2)
-                break
-        if drawing_scale != 1.0:
-            factor *= drawing_scale
-            calibration["drawingScale"] = drawing_scale_text
-            calibration["realPerUnit"] = round(factor, 6)
-            warnings.append("比例来自标题栏：" + drawing_scale_text)
     # 实体扫描阶段还没有 factor，圆候选统一在这里换算到 mm
     for circle in native_circles:
         circle["x"] = circle["xUnit"] * factor
@@ -1078,16 +993,16 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
     span_x = max(box[2] for box in (item["box"] for item in geometry)) - min(box[0] for box in (item["box"] for item in geometry))
     span_y = max(box[3] for box in (item["box"] for item in geometry)) - min(box[1] for box in (item["box"] for item in geometry))
     span = max(span_x, span_y, 1e-6)
-    pad = max(span * 0.006, 0.5)
+    pad = max(span * 0.006, 0.5 / factor)
     horizontals = []
     verticals = []
     for item in geometry:
         if item["kind"] not in ("LINE", "LWPOLYLINE", "POLYLINE"):
             continue
         x0, y0, x1, y1 = item["box"]
-        if (y1 - y0) < 1.0 and (x1 - x0) > span * 0.4:
+        if (y1 - y0) * factor < 1.0 and (x1 - x0) > span * 0.4:
             horizontals.append(item["box"])
-        elif (x1 - x0) < 1.0 and (y1 - y0) > span * 0.3:
+        elif (x1 - x0) * factor < 1.0 and (y1 - y0) > span * 0.3:
             verticals.append(item["box"])
     frame = None
     if horizontals and verticals:
@@ -1216,7 +1131,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
         for circle in list(loop_circles) + list(native_circles):
             x_unit = float(circle.get("xUnit", 0))
             y_unit = float(circle.get("yUnit", 0))
-            if not (x0 - 1 <= x_unit <= x1 + 1 and y0 - 1 <= y_unit <= y1 + 1):
+            if not (x0 - 1 / factor <= x_unit <= x1 + 1 / factor and y0 - 1 / factor <= y_unit <= y1 + 1 / factor):
                 continue
             loop = circle_loop(circle, factor)
             if loop is not None:
@@ -1291,7 +1206,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
         for circle in list(loop_circles) + list(native_circles):
             x_unit = float(circle.get("xUnit", 0))
             y_unit = float(circle.get("yUnit", 0))
-            if not (x0 - 1 <= x_unit <= x1 + 1 and y0 - 1 <= y_unit <= y1 + 1):
+            if not (x0 - 1 / factor <= x_unit <= x1 + 1 / factor and y0 - 1 / factor <= y_unit <= y1 + 1 / factor):
                 continue
             local = dict(circle)
             local["x"] = round((x_unit - x0) * factor, 3)
@@ -1388,7 +1303,8 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
             cx = (dim["x"] - x0) * factor
             cy = (y1 - dim["y"]) * factor
             if 0 <= cx <= (x1 - x0) * factor + 8 and 0 <= cy <= (y1 - y0) * factor + 8:
-                local_dimensions.append({"value": dim["value"], "x": round(cx, 2), "y": round(cy, 2)})
+                local_dimensions.append({"value": round(dim["value"] * dim["ratio"] * unit_to_mm, 4),
+                                         "x": round(cx, 2), "y": round(cy, 2)})
         # HATCH 面域：剖面视图的实体填充 -> 厚度/材料区域线索
         local_hatches = []
         for region in hatches:
@@ -1396,7 +1312,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
             if bounds is None:
                 continue
             hx0, hy0, hx1, hy1 = bounds
-            if hx0 < x0 - 1 or hx1 > x1 + 1 or hy0 < y0 - 1 or hy1 > y1 + 1:
+            if hx0 < x0 - 1 / factor or hx1 > x1 + 1 / factor or hy0 < y0 - 1 / factor or hy1 > y1 + 1 / factor:
                 continue
             perimeter_mm = region["perimeterUnit"] * factor
             area_mm2 = region["areaUnit2"] * factor * factor
@@ -1421,7 +1337,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
         hatch_model = hatch_material_model(local_hatches, profile_points) if local_hatches else None
         result_views.append({
             "index": view_index,
-            "bboxPt": [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)],
+            "bboxPt": [x0, y0, x1, y1],
             "widthMm": round((x1 - x0) * factor, 2),
             "heightMm": round((y1 - y0) * factor, 2),
             "scale": "dxf",
@@ -1464,7 +1380,7 @@ def extract(path, output_dir, render_preview=True, clean=False, tolerance_mm=Non
             ctx = RenderContext(doc)
             out = MatplotlibBackend(ax)
             Frontend(ctx, out).draw_layout(msp, finalize=True)
-            preview = "dxf-preview.png"
+            preview = "图纸预览.png"
             fig.savefig(os.path.join(output_dir, preview), dpi=140)
             plt.close(fig)
         except Exception as exc:

@@ -2,7 +2,8 @@
  * 发票管理：销项与进项发票登记、查询与税额汇总。
  *
  * 发票只做登记，不直接生成凭证（凭证由销售、采购业务产生）；登记时校验
- * 开票日期所在期间是否已结账，已结账期间不能新开发票。
+ * 开票日期所在期间是否已结账。登记入口按业务写权限隐藏，保存按钮在开票日期
+ * 所在期间已结账时隐藏，仅保留查看与导出。
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -16,6 +17,7 @@ import { money, statusLabel, today } from '../../format.js'
 import {
   ClosedPeriodNotice, isPeriodClosed, periodOptionsOf,
 } from '../reports/report-common.jsx'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const TAX_RATES = [
   { value: '13', label: '13%' },
@@ -44,6 +46,8 @@ function round2(value) {
 
 export default function TaxInvoicesPage() {
   const { bootstrap, currentPeriod, toast } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.business })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
   const company = (bootstrap && bootstrap.company) || {}
   const periodOptions = useMemo(() => periodOptionsOf(bootstrap), [bootstrap])
   const defaultPeriod = periodOptions.some((item) => item.value === currentPeriod)
@@ -76,6 +80,7 @@ export default function TaxInvoicesPage() {
   const vatPayable = Math.max(0, round2((Number(summary.outputTax) || 0) - (Number(summary.inputTax) || 0)))
 
   const openCreate = () => {
+    if (!canWrite) return
     setForm({ type: 'output', date: today(), partner_id: '', invoice_no: '', amount: '', tax_rate: '13', tax_amount: '', remark: '' })
     setFormError('')
     setDrawerOpen(true)
@@ -150,7 +155,7 @@ export default function TaxInvoicesPage() {
       actions={(
         <>
           <Button icon="refresh" onClick={() => { listQuery.reload(); summaryQuery.reload() }}>刷新</Button>
-          <Button icon="plus" variant="primary" onClick={openCreate}>登记发票</Button>
+          {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>登记发票</Button> : null}
         </>
       )}
     />
@@ -173,6 +178,13 @@ export default function TaxInvoicesPage() {
   return (
     <div>
       {header}
+
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，登记发票操作已隐藏，仅可查看与导出。</span>
+        </div>
+      ) : null}
 
       <div className="erp-kpi-grid" style={{ marginBottom: 12 }}>
         <div className="erp-kpi">
@@ -228,7 +240,7 @@ export default function TaxInvoicesPage() {
         footer={<Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />}
         emptyTitle="还没有发票记录"
         emptyDescription="登记销项或进项发票后，可按期间与类型查询，并用于增值税测算。"
-        emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate}>登记发票</Button>}
+        emptyAction={canWrite ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>登记发票</Button> : undefined}
       />
 
       <Drawer
@@ -239,7 +251,7 @@ export default function TaxInvoicesPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeDrawer} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy} disabled={invoiceClosed}>登记发票</Button>
+            {canWrite && !invoiceClosed ? <Button variant="primary" onClick={save} busy={busy}>登记发票</Button> : null}
           </>
         )}
       >

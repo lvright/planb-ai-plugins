@@ -22,8 +22,8 @@ const FALLBACK_TEMPLATE = {
   },
   steps: [
     { id: 'design-dfm', stage: '设计', name: 'DFM 评审与冲压工艺分析', equipment: '工作站', workshop: '工程部', setupHours: 0, runHours: 4, rateKey: 'designCnyPerHour', machines: 1, waitDays: 0, sizeWeight: 0.3, plateWeight: 0, holeWeight: 0.2, stationWeight: 0.2, precisionWeight: 0.1, materialWeight: 0.2, predecessors: [] },
-    { id: 'design-structure', stage: '设计', name: '模具结构 3D 设计（模架/排样/凸凹模）', equipment: '三维 CAD', workshop: '工程部', setupHours: 0, runHours: 12, rateKey: 'designCnyPerHour', machines: 1, waitDays: 0, sizeWeight: 0.6, plateWeight: 0.3, holeWeight: 0.2, stationWeight: 0.5, precisionWeight: 0.2, materialWeight: 0.1, predecessors: ['design-dfm'] },
-    { id: 'design-drafting', stage: '设计', name: '2D 图纸与 BOM 输出', equipment: 'CAD 出图', workshop: '工程部', setupHours: 0, runHours: 8, rateKey: 'designCnyPerHour', machines: 1, waitDays: 0, sizeWeight: 0.3, plateWeight: 0.2, holeWeight: 0.2, stationWeight: 0.2, precisionWeight: 0.1, materialWeight: 0, predecessors: ['design-structure'] },
+    { id: 'design-structure', stage: '设计', name: '模具结构三维设计（模架/排样/凸凹模）', equipment: '三维 CAD', workshop: '工程部', setupHours: 0, runHours: 12, rateKey: 'designCnyPerHour', machines: 1, waitDays: 0, sizeWeight: 0.6, plateWeight: 0.3, holeWeight: 0.2, stationWeight: 0.5, precisionWeight: 0.2, materialWeight: 0.1, predecessors: ['design-dfm'] },
+    { id: 'design-drafting', stage: '设计', name: '二维图纸与 BOM 输出', equipment: 'CAD 出图', workshop: '工程部', setupHours: 0, runHours: 8, rateKey: 'designCnyPerHour', machines: 1, waitDays: 0, sizeWeight: 0.3, plateWeight: 0.2, holeWeight: 0.2, stationWeight: 0.2, precisionWeight: 0.1, materialWeight: 0, predecessors: ['design-structure'] },
     { id: 'material-prepare', stage: '备料', name: '备料（模架采购/钢料下料/六面粗铣）', equipment: '锯床 / 平面铣', workshop: '备料车间', setupHours: 1, runHours: 6, rateKey: 'millCnyPerHour', machines: 1, waitDays: 3, sizeWeight: 0.3, plateWeight: 0.8, holeWeight: 0, stationWeight: 0, precisionWeight: 0, materialWeight: 0.5, predecessors: ['design-structure'] },
     { id: 'machining-rough', stage: '加工', name: '粗加工（CNC 铣削/钻孔/开框）', equipment: 'CNC 加工中心', workshop: '机加工车间', setupHours: 2, runHours: 14, rateKey: 'cncCnyPerHour', machines: 1, waitDays: 0, sizeWeight: 0.5, plateWeight: 0.6, holeWeight: 0.3, stationWeight: 0.3, precisionWeight: 0, materialWeight: 0.6, predecessors: ['material-prepare', 'design-drafting'] },
     { id: 'heat-treatment', stage: '热处理', name: '工作件淬火+回火（外协装炉与校直）', equipment: '外协热处理炉', workshop: '外协热处理', setupHours: 0, runHours: 2, rateKey: 'fitterCnyPerHour', machines: 1, waitDays: 3, sizeWeight: 0, plateWeight: 0.3, holeWeight: 0, stationWeight: 0, precisionWeight: 0, materialWeight: 0.3, predecessors: ['machining-rough'] },
@@ -349,7 +349,7 @@ export function buildProcess({ analysis, design, options, catalog } = {}) {
   const warnings = []
   const risks = []
   if (!design || typeof design !== 'object' || !design.dieType || !design.part) {
-    warnings.push('缺少设计数据（design.dieType/design.part），未生成工艺路线')
+    warnings.push('缺少设计数据，未生成工艺路线')
     return { process: emptyProcess(), risks, warnings }
   }
   const api = resolveCatalog(catalog)
@@ -367,7 +367,7 @@ export function buildProcess({ analysis, design, options, catalog } = {}) {
     const total = round2(hours.setupHours + hours.runHours)
     entries.push({ step, hours: total, setupHours: hours.setupHours, runHours: hours.runHours })
   }
-  if (entries.length < 9) warnings.push('可用工序仅 ' + entries.length + ' 道，低于契约要求的 9 道工序，请检查工艺模板')
+  if (entries.length < 9) warnings.push('可用工序仅 ' + entries.length + ' 道，低于常规 9 道工序，请检查工艺模板')
   if (entries.length === 0) return { process: emptyProcess(), risks, warnings }
 
   const scheduled = scheduleSteps(entries, context)
@@ -408,13 +408,13 @@ export function buildProcess({ analysis, design, options, catalog } = {}) {
 
   const notes = [
     '工时 = 准备工时 + 加工工时 × 尺寸/板重/孔数/工位/精度/材料缩放系数 × 模具类型系数；加急模式按 85% 工时估算',
-    ...(context.dieTypeId === 'draw-die' ? ['成形模（拉深）：design.processPlan 的落料→拉深→修边→冲孔已按两工位拆分；本工艺路线用通用模具工序模板估算工时，拉深与压边调试含在装配/试模工时，未做拉深仿真或回弹补偿'] : []),
-    '本件展开开口 ' + context.openingCount + ' 个（圆孔 ' + context.circleCount + '、异形 ' + context.profileCount + '）：异形 profile 冲头按 ×1.8 权重计入孔数缩放，线割/电火花与研配工时已反映在加工与装配工序',
+    ...(context.dieTypeId === 'draw-die' ? ['成形模（拉深）：落料→拉深→修边→冲孔已按两工位拆分；本工艺路线用通用模具工序模板估算工时，拉深与压边调试含在装配/试模工时，未做拉深仿真或回弹补偿'] : []),
+    '本件展开开口 ' + context.openingCount + ' 个（圆孔 ' + context.circleCount + '、异形 ' + context.profileCount + '）：异形冲头按 ×1.8 权重计入孔数缩放，线割/电火花与研配工时已反映在加工与装配工序',
     '工序金额 = 工时 × 区域费率（' + text(context.rates.name) + '；设计 ' + hourRate(context.rates, 'designCnyPerHour') + ' 元/时、CNC ' + hourRate(context.rates, 'cncCnyPerHour') + ' 元/时、线割 ' + hourRate(context.rates, 'wireCutCnyPerHour') + ' 元/时、装配 ' + hourRate(context.rates, 'fitterCnyPerHour') + ' 元/时）',
     '交期 = 总工时 / ' + context.workingHoursPerDay + ' 小时 × 并行系数 ' + round2(parallelFactor) + '，且不少于 ' + minDays + ' 个工作日；' + (context.fast ? '加急模式已按切换班次压缩，需以加班或外协兑现' : '常规模式按每周 6 个工作日排产'),
     '热处理工时只含装炉、校直与硬度抽检；外协热处理费按工作件重量 × 元/kg 在报价模块单列，避免重复计价',
     '试模工时按 ' + context.tryoutRuns + ' 轮试模估算（每轮含上机与调整），试模材料费在报价模块单列',
-    '工时模板：' + (context.template.steps.length) + ' 道工序模板' + (context.template.schema ? '（' + text(context.template.schema) + '）' : '') + '；未含客户确认、模具运输与节假日',
+    '工时模板：' + (context.template.steps.length) + ' 道工序模板；未含客户确认、模具运输与节假日',
     '本工艺为规则估算，不是经审签工艺卡；实际以工厂排产与设备能力为准',
   ]
   const process = {
@@ -435,7 +435,7 @@ export function buildProcess({ analysis, design, options, catalog } = {}) {
     risks.push({ severity: 'medium', code: 'tryout-many', title: '试模轮次较多', detail: '按 ' + context.tryoutRuns + ' 轮试模估算，修模与上机占用增加', suggestion: '试模前完成回弹与间隙评审，控制试模轮次' })
   }
   if (context.precisionKey === 'high') {
-    risks.push({ severity: 'medium', code: 'precision-high', title: '高精度加工要求', detail: '精度等级 high，需要磨床、慢走丝与三次元检测配合', suggestion: '确认检测能力与恒温条件，关键尺寸给出公差带' })
+    risks.push({ severity: 'medium', code: 'precision-high', title: '高精度加工要求', detail: '精度等级为高精密，需要磨床、慢走丝与三次元检测配合', suggestion: '确认检测能力与恒温条件，关键尺寸给出公差带' })
   }
   if (context.fast) {
     risks.push({ severity: 'medium', code: 'expedite', title: '加急排产', detail: '加急模式压缩工时到 85%，需要加班或外协支持', suggestion: '确认加班产能与加急费用，避免交期承诺无法兑现' })

@@ -415,7 +415,7 @@ export function selectMoldBase(input = {}) {
     }
   }
   if (!candidates.length) {
-    warnings.push('模架目录中没有可用条目，请检查 data/mold-bases.json')
+    warnings.push('模架目录中没有可用条目，请检查插件数据是否完整')
     return { entry: null, alternatives: [], warnings }
   }
 

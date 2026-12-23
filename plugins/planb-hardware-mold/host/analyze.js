@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePython, runPythonHelper } from './python.js'
+import { businessText, thicknessSourceLabel, flatPatternModeLabel } from './wording.js'
 
 export const SUPPORTED_FORMATS = ['step', 'stp', 'iges', 'igs', 'stl', 'dxf', 'dwg', 'pdf']
 
@@ -469,7 +470,7 @@ function buildRisks(analysis, sheet) {
     push({
       code: '2d-assumption', severity: 'low', title: '二维图纸按展开件近似',
       detail: '输入是二维图纸，产品按主视图外轮廓作为展开轮廓；折弯角度、方向与圆角按注记与默认值补全，真实成形件轮廓与展开长度可能有偏差。',
-      suggestion: '有 STEP/IGES 三维模型时优先用 3D 输入；按 2D 出的展开尺寸需与工艺工程师复核',
+      suggestion: '有三维实体模型时优先按三维模型输入；按二维图纸得到的展开尺寸需与工艺工程师复核',
     })
   }
   if (base === '3d' && product.processType === 'deep-draw') {
@@ -483,7 +484,7 @@ function buildRisks(analysis, sheet) {
       push({
         code: 'non-uniform-wall', severity: 'high', title: '壁厚非均匀，不能直接当等料厚钣金',
         detail: '外壳壁厚采样 ' + roundNumber(shell.nominalThicknessMm, 2) + '–' + roundNumber(shell.measuredThicknessMm, 2)
-          + ' mm，最大/最小差异超过等料厚假设；该 STEP 可能是热仿真简化实体。',
+          + ' mm，最大/最小差异超过等料厚假设；该三维模型可能是热仿真简化实体。',
         suggestion: '提供实际料厚/展开图或按压铸/机加工艺重新评估；现阶段模具结构只能作为方案参考',
       })
     }
@@ -491,7 +492,7 @@ function buildRisks(analysis, sheet) {
       push({
         code: 'forming-no-holes', severity: 'low', title: '外壳未识别到轴向通孔',
         detail: '外壳实体上没有整圆轴向通孔；内部实体的孔/缺口没有纳入冲孔清单。',
-        suggestion: '需要冲孔时请提供带孔的单件 STEP 或 2D 工序图，并在分析后人工补充孔位',
+        suggestion: '需要冲孔时请提供带孔的单件三维模型或二维工序图，并在分析后人工补充孔位',
       })
     }
   }
@@ -585,9 +586,9 @@ function buildRisks(analysis, sheet) {
   }
   if (format === 'stl') {
     push({
-      code: 'stl-mesh', severity: 'medium', title: 'STL 网格输入',
-      detail: 'STL 只有网格几何：孔、板厚与折弯特征不可靠，重量与展开面积按网格近似。',
-      suggestion: '改用 STEP/IGES 或 2D 图纸重新分析',
+      code: 'stl-mesh', severity: 'medium', title: '三维网格输入',
+      detail: '三维网格只有外形几何：孔、板厚与折弯特征不可靠，重量与展开面积按网格近似。',
+      suggestion: '改用三维实体模型或二维图纸重新分析',
     })
   }
   if (!sheet) {
@@ -601,7 +602,7 @@ function buildRisks(analysis, sheet) {
     push({
       code: 'no-holes', severity: 'low', title: '无冲孔特征',
       detail: '未识别到孔特征，按纯落料件评估；如果图纸有孔请确认圆孔是否被正确解析。',
-      suggestion: '确认图纸孔特征图层与线型；必要时改用 STEP 输入',
+      suggestion: '确认图纸孔特征图层与线型；必要时改用三维实体模型重新分析',
     })
   }
   const order = { high: 0, medium: 1, low: 2 }
@@ -661,7 +662,7 @@ export function buildInputReportMarkdown({ name, analysis, warnings, files }) {
   lines.push(markdownTable(['项目', '内容'], [
     ['文件', source.file],
     ['格式', source.format.toUpperCase()],
-    ['解析方式', source.base === '3d' ? '三维实体/网格（Python CADQuery/OCP）' : '二维图纸（Python 图纸解析 + 外轮廓展开）'],
+    ['解析方式', source.base === '3d' ? '三维实体/网格外形分析' : '二维图纸视图解析与外轮廓展开'],
     ['长度单位', 'mm'],
   ]))
   lines.push('')
@@ -673,7 +674,7 @@ export function buildInputReportMarkdown({ name, analysis, warnings, files }) {
     ['体积', formatNumber(product.volumeMm3, 1) + ' mm³（' + formatNumber(product.volumeMm3 / 1000, 2) + ' cm³）'],
     ['重量', formatNumber(product.weightG, 1) + ' g'],
     ['表面积', formatNumber(product.surfaceAreaMm2, 1) + ' mm²'],
-    ['板厚', formatNumber(product.thicknessMm, 3) + ' mm（来源：' + product.thicknessSource + '）'],
+    ['板厚', formatNumber(product.thicknessMm, 3) + ' mm（来源：' + thicknessSourceLabel(product.thicknessSource) + '）'],
     ['展开面积', formatNumber(product.flatAreaMm2, 1) + ' mm²（' + formatNumber(product.flatAreaMm2 / 100, 2) + ' cm²）'],
     ['展开周长', formatNumber(product.flatPerimeterMm, 2) + ' mm'],
     ['展开外形', formatNumber(product.blankLengthMm, 2) + ' × ' + formatNumber(product.blankWidthMm, 2) + ' mm'],
@@ -714,8 +715,9 @@ export function buildInputReportMarkdown({ name, analysis, warnings, files }) {
   lines.push('## 冲压 DFM 风险')
   lines.push('')
   if (analysis.risks.length) {
+    const severityText = { high: '高', medium: '中', low: '低' }
     lines.push(markdownTable(['等级', '风险', '说明', '建议'], analysis.risks.map((risk) => [
-      risk.severity, risk.title, risk.detail, risk.suggestion,
+      severityText[risk.severity] || '中', risk.title, risk.detail, risk.suggestion,
     ])))
   } else {
     lines.push('未发现需要特别提示的 DFM 风险（仍以人工评审为准）。')
@@ -733,12 +735,6 @@ export function buildInputReportMarkdown({ name, analysis, warnings, files }) {
     for (const warning of warnings) lines.push('- ' + warning)
     lines.push('')
   }
-  if (files.length) {
-    lines.push('## 输出文件')
-    lines.push('')
-    for (const file of files) lines.push('- ' + file.path + '（' + file.label + '）')
-    lines.push('')
-  }
   lines.push('## 说明')
   lines.push('')
   lines.push('本报告是参数化工程估算的输入分析，不是经审签的模具图纸；板厚、材料与展开尺寸必须由用户或工艺工程师确认。')
@@ -753,17 +749,17 @@ function resolvePathField(value, baseDir) {
 /** 产品网格来自 Python，校验结构与尺寸即可；schema 不匹配时降级为警告而不是让分析失败。 */
 function validateMeshFile(meshPath, warnings) {
   if (!meshPath || !fs.existsSync(meshPath)) {
-    warnings.push('Python 未生成产品预览网格，3D 预览可能缺少产品实体')
+    warnings.push('未生成产品预览网格，三维预览可能缺少产品实体')
     return null
   }
   try {
     const mesh = JSON.parse(fs.readFileSync(meshPath, 'utf8'))
     if (!mesh || typeof mesh !== 'object' || !Array.isArray(mesh.vertices) || !Array.isArray(mesh.indices)) {
-      warnings.push('产品网格文件结构不符（需要 vertices/indices 数组）')
+      warnings.push('产品预览网格数据不完整，三维预览可能缺少产品实体')
       return null
     }
     if (mesh.vertices.length < 9 || mesh.indices.length < 3) {
-      warnings.push('产品网格为空，3D 预览可能缺少产品实体')
+      warnings.push('产品网格为空，三维预览可能缺少产品实体')
       return null
     }
     return meshPath
@@ -774,11 +770,9 @@ function validateMeshFile(meshPath, warnings) {
 }
 
 function errorText(run, payload) {
-  if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return payload.error.trim()
-  if (run && typeof run.error === 'string' && run.error.trim() !== '') return run.error.trim()
-  const stderr = String((run && run.stderr) || '').trim().split('\n').slice(-4).join(' ')
-  if (stderr) return '板件分析失败：' + stderr.slice(-500)
-  return '板件分析失败：Python 辅助进程没有返回结果'
+  if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return '板件分析未完成：' + businessText(payload.error.trim())
+  if (run && typeof run.error === 'string' && run.error.trim() !== '') return '板件分析未完成：' + businessText(run.error.trim())
+  return '板件分析未完成：计算环境没有返回结果'
 }
 
 /** 写盘时把绝对路径换成相对路径：工作区内相对工作区，否则相对输出目录。 */
@@ -858,13 +852,13 @@ export async function analyzeInput(args, env) {
   if (!pythonInfo || !pythonInfo.command) {
     return {
       ok: false,
-      error: '缺少 Python 几何环境：需要 cadquery / OCP / ezdxf / numpy。请安装后在插件设置里填写 Python 解释器路径',
+      error: '缺少几何分析环境，无法读取板件图纸；请在插件设置中完成几何环境配置后重试',
       warnings,
     }
   }
   const helperPath = path.join(pluginRootOf(options), 'host', 'python', 'hmold_analyze.py')
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, error: '找不到板件分析 Python 脚本 host/python/hmold_analyze.py：插件安装不完整', warnings }
+    return { ok: false, error: '板件分析组件不完整，请重新安装插件后再试', warnings }
   }
   const timeoutMs = clampNumber(options.timeoutMs, 15000, 600000, 180000)
   const materialRaw = typeof input.material === 'string' ? normalizeMaterialId(input.material) : ''
@@ -895,13 +889,16 @@ export async function analyzeInput(args, env) {
   try {
     const payload = run && run.payload && typeof run.payload === 'object' ? run.payload : null
     if (!run.ok || !payload || payload.ok !== true || !payload.analysis) {
+      if (options.logger && typeof options.logger.warn === 'function' && run && run.stderr) {
+        options.logger.warn('板件分析子进程输出', { stderr: String(run.stderr).slice(-800) })
+      }
       return {
         ok: false,
         error: errorText(run, payload),
         warnings: payload && Array.isArray(payload.warnings) ? payload.warnings : [],
       }
     }
-    const pythonWarnings = Array.isArray(payload.warnings) ? payload.warnings : []
+    const pythonWarnings = (Array.isArray(payload.warnings) ? payload.warnings : []).map((item) => businessText(item))
     const sheet = materialRaw ? await loadSheetInfo(materialRaw) : null
     if (materialRaw && sheet && sheet.matched === false) {
       warnings.push('板材「' + materialRaw + '」不在板材目录，间隙、折弯与报价按同类材料近似估算')
@@ -919,11 +916,12 @@ export async function analyzeInput(args, env) {
       if (item && !warnings.includes(item)) warnings.push(item)
     }
     for (const warning of analysis.source.warnings) {
-      const item = String(warning || '').trim()
+      const item = businessText(String(warning || '').trim())
       if (item && !warnings.includes(item)) warnings.push(item)
     }
+    analysis.source.warnings = analysis.source.warnings.map((item) => businessText(item))
     if (analysis.product.thicknessSource === 'material-default') {
-      const assumption = '2D 图纸未解析到板厚，已按材料默认板厚 ' + analysis.product.thicknessMm + ' mm 假设'
+      const assumption = '二维图纸未解析到板厚，已按材料默认板厚 ' + analysis.product.thicknessMm + ' mm 假设'
       if (!warnings.includes(assumption)) warnings.push(assumption)
     }
     const meshPath = resolvePathField(payload.analysis.productMeshPath, inputDir)
@@ -932,40 +930,46 @@ export async function analyzeInput(args, env) {
     if (stepPath && fs.existsSync(stepPath) && fs.statSync(stepPath).size > 200) {
       analysis.productStepPath = stepPath
     } else {
-      if (stepPath) warnings.push('板件实体 STEP 未生成，3D 装配将对板件做网格/盒体近似')
+      if (stepPath) warnings.push('板件立体模型未生成，三维装配将对板件做外形近似')
       analysis.productStepPath = null
     }
     const pythonRisks = Array.isArray(payload.analysis.risks)
       ? payload.analysis.risks.map((risk, index) => normalizePythonRisk(risk, index))
       : []
-    analysis.risks = mergeRisks([pythonRisks, buildRisks(analysis, sheet)])
+    analysis.risks = mergeRisks([pythonRisks, buildRisks(analysis, sheet)]).map((risk) => ({
+      ...risk,
+      title: businessText(risk.title),
+      detail: businessText(risk.detail),
+      suggestion: businessText(risk.suggestion),
+    }))
+    analysis.notes = analysis.notes.map((item) => businessText(item))
     if (!analysis.notes.length) {
       analysis.notes.push(analysis.source.base === '3d' ? '三维输入按实体几何分析' : '二维输入按图纸外轮廓展开近似')
     }
     if (analysis.source.base === '2d') analysis.notes.push('展开尺寸为规则化展开结果，折弯展开长度需工艺工程师复核')
     const analysisPath = path.join(inputDir, 'analysis.json')
-    const reportPath = path.join(inputDir, 'input-report.md')
+    const reportPath = path.join(inputDir, '板件分析报告.md')
     const files = []
     try {
       fs.writeFileSync(analysisPath, JSON.stringify(analysisForDisk(analysis, workspace, workDir), null, 2) + '\n', 'utf8')
-      files.push({ path: 'input/analysis.json', label: '板件分析 JSON' })
+      files.push({ path: 'input/analysis.json', label: '板件分析结果' })
     } catch (error) {
-      warnings.push('analysis.json 写入失败：' + (error instanceof Error ? error.message : String(error)))
+      warnings.push('板件分析结果保存失败，请检查工作区写入权限后重试')
     }
     try {
       const fileEntries = [
         ...files,
         ...(analysis.productMeshPath ? [{ path: workDirRelative(workDir, analysis.productMeshPath), label: '板件预览网格' }] : []),
-        ...(analysis.productStepPath ? [{ path: workDirRelative(workDir, analysis.productStepPath), label: '板件实体 STEP' }] : []),
+        ...(analysis.productStepPath ? [{ path: workDirRelative(workDir, analysis.productStepPath), label: '板件立体模型' }] : []),
       ]
       const report = buildInputReportMarkdown({ name, analysis, warnings, files: fileEntries })
       fs.writeFileSync(reportPath, report + '\n', 'utf8')
-      files.push({ path: 'input/input-report.md', label: '板件分析报告' })
+      files.push({ path: 'input/板件分析报告.md', label: '板件分析报告' })
     } catch (error) {
-      warnings.push('input-report.md 写入失败：' + (error instanceof Error ? error.message : String(error)))
+      warnings.push('板件分析报告保存失败，请检查工作区写入权限后重试')
     }
     if (analysis.productMeshPath) files.push({ path: workDirRelative(workDir, analysis.productMeshPath), label: '板件预览网格' })
-    if (analysis.productStepPath) files.push({ path: workDirRelative(workDir, analysis.productStepPath), label: '板件实体 STEP' })
+    if (analysis.productStepPath) files.push({ path: workDirRelative(workDir, analysis.productStepPath), label: '板件立体模型' })
     if (options.logger && typeof options.logger.info === 'function') {
       options.logger.info('板件分析完成', {
         format: ext,
@@ -979,7 +983,7 @@ export async function analyzeInput(args, env) {
   } catch (error) {
     return {
       ok: false,
-      error: '板件分析规范化失败：' + (error instanceof Error ? error.message : String(error)),
+      error: '板件分析结果整理失败，请检查图纸内容后重试',
       warnings,
     }
   }

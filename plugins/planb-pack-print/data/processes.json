@@ -1,10 +1,11 @@
 {
   "schema": "planb-pack/processes/v1",
-  "updated": "2026-12-08",
+  "updated": "2026-12-18",
   "notes": [
     "工时、速度、损耗与版费是规则化估算，不含实际机台排产、打样次数、专色墨调配与后道返工。",
     "数字印刷按张计费更接近实际，本插件将数字机按速度与工时折算，并在报价中标注为估算。",
-    "表面整饰价格为常见批量区间；烫金/击凸按印次估算，复杂版费需供应商复核。"
+    "表面整饰价格为常见批量区间；烫金/击凸按印次估算，复杂版费需供应商复核。",
+    "卷筒设备的幅宽、版周、速度、损耗与调机长度均为选型估值，排产前按机台、版辊或齿轮节距核对。"
   ],
   "printMethods": {
     "offset": {
@@ -35,7 +36,11 @@
         1,
         2
       ],
-      "plateLife": 100000
+      "plateLife": 100000,
+      "families": [
+        "folding-carton",
+        "commercial"
+      ]
     },
     "digital": {
       "id": "digital",
@@ -65,7 +70,11 @@
         1,
         2
       ],
-      "plateLife": 0
+      "plateLife": 0,
+      "families": [
+        "folding-carton",
+        "commercial"
+      ]
     },
     "flexo": {
       "id": "flexo",
@@ -95,6 +104,92 @@
         1
       ],
       "plateLife": 500000
+    },
+    "gravure": {
+      "id": "gravure",
+      "name": "卷筒凹印",
+      "family": "flexible",
+      "families": [
+        "flexible"
+      ],
+      "description": "长单薄膜，按色制版辊，核对周长、套色和溶剂残留。",
+      "minQuantity": 50000,
+      "maxColors": 10,
+      "plateCostCny": 1500,
+      "plateSetupHours": 0.32,
+      "makeReadyHours": 1.5,
+      "setupLengthM": 280,
+      "speedMPerMinute": 130,
+      "inkCostCnyPerKg": 68,
+      "inkCoverageDefault": 0.65,
+      "inkGramsPerM2": 5,
+      "spoilagePct": 4,
+      "minWebMm": 350,
+      "maxWebMm": 1300,
+      "minRepeatMm": 300,
+      "maxRepeatMm": 1000,
+      "printSides": [
+        1
+      ],
+      "plateLife": 1000000
+    },
+    "web-flexo": {
+      "id": "web-flexo",
+      "name": "卷筒柔印",
+      "family": "flexible",
+      "families": [
+        "flexible",
+        "label"
+      ],
+      "description": "薄膜或不干胶，按色制柔性版，复核贴版补偿与网纹辊。",
+      "minQuantity": 3000,
+      "maxColors": 8,
+      "plateCostCny": 420,
+      "plateSetupHours": 0.2,
+      "makeReadyHours": 0.8,
+      "setupLengthM": 85,
+      "speedMPerMinute": 90,
+      "inkCostCnyPerKg": 86,
+      "inkCoverageDefault": 0.58,
+      "inkGramsPerM2": 4,
+      "spoilagePct": 3,
+      "minWebMm": 150,
+      "maxWebMm": 1300,
+      "minRepeatMm": 200,
+      "maxRepeatMm": 900,
+      "printSides": [
+        1
+      ],
+      "plateLife": 300000
+    },
+    "web-digital": {
+      "id": "web-digital",
+      "name": "卷筒数码印刷",
+      "family": "flexible",
+      "families": [
+        "flexible",
+        "label"
+      ],
+      "description": "短单可变内容，无版费，限制为四色，需签样验证薄膜与底涂兼容性。",
+      "minQuantity": 1,
+      "maxColors": 4,
+      "plateCostCny": 0,
+      "plateSetupHours": 0,
+      "makeReadyHours": 0.2,
+      "setupLengthM": 12,
+      "speedMPerMinute": 25,
+      "inkCostCnyPerKg": 380,
+      "inkCoverageDefault": 0.65,
+      "inkGramsPerM2": 9,
+      "spoilagePct": 1.5,
+      "minWebMm": 130,
+      "maxWebMm": 760,
+      "minRepeatMm": 10,
+      "maxRepeatMm": 1200,
+      "printSides": [
+        1
+      ],
+      "plateLife": 0
     }
   },
   "finishings": [
@@ -107,7 +202,9 @@
       "setupCny": 280,
       "minChargeCny": 380,
       "families": [
-        "folding-carton"
+        "folding-carton",
+        "commercial",
+        "label"
       ],
       "stage": "表面整饰",
       "description": "哑光 BOPP 覆膜，提升质感并保护印刷面；深压痕/糊盒前需确认膜层附着。"
@@ -121,7 +218,9 @@
       "setupCny": 260,
       "minChargeCny": 350,
       "families": [
-        "folding-carton"
+        "folding-carton",
+        "commercial",
+        "label"
       ],
       "stage": "表面整饰",
       "description": "光膜提升色彩饱和度，注意与局部 UV/烫金的附着力。"
@@ -136,7 +235,8 @@
       "minChargeCny": 180,
       "families": [
         "folding-carton",
-        "corrugated"
+        "corrugated",
+        "commercial"
       ],
       "stage": "表面整饰",
       "description": "低成本保护与耐磨，适合普通运输包装与大批量彩盒。"
@@ -150,7 +250,9 @@
       "setupCny": 450,
       "minChargeCny": 600,
       "families": [
-        "folding-carton"
+        "folding-carton",
+        "commercial",
+        "label"
       ],
       "stage": "表面整饰",
       "description": "局部高光对比，需制作 UV 网版；套印公差约 ±0.2 mm。"
@@ -164,7 +266,9 @@
       "setupCny": 650,
       "minChargeCny": 800,
       "families": [
-        "folding-carton"
+        "folding-carton",
+        "commercial",
+        "label"
       ],
       "stage": "表面整饰",
       "description": "电化铝烫印，按烫印面积与版数估算；细小文字需评估糊版。"
@@ -178,7 +282,8 @@
       "setupCny": 520,
       "minChargeCny": 680,
       "families": [
-        "folding-carton"
+        "folding-carton",
+        "commercial"
       ],
       "stage": "表面整饰",
       "description": "凹凸版需与刀模套准；纸板厚度不足时易透底。"
@@ -196,6 +301,20 @@
       ],
       "stage": "表面整饰",
       "description": "PET/PVC 窗口膜，按窗口数量与周长估算；异形窗口需激光刀模。"
+    },
+    {
+      "id": "film-varnish",
+      "name": "薄膜保护罩光",
+      "category": "上光",
+      "unit": "m2",
+      "rateCny": 0.24,
+      "setupCny": 260,
+      "minChargeCny": 300,
+      "families": [
+        "flexible"
+      ],
+      "stage": "表面整饰",
+      "description": "外表面保护涂层，避开热封区，确认附着与耐摩擦性能。"
     }
   ],
   "processTemplates": {
@@ -280,6 +399,192 @@
         "department": "包装",
         "description": "按边压/耐破与外观抽检，计数打托。"
       }
+    ],
+    "flexible": [
+      {
+        "id": "prepress",
+        "name": "印前检查与拼版",
+        "department": "印前",
+        "description": "复核尺寸、印面、走料、套印、条码静区与色样。"
+      },
+      {
+        "id": "plate-making",
+        "name": "制版与装版检查",
+        "department": "印前",
+        "description": "核验镜向、版周与分色顺序。"
+      },
+      {
+        "id": "printing",
+        "name": "印刷与在线检查",
+        "department": "印刷",
+        "description": "按签样控制颜色、版周、张力与套准。"
+      },
+      {
+        "id": "laminating",
+        "name": "复合与熟化",
+        "department": "复合",
+        "description": "按膜层顺序复合，熟化时间按胶黏剂技术单，检验剥离强度和残留。",
+        "setupHours": 0.6,
+        "speedPerHour": 4800,
+        "unit": "m"
+      },
+      {
+        "id": "surface",
+        "name": "表面整饰",
+        "department": "后道",
+        "description": "按选定整饰工序执行，检查附着及套准。"
+      },
+      {
+        "id": "slitting",
+        "name": "分切",
+        "department": "后道",
+        "description": "按分切坐标核对边料和分条宽度，检查张力与卷边。",
+        "setupHours": 0.35,
+        "speedPerHour": 6000,
+        "unit": "m"
+      },
+      {
+        "id": "bag-making",
+        "name": "折膜与热封制袋",
+        "department": "制袋",
+        "description": "按工艺图核对折入深度、热封位置和裁切节距，试验温度、压力与停留时间。",
+        "setupHours": 0.6,
+        "speedPerHour": 6000,
+        "unit": "件"
+      },
+      {
+        "id": "packing",
+        "name": "抽检与包装",
+        "department": "包装",
+        "description": "按合同抽检，核对计数、批号及留样。",
+        "setupHours": 0.2,
+        "speedPerHour": 12000,
+        "unit": "件"
+      }
+    ],
+    "label": [
+      {
+        "id": "prepress",
+        "name": "印前检查与拼版",
+        "department": "印前",
+        "description": "复核尺寸、印面、走料、套印、条码静区与色样。"
+      },
+      {
+        "id": "plate-making",
+        "name": "制版与装版检查",
+        "department": "印前",
+        "description": "核验镜向、版周与分色顺序。"
+      },
+      {
+        "id": "printing",
+        "name": "印刷与在线检查",
+        "department": "印刷",
+        "description": "按签样控制颜色、版周、张力与套准。"
+      },
+      {
+        "id": "surface",
+        "name": "表面整饰",
+        "department": "后道",
+        "description": "按选定整饰工序执行，检查附着及套准。"
+      },
+      {
+        "id": "kiss-cut",
+        "name": "半穿模切与排废",
+        "department": "模切",
+        "description": "切穿面材和胶层，保护底纸。连续排废并检查标签边缘。",
+        "setupHours": 0.5,
+        "speedPerHour": 3000,
+        "unit": "m"
+      },
+      {
+        "id": "slitting",
+        "name": "分切",
+        "department": "后道",
+        "description": "按分切坐标核对边料和分条宽度，检查张力与卷边。",
+        "setupHours": 0.35,
+        "speedPerHour": 6000,
+        "unit": "m"
+      },
+      {
+        "id": "rewinding",
+        "name": "检标与复卷",
+        "department": "后道",
+        "description": "确认标签缺失与连标、卷向、卷芯、外径及每卷数量。",
+        "setupHours": 0.25,
+        "speedPerHour": 4500,
+        "unit": "m"
+      },
+      {
+        "id": "packing",
+        "name": "抽检与包装",
+        "department": "包装",
+        "description": "按合同抽检，核对计数、批号及留样。",
+        "setupHours": 0.2,
+        "speedPerHour": 12000,
+        "unit": "件"
+      }
+    ],
+    "commercial": [
+      {
+        "id": "prepress",
+        "name": "印前检查与拼版",
+        "department": "印前",
+        "description": "复核尺寸、印面、走料、套印、条码静区与色样。"
+      },
+      {
+        "id": "plate-making",
+        "name": "制版与装版检查",
+        "department": "印前",
+        "description": "核验镜向、版周与分色顺序。"
+      },
+      {
+        "id": "printing",
+        "name": "单张印刷",
+        "department": "印刷",
+        "description": "按正反版面核对规矩、纸纹、套准和背印。"
+      },
+      {
+        "id": "surface",
+        "name": "表面整饰",
+        "department": "后道",
+        "description": "按选定整饰工序执行，检查附着及套准。"
+      },
+      {
+        "id": "trimming",
+        "name": "裁切",
+        "department": "裁切",
+        "description": "按成品线裁切并抽查方正度。",
+        "setupHours": 0.25,
+        "speedPerHour": 5000,
+        "unit": "张"
+      },
+      {
+        "id": "rounding",
+        "name": "圆角模切",
+        "department": "模切",
+        "description": "按圆角半径试切，核对四角光洁度与毛边。",
+        "setupHours": 0.4,
+        "speedPerHour": 4500,
+        "unit": "件"
+      },
+      {
+        "id": "folding",
+        "name": "压线与折页",
+        "department": "折页",
+        "description": "按折线、正反版序试折，检查页序、折位、爆线及搭口。",
+        "setupHours": 0.35,
+        "speedPerHour": 6000,
+        "unit": "件"
+      },
+      {
+        "id": "packing",
+        "name": "抽检与包装",
+        "department": "包装",
+        "description": "按合同抽检，核对计数、批号及留样。",
+        "setupHours": 0.2,
+        "speedPerHour": 12000,
+        "unit": "件"
+      }
     ]
   },
   "qcChecks": [
@@ -324,6 +629,55 @@
       "criterion": "覆膜无气泡/起翘，烫金无漏烫，UV 无溢光",
       "method": "目视 + 胶带测试",
       "stage": "整饰"
+    },
+    {
+      "id": "seal",
+      "name": "热封完整性",
+      "criterion": "封宽与封位符合签样，强度、气密性和渗漏按内容物及合同限值验收。",
+      "method": "剥离力试验、泄漏试验与首末件量测",
+      "stage": "制袋"
+    },
+    {
+      "id": "lamination",
+      "name": "复合牢度与迁移风险",
+      "criterion": "按材料、用途和销售地法规核对复合剥离、残留及迁移报告。",
+      "method": "实测剥离力及审核检测报告",
+      "stage": "复合"
+    },
+    {
+      "id": "zipper",
+      "name": "拉链对位与启闭",
+      "criterion": "检查链条连续性、封端与闭合完整性，按签样确认开合力。",
+      "method": "拉力计与重复启闭试验",
+      "stage": "制袋"
+    },
+    {
+      "id": "liner",
+      "name": "面材半穿与底纸",
+      "criterion": "排废连续，底纸不断裂，胶层无拖丝，剥离与粘着满足贴标工况。",
+      "method": "揭标、透光检查与实机贴标",
+      "stage": "模切"
+    },
+    {
+      "id": "rewind",
+      "name": "复卷与条码",
+      "criterion": "核对卷向、芯径、卷径、每卷枚数和条码可读性。",
+      "method": "贴标试机、计数及条码检测仪",
+      "stage": "复卷"
+    },
+    {
+      "id": "trim",
+      "name": "裁切尺寸",
+      "criterion": "尺寸、方正度和圆角符合签样，无毛边、缺角或蹭脏。",
+      "method": "首末件量测与目检",
+      "stage": "裁切"
+    },
+    {
+      "id": "folding",
+      "name": "折页与版序",
+      "criterion": "正反面、折向与页序一致，折位符合签样，无爆线。",
+      "method": "实物白样与上机试折",
+      "stage": "折页"
     }
   ],
   "artworkGuidelines": [

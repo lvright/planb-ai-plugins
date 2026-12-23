@@ -359,7 +359,6 @@ export function stageStates(model, progress) {
       break
     }
   }
-  if (activeIndex < 0 && t >= stages[stages.length - 1].end) activeIndex = stages.length - 1
   const rows = stages.map((stage, index) => {
     const local = stage.end - stage.start < EPSILON ? (t >= stage.start ? 1 : 0) : (t - stage.start) / (stage.end - stage.start)
     const state = index === activeIndex ? 'active' : t >= stage.end ? 'done' : 'pending'
@@ -487,6 +486,9 @@ export const NODE_COLORS = {
   major: '#b9c9e8',
   minor: '#c8dccf',
 }
+
+// 曲面各区按材料部位分色，硬件与软件渲染共用同一套物料颜色。
+export const FILM_COLORS = { panel: NODE_COLORS.panel, seal: NODE_COLORS.glue, zipper: NODE_COLORS.lip, gusset: NODE_COLORS.dust }
 
 export function nodeColor(node, palette) {
   if (node && node.color && /^#[0-9a-fA-F]{3,8}$/.test(node.color)) return node.color

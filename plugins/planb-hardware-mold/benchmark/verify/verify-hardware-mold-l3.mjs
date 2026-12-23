@@ -214,7 +214,6 @@ async function loadOrchestrator() {
       region: 'shenzhen',
       defaultMaterial: 'SECC',
       defaultDieType: 'compound',
-      detailLevel: 'schematic',
       timeoutSeconds: 600,
     })
     return { mode: 'index', tools, dispose, error: '' }
@@ -250,6 +249,52 @@ const DXF_STATS_CODE = [
   '        out.append({"id": item["id"], "ok": False, "error": str(error)})',
   'print("DXFSTATS " + json.dumps(out, ensure_ascii=False))',
 ].join('\n')
+
+const INTERFERENCE_CODE = `
+import json
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import hmold_assembly as assembly
+
+cq = assembly.import_cadquery()
+body = cq.Workplane("XY").box(10, 10, 10).val()
+
+
+def inspect_pair(kind, offset):
+    parts = [{"id": "a", "name": "甲", "shape": body}]
+    if offset is not None:
+        parts.append({"id": "b", "name": "乙", "shape": body.translate((offset, 0, 0))})
+    return assembly.check_interference(cq, parts, [("a", "b", kind)], [])
+
+
+def verify_review(result, reason):
+    assert result["summary"]["status"] == "review", result
+    assert [row["reason"] for row in result["needsReview"]] == [reason], result
+    assert not any(result[key] for key in ["expectedContacts", "intendedPairs", "clearPairs", "unexpected"])
+
+
+assert inspect_pair("contact", 10)["summary"]["status"] == "ok"
+verify_review(inspect_pair("contact", None), "missing-part")
+verify_review(inspect_pair("clear", 10), "clear-pair-touching")
+for kind in ("contact", "guided", "fastener", "clear"):
+    deviation = inspect_pair(kind, 8)
+    assert deviation["summary"]["status"] == "deviation", deviation
+    assert deviation["unexpected"][0]["overlapMm3"] == 200, deviation
+    with patch.object(assembly, "BRepAlgoAPI_Common", side_effect=RuntimeError("求交失败")):
+        failed = inspect_pair(kind, 8)
+        verify_review(failed, "overlap-unavailable")
+        assert failed["summary"]["overlapUnverifiedPairs"] == 1
+        assert failed["summary"]["byKind"][kind]["expected"] == 0
+    with patch.object(assembly, "BRepGProp") as measure:
+        measure.VolumeProperties_s.side_effect = RuntimeError("体积计算失败")
+        verify_review(inspect_pair(kind, 8), "overlap-unavailable")
+    with patch.object(assembly, "pair_min_distance", return_value=None):
+        verify_review(inspect_pair(kind, 10), "distance-unavailable")
+        assert inspect_pair(kind, 8)["unexpected"][0]["overlapMm3"] == 200
+print("PAIRTEST", json.dumps({"kinds": len(assembly.PAIR_RULES), "overlap": deviation["unexpected"][0]["overlapMm3"]}))
+`
 
 const STEP_INSPECT_CODE = [
   'import json, sys',
@@ -349,6 +394,12 @@ async function main() {
     return 'cadquery/OCP/ezdxf/numpy/matplotlib 就绪 · fitz ' + (fitzProbe.status === 0 ? '可用于 PDF 页幅校验' : '缺失（PDF 只校验文件头）') + ' · SECC DXF ' + formatBytes(fixturePayload.secPlate.size)
   })
 
+  await check('实体干涉、接触与计算失败分级', () => {
+    const result = pythonJson('PAIRTEST', INTERFERENCE_CODE, [path.join(hostDir, 'python')])
+    assert.equal(result.overlap, 200)
+    return result.kinds + ' 类配对 · 已知重叠 ' + result.overlap + ' mm³ · 缺件、求交或测量失败进入待复核'
+  })
+
   await check('前置 · 八工具 apply 假 ctx 注册与 disposer', () => {
     assert.equal(orchestrator.mode, 'index', 'host/index.js apply 不可用：' + orchestrator.error)
     const expected = ['hardware_2d_drawings', 'hardware_3d_build', 'hardware_input_analyze', 'hardware_quote', 'hardware_reference', 'hardware_scheme_generate', 'hardware_simulation', 'hardware_standard_parts']
@@ -358,7 +409,7 @@ async function main() {
   })
 
   // 加工级全链路（复合模：契约 §4 示例，避免连续模自动选型带来的额外工位变量）
-  await check('加工级全链路生成（detail=machining / 复合模 / 性能预算 < 600 s）', async () => {
+  await check('默认加工级全链路生成（复合模 / 性能预算 < 600 s）', async () => {
     assert.ok(fs.existsSync(path.join(workspace, 'fixtures', 'sec-plate.dxf')), '前置夹具被清理：fixtures/sec-plate.dxf 不存在')
     const result = await toolRun('hardware_scheme_generate', {
       path: 'fixtures/sec-plate.dxf',
@@ -366,7 +417,6 @@ async function main() {
       material: 'SECC',
       quantity: 20000,
       region: 'shenzhen',
-      detail: 'machining',
       dieType: 'compound',
       build2d: true,
       build3d: true,
@@ -380,12 +430,17 @@ async function main() {
     assert.match(output, /五金模具方案已生成/, '输出缺少生成成功提示')
     assert.match(output, /加工级/, '输出未标注加工级')
     assert.match(output, /干涉检查/, '输出缺少干涉检查摘要')
+    assert.match(output, /非预期 0 对，待复核 0 对/, '输出缺少干涉检查复核数量')
     assert.ok((result.deliverables || []).length >= 10, 'deliverables 不足：' + (result.deliverables || []).length)
     state.folder = path.join(workspace, 'hardware-mold', state.name)
     state.report = readJson(path.join(state.folder, 'report.json'))
-    state.scene = readJson(path.join(state.folder, state.name + '.hmold'))
+    state.scene = readJson(path.join(state.folder, '五金模具方案.hmold'))
     assert.equal(state.report.detail, 'machining', 'report.detail 应为 machining（实际 ' + state.report.detail + '）')
     assert.equal(state.report.requestedDetail, 'machining', 'requestedDetail 应为 machining')
+    assert.equal(state.report.manufacturing.assembly.degraded, false, '有效装配报告不应降级')
+    assert.equal(state.scene.manufacturing.interference.degraded, false, '有效预览不应降级')
+    assert.deepEqual(state.scene.manufacturing.interference.needsReview, [], '预览应保留干涉待复核列表')
+    assert.match(state.scene.manufacturing.summary, /待复核 0 对/, '预览缺少干涉待复核数量')
     assert.equal(state.report.design.dieType.id, 'compound', '指定复合模后 dieType 应为 compound')
     const fallbackWarnings = (state.report.warnings || []).filter((warning) => String(warning).includes('回退示意'))
     assert.deepEqual(fallbackWarnings, [], '加工级生成出现回退示意警告：' + fallbackWarnings.join('；'))
@@ -393,6 +448,13 @@ async function main() {
     assert.ok(fs.existsSync(assemblyFile), '缺少 3d/assembly-report.json')
     state.assembly = readJson(assemblyFile)
     return '耗时 ' + (state.durations.schemeMs / 1000).toFixed(1) + ' s · deliverables ' + result.deliverables.length + ' · 加工级 detail'
+  })
+
+  await check('基孔制配合、导向圆柱面、刃口间隙与二维标注回读', () => {
+    const script = path.resolve(pluginRoot, '../planb-cadquery/benchmark/scripts/verify_mold_geometry.py')
+    const result = runPython(python, [script, state.folder])
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+    return result.stdout.trim()
   })
 
   await check('加工计划 machining-plan.json：schema/板件/冲头/导向/弹簧/紧固件/布局', () => {
@@ -515,8 +577,8 @@ async function main() {
   })
 
   await check('XCAF 装配 STEP：命名/着色/可重导入 solid 数与包围盒', () => {
-    const stepFile = path.join(state.folder, '3d', 'die-assembly.step')
-    assert.ok(fs.existsSync(stepFile), '3d/die-assembly.step 缺失')
+    const stepFile = path.join(state.folder, '3d', '模具装配.step')
+    assert.ok(fs.existsSync(stepFile), '3d/模具装配.step 缺失')
     assert.ok(fs.statSync(stepFile).size > 100 * 1024, '装配 STEP 过小：' + formatBytes(fs.statSync(stepFile).size))
     const text = readText(stepFile)
     assert.ok(text.startsWith('ISO-10303-21'), 'STEP 文件头非法')
@@ -579,6 +641,7 @@ async function main() {
       const svg = absFrom(sheet.svg)
       const pdf = absFrom(sheet.pdf)
       const png = absFrom(sheet.png)
+      assert.ok(/[\u4e00-\u9fa5]/.test(path.basename(dxf)) && /[\u4e00-\u9fa5]/.test(path.basename(svg)), sheet.id + ' 图纸文件名应为中文：' + path.basename(dxf))
       for (const [kind, file] of [['DXF', dxf], ['SVG', svg], ['PDF', pdf], ['PNG', png]]) {
         assert.ok(file && fs.existsSync(file), sheet.id + ' ' + kind + ' 缺失')
       }
@@ -635,9 +698,16 @@ async function main() {
   await check('P3 SVG/DXF/PDF 文本 bbox DIFF：0 差异', async () => {
     const script = path.resolve(here, '../../../planb-cadquery/benchmark/scripts/layout_output_diff.py')
     assert.ok(fs.existsSync(script), '缺少 DIFF 脚本 ' + script)
-    const schemeRel = path.relative(workspace, path.join(state.folder, state.name + '.hmold')).split(path.sep).join('/')
+    const schemeRel = path.relative(workspace, path.join(state.folder, '五金模具方案.hmold')).split(path.sep).join('/')
     const rerun = await toolRun('hardware_2d_drawings', { scheme: schemeRel, formats: ['dxf', 'svg', 'pdf'] })
     assert.equal(rerun.ok, true, '重出 PDF 失败：' + (rerun.error || ''))
+    const outputs = (rerun.deliverables || []).map((item) => item.path)
+    assert.equal(outputs.length, new Set(outputs).size, '重绘重复登记同一文件')
+    assert.ok(outputs.length && outputs.every((file) => fs.statSync(file).size > 0), '重绘文件为空或不存在')
+    for (const extension of ['.dxf', '.svg', '.pdf']) {
+      assert.ok(outputs.some((file) => file.endsWith(extension)), '重绘未返回 ' + extension)
+    }
+    assert.match(rerun.output, /加工级/, '重绘意外降级到示意图纸')
     const result = spawnSync(python, [script, path.join(state.folder, 'drawings'), '--json'], { encoding: 'utf8', timeout: 120000 })
     const stdout = String(result.stdout || '').trim()
     assert.ok(stdout, 'DIFF 无输出：' + String(result.stderr || '').slice(-300))
@@ -687,7 +757,7 @@ async function main() {
       }
       return hashes
     }
-    const schemeRel = path.relative(workspace, path.join(state.folder, state.name + '.hmold')).split(path.sep).join('/')
+    const schemeRel = path.relative(workspace, path.join(state.folder, '五金模具方案.hmold')).split(path.sep).join('/')
     const rerunA = await toolRun('hardware_2d_drawings', { scheme: schemeRel, formats: ['dxf', 'svg'] })
     assert.equal(rerunA.ok, true, '重出图纸失败：' + (rerunA.error || ''))
     const before = snapshot()
@@ -765,7 +835,7 @@ async function main() {
     const report = readJson(path.join(folder, 'report.json'))
     const plan = readJson(path.join(folder, '3d', 'machining-plan.json'))
     const assembly = readJson(path.join(folder, '3d', 'assembly-report.json'))
-    const scene = readJson(path.join(folder, name + '.hmold'))
+    const scene = readJson(path.join(folder, '五金模具方案.hmold'))
     assert.equal(report.detail, 'machining', '多开口方案 detail 应为 machining')
     const planPunches = Array.isArray(plan.punches) ? plan.punches : []
     const profilePunches = planPunches.filter((punch) => punch.kind === 'profile')
@@ -796,7 +866,7 @@ async function main() {
     const name = 'verify-l3-multi'
     const folder = path.join(workspace, 'hardware-mold', name)
     const report = readJson(path.join(folder, 'report.json'))
-    const scene = readJson(path.join(folder, name + '.hmold'))
+    const scene = readJson(path.join(folder, '五金模具方案.hmold'))
     const sheets = Array.isArray(report.drawings) ? report.drawings : []
     assert.equal(sheets.length, 4, '多开口加工图数量应为 4')
     const payload = sheets.map((sheet) => ({ id: sheet.id, path: absFrom(sheet.dxf) }))
@@ -814,7 +884,7 @@ async function main() {
     assert.equal(finite(totals.dimensionEntities), totalDimensions, '多开口图纸报告 DIMENSION 与 DXF 统计不一致')
     assert.equal(scene.detail, 'machining', '多开口 .hmold detail 应为 machining')
     assert.ok(scene.parts.length >= 30, '多开口 .hmold 零件数不足：' + scene.parts.length)
-    const sceneFile = path.join(folder, name + '.hmold')
+    const sceneFile = path.join(folder, '五金模具方案.hmold')
     assert.ok(fs.statSync(sceneFile).size <= 1900 * 1024, '多开口 .hmold 超过 1900 KB 预算')
     const decodeModule = state.decodeModule
     assert.ok(decodeModule, '客户端 decode.js 未加载')
@@ -851,7 +921,7 @@ async function main() {
     assert.ok(finite(manufacturing.interferencePairs) >= 60, '.hmold manufacturing.interferencePairs 不足')
     assert.equal(finite(manufacturing.unexpectedInterference), 0, '.hmold manufacturing.unexpectedInterference 应为 0')
     assert.ok(String(manufacturing.summary || '').length > 0, '.hmold manufacturing.summary 为空')
-    const sceneFile = path.join(state.folder, state.name + '.hmold')
+    const sceneFile = path.join(state.folder, '五金模具方案.hmold')
     const bytes = fs.statSync(sceneFile).size
     assert.ok(bytes <= 1900 * 1024, '.hmold 超过 1900 KB 预算：' + formatBytes(bytes))
     assert.ok(bytes <= 2 * 1024 * 1024, '.hmold 超过宿主 2 MB 上限')
@@ -861,7 +931,7 @@ async function main() {
 
   await check('客户端 decode.js 解码加工级 .hmold：可渲染零件/三角形/制造摘要', async () => {
     const decode = await import(pathToFileURL(path.join(clientDir, 'decode.js')).href)
-    const scene = decode.decodeScene(readText(path.join(state.folder, state.name + '.hmold')))
+    const scene = decode.decodeScene(readText(path.join(state.folder, '五金模具方案.hmold')))
     assert.equal(scene.detail, 'machining', '客户端解码 detail')
     assert.equal(scene.stats.renderableParts, state.scene.parts.length, '可渲染零件数')
     assert.equal(scene.stats.meshErrors, 0, '存在缺网格零件：' + scene.stats.meshErrors)
@@ -874,12 +944,12 @@ async function main() {
   })
 
   await check('重复重建确定性（hardware_3d_build detail=machining 两次）', async () => {
-    const schemeRel = path.relative(workspace, path.join(state.folder, state.name + '.hmold')).split(path.sep).join('/')
+    const schemeRel = path.relative(workspace, path.join(state.folder, '五金模具方案.hmold')).split(path.sep).join('/')
     const first = await toolRun('hardware_3d_build', { scheme: schemeRel, detail: 'machining' })
     assert.equal(first.ok, true, '第一次重建失败：' + (first.error || ''))
     const firstReport = readJson(path.join(state.folder, '3d', 'assembly-report.json'))
     const firstPlan = readJson(path.join(state.folder, '3d', 'machining-plan.json'))
-    const firstScene = readJson(path.join(state.folder, state.name + '.hmold'))
+    const firstScene = readJson(path.join(state.folder, '五金模具方案.hmold'))
     const firstTris = firstScene.parts.reduce((sum, part) => sum + (part.mesh ? finite(part.mesh.indexCount) / 3 : 0), 0)
     const secondStart = Date.now()
     const second = await toolRun('hardware_3d_build', { scheme: schemeRel, detail: 'machining' })
@@ -888,7 +958,7 @@ async function main() {
     assert.match(String(second.output || ''), /加工级/, '重建输出未标注加工级')
     const secondReport = readJson(path.join(state.folder, '3d', 'assembly-report.json'))
     const secondPlan = readJson(path.join(state.folder, '3d', 'machining-plan.json'))
-    const secondScene = readJson(path.join(state.folder, state.name + '.hmold'))
+    const secondScene = readJson(path.join(state.folder, '五金模具方案.hmold'))
     const secondTris = secondScene.parts.reduce((sum, part) => sum + (part.mesh ? finite(part.mesh.indexCount) / 3 : 0), 0)
     assert.equal(finite(secondReport.partsCount), finite(firstReport.partsCount), '两次装配零件数不一致')
     assert.equal(finite(secondReport.solidCount), finite(firstReport.solidCount), '两次实体数不一致')
@@ -922,7 +992,7 @@ async function main() {
       timeoutMs: 30000,
     })
     assert.equal(noModules.ok, false, '缺 cadquery/OCP 时应 ok:false')
-    assert.match(String(noModules.error), /cadquery|OCP/, '缺模块错误文案异常')
+    assert.match(String(noModules.error), /三维几何|几何组件|缺少三维/, '缺模块错误文案异常')
     const noOutDir = await HOST.manufacturingDrawings.buildManufacturingDrawings({ design: state.report.design })
     assert.equal(noOutDir.ok, false, '加工图缺少 outDir 时应 ok:false')
     const noDrawingModules = await HOST.manufacturingDrawings.buildManufacturingDrawings({
@@ -934,11 +1004,11 @@ async function main() {
       timeoutMs: 30000,
     })
     assert.equal(noDrawingModules.ok, false, '加工图缺 OCP/ezdxf 时应 ok:false')
-    const schemeRel = path.relative(workspace, path.join(state.folder, state.name + '.hmold')).split(path.sep).join('/')
+    const schemeRel = path.relative(workspace, path.join(state.folder, '五金模具方案.hmold')).split(path.sep).join('/')
     const schematic = await toolRun('hardware_3d_build', { scheme: schemeRel, detail: 'schematic' })
     assert.equal(schematic.ok, true, '示意回退失败：' + (schematic.error || ''))
     assert.match(String(schematic.output || ''), /示意级/, '示意回退输出未标注示意级')
-    const sceneAfter = readJson(path.join(state.folder, state.name + '.hmold'))
+    const sceneAfter = readJson(path.join(state.folder, '五金模具方案.hmold'))
     assert.equal(sceneAfter.detail, 'schematic', '示意回退后 .hmold detail 应为 schematic')
     return '缺 design / 缺 cadquery+OCP / 缺 outDir / 缺 OCP+ezdxf / detail=schematic 回退 均返回结构化结果'
   })

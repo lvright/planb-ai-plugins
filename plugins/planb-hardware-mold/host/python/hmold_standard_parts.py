@@ -294,10 +294,10 @@ def resolve_socket_screw(spec):
 
 
 def resolve_dowel_pin(spec):
-    table = standard_table("gb-t-119-1-pins")
+    table = standard_table("gb-t-119-2-pins")
     sizes = table.get("sizes") or []
     if not sizes:
-        raise StandardPartError("GB/T 119.1 圆柱销参数表为空")
+        raise StandardPartError("GB/T 119.2-2000 圆柱销参数表为空")
     diameter = float(pick_first(spec, ["diameterMm", "dMm", "d"], DEFAULT_SPECS["dowel-pin"]["dMm"]))
     entry = min(sizes, key=lambda item: abs(float(item.get("dMm", 0)) - diameter))
     length = nearest_value(entry.get("lengthsMm") or [30], pick_first(spec, ["lengthMm", "lMm", "length"], DEFAULT_SPECS["dowel-pin"]["lengthMm"]))
@@ -310,7 +310,7 @@ def resolve_dowel_pin(spec):
         "spec": "Φ" + format_number(diameter) + "×" + format_number(length),
         "material": material["name"],
         "materialKey": material["key"],
-        "standard": str(table.get("standard") or "GB/T 119.1"),
+        "standard": str(table.get("standard") or "GB/T 119.2-2000"),
         "diameterMm": diameter,
         "lengthMm": float(length),
         "chamferMm": float(pick_first(spec, ["chamferMm"], entry.get("chamferMm", max(0.4, diameter * 0.12)))),
@@ -502,7 +502,7 @@ def list_standard_specs(category):
                 for length in entry.get("lengthsMm") or []:
                     specs.append(resolve_standard_spec(category, {"size": entry.get("size"), "lengthMm": length}))
         elif category == "dowel-pin":
-            for entry in (table.get("gb-t-119-1-pins", {}).get("sizes") or []):
+            for entry in (table.get("gb-t-119-2-pins", {}).get("sizes") or []):
                 for length in entry.get("lengthsMm") or []:
                     specs.append(resolve_standard_spec(category, {"diameterMm": entry.get("dMm"), "lengthMm": length}))
         elif category == "die-spring":
@@ -969,7 +969,7 @@ def validate_tables():
     posts = tables.get("gb-t-2861-guide-components", {}).get("guidePosts", {}).get("sizeSeries") or []
     bushings = tables.get("gb-t-2861-guide-components", {}).get("guideBushings", {}).get("sizeSeries") or []
     screws = tables.get("gb-t-70-1-fasteners", {}).get("sizes") or []
-    pins = tables.get("gb-t-119-1-pins", {}).get("sizes") or []
+    pins = tables.get("gb-t-119-2-pins", {}).get("sizes") or []
     springs = tables.get("gb-t-2089-springs", {}).get("springs") or []
     validations = [
         ("导柱规格系列 >= 8", len(posts) >= 8, len(posts)),

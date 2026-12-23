@@ -104,12 +104,12 @@ function TimingCard({ manufacturing }) {
         {timings ? (
           <div className="fmold-mfg-timing">
             <div className="fmold-mfg-timing-row">
-              <span className="fmold-mfg-timing-label">3D 装配</span>
+              <span className="fmold-mfg-timing-label">三维装配</span>
               <span className="fmold-mfg-timing-value">{formatDurationMs(timings.assemblyMs)}</span>
             </div>
             <TimingBreakdown items={timings.assemblyItems} />
             <div className="fmold-mfg-timing-row">
-              <span className="fmold-mfg-timing-label">2D 出图</span>
+              <span className="fmold-mfg-timing-label">二维出图</span>
               <span className="fmold-mfg-timing-value">{formatDurationMs(timings.drawingsMs)}</span>
             </div>
             <TimingBreakdown items={timings.drawingItems} />
@@ -122,7 +122,7 @@ function TimingCard({ manufacturing }) {
           </div>
         ) : (
           <div className="fmold-muted" style={{ fontSize: 12 }}>
-            方案未内联装配/出图耗时（旧版 .mold）；重新生成 detail=machining 后可见。
+            方案未内联装配/出图耗时（旧版 .mold）；按加工级重新生成后可见。
           </div>
         )}
       </div>
@@ -162,7 +162,7 @@ function DrawingsCard({ manufacturing, scene }) {
             ))}
           </div>
         ) : (
-          <div className="fmold-muted" style={{ fontSize: 12, marginTop: 6 }}>方案没有内联图纸；2D 图纸以 drawings/ 下的 DXF/SVG/PDF 为准。</div>
+          <div className="fmold-muted" style={{ fontSize: 12, marginTop: 6 }}>方案中没有图纸预览；二维图纸见方案目录中的图纸文件。</div>
         )}
       </div>
     </div>
@@ -222,7 +222,7 @@ function UnexpectedTable({ interference }) {
       </div>
       {sparse ? (
         <div className="fmold-table-empty">
-          当前报告的非预期干涉只记录 A/B 零件与最小距离（旧版报告未写类型/原因/允许偏差）；重新生成 detail=machining 后可见完整判据。
+          当前报告的非预期干涉只记录 A/B 零件与最小距离（旧版报告未写类型/原因/允许偏差）；按加工级重新生成后可见完整判据。
         </div>
       ) : null}
     </>
@@ -291,14 +291,14 @@ function InterferenceCard({ manufacturing, interference, unexpected, expected, p
             <span>
               旧方案未包含 pair 明细，仅能显示干涉汇总计数（
               {formatNumber(pairs, 0)} 对 / 预期 {formatNumber(expected, 0)} / 非预期 {formatNumber(unexpected, 0)}）。
-              请用 mold_scheme_generate 重新生成 detail=machining 方案后查看 A/B 零件、原因、最小距离与公差。
+              请按加工级重新生成方案后查看 A/B 零件、原因、最小距离与公差。
             </span>
           </div>
         )}
 
         {hasPairs && interference.skippedUnexpected > 0 ? (
           <div className="fmold-table-empty">
-            有 {interference.skippedUnexpected} 条非预期记录缺少 A/B 零件名，已省略；完整数据见 3d/assembly-report.json。
+            有 {interference.skippedUnexpected} 条非预期记录缺少 A/B 零件名，已省略；详细记录已保存在方案报告中。
           </div>
         ) : null}
 
@@ -321,7 +321,7 @@ function MechanismCard({ validation }) {
         <div className="fmold-card fmold-card-pad">
           <div className="fmold-note">
             <Icon name="clock" size={13} />
-            <span>当前方案没有内联机构校核（示意级或旧版 .mold）。用 detail=machining 重新生成后可见滑块/斜顶/热流道/冷却及全行程间隙校核；机构几何仍以 3D/图纸为准。</span>
+            <span>当前方案没有机构校核（示意级或旧版方案）。按加工级重新生成后可见滑块、斜顶、热流道、冷却及全行程间隙校核；机构几何仍以三维模型与图纸为准。</span>
           </div>
         </div>
       </div>
@@ -350,7 +350,7 @@ function MechanismCard({ validation }) {
     >
       <SectionHead
         title="机构校核"
-        sub="滑块 / 斜顶 / 热流道 / 冷却 · 行程 / 角度 / 同轴 / 间隙 / BOM"
+        sub="滑块 / 斜顶 / 热流道 / 冷却 · 行程 / 角度 / 同轴 / 间隙 / 物料清单"
         side={<span className={'fmold-badge ' + (summary.fail > 0 ? 'is-bad' : (summary.warn > 0 ? 'is-warn' : 'is-ok'))}>{summary.fail > 0 ? '有失败项' : (summary.warn > 0 ? '有警告项' : '全部通过')}</span>}
       />
       <div className="fmold-card fmold-validation">
@@ -361,7 +361,7 @@ function MechanismCard({ validation }) {
           <StatCard label="热流道" value={mechanism.hotRunner ? formatNumber(mechanism.nozzleCount, 0) + ' 喷嘴' : '冷流道'} sub={mechanism.hotRunner ? '阀针 ' + formatNumber(mechanism.valvePinCount, 0) + ' 支 · 偏心 ' + formatNumber(mechanism.minNozzleCoaxialMm, 3) + ' mm' : '未配置热喷嘴'} />
           <StatCard label="冷却机构" value={formatNumber(mechanism.circuitCount, 0) + ' 回路'} sub={'隔水片 ' + formatNumber(mechanism.baffleCount, 0) + ' · 喷泉管 ' + formatNumber(mechanism.bubblerCount, 0) + ' · 集水块 ' + formatNumber(mechanism.junctionBlockCount, 0)} />
           <StatCard label="全行程最小间隙" value={minClearance === null || minClearance === undefined ? '—' : formatNumber(minClearance, 3) + ' mm'} sub="要求 ≥ 0.5 mm" tone={tone} />
-          <StatCard label="机构 BOM / 校核" value={formatNumber(checks.length, 0) + ' 项'} sub={'通过 ' + formatNumber(summary.pass, 0) + ' · 警告 ' + formatNumber(summary.warn, 0) + ' · 失败 ' + formatNumber(summary.fail, 0)} />
+          <StatCard label="机构物料清单 / 校核" value={formatNumber(checks.length, 0) + ' 项'} sub={'通过 ' + formatNumber(summary.pass, 0) + ' · 警告 ' + formatNumber(summary.warn, 0) + ' · 失败 ' + formatNumber(summary.fail, 0)} />
         </div>
         <div className="fmold-validation-summary">
           <span className="fmold-validation-chip is-ok">通过 <b>{formatNumber(summary.pass, 0)}</b></span>
@@ -415,7 +415,7 @@ function CaeCard({ cae }) {
     ? formatNumber(temperature.min, 0) + '–' + formatNumber(temperature.max, 0) + ' °C'
     : '—'
   const calcLabel = calcStatus === 'completed'
-    ? '已实跑'
+    ? '已实际运行'
     : calcStatus === 'solver-missing'
       ? '无求解器'
       : calcStatus === 'solver-failed'
@@ -423,7 +423,7 @@ function CaeCard({ cae }) {
         : calcStatus === 'exported'
           ? '仅导出'
           : (calcStatus || '—')
-  const openfoamLabel = openfoamMissing ? 'solver-missing' : (openfoamStatus === 'completed' ? '已实跑' : '仅导出')
+  const openfoamLabel = openfoamMissing ? '未实际运行' : (openfoamStatus === 'completed' ? '已实际运行' : '仅导出')
   const process = cae.process || {}
   const material = cae.material || {}
   return (
@@ -443,31 +443,31 @@ function CaeCard({ cae }) {
     >
       <SectionHead
         title="CAE 分析（研究级）"
-        sub="CalculiX 热-弹性趋势 · openInjMoldSim/OpenFOAM case"
-        side={<span className={'fmold-badge ' + (hasResults ? 'is-ok' : 'is-warn')}>{hasResults ? '已解析结果' : '未实跑 / 无结果'}</span>}
+        sub="热弹性分析趋势 · 注塑流动分析计算包"
+        side={<span className={'fmold-badge ' + (hasResults ? 'is-ok' : 'is-warn')}>{hasResults ? '已解析结果' : '未实际运行 / 无结果'}</span>}
       />
       <div className="fmold-card fmold-card-pad">
         <div className="fmold-cards fmold-mfg-cards">
           <StatCard
-            label="CalculiX"
+            label="热弹性分析"
             value={calcLabel}
-            sub={cae.solverFound ? (cae.solverPath || 'ccx') + (cae.solverVersion ? ' ' + cae.solverVersion : '') : '未探测到 ccx'}
+            sub={cae.solverFound ? '已检测到求解器' + (cae.solverVersion ? ' ' + cae.solverVersion : '') : '未检测到求解器'}
             tone={calcStatus === 'solver-failed' ? 'is-bad' : undefined}
           />
           <StatCard
             label="网格"
             value={formatNumber(cae.nodeCount, 0) + ' 节点'}
-            sub={formatNumber(cae.elementCount, 0) + ' 单元 ' + (cae.elementType || 'C3D4') + (cae.meshSizeMm !== null && cae.meshSizeMm !== undefined ? ' · ' + formatNumber(cae.meshSizeMm, 1) + ' mm' : '')}
+            sub={formatNumber(cae.elementCount, 0) + ' 单元 ' + (cae.elementType === 'C3D4' ? '四面体单元' : (cae.elementType || '网格单元')) + (cae.meshSizeMm !== null && cae.meshSizeMm !== undefined ? ' · ' + formatNumber(cae.meshSizeMm, 1) + ' mm' : '')}
           />
           <StatCard
             label="最大位移"
             value={hasResults && cae.maxDisplacementMm !== null && cae.maxDisplacementMm !== undefined ? formatMm(cae.maxDisplacementMm, 4) : '—'}
-            sub={hasResults ? '解析自 .dat/.frd' : '未实跑 / 解析失败'}
+            sub={hasResults ? '来自实际求解结果' : '未实际运行 / 无有效结果'}
           />
           <StatCard
             label="最大 von Mises"
             value={hasResults && cae.maxVonMisesMPa !== null && cae.maxVonMisesMPa !== undefined ? formatNumber(cae.maxVonMisesMPa, 2) + ' MPa' : '—'}
-            sub="简化热-弹性趋势"
+            sub="简化热弹性趋势"
           />
           <StatCard
             label="节点温度"
@@ -475,22 +475,22 @@ function CaeCard({ cae }) {
             sub={process.temperatureDropK !== null && process.temperatureDropK !== undefined ? '温降 ' + formatNumber(process.temperatureDropK, 0) + ' K' : '未记录'}
           />
           <StatCard
-            label="openInjMoldSim"
+            label="注塑流动分析"
             value={openfoamLabel}
-            sub={openfoamMissing ? '未安装，仅导出 case' : (cae.caseDir || 'case 已导出')}
+            sub={openfoamMissing ? '未安装求解器，仅导出计算包' : '计算包已导出'}
             tone={openfoamStatus === 'solver-failed' ? 'is-bad' : undefined}
           />
         </div>
         {openfoamMissing ? (
           <div className="fmold-note fmold-cae-note">
             <Icon name="alert" size={13} />
-            <span>未安装 openInjMoldSim/OpenFOAM：已导出 case 骨架但未实跑，不提供填充/保压/冷却仿真数值；安装求解器后可用 cae/openfoam 下的 run-openfoam.sh 运行并复核。</span>
+            <span>未安装注塑流动分析求解器：已导出计算包但未实际运行，不提供填充、保压与冷却结果；安装求解器后可运行计算案例并复核。</span>
           </div>
         ) : null}
         {!hasResults ? (
           <div className="fmold-note fmold-cae-note">
             <Icon name="clock" size={13} />
-            <span>CalculiX 未产生可解析结果（run=false、未探测到 ccx 或解析失败）：卡片如实显示未实跑，不提供仿真数值。</span>
+            <span>热弹性分析没有产生可解析结果（未请求运行、未检测到求解器或解析失败）：卡片如实显示未实际运行，不提供仿真数值。</span>
           </div>
         ) : null}
         {cae.files && cae.files.length > 0 ? (
@@ -499,8 +499,8 @@ function CaeCard({ cae }) {
           </div>
         ) : null}
         <div className="fmold-cae-boundary">
-          研究级 / 非产线签核：材料 {cae.materialId || material.materialId || 'ABS'} 为目录参考值，温度场、约束与网格均为简化设置；结果仅用于趋势判断，需专业 CAE 工程师复核，不能替代 Moldflow/Moldex3D 或产线签核。
-          {material.youngMPa !== null && material.youngMPa !== undefined && Number(material.youngMPa) > 0 ? ' 材料参数 E=' + formatNumber(material.youngMPa, 0) + ' MPa / ν=' + formatNumber(material.poisson, 2) + '。' : ''}
+          研究级 / 非产线签核：材料 {cae.materialId || material.materialId || 'ABS'} 为目录参考值，温度场、约束与网格均为简化设置；结果仅用于趋势判断，需专业 CAE 工程师复核，不能替代专业模流或有限元签核。
+          {material.youngMPa !== null && material.youngMPa !== undefined && Number(material.youngMPa) > 0 ? ' 弹性模量 ' + formatNumber(material.youngMPa, 0) + ' MPa / 泊松比 ' + formatNumber(material.poisson, 2) + '。' : ''}
         </div>
       </div>
     </div>
@@ -517,11 +517,11 @@ function ManufacturingEmpty({ scene }) {
         <div className="fmold-empty-title">方案未包含制造数据</div>
         <div className="fmold-empty-desc">
           {schematic
-            ? '当前是示意级方案（detail=schematic），只含示意装配与示意图纸，没有加工计划、孔系与干涉检查。'
-            : '当前 .mold 没有内联 manufacturing 摘要（旧版生成或宿主未提供）：无法展示加工计划、装配耗时与干涉检查。'}
+            ? '当前是示意级方案，只含示意装配与示意图纸，没有加工计划、孔系与干涉检查。'
+            : '当前方案没有制造摘要（旧版生成或未包含）：无法展示加工计划、装配耗时与干涉检查。'}
         </div>
         <div className="fmold-empty-action">
-          下一步：用 mold_scheme_generate 指定 detail=machining 重新生成方案，再打开新的 .mold 预览。
+          下一步：按加工级重新生成方案，再打开新的模具方案预览。
         </div>
       </div>
     </div>
@@ -539,7 +539,7 @@ function ValidationCard({ validation }) {
     <div className="fmold-section" data-mold-validation="1">
       <SectionHead
         title="结构校核"
-        sub="板叠 / 配合 / 啮合 / 行程 / 弹簧 / BOM 一致性"
+        sub="板叠 / 配合 / 啮合 / 行程 / 弹簧 / 物料清单一致性"
         side={<span className={'fmold-badge ' + (summary.fail > 0 ? 'is-bad' : (summary.warn > 0 ? 'is-warn' : 'is-ok'))}>{summary.fail > 0 ? '有失败项' : (summary.warn > 0 ? '有警告项' : '全部通过')}</span>}
       />
       <div className="fmold-card fmold-validation">
@@ -599,7 +599,7 @@ export function ManufacturingPanel({ scene }) {
       <section className="fmold-mfg" data-mold-panel="manufacturing" data-manufacturing="0" data-has-pairs="0" data-unexpected="0" data-expected="0" data-pairs="0" data-cae="1">
         <div className="fmold-mfg-banner">
           <span className="fmold-badge is-accent">{detailLabel}</span>
-          <span className="fmold-mfg-banner-text">本方案只包含 CAE 输入包/结果摘要，没有加工级几何数据（示意级方案或旧版 .mold）。</span>
+          <span className="fmold-mfg-banner-text">本方案只包含 CAE 分析摘要，没有加工级几何数据（示意级方案或旧版方案）。</span>
         </div>
         <CaeCard cae={cae} />
       </section>
@@ -618,14 +618,14 @@ export function ManufacturingPanel({ scene }) {
     >
       <div className="fmold-mfg-banner">
         <span className="fmold-badge is-accent">{detailLabel}</span>
-        <span className="fmold-mfg-banner-text">加工计划与干涉检查来自 3d/assembly-report.json 与 machining-plan.json 的内联摘要。</span>
+        <span className="fmold-mfg-banner-text">加工计划与干涉检查摘要来自加工级装配成果。</span>
         {manufacturing.summary ? <span className="fmold-mfg-banner-summary">{manufacturing.summary}</span> : null}
       </div>
 
       <CaeCard cae={cae} />
 
       <div className="fmold-cards fmold-mfg-cards">
-        <StatCard label="零件数" value={formatNumber(manufacturing.partsCount, 0)} sub="逐件 STEP" />
+        <StatCard label="零件数" value={formatNumber(manufacturing.partsCount, 0)} sub="逐件模型" />
         <StatCard label="实体数" value={formatNumber(manufacturing.solidCount, 0)} sub="装配实体" />
         <StatCard label="孔" value={formatNumber(manufacturing.holes, 0)} sub="模板孔系" />
         <StatCard label="沉头孔" value={formatNumber(manufacturing.counterbores, 0)} sub="螺钉沉头" />

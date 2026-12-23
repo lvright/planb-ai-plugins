@@ -8,6 +8,8 @@
 import React, { useMemo, useState } from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useFocusDetail } from '../../focus.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, IconButton,
   Input, Modal, PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Textarea, Toolbar,
@@ -124,6 +126,15 @@ function applyStateOf(row) {
   if (row.status === 'rejected') return { label: '已驳回，不可应用', tone: 'danger' }
   if (row.status === 'cancelled') return { label: '已取消，不可应用', tone: 'neutral' }
   return { label: '不可应用', tone: 'neutral' }
+}
+
+/** 审批上下文：列表行用当前页最新审批申请，详情用最近一条申请，供 allow 的 approval 规则判定。 */
+function approvalContextOf(row, latest) {
+  const pending = Boolean(latest && latest.status === 'pending')
+  return {
+    approvalStatus: latest && latest.status ? latest.status : ((row && row.approval_status) || 'none'),
+    approvalPending: pending,
+  }
 }
 
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/
@@ -276,8 +287,9 @@ function ChangeItemsTable(props) {
 }
 
 export default function EngineeringChangesPage() {
-  const { toast, confirm, can, currentPeriod, bootstrap, refreshBootstrap } = useErp()
-  const canWrite = can('business.write')
+  const { toast, confirm, currentPeriod, bootstrap, refreshBootstrap } = useErp()
+  // 工程变更主数据不校验会计期间结账；操作可见性按写权限、状态机、审批申请与生效日判断
+  const { allow, canWrite } = useActionGate({})
   const company = (bootstrap && bootstrap.company) || {}
   const companyLabel = company.short_name || company.name || '公司'
 
@@ -323,6 +335,7 @@ export default function EngineeringChangesPage() {
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
   const [detailId, setDetailId] = useState(takeFocusId)
+  useFocusDetail('engineering-changes', setDetailId)
   const [printing, setPrinting] = useState(false)
   const [actionId, setActionId] = useState(0)
   const [launchDoc, setLaunchDoc] = useState(null)
@@ -643,39 +656,47 @@ export default function EngineeringChangesPage() {
   const rowActions = (row) => {
     const busyRow = actionId === row.id
     const latest = latestById[Number(row.id)] || null
+    const approvalCtx = approvalContextOf(row, latest)
     // 流程启用时以审批中心结论为准；流程启用前已进入审批中的历史变更没有审批单，退回旧单人审批
-    const flowApproval = approvalFlowEnabled && latest && latest.status === 'pending'
     const legacyReviewing = row.status === 'reviewing' && (!approvalFlowEnabled || !latest)
     const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
-    if (flowApproval) {
+    // 查看审批是只读动作：流程启用且已发起过审批时始终保留
+    if (approvalFlowEnabled && latest) {
       items.push({ key: 'approval', label: '查看审批', disabled: busyRow, onClick: () => openApprovalFor(row) })
     }
     if (!canWrite) return items
     if (row.status === 'draft') {
-      items.push({ key: 'edit', label: '编辑', disabled: busyRow, onClick: () => openEdit(row) })
-      items.push({
-        key: 'submit',
-        label: '提交审批',
-        disabled: busyRow,
-        onClick: () => (approvalFlowEnabled ? openLaunchApproval(row) : runSubmit(row)),
-      })
-      items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
+      if (allow({ statuses: ['draft'], approval: 'not_pending' }, row, approvalCtx)) {
+        items.push({ key: 'edit', label: '编辑', disabled: busyRow, onClick: () => openEdit(row) })
+      }
+      // 已有待审批 / 已通过申请时不再显示提交，避免重复发起
+      if (allow({ statuses: ['draft'], approval: 'launchable' }, row, approvalCtx)) {
+        items.push({
+          key: 'submit',
+          label: '提交审批',
+          disabled: busyRow,
+          onClick: () => (approvalFlowEnabled ? openLaunchApproval(row) : runSubmit(row)),
+        })
+      }
+      if (allow({ statuses: ['draft'] }, row, approvalCtx)) {
+        items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
+      }
     } else if (row.status === 'reviewing') {
-      if (legacyReviewing) {
+      if (legacyReviewing && allow({ statuses: ['reviewing'], approval: 'not_pending' }, row, approvalCtx)) {
         items.push({ key: 'approve', label: '批准', disabled: busyRow, onClick: () => openOpinion('approve', row) })
         items.push({ key: 'reject', label: '驳回', danger: true, disabled: busyRow, onClick: () => openOpinion('reject', row) })
       }
-      items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
+      if (allow({ statuses: ['reviewing'] }, row, approvalCtx)) {
+        items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
+      }
     } else if (row.status === 'approved') {
-      const blocked = applyBlockedReasonOf(row)
-      items.push({
-        key: 'apply',
-        label: blocked ? '应用（生效日期未到）' : '应用',
-        shortLabel: blocked ? '未到生效日' : '应用',
-        disabled: busyRow || Boolean(blocked),
-        onClick: () => runApply(row),
-      })
-      items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
+      // 未到生效日直接不显示应用，生效日与未到生效日状态保留在列表「生效日期」列与详情
+      if (allow({ statuses: ['approved'], when: (item) => !applyBlockedReasonOf(item) }, row, approvalCtx)) {
+        items.push({ key: 'apply', label: '应用', disabled: busyRow, onClick: () => runApply(row) })
+      }
+      if (allow({ statuses: ['approved'] }, row, approvalCtx)) {
+        items.push({ key: 'cancel', label: '作废', danger: true, disabled: busyRow, onClick: () => runCancel(row) })
+      }
     }
     return items
   }
@@ -694,6 +715,19 @@ export default function EngineeringChangesPage() {
         : <span className="erp-dim">未关联物料</span>),
     },
     { key: 'status', title: '状态', width: 82, render: (row) => <Badge tone={STATUS_TONES[row.status] || 'neutral'}>{labelOf(statuses, row.status)}</Badge> },
+    {
+      key: 'effective_date', title: '生效日期', width: 152,
+      render: (row) => {
+        if (!row.effective_date) return <span className="erp-dim">未设置</span>
+        const blocked = Boolean(applyBlockedReasonOf(row))
+        return (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {date(row.effective_date)}
+            {blocked ? <Badge tone="amber">未到生效日</Badge> : null}
+          </span>
+        )
+      },
+    },
     approvalFlowEnabled ? {
       key: 'approval', title: '审批单', width: 136,
       render: (row) => {
@@ -884,8 +918,7 @@ export default function EngineeringChangesPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={!canWrite}
-              title={canWrite ? '新建工程变更' : '当前操作员没有业务单据写权限'}>新建变更</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新建变更</Button> : null}
           </>
         )}
       />
@@ -994,17 +1027,21 @@ export default function EngineeringChangesPage() {
                 查看审批 {detailApproval.number}
               </Button>
             ) : null}
-            {canWrite && detailRow.status === 'draft' ? (
+            {allow({ statuses: ['draft'], approval: 'not_pending' }, detailRow, approvalContextOf(detailRow, detailApproval)) ? (
               <>
                 <Button icon="trash" variant="outline" onClick={() => removeChange(detailRow)} disabled={actionId === detailRow.id}>删除</Button>
                 <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)} disabled={actionId === detailRow.id}>作废</Button>
                 <Button icon="edit" onClick={() => openEdit(detailRow)} disabled={actionId === detailRow.id}>编辑</Button>
+              </>
+            ) : null}
+            {allow({ statuses: ['draft'], approval: 'launchable' }, detailRow, approvalContextOf(detailRow, detailApproval)) ? (
+              <>
                 <Button icon="send" variant="primary"
                   onClick={() => (approvalFlowEnabled ? openLaunchApproval(detailRow) : runSubmit(detailRow))}
                   disabled={actionId === detailRow.id}>提交审批</Button>
               </>
             ) : null}
-            {canWrite && detailRow.status === 'reviewing' ? (
+            {allow({ statuses: ['reviewing'] }, detailRow, approvalContextOf(detailRow, detailApproval)) ? (
               <>
                 <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)} disabled={actionId === detailRow.id}>作废</Button>
                 {approvalFlowEnabled && detailApproval ? null : (
@@ -1015,14 +1052,14 @@ export default function EngineeringChangesPage() {
                 )}
               </>
             ) : null}
-            {canWrite && detailRow.status === 'approved' ? (
+            {allow({ statuses: ['approved'] }, detailRow, approvalContextOf(detailRow, detailApproval)) ? (
               <>
                 <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)} disabled={actionId === detailRow.id}>作废</Button>
-                <Button icon="play" variant="primary" onClick={() => runApply(detailRow)}
-                  disabled={actionId === detailRow.id || Boolean(applyBlockedReasonOf(detailRow))}
-                  title={applyBlockedReasonOf(detailRow) || '应用变更'}>
-                  {applyBlockedReasonOf(detailRow) ? '未到生效日' : '应用变更'}
-                </Button>
+                {allow({ statuses: ['approved'], when: (item) => !applyBlockedReasonOf(item) }, detailRow, approvalContextOf(detailRow, detailApproval)) ? (
+                  <Button icon="play" variant="primary" onClick={() => runApply(detailRow)} disabled={actionId === detailRow.id}>
+                    应用变更
+                  </Button>
+                ) : null}
               </>
             ) : null}
           </>

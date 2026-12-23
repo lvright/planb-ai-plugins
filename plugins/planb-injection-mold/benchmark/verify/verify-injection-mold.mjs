@@ -222,10 +222,38 @@ async function main() {
   })
 
   const folder = path.join(workspace, 'mold', 'verify-step')
-  const sceneFile = path.join(folder, 'verify-step.mold')
+  const sceneFile = path.join(folder, '模具方案.mold')
   const reportFile = path.join(folder, 'report.json')
   const report = fs.existsSync(reportFile) ? readJson(reportFile) : null
   const scene = fs.existsSync(sceneFile) ? readJson(sceneFile) : null
+
+  await check('交付文件名统一中文，不含旧英文文件名与内部实现措辞', () => {
+    const expectedFiles = [
+      '模具方案.mold', '方案说明书.md', '方案报告.html', '工艺说明.md', '报价单.md', '供应商询价包.md',
+      '物料清单.csv', '标准件清单.csv', '工艺路线.csv', '报价明细.csv', 'input/产品分析说明.md',
+      '3d/模具装配.step', '3d/模具装配.stl', '3d/等轴测图.svg',
+    ]
+    for (const relative of expectedFiles) {
+      assert.ok(fs.existsSync(path.join(folder, relative)), '缺少中文交付名：' + relative)
+    }
+    for (const oldName of ['scheme.md', 'report.html', 'process.md', 'quote.md', 'rfq.md', 'bom.csv', 'standard-parts.csv', 'process.csv', 'quote.csv', 'input/input-report.md', '3d/mold-assembly.step', '3d/mold-assembly.stl', '3d/isometric.svg']) {
+      assert.ok(!fs.existsSync(path.join(folder, oldName)), '仍生成旧英文文件名：' + oldName)
+    }
+    const deliverables = (schemeResult.deliverables || []).map((item) => item.name)
+    for (const name of ['模具方案.mold', '方案说明书.md', '方案报告.html', '报价单.md', '物料清单.csv', '工艺路线.csv']) {
+      assert.ok(deliverables.includes(name), '交付物列表缺少：' + name)
+    }
+    for (const forbidden of ['report.json', 'machining-plan.json', 'assembly-report.json', 'parts-manifest.json', 'input/analysis.json']) {
+      assert.ok(!deliverables.includes(forbidden), '交付物列表误把内部文件当交付物：' + forbidden)
+    }
+    const docs = ['方案说明书.md', '方案报告.html', '工艺说明.md', '报价单.md', '供应商询价包.md', 'input/产品分析说明.md']
+    for (const file of docs) {
+      const content = fs.readFileSync(path.join(folder, file), 'utf8')
+      assert.doesNotMatch(content, /\bPython\b|\bJSON\b|schema|HLR|XCAF|report\.json|machining-plan\.json|assembly-report\.json|detail=/i, file + ' 含内部实现措辞')
+    }
+    assert.doesNotMatch(String(schemeResult.output || ''), /\bPython\b|\bJSON\b|schema|HLR|XCAF|report\.json|machining-plan\.json|assembly-report\.json|mold_scheme_generate/, '工具返回文本含技术实现措辞')
+    return expectedFiles.length + ' 个中文交付文件 · 交付物列表无内部文件'
+  })
 
   await check('方案报告与设计自洽', () => {
     assert.ok(report, 'report.json missing')
@@ -306,12 +334,12 @@ async function main() {
     assert.ok(Number(rfq.delivery.leadTimeDays) >= 1, 'rfq delivery missing')
     assert.ok(typeof rfq.markdown === 'string' && rfq.markdown.includes('模具询价包') && rfq.markdown.includes('供应商报价表'), 'rfq markdown invalid')
     assert.deepEqual(JSON.parse(JSON.stringify(rfq)), rfq, 'rfq 不可 JSON 序列化')
-    const quoteMd = fs.readFileSync(path.join(folder, 'quote.md'), 'utf8')
+    const quoteMd = fs.readFileSync(path.join(folder, '报价单.md'), 'utf8')
     for (const marker of ['估算区间与置信度', '成本驱动项', '估算假设', '置信度', '规则估算，不是厂商报价']) {
-      assert.ok(quoteMd.includes(marker), 'quote.md 缺少 ' + marker)
+      assert.ok(quoteMd.includes(marker), '报价单.md 缺少 ' + marker)
     }
-    const quoteHtml = fs.readFileSync(path.join(folder, 'report.html'), 'utf8')
-    assert.ok(quoteHtml.includes('估算区间与置信度') && quoteHtml.includes('成本驱动项') && quoteHtml.includes('估算假设'), 'report.html 缺少报价新区间章节')
+    const quoteHtml = fs.readFileSync(path.join(folder, '方案报告.html'), 'utf8')
+    assert.ok(quoteHtml.includes('估算区间与置信度') && quoteHtml.includes('成本驱动项') && quoteHtml.includes('估算假设'), '方案报告.html 缺少报价新区间章节')
     return '¥' + Number(cost.totalCny).toFixed(0) + ' · 直接成本 ¥' + Number(cost.directCostCny).toFixed(0) + ' · ' + cost.sensitivity.length + ' 组敏感性' +
       ' · 区间 ' + Number(range.lowCny).toFixed(0) + '–' + Number(range.highCny).toFixed(0) + '（' + range.confidence + '）' +
       ' · ' + drivers.length + ' 驱动项 · RFQ ' + rfq.parts.length + ' 行'
@@ -333,7 +361,9 @@ async function main() {
   })
 
   await check('排版审计（P0 warning）：互压/压线/越界/字号', () => {
-    return auditDrawingFolder(python, [path.join(folder, 'drawings')])
+    return auditDrawingFolder(python, [path.join(folder, 'drawings')], {
+      requireZero: ['text-line', 'text-overlap', 'outside-frame', 'small-font'],
+    })
   })
 
   await check('2D 图纸 DXF 可被 ezdxf 读取且图层/实体有效', () => {
@@ -364,8 +394,8 @@ async function main() {
   })
 
   await check('3D 装配 STEP/STL 可重新导入', () => {
-    const stepFile = path.join(folder, '3d', 'mold-assembly.step')
-    const stlFile = path.join(folder, '3d', 'mold-assembly.stl')
+    const stepFile = path.join(folder, '3d', '模具装配.step')
+    const stlFile = path.join(folder, '3d', '模具装配.stl')
     assert.ok(fs.existsSync(stepFile), 'STEP missing')
     assert.ok(fs.existsSync(stlFile), 'STL missing')
     assert.ok(fs.statSync(stlFile).size > 5000, 'STL too small')
@@ -405,7 +435,7 @@ async function main() {
   })
 
   await check('mold_3d_build 重建 3D', async () => {
-    const result = await tools.mold_3d_build.run({ scheme: 'mold/verify-step/verify-step.mold' }, runCtx)
+    const result = await tools.mold_3d_build.run({ scheme: 'mold/verify-step/模具方案.mold' }, runCtx)
     assert.equal(result.ok, true, result.error)
     assert.ok((result.deliverables || []).length >= 1)
     const sceneAfter = readJson(sceneFile)
@@ -414,13 +444,13 @@ async function main() {
   })
 
   await check('mold_2d_drawings 重出图纸', async () => {
-    const result = await tools.mold_2d_drawings.run({ scheme: 'mold/verify-step/report.json' }, runCtx)
+    const result = await tools.mold_2d_drawings.run({ scheme: 'mold/verify-step/模具方案.mold' }, runCtx)
     assert.equal(result.ok, true, result.error)
     assert.ok((result.deliverables || []).length >= 8, 'drawings deliverables=' + (result.deliverables || []).length)
     return (result.deliverables || []).length + ' 个图纸交付物'
   })
 
-  const quoteA = await tools.mold_quote.run({ scheme: 'mold/verify-step/verify-step.mold', quantity: 200000, region: 'suzhou' }, runCtx)
+  const quoteA = await tools.mold_quote.run({ scheme: 'mold/verify-step/模具方案.mold', quantity: 200000, region: 'suzhou' }, runCtx)
   const reportAfterQuote = readJson(reportFile)
   const totalA = Number(reportAfterQuote.cost.totalCny)
   const quotedRange = reportAfterQuote.cost.estimateRange
@@ -437,16 +467,16 @@ async function main() {
   })
 
   await check('报价确定性（同参数两次结果一致）', async () => {
-    const quoteB = await tools.mold_quote.run({ scheme: 'mold/verify-step/verify-step.mold', quantity: 200000, region: 'suzhou' }, runCtx)
+    const quoteB = await tools.mold_quote.run({ scheme: 'mold/verify-step/模具方案.mold', quantity: 200000, region: 'suzhou' }, runCtx)
     assert.equal(quoteB.ok, true, quoteB.error)
     const reportB = readJson(reportFile)
     assert.equal(Math.round(Number(reportB.cost.totalCny)), Math.round(totalA))
     assert.deepEqual(reportB.cost.estimateRange, quotedRange, '区间不确定：同参数两次结果不一致')
     assert.deepEqual(reportB.cost.drivers, reportAfterQuote.cost.drivers, '驱动项不确定：同参数两次结果不一致')
     assert.deepEqual(reportB.cost.rfq, reportAfterQuote.cost.rfq, '询价包不确定：同参数两次结果不一致')
-    const quoteMdB = fs.readFileSync(path.join(folder, 'quote.md'), 'utf8')
-    assert.ok(quoteMdB.includes(totalA.toFixed(2)), 'quote.md 未写入重算后的总价')
-    assert.ok(quoteMdB.includes('成本驱动项') && quoteMdB.includes('估算假设'), 'quote.md 重算后缺少新区间章节')
+    const quoteMdB = fs.readFileSync(path.join(folder, '报价单.md'), 'utf8')
+    assert.ok(quoteMdB.includes(totalA.toFixed(2)), '报价单.md 未写入重算后的总价')
+    assert.ok(quoteMdB.includes('成本驱动项') && quoteMdB.includes('估算假设'), '报价单.md 重算后缺少新区间章节')
     return '¥' + Math.round(totalA) + ' · 区间 ' + Number(quotedRange.lowCny).toFixed(0) + '–' + Number(quotedRange.highCny).toFixed(0) + ' 完全一致'
   })
 
@@ -467,7 +497,8 @@ async function main() {
     assert.match(String(missing.error), /找不到/)
     const nothing = await tools.mold_scheme_generate.run({ name: 'x' }, runCtx)
     assert.equal(nothing.ok, false)
-    assert.match(String(nothing.error), /path|analysis/)
+    assert.match(String(nothing.error), /产品图纸|产品分析结果/)
+    assert.doesNotMatch(String(nothing.error), /\bpath\b|\banalysis\b|\bPython\b|\bJSON\b|schema/i)
     const badScheme = await tools.mold_3d_build.run({ scheme: 'mold/none.mold' }, runCtx)
     assert.equal(badScheme.ok, false)
     const readonly = await tools.mold_input_analyze.run({ path: 'fixtures/product-plate.step' }, { workspacePath: workspace, permission: 'readonly' })

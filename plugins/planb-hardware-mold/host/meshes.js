@@ -156,7 +156,7 @@ function readProductMesh(meshPath, warnings) {
     if (!fs.existsSync(meshPath)) return null
     const payload = JSON.parse(fs.readFileSync(meshPath, 'utf8'))
     if (!payload || payload.schema !== MESH_SCHEMA || !Array.isArray(payload.vertices) || !Array.isArray(payload.indices)) {
-      warnings.push('产品网格 schema 不符（应为 ' + MESH_SCHEMA + '），预览用展开轮廓盒体代替')
+      warnings.push('产品网格数据版本不匹配，预览用展开轮廓盒体代替')
       return null
     }
     const vertices = []
@@ -164,20 +164,11 @@ function readProductMesh(meshPath, warnings) {
       vertices.push(vector(payload.vertices[index], payload.vertices[index + 1], payload.vertices[index + 2]))
     }
     const indices = payload.indices
-      .map((item) => Math.round(finiteNumber(item)))
-      .filter((item) => item >= 0 && item < vertices.length)
-    if (vertices.length < 3 || indices.length < 3) return null
-    if (indices.length / 3 > MAX_PRODUCT_TRIANGLES) {
-      const step = Math.ceil(indices.length / 3 / MAX_PRODUCT_TRIANGLES)
-      const nextVertices = []
-      const nextIndices = []
-      for (let triangle = 0; triangle < Math.floor(indices.length / 3); triangle += step) {
-        for (let corner = 0; corner < 3; corner += 1) {
-          nextIndices.push(nextVertices.length)
-          nextVertices.push(vertices[indices[triangle * 3 + corner]])
-        }
-      }
-      return { vertices: nextVertices, indices: nextIndices }
+    if (payload.vertices.length % 3 || !payload.vertices.every(Number.isFinite) ||
+        indices.length < 3 || indices.length % 3 || indices.length > MAX_PRODUCT_TRIANGLES * 3 ||
+        indices.some((item) => !Number.isInteger(item) || item < 0 || item >= vertices.length)) {
+      warnings.push('产品网格索引异常或面数超限，请使用源文件重新分析')
+      return null
     }
     return { vertices, indices }
   } catch (error) {
@@ -473,7 +464,7 @@ function buildPunchParts(layout, design, analysis, part, warnings) {
         const bounds = outlineBounds(opening.points)
         parts.push({
           id: 'punch-' + opening.id,
-          name: '异形冲头 ' + String(opening.name) + '（包围盒示意）',
+          name: '异形冲头 ' + String(opening.name) + '（外形示意）',
           category: 'punch',
           color: PART_COLORS.punch,
           visible: true,
@@ -491,10 +482,10 @@ function buildPunchParts(layout, design, analysis, part, warnings) {
       }
     }
     if (profileFallback > 0) {
-      warnings.push('纯 JavaScript 示意网格有 ' + String(profileFallback)
-        + ' 个凹多边形异形冲头按包围盒近似；加工级 Python 装配为真实轮廓')
+      warnings.push('示意网格有 ' + String(profileFallback)
+        + ' 个凹多边形异形冲头按外形近似；加工级装配为真实轮廓')
     }
-    warnings.push('纯 JavaScript 示意预览不做异形开口布尔开孔，异形冲头按 product.openings 轮廓拉伸示意')
+    warnings.push('示意预览不做异形开口布尔开孔，异形冲头按开口轮廓拉伸示意')
     return parts
   }
   const holes = Array.isArray(product.holes) ? product.holes.filter((hole) => finiteNumber(hole.diameterMm, 0) > 0.2) : []
@@ -926,7 +917,7 @@ export function buildPreviewMeshes({ analysis, design } = {}) {
   const warnings = []
   const part = designPart(design || {})
   const hasDesign = Boolean(design && typeof design === 'object' && design.dieBase && typeof design.dieBase === 'object')
-  if (!hasDesign) warnings.push('缺少完整模具设计数据，预览按展开件包围盒生成简化模架')
+  if (!hasDesign) warnings.push('缺少完整模具设计数据，预览按展开件外形生成简化模架')
   const layout = layoutFromDesign(design || {}, analysis || {}, warnings)
   const parts = []
   parts.push(...buildPlateParts(layout, warnings))
@@ -943,7 +934,7 @@ export function buildPreviewMeshes({ analysis, design } = {}) {
   }
   const productMesh = productMeshPath && typeof productMeshPath === 'object' ? productMeshPath : null
   if (!productMesh && product.holes && product.holes.length > 0) {
-    warnings.push('纯 JavaScript 预览不做布尔开孔，产品孔位在冲孔凸模与后续加工级 3D 中体现')
+    warnings.push('示意预览不做布尔开孔，产品孔位在冲孔凸模与后续加工级装配中体现')
   }
   const strip = buildStripPart(layout, design || {}, analysis || {}, part, productMesh, warnings)
   if (strip) parts.push(strip)

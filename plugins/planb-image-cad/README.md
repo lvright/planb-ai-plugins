@@ -35,6 +35,16 @@
 
 ## 输出
 
+`image_cad_to_3d` 以同一组解析轮廓生成 STEP、STL、1∶1 毫米 DXF 和原图叠图。共享渲染模块可用时另出着色预览。支持圆、矩形、长圆槽及四角同半径的圆角矩形。比例需显式校准，OCR 尺寸必须与像素长度绑定。侧视推厚需独立校准的完整矩形。
+
+未指定名称时，默认项目名为「图片建模」，分析项目名为「图片分析」，零件默认名为「零件」，装配模型固定为 `装配体.step`。结果文件默认使用中文主文件名：原图叠图 `名称-原图叠图.png`、着色预览 `名称-着色预览.png`；线框分析输出 `视图1-线框轮廓.svg`、`视图1-线框轮廓.dxf`、`视图1-边缘叠加.png`。内部视图数据（analysis.json、features.json、recon.json、验收对比数据等）不作为交付物展示。
+
+安装 `planb-cad-convert` 后，直转工具默认从回读后的 STEP 投影六视图。工程图进入 `2d/`，与 1∶1 轮廓分开，默认 PDF、DXF 和 SVG。可设置 `projection=third`、`paper`、`formats2d` 或 `includeDrawings=false`。工程图注明贯通假设。核对 `recon.json` 下的 `drawings.status`、`files`、`warnings` 和 `meta.page_layouts`。未安装转换插件时保留轮廓与三维结果。
+
+只从同级插件、用户安装目录或设置中指定的绝对路径加载转换器。工程图状态为 `partial` 时按提示补齐缺少的格式或页。参数化生成的 `verification.json` 只列本轮文件，单独指定目录验收时标记为 `unverified`，需核对图纸版次。
+
+`features.json` 记录坐标原点、槽窗、圆孔和轮廓拟合残差。`recon.json` 记录净体积与文件回读检查。同心嵌套、模糊轮廓和近似外形会提示复核，未识别内轮廓不自动切除。单视图开口按贯通建模，须核对深度。参见[制图与实体质量校核](../../../docs/CAD/制图与实体质量校核.md)。
+
 ```text
 image-cad/<name>/
   source/         原始图片
@@ -69,8 +79,8 @@ image-cad/<name>/
 - 反色 / CLAHE / 自适应阈值 / Canny；
 - Hough 线段、Hough 圆、闭合轮廓；
 - 端点图、平行/垂直约束；
-- 输出 analysis.json、wireframe.svg、wireframe.dxf、edges.png；
-- 每个视图额外输出 `view-N-canny.png`（与 analysis.json 坐标同尺度的 Canny 边缘图，供 `image_cad_sketch_features` 做圆周边缘支撑校验）。
+- 输出内部视图数据（analysis.json）、`视图N-线框轮廓.svg`、`视图N-线框轮廓.dxf`、`视图N-边缘叠加.png`；
+- 每个视图额外输出 `视图N-边缘图.png`（与视图数据坐标同尺度的边缘图，供 `image_cad_sketch_features` 做圆周边缘支撑校验）；内部草图数据另存，不作为交付物。
 
 线框坐标是像素，不是毫米；分析结果明确标记未知尺寸。
 
@@ -125,7 +135,7 @@ image-cad/<name>/
 - OCR 全部在 Python 内完成：macOS 用 `native/ocr_macos.py` 调 Vision（需 PyObjC），未安装时回退 `pytesseract`；都不可用则 `ocr_available=false`，不伪造尺寸。
 - 尺寸候选解析：长度、直径、半径、角度、螺纹；日期和中文说明会被过滤。
 - 按 OCR 视图标题归并视图：主视图、俯视图、左/右视图、轴测图、剖视图；中英文标题会合并。
-- 输出 `*-sketch.json`：line/circle 实体、平行/垂直约束、尺寸候选及最近实体。
+- 内部草图数据（`视图N-草图数据.json`）记录 line/circle 实体、平行/垂直约束、尺寸候选及最近实体。
 - 尺寸是 OCR 候选，必须人工确认；像素坐标不是毫米。
 
 ## image_cad_verify
@@ -143,7 +153,7 @@ image-cad/<name>/
 输出：
 
 ```text
-verify/verification.json
+verify/verification.json（内部验收数据）
 verify/验收报告.md
 ```
 
@@ -157,29 +167,31 @@ verify/验收报告.md
 
 - `box`：size, origin；
 - `cylinder`：diameter, height, origin；
-- `extrude`：profile 点集, height；
-- `hole`：diameter, center, depth；
-- `slot`：length, diameter, center；
+- `extrude` 使用 profile 点集或 outline 参数和 height。
+- `hole` 使用 diameter、center，盲孔 depth 自基体顶面量取。
+- `slot` 使用 length、diameter、center 和 angle。
+- `window` 表示直角窗或圆角窗，可给定 radius 和 angle。
 - `fillet`：radius。
 
 未知特征操作会直接拒绝，不会静默生成错误几何。
 
 ## image_cad_sketch_features
 
-把 `image_cad_analyze` 的最大闭合轮廓和内部圆转换为参数化特征图：
+从 `image_cad_analyze` 提取板件外形和内环，与 `image_cad_to_3d` 共用圆角、孔和槽窗的识别结果。亮底、暗底、描边图和旋转件均按原图像素校准。图片处理缩放记录在 `pixelScale`，无需手工乘第二次。
 
 - 最大闭合轮廓 → `extrude`；
 - 轮廓内通过校验的圆 → `hole`；
 - 需要 `mmPerPixel` 或 `widthMm`/`heightMm` 做毫米校准；
-- 未校准结果标记禁止制造；
-- 输出 `features.json`，可放入 `spec.part_specs` 后直接生成 3D/2D。
+- 长圆槽、矩形窗或圆角窗分别形成 `slot` 或 `window`。嵌套岛形须复核。
+- 未标定、默认 3 mm 厚度的结果仅供预览。已知宽高标定互相矛盾时须先修正输入。不同来源的侧视图须单独标定。
+- 确认校准和厚度后，把 `features.json` 中的特征加入 `spec.part_specs`。单件及装配 STEP 均做回读，任一必需零件失败时停止装配。二维投影默认第一角法，也可选第三角法。
 
 ### 圆校验（过滤尺寸线/引线造成的假圆）
 
 `HoughCircles` 对长直线/箭头敏感，会在板内生成假圆。`image_cad_sketch_features` 对轮廓内圆做：
 
 - 半径下限（默认 2 px）与上限（默认 0.45 × 轮廓短边）；
-- 圆周边缘支撑：用 analyze 输出的 `view-N-canny.png` 沿圆周采样（默认 72 点、±2 px 容差），
+- 圆周边缘支撑：用 analyze 输出的 `视图N-边缘图.png` 沿圆周采样（默认 72 点、±2 px 容差），
   命中率低于 0.6 的圆判为假圆；
 - 同心去重：默认保留小半径（通孔径），丢弃更大的沉头/外圆轮廓（`concentricPolicy`
   可选 `through` / `largest` / `keep`）；

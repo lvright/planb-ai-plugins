@@ -11,6 +11,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { useFocusDetail } from '../../focus.js'
+import { useActionGate } from '../../action-visibility.js'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
 import {
@@ -38,6 +39,21 @@ const VIEW_TABS = [
 // 生效状态与宿主 bomEffectiveInfo 保持同一口径：日期边界含当天，未设置按长期有效处理
 const EFFECTIVE_TONES = { effective: 'success', future: 'sky', expired: 'danger', unset: 'amber' }
 const EFFECTIVE_LABELS = { effective: '生效中', future: '未生效', expired: '已失效', unset: '未设置' }
+
+/** 生产工单引用数：宿主列表 / 详情回 work_order_ref_count 与 referenced，被引用的 BOM 不能删除。 */
+function bomWorkOrderRefCount(row) {
+  if (!row) return 0
+  return Number(row.work_order_ref_count) || 0
+}
+
+function bomReferenced(row) {
+  return Boolean(row && (row.referenced === true || bomWorkOrderRefCount(row) > 0))
+}
+
+/** 「去下达工单」只在启用且基准日生效的 BOM 上出现；停用 / 未生效 / 已失效 / 未设置由只读说明解释。 */
+function bomEffectiveForWorkOrder(row) {
+  return Boolean(row) && row.status === 'active' && row.effective_status === 'effective'
+}
 
 function effectiveStatusOf(from, to, asOf) {
   const fromText = from ? String(from) : ''
@@ -260,7 +276,7 @@ function DrawingPreviewModal(props) {
     if (!file || typeof document === 'undefined') return
     const link = document.createElement('a')
     link.href = file.data_url
-    link.download = file.file_name || ((drawing && drawing.code) || 'drawing')
+    link.download = file.file_name || ((drawing && drawing.code) || '图纸')
     link.click()
   }
   return (
@@ -603,6 +619,9 @@ function BomTreeContent(props) {
 export default function BomsPage() {
   const { toast, confirm, navigate } = useErp()
   const guard = usePeriodGuard()
+  // BOM 属于主数据，不受会计期间结账限制（宿主 saveBom / deleteBom 也不校验期间），
+  // 因此只按写权限、BOM 状态、工单引用与生效状态判断操作可见性。
+  const { allow, canWrite } = useActionGate({})
   const lookups = useLookups({ materials: true })
 
   const [view, setView] = useState('list')
@@ -924,7 +943,7 @@ export default function BomsPage() {
   const batchRemove = async (rowsToRun) => {
     const ok = await confirm({
       title: '批量删除物料清单',
-      description: '将删除选中的 ' + rowsToRun.length + ' 个 BOM；已被生产工单引用的 BOM 会被保留并汇总提示。删除后不可恢复。',
+      description: '将删除选中的 ' + rowsToRun.length + ' 个可删 BOM（未被生产工单引用）；被引用 BOM 不纳入批量删除。删除后不可恢复。',
       confirmText: '批量删除',
       danger: true,
     })
@@ -946,7 +965,9 @@ export default function BomsPage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
-    const list = Array.isArray(selectedRows) ? selectedRows : []
+    // 批量只纳入可删 BOM：无写权限或已被生产工单引用的行不进入批量删除
+    const list = (Array.isArray(selectedRows) ? selectedRows : [])
+      .filter((row) => allow({ when: (item) => !bomReferenced(item) }, row))
     if (!list.length) return []
     return [{ key: 'delete', label: '批量删除 (' + list.length + ')', danger: true, onClick: async () => { if (await batchRemove(list)) helpers.clear() } }]
   }
@@ -977,16 +998,18 @@ export default function BomsPage() {
     { key: 'status', title: '状态', width: 66, render: (row) => <StatusBadge status={row.status} /> },
     {
       key: 'actions', title: '操作', width: 150, sticky: 'right',
-      render: (row) => (
-        <div onClick={(event) => event.stopPropagation()}>
-          <RowActions items={[
-            { key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) },
-            { key: 'tree', label: '多级结构', onClick: () => setTreeDrawerId(row.id) },
-            { key: 'where-used', label: '反查用途', onClick: () => setWhereDrawerRow(row) },
-            { key: 'delete', label: '删除 BOM', danger: true, onClick: () => removeBom(row) },
-          ]} />
-        </div>
-      ),
+      render: (row) => {
+        const items = [
+          { key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) },
+          { key: 'tree', label: '多级结构', onClick: () => setTreeDrawerId(row.id) },
+          { key: 'where-used', label: '反查用途', onClick: () => setWhereDrawerRow(row) },
+        ]
+        // 删除仅在具备写权限且未被生产工单引用时显示；被引用 BOM 的只读说明见详情
+        if (allow({ when: (item) => !bomReferenced(item) }, row)) {
+          items.push({ key: 'delete', label: '删除 BOM', danger: true, onClick: () => removeBom(row) })
+        }
+        return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
+      },
     },
   ]
 
@@ -1040,14 +1063,19 @@ export default function BomsPage() {
     { key: 'created_at', title: '记录时间', width: 138, render: (row) => dateTime(row.created_at) },
     {
       key: 'rollback', title: '操作', width: 132, sticky: 'right',
-      render: (row) => (
-        <span onClick={(event) => event.stopPropagation()}>
-          <RowActions items={[{
-            key: 'rollback', label: '回滚', onClick: () => runRollbackVersion(row),
-            disabled: rollbackVersionId === Number(row.id),
-          }]} />
-        </span>
-      ),
+      render: (row) => {
+        // 当前版本无需回滚，直接不显示回滚动作；历史版本还需具备写权限
+        if (row.is_current) return <span className="erp-small erp-muted">当前版本</span>
+        if (!allow({ when: (item) => !item.is_current }, row)) return <span className="erp-dim">—</span>
+        return (
+          <span onClick={(event) => event.stopPropagation()}>
+            <RowActions items={[{
+              key: 'rollback', label: '回滚', onClick: () => runRollbackVersion(row),
+              disabled: rollbackVersionId === Number(row.id),
+            }]} />
+          </span>
+        )
+      },
     },
   ]
   const compareData = compareState.data
@@ -1061,7 +1089,7 @@ export default function BomsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate}>新建 BOM</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={openCreate}>新建 BOM</Button> : null}
           </>
         )}
       />
@@ -1106,7 +1134,7 @@ export default function BomsPage() {
               footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
               emptyTitle={search || status ? '没有匹配的物料清单' : '还没有物料清单'}
               emptyDescription="为成品维护 BOM 后才能下达生产工单并自动展开用料；行操作可直接查看多级结构与反查用途。"
-              emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建 BOM</Button>}
+              emptyAction={canWrite ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建 BOM</Button> : undefined}
             />
           )}
         </>
@@ -1275,9 +1303,15 @@ export default function BomsPage() {
             <Button icon="layers" onClick={() => { setTreeDrawerId(detailRow.id) }}>多级结构</Button>
             <Button icon="history" onClick={() => openVersionHistory(detailRow)}>版本历史</Button>
             <Button icon="search" onClick={() => setWhereDrawerRow(detailRow)}>反查用途</Button>
-            <Button icon="trash" variant="outline" onClick={() => removeBom(detailRow)}>删除</Button>
-            <Button icon="factory" onClick={() => { setDetailId(0); navigate('work-orders') }}>去下达工单</Button>
-            <Button icon="edit" variant="primary" onClick={() => openEdit(detailRow, detailLines)}>编辑 BOM</Button>
+            {allow({ when: (item) => !bomReferenced(item) }, detailRow) ? (
+              <Button icon="trash" variant="outline" onClick={() => removeBom(detailRow)}>删除</Button>
+            ) : null}
+            {allow({ when: (item) => bomEffectiveForWorkOrder(item) }, detailRow) ? (
+              <Button icon="factory" onClick={() => { setDetailId(0); navigate('work-orders') }}>去下达工单</Button>
+            ) : null}
+            {allow({}, detailRow) ? (
+              <Button icon="edit" variant="primary" onClick={() => openEdit(detailRow, detailLines)}>编辑 BOM</Button>
+            ) : null}
           </>
         ) : null}
       >
@@ -1285,21 +1319,32 @@ export default function BomsPage() {
           <div className="erp-loading"><span className="erp-spinner" />正在读取 BOM…</div>
         ) : detailRow ? (
           <>
+            {detailRow.status === 'inactive' ? (
+              <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+                <Icon name="alert-triangle" size={14} />
+                <span>该 BOM 已停用：不参与生产工单选版与缺料分析，也不提供「去下达工单」；如需继续使用，请编辑 BOM 恢复启用。</span>
+              </div>
+            ) : null}
+            {bomReferenced(detailRow) ? (
+              <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+                <Icon name="info" size={14} />
+                <span>该 BOM 已被 {bomWorkOrderRefCount(detailRow)} 张生产工单引用，不提供删除；如需停止使用，请编辑 BOM 将状态改为停用。</span>
+              </div>
+            ) : null}
             {detailRow.effective_status !== 'effective' && detailRow.effective_status !== 'unset' ? (
               <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
                 <Icon name="alert-triangle" size={14} />
                 <span>
                   该 BOM 按基准日 {detailRow.effective_as_of} {detailRow.effective_label}：
-                  {detailRow.effective_status === 'future' ? ' 生效日期 ' + date(detailRow.effective_from) + ' 之前不会参与生产工单与缺料分析。' : ''}
-                  {detailRow.effective_status === 'expired' ? ' 失效日期 ' + date(detailRow.effective_to) + ' 之后不再参与生产工单与缺料分析。' : ''}
-                  {' '}如需继续使用，请在「编辑 BOM」中调整生效区间。
+                  {detailRow.effective_status === 'future' ? ' 生效日期 ' + date(detailRow.effective_from) + ' 之前不会参与生产工单与缺料分析，也不显示「去下达工单」；到达生效日后自动恢复。' : ''}
+                  {detailRow.effective_status === 'expired' ? ' 失效日期 ' + date(detailRow.effective_to) + ' 之后不再参与生产工单与缺料分析，也不显示「去下达工单」；如需继续使用，请在「编辑 BOM」中调整生效区间。' : ''}
                 </span>
               </div>
             ) : null}
             {detailRow.effective_status === 'unset' ? (
               <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
                 <Icon name="info" size={14} />
-                <span>该 BOM 未设置生效日期，按长期有效处理；建议补充生效区间，便于工程变更按日期切换版本。</span>
+                <span>该 BOM 未设置生效日期，不显示「去下达工单」；请先编辑 BOM 补充生效日期（不晚于今天），再下达生产工单；同时便于工程变更按日期切换版本。</span>
               </div>
             ) : null}
             <DescriptionList items={[
@@ -1403,7 +1448,7 @@ export default function BomsPage() {
         open={Boolean(versionBom)}
         width="xl"
         title={versionBom ? '版本历史 · ' + versionBom.code : 'BOM 版本历史'}
-        subtitle="BOM 新建 / 编辑保存 / 状态变更与工程变更应用后自动记录头与明细快照；行操作可回滚到任意历史版本，勾选两个版本可对比差异。"
+        subtitle="BOM 新建 / 编辑保存 / 状态变更与工程变更应用后自动记录头与明细快照；历史版本（非当前版本）可回滚，勾选两个版本可对比差异。"
         onClose={closeVersionHistory}
         footer={(
           <>
@@ -1417,7 +1462,7 @@ export default function BomsPage() {
       >
         <div className="erp-small erp-muted" style={{ marginBottom: 10 }}>
           版本快照只追加不修改，记录当时的头字段与用料明细；同一版本内容未变化时不会重复记录，
-          内容变化会另记一条。「当前」为最近一次写入的快照。任意版本（含当前）都可回滚：
+          内容变化会另记一条。「当前」为最近一次写入的快照，无需回滚；历史版本可回滚：
           按快照恢复 BOM 头与用料明细后追加一条「回滚到版本 vX」记录，历史版本与回滚前状态都保留。
         </div>
         {versionQuery.error ? <ErrorBlock error={versionQuery.error} onRetry={() => versionQuery.reload()} /> : (

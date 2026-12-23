@@ -124,9 +124,7 @@ check('5 · report.detailCheck ≥8 项且含配合/公差链', () => {
 })
 
 check('6 · .mold scene.manufacturing 含 detailCheck/detailFeatureSummary', () => {
-  const sceneFile = fs.existsSync(path.join(folder, 'verify-l3.mold'))
-    ? path.join(folder, 'verify-l3.mold')
-    : path.join(folder, 'p1-verify.mold')
+  const sceneFile = path.join(folder, '模具方案.mold')
   assert(fs.existsSync(sceneFile), '缺少 .mold 方案文件')
   const scene = readJson(sceneFile)
   const manufacturing = scene.manufacturing || {}

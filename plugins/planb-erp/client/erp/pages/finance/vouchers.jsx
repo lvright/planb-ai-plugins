@@ -1,7 +1,8 @@
 /**
  * 凭证查询：按期间、状态、凭证字与关键词筛选凭证，查看打印版式并做审核/过账操作。
  *
- * 写操作完全受会计期间状态约束：已结账期间的凭证只读，按钮禁用并给出提示。
+ * 写操作按状态、期间结账、权限与凭证来源统一判定：不满足条件时直接不渲染按钮，
+ * 只保留查看、复制与打印等只读动作。
  * 从明细账、结转等页面跳来时通过 sessionStorage 带上凭证字号与期间，
  * 打开列表后自动定位。
  */
@@ -17,6 +18,8 @@ import { Icon } from '../../icons.jsx'
 import VoucherPaper from './voucher-paper.jsx'
 import { date, money, periodLabel, rmbUpper, statusLabel } from '../../format.js'
 import { downloadFinanceXlsx } from '../../finance-excel.js'
+import { isolatePrintArea } from '../../doc-print.jsx'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const TYPE_OPTIONS = [
   { value: '记', label: '记账凭证' },
@@ -66,6 +69,17 @@ export default function VouchersPage() {
   const { bootstrap, currentPeriod, navigate, toast, confirm } = useErp()
   const periods = periodsOf(bootstrap)
   const company = (bootstrap && bootstrap.company) || {}
+  const isClosed = (periodValue) => {
+    const row = periods.find((item) => item.value === periodValue)
+    return Boolean(row && row.status === 'closed')
+  }
+  // 手工凭证才允许凭证级写操作；自动凭证由业务单据或结转流程维护
+  const isManualRow = (row) => Boolean(row) && (!row.source || row.source === 'manual')
+  const { allow, canPermission } = useActionGate({
+    permission: ACTION_PERMISSIONS.accounting,
+    closedOf: (row) => isClosed(periodOf(row)),
+  })
+  const canWrite = canPermission(ACTION_PERMISSIONS.accounting)
   const [period, setPeriod] = useState(currentPeriod || '')
   const [status, setStatus] = useState('')
   const [type, setType] = useState('')
@@ -98,10 +112,6 @@ export default function VouchersPage() {
   }, [currentPeriod])
 
   const resetPage = (updater) => { updater(); setPage(1) }
-  const isClosed = (periodValue) => {
-    const row = periods.find((item) => item.value === periodValue)
-    return Boolean(row && row.status === 'closed')
-  }
   const currentClosed = isClosed(period)
 
   const openDetail = async (row) => {
@@ -243,8 +253,9 @@ export default function VouchersPage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
+    if (!canWrite) return []
     const list = Array.isArray(selectedRows) ? selectedRows : []
-    const openRows = list.filter((row) => !isClosed(periodOf(row)))
+    const openRows = list.filter((row) => isManualRow(row) && !isClosed(periodOf(row)))
     const drafts = openRows.filter((row) => row.status === 'draft')
     const audited = openRows.filter((row) => row.status === 'audited')
     const busy = Boolean(actionBusy)
@@ -258,8 +269,32 @@ export default function VouchersPage() {
   const printVoucher = (voucher) => {
     setPrintData(voucher)
     setTimeout(() => {
-      window.print()
-      setPrintData(null)
+      if (typeof window === 'undefined' || typeof window.print !== 'function') {
+        setPrintData(null)
+        return
+      }
+      const area = document.querySelector('.erp-voucher-print-area')
+      const restore = isolatePrintArea(area)
+      let restored = false
+      let timer = null
+      const finish = () => {
+        if (restored) return
+        restored = true
+        if (timer) clearTimeout(timer)
+        window.removeEventListener('afterprint', finish)
+        window.removeEventListener('focus', onFocus)
+        restore()
+        setPrintData(null)
+      }
+      const onFocus = () => { setTimeout(finish, 1200) }
+      timer = setTimeout(finish, 60000)
+      window.addEventListener('afterprint', finish)
+      window.addEventListener('focus', onFocus)
+      try {
+        window.print()
+      } catch (error) {
+        finish()
+      }
     }, 80)
   }
 
@@ -307,26 +342,22 @@ export default function VouchersPage() {
 
   const actionButtons = (voucher) => {
     if (!voucher) return null
-    const closed = isClosed(periodOf(voucher))
-    if (voucher.status === 'draft') {
-      return (
-        <>
-          <Button size="xs" variant="primary" icon="check" disabled={closed} title={closed ? '已结账期间只读' : '审核凭证'} onClick={() => runAction(voucher, 'audit')} busy={actionBusy === 'audit'}>审核</Button>
-          <Button size="xs" icon="edit" disabled={closed || !voucher} onClick={() => editVoucher(voucher)}>编辑</Button>
-          <Button size="xs" icon="trash" variant="danger" disabled={closed} onClick={() => removeVoucher(voucher)} busy={actionBusy === 'delete'}>删除</Button>
-        </>
-      )
-    }
-    if (voucher.status === 'audited') {
-      return (
-        <>
-          <Button size="xs" variant="primary" icon="check-circle" disabled={closed} title={closed ? '已结账期间只读' : '凭证过账'} onClick={() => runAction(voucher, 'post')} busy={actionBusy === 'post'}>过账</Button>
-          <Button size="xs" icon="rotate-ccw" disabled={closed} onClick={() => runAction(voucher, 'unaudit')} busy={actionBusy === 'unaudit'}>反审核</Button>
-        </>
-      )
-    }
+    const canAudit = allow({ statuses: ['draft'], when: isManualRow }, voucher)
+    const canEdit = allow({ statuses: ['draft'], when: isManualRow }, voucher)
+    const canDelete = allow({ statuses: ['draft'], when: isManualRow }, voucher)
+    const canPost = allow({ statuses: ['audited'], when: isManualRow }, voucher)
+    const canUnaudit = allow({ statuses: ['audited'], when: isManualRow }, voucher)
+    const canUnpost = allow({ statuses: ['posted'], when: (row) => isManualRow(row) && row.source !== 'closing' }, voucher)
+    if (!canAudit && !canEdit && !canDelete && !canPost && !canUnaudit && !canUnpost) return null
     return (
-      <Button size="xs" icon="rotate-ccw" disabled={closed} title={closed ? '已结账期间只读' : ''} onClick={() => runAction(voucher, 'unpost')} busy={actionBusy === 'unpost'}>反过账</Button>
+      <>
+        {canAudit ? <Button size="xs" variant="primary" icon="check" onClick={() => runAction(voucher, 'audit')} busy={actionBusy === 'audit'}>审核</Button> : null}
+        {canEdit ? <Button size="xs" icon="edit" onClick={() => editVoucher(voucher)}>编辑</Button> : null}
+        {canDelete ? <Button size="xs" icon="trash" variant="danger" onClick={() => removeVoucher(voucher)} busy={actionBusy === 'delete'}>删除</Button> : null}
+        {canPost ? <Button size="xs" variant="primary" icon="check-circle" onClick={() => runAction(voucher, 'post')} busy={actionBusy === 'post'}>过账</Button> : null}
+        {canUnaudit ? <Button size="xs" icon="rotate-ccw" onClick={() => runAction(voucher, 'unaudit')} busy={actionBusy === 'unaudit'}>反审核</Button> : null}
+        {canUnpost ? <Button size="xs" icon="rotate-ccw" onClick={() => runAction(voucher, 'unpost')} busy={actionBusy === 'unpost'}>反过账</Button> : null}
+      </>
     )
   }
 
@@ -343,27 +374,26 @@ export default function VouchersPage() {
     {
       key: '__actions', title: '操作', width: 176, align: 'center',
       render: (row) => {
-        const closed = isClosed(periodOf(row))
         const items = [
           { key: 'view', icon: 'eye', label: '查看 ' + row.number, onClick: () => openDetail(row) },
-          row.status === 'draft'
-            ? { key: 'edit', icon: 'edit', label: '编辑 ' + row.number, disabled: closed, onClick: () => editVoucher(row) }
+          allow({ statuses: ['draft'], when: isManualRow }, row)
+            ? { key: 'edit', icon: 'edit', label: '编辑 ' + row.number, onClick: () => editVoucher(row) }
             : null,
           { key: 'copy', icon: 'copy', label: '复制 ' + row.number, onClick: () => copyVoucher(row) },
         ]
-        if (row.status === 'draft') {
+        if (allow({ statuses: ['draft'], when: isManualRow }, row)) {
           items.push(
-            { key: 'audit', icon: 'check', label: closed ? '已结账期间只读' : '审核', disabled: closed || actionBusy === 'audit', onClick: () => runAction(row, 'audit') },
-            { key: 'delete', icon: 'trash', label: '删除', danger: true, disabled: closed || actionBusy === 'delete', onClick: () => removeVoucher(row) },
+            { key: 'audit', icon: 'check', label: '审核', disabled: actionBusy === 'audit', onClick: () => runAction(row, 'audit') },
+            { key: 'delete', icon: 'trash', label: '删除', danger: true, disabled: actionBusy === 'delete', onClick: () => removeVoucher(row) },
           )
-        } else if (row.status === 'audited') {
+        } else if (allow({ statuses: ['audited'], when: isManualRow }, row)) {
           items.push(
-            { key: 'post', icon: 'check-circle', label: closed ? '已结账期间只读' : '过账', disabled: closed || actionBusy === 'post', onClick: () => runAction(row, 'post') },
-            { key: 'unaudit', icon: 'rotate-ccw', label: '反审核', danger: true, disabled: closed || actionBusy === 'unaudit', onClick: () => runAction(row, 'unaudit') },
+            { key: 'post', icon: 'check-circle', label: '过账', disabled: actionBusy === 'post', onClick: () => runAction(row, 'post') },
+            { key: 'unaudit', icon: 'rotate-ccw', label: '反审核', danger: true, disabled: actionBusy === 'unaudit', onClick: () => runAction(row, 'unaudit') },
           )
-        } else {
+        } else if (allow({ statuses: ['posted'], when: (item) => isManualRow(item) && item.source !== 'closing' }, row)) {
           items.push(
-            { key: 'unpost', icon: 'rotate-ccw', label: closed ? '已结账期间只读' : '反过账', danger: true, disabled: closed || actionBusy === 'unpost', onClick: () => runAction(row, 'unpost') },
+            { key: 'unpost', icon: 'rotate-ccw', label: '反过账', danger: true, disabled: actionBusy === 'unpost', onClick: () => runAction(row, 'unpost') },
           )
         }
         return (
@@ -384,7 +414,7 @@ export default function VouchersPage() {
           <>
             <Button icon="download" onClick={exportCsv}>导出 Excel</Button>
             <Button icon="refresh" onClick={() => listQuery.reload()}>刷新</Button>
-            <Button icon="plus" variant="primary" onClick={() => navigate('voucher-entry')}>录入凭证</Button>
+            {canWrite ? <Button icon="plus" variant="primary" onClick={() => navigate('voucher-entry')}>录入凭证</Button> : null}
           </>
         )}
       />
@@ -417,7 +447,7 @@ export default function VouchersPage() {
             <Button size="sm" icon="refresh" onClick={() => listQuery.reload()}>刷新</Button>
           </>
         )}
-        right={(<span className="erp-small erp-muted">{currentClosed ? '当前期间已结账，写操作已禁用' : '金额单位：元'}</span>)}
+        right={(<span className="erp-small erp-muted">{!canWrite ? '当前账号无记账权限，写操作已隐藏' : currentClosed ? '当前期间已结账，写操作已隐藏' : '金额单位：元'}</span>)}
       />
       {currentClosed ? (
         <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}>
@@ -457,7 +487,7 @@ export default function VouchersPage() {
             ) : undefined}
             emptyTitle="没有符合条件的凭证"
             emptyDescription="调整期间、状态或关键词，或录入一张新的记账凭证。"
-            emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={() => navigate('voucher-entry')}>录入凭证</Button>}
+            emptyAction={canWrite ? <Button size="sm" variant="primary" icon="plus" onClick={() => navigate('voucher-entry')}>录入凭证</Button> : undefined}
           />
         </>
       ) : null}

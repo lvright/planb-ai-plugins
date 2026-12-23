@@ -45,6 +45,14 @@ const DISPOSITION_LABELS = {
 
 const QUALITY_DISPOSITIONS = ['pending', 'rework', 'scrap', 'concession']
 
+const SALES_ORDER_STATUS_LABELS = {
+  draft: '草稿',
+  confirmed: '已确认',
+  closed: '已关闭',
+  void: '已作废',
+  cancelled: '已作废',
+}
+
 const WORK_ORDER_STATUS_ORDER = ['planned', 'released', 'in_progress', 'paused', 'completed', 'closed']
 
 const WORK_ORDER_SELECT = `SELECT w.*, m.code AS material_code, m.name AS material_name,
@@ -1020,8 +1028,14 @@ export function mesDisposeQuality(store, id, body = {}) {
   const db = store.requireDb()
   const event = get(db, 'SELECT * FROM mes_quality_events WHERE id = ?', [int(id)])
   if (!event) throw new Error('质量事件不存在。')
+  if (text(event.status) !== 'open') throw new Error('质量事件已处置，不能重复处置。')
   const disposition = text(body.disposition)
   if (!QUALITY_DISPOSITIONS.includes(disposition)) throw new Error('处置方式只能是待处置、返工、报废或让步接收。')
+  // 期间校验与质量列表同口径：优先取关联报工期间，其次工单期间与事件创建月份
+  const report = event.report_id ? get(db, 'SELECT period FROM mes_reports WHERE id = ?', [int(event.report_id)]) : null
+  const workOrder = event.work_order_id ? get(db, 'SELECT period FROM work_orders WHERE id = ?', [int(event.work_order_id)]) : null
+  const eventPeriod = text(report && report.period) || text(workOrder && workOrder.period) || text(event.created_at).slice(0, 7)
+  if (eventPeriod) assertPeriodOpen(db, eventPeriod)
   const closed = disposition !== 'pending'
   run(db, `UPDATE mes_quality_events SET disposition = ?, status = ?, handler = ?, handled_at = ?, remark = ?
     WHERE id = ?`, [
@@ -1208,7 +1222,12 @@ export function mesSaveShipment(store, body = {}) {
   if (!salesOrderId) throw new Error('请选择销售订单。')
   const order = get(db, 'SELECT o.*, c.name AS customer_name FROM sales_orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?', [salesOrderId])
   if (!order) throw new Error('销售订单不存在。')
-  if (order.status === 'closed') throw new Error('销售订单已关闭，不能登记发货。')
+  if (order.status !== 'confirmed') {
+    throw new Error('只有已确认的销售订单可以登记发货，当前状态：' + (SALES_ORDER_STATUS_LABELS[text(order.status)] || text(order.status, '未知')) + '。')
+  }
+  // 订单期间已结账时同样拒绝发货，与页面「订单期间未结账」口径保持一致
+  const orderPeriod = text(order.period) || periodOfDate(order.date)
+  if (orderPeriod) assertPeriodOpen(db, orderPeriod)
   const date = text(body.date, today())
   const period = periodOfDate(date)
   assertPeriodOpen(db, period)
@@ -1216,6 +1235,9 @@ export function mesSaveShipment(store, body = {}) {
   if (qty <= 0) throw new Error('发货数量必须大于零。')
   const orderedQty = sumOf(db, 'SELECT COALESCE(SUM(qty), 0) AS n FROM sales_order_lines WHERE order_id = ?', [salesOrderId])
   const shippedQty = sumOf(db, "SELECT COALESCE(SUM(qty), 0) AS n FROM mes_shipments WHERE sales_order_id = ? AND status != 'void'", [salesOrderId])
+  if (round2(orderedQty - shippedQty) <= 0.004) {
+    throw new Error('销售订单已全部发货或没有可发数量，不能重复登记发货：订单 ' + orderedQty + '，已发 ' + shippedQty + '。')
+  }
   if (orderedQty > 0 && round2(shippedQty + qty) - orderedQty > 0.004) {
     throw new Error('发货数量超过销售订单数量：订单 ' + orderedQty + '，已发 ' + shippedQty + '，本次 ' + qty + '。')
   }

@@ -1,6 +1,6 @@
 {
   "name": "planb-cad-convert",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "CAD 图纸转换：STEP/IGES/STL → 正式工程图纸 SVG/DXF/PNG/PDF/DWG（OCP HLR 真隐藏线、曲线自适应离散、STL 共面合并、图框/标题栏/六视图/零件分图）；DXF/DWG/PDF/SVG/PNG/JPG 闭合轮廓 → STEP/STL/PNG（thickness 拉伸、统一/变换/圆拟合精度）。",
   "type": "module",

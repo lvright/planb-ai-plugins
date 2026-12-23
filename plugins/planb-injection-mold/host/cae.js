@@ -155,7 +155,7 @@ function resolveSchemePaths(env, report, warnings) {
   const reportPathExplicit = resolveDirectory(env, env.reportPath) || (env.reportPath && path.resolve(String(env.reportPath))) || ''
   let reportPath = reportPathExplicit
   if (reportPath && !fileExists(reportPath)) {
-    warnings.push('report.json 不存在：' + reportPath)
+    warnings.push('方案数据文件缺失，无法读取方案信息。')
     reportPath = ''
   }
   let schemeDir = resolveDirectory(env, env.schemeDir) || resolveDirectory(env, env.folder) || resolveDirectory(env, env.scheme)
@@ -259,8 +259,7 @@ function groupFiles(entries) {
 function errorText(run, payload) {
   if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return payload.error.trim()
   if (run && typeof run.error === 'string' && run.error.trim() !== '') return run.error.trim()
-  const stderr = String((run && run.stderr) || '').trim().split('\n').slice(-4).join(' ')
-  return stderr ? stderr.slice(-500) : 'Python CAE 辅助进程没有返回结果'
+  return 'CAE 计算组件没有返回结果，请稍后重试。'
 }
 
 /**
@@ -279,7 +278,7 @@ export async function runCae(env) {
   const { reportPath, schemeDir } = resolveSchemePaths(options, report, warnings)
   const design = options.design && typeof options.design === 'object' ? options.design : null
   if (!report && !reportPath && !design && !schemeDir) {
-    return { ok: false, cae: null, files: emptyFiles(), warnings, error: '缺少模具方案：请传入 schemeDir/reportPath/report/design 之一' }
+    return { ok: false, cae: null, files: emptyFiles(), warnings, error: '缺少模具方案信息，无法执行 CAE 分析。' }
   }
   const name = sanitizeName(options.name || (report && report.name) || (schemeDir ? path.basename(schemeDir) : ''), 'mold')
   let outDir = resolveDirectory(options, options.outDir)
@@ -293,7 +292,7 @@ export async function runCae(env) {
   const pluginDir = pluginRootOf(options)
   const helperPath = path.join(pluginDir, 'host', 'python', HELPER_NAME)
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, cae: null, files: emptyFiles(), warnings, error: '找不到 CAE Python 辅助脚本：' + helperPath }
+    return { ok: false, cae: null, files: emptyFiles(), warnings, error: '找不到 CAE 计算组件，请检查插件安装是否完整。' }
   }
   const python = resolveCaePython(options)
   if (!python.command) {
@@ -302,7 +301,7 @@ export async function runCae(env) {
       cae: null,
       files: emptyFiles(),
       warnings,
-      error: '未找到带 gmsh 的 Python 环境：请安装 gmsh（pip install gmsh）或使用 /opt/anaconda3/bin/python3，并在插件设置里指定 Python 路径',
+      error: '未检测到可用的网格计算环境，请在插件设置中检查计算环境配置后重试。',
     }
   }
   const caeOptions = normalizeOptions(options)
@@ -326,10 +325,10 @@ export async function runCae(env) {
   const payload = run && run.payload
   if (!payload || typeof payload !== 'object') {
     const hint = run && run.code === 2
-      ? 'Python 依赖缺失：需要 gmsh'
+      ? '缺少网格计算组件'
       : run && run.code === -2
         ? 'CAE 计算超时（' + Math.round(timeoutMs / 1000) + ' 秒）'
-        : 'Python CAE 辅助进程失败'
+        : 'CAE 计算没有完成'
     return { ok: false, cae: null, files: emptyFiles(), warnings, error: hint + '：' + errorText(run, null) }
   }
   if (payload.ok === false) {
@@ -343,7 +342,7 @@ export async function runCae(env) {
   }
   const cae = payload.cae && typeof payload.cae === 'object' ? payload.cae : null
   if (!cae) {
-    return { ok: false, cae: null, files: groupFiles(payload.files), warnings, error: 'Python CAE 没有返回 cae 报告' }
+    return { ok: false, cae: null, files: groupFiles(payload.files), warnings, error: 'CAE 分析未返回有效结果，请稍后重试。' }
   }
   const resultWarnings = Array.isArray(payload.warnings) ? payload.warnings : (Array.isArray(cae.warnings) ? cae.warnings : [])
   const files = groupFiles(Array.isArray(payload.files) ? payload.files : cae.files)

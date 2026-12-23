@@ -1785,9 +1785,10 @@ def inspect_png(path, min_bytes=20000):
 def export_sheet(sheet, out_dir, formats=None, dpi=110, base_name=None):
     formats = [str(item).lower() for item in (formats or ["dxf", "svg", "pdf", "png"])]
     ensure_directory(out_dir)
-    base = str(base_name or sheet.id)
+    base = str(base_name or getattr(sheet, "file_base", "") or sheet.id)
     entry = {
         "id": sheet.id,
+        "fileBase": base,
         "title": sheet.title,
         "sheetSize": sheet.sheet_size,
         "widthMm": round_number(sheet.width_mm, 1),
@@ -1884,7 +1885,8 @@ def export_sheets(sheets, out_dir, formats=None, dpi_map=None, name=""):
     timings = {"sheets": []}
     for index, sheet in enumerate(sheets):
         dpi = (dpi_map or {}).get(sheet.sheet_size, 110)
-        entry = export_sheet(sheet, out_dir, formats=formats, dpi=dpi)
+        entry = export_sheet(sheet, out_dir, formats=formats, dpi=dpi,
+                            base_name=getattr(sheet, "file_base", "") or None)
         entries.append(entry)
         warnings.extend(entry.get("warnings") or [])
         timings["sheets"].append(entry.get("timings") or {})

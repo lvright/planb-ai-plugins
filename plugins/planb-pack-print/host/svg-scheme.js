@@ -27,12 +27,12 @@ export function buildSvgScheme({ importResult, args = {}, settings = {}, catalog
   const analysis = importResult.analysis
   const warnings = [...(analysis.warnings || [])]
   const boardId = String(args.material || (settings && settings.defaultMaterial) || 'SBS-350')
-  let board = cat.getBoard(boardId)
-  if (!board) {
-    board = cat.BOARDS.find((item) => item.family === 'folding-carton') || cat.BOARDS[0]
-    warnings.push('未知材料 ' + boardId + '，已改用 ' + board.name + '。')
-  }
+  const board = cat.getBoard(boardId)
+  if (!board) throw new Error('未知刀版材料，请查材料目录。')
   const family = board.family
+  if (!['folding-carton', 'corrugated', 'commercial'].includes(family)) throw new Error('上传刀版只支持单张纸，卷材请指定袋型或标签生成。')
+  if (args.quantity != null && (!Number.isSafeInteger(args.quantity) || args.quantity < 1 || args.quantity > 100000000)) throw new Error('成品数量应为正整数且不超过一亿。')
+  if (args.printMethod && args.printMethod !== 'auto' && !board.printMethods.includes(args.printMethod)) throw new Error('印刷方式与刀版材料不匹配。')
   const depthMm = Math.max(1, number(args.depthMm, Math.max(10, round(flat.heightMm * 0.1, 2))))
   const quantity = Math.max(1, Math.round(number(args.quantity, 1000)))
   const processColors = Math.max(0, Math.min(8, Math.round(number(args.colors, 4))))
@@ -43,15 +43,15 @@ export function buildSvgScheme({ importResult, args = {}, settings = {}, catalog
   const layoutMode = ['auto', 'rect', 'nest'].includes(String(args.layoutMode || (settings && settings.defaultLayoutMode) || 'auto')) ? String(args.layoutMode || (settings && settings.defaultLayoutMode) || 'auto') : 'auto'
   const unit = analysis.units && analysis.units.unit || 'mm'
   const warningsExtra = [
-    '上传 SVG 只提供 2D 刀版；没有 3D 折叠树。3D 页签会提示仅 2D，盒高 ' + depthMm + ' mm 仅用于报价面积估算。',
-    '上传 SVG 的工艺图层按命名/颜色识别；刀线/压痕/烫金/UV/击凸/开窗图层需可追溯，命名不规范时可能在预检中降级。',
+    '上传的刀版图纸只提供二维展开数据，没有三维折叠结构；三维页签会提示仅支持二维，盒高 ' + depthMm + ' mm 仅用于报价面积估算。',
+    '上传刀版的工艺图层按名称与颜色识别；刀线、压痕及烫金、局部 UV、击凸、开窗等图层需可追溯，命名不规范时可能在预检中降级。',
     '特殊工艺分色图只做定位与面积参考，不替代印前分色文件与刀模图。',
   ]
   for (const item of warningsExtra) if (!warnings.includes(item)) warnings.push(item)
   const spec = {
     schema: 'planb-pack/spec/v1',
     style: 'custom-svg',
-    styleName: '上传 SVG 刀版',
+    styleName: '上传刀版图纸',
     styleCode: 'SVG',
     family,
     closure: 'custom',
@@ -89,6 +89,7 @@ export function buildSvgScheme({ importResult, args = {}, settings = {}, catalog
     warnings,
     svg: {
       filename: analysis.filename,
+      unitScale: args.unitScale,
       unit,
       bbox: analysis.bbox,
       outerClosed: analysis.outerClosed,
@@ -106,7 +107,7 @@ export function buildSvgScheme({ importResult, args = {}, settings = {}, catalog
   }
   const box = {
     style: 'custom-svg',
-    styleName: '上传 SVG 刀版',
+    styleName: '上传刀版图纸',
     styleCode: 'SVG',
     family,
     closure: 'custom',
@@ -118,7 +119,7 @@ export function buildSvgScheme({ importResult, args = {}, settings = {}, catalog
       nodes: [],
       stages: [],
       foldedBBox: { min: [0, 0, 0], max: [flat.widthMm, flat.heightMm, depthMm], size: [flat.widthMm, flat.heightMm, depthMm] },
-      notes: ['上传 SVG 是 2D 刀版，未提供折叠树/粘口/盒高；3D 折叠不可用。', '如需 3D 折叠，请使用参数化盒型或补充折叠/拼装数据。'],
+      notes: ['上传刀版只有二维展开数据，未提供折叠结构、粘口与盒高；三维折叠不可用。', '如需三维折叠，请使用参数化盒型或补充折叠、拼装关系。'],
     },
     mesh: { vertices: [], faces: [], bbox: { min: [0, 0, 0], max: [flat.widthMm, flat.heightMm, depthMm] }, triangleCount: 0, vertexCount: 0 },
     nestingPolygons: flat.outerContour ? [flat.outerContour] : [],

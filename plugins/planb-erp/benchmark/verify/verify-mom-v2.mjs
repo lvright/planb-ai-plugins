@@ -290,6 +290,38 @@ async function main() {
     expect('业财一体返回主业务链与未生成凭证清单', Array.isArray(finance.chains) && finance.chains.length >= 4 &&
       Array.isArray(finance.unposted), JSON.stringify((finance.chains || []).map((item) => item.key)))
 
+    // ---------- 7.5 全局打印设置：默认值、Logo / 公司信息保存、bootstrap 透传、权限与校验 ----------
+    const initialPrint = await mustCall('GET', '/print-settings')
+    expect('打印设置默认显示 Logo 与公司信息', initialPrint.settings.show_logo === true && initialPrint.settings.show_company === true &&
+      initialPrint.settings.show_logo === true && initialPrint.settings.show_email === true && initialPrint.settings.logo === '',
+    JSON.stringify({ show_logo: initialPrint.settings.show_logo, show_company: initialPrint.settings.show_company, logo: initialPrint.settings.logo }))
+    const printLogo = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#0f3d7a"/></svg>').toString('base64')
+    const savedPrint = await mustCall('PUT', '/print-settings', {
+      logo: printLogo, logo_name: 'verify-logo.svg', show_logo: true, show_company: true, show_company_name: true,
+      show_address: false, show_phone: true, show_tax_no: true, show_bank: true, show_email: true, show_website: true,
+      address: '验证用打印地址', email: 'print@example.com', website: 'https://print.example', footer_text: '验证页脚：请核对后签收',
+    })
+    expect('保存打印 Logo、公司信息覆盖与页脚', savedPrint.settings.logo === printLogo && savedPrint.settings.logo_name === 'verify-logo.svg' &&
+      savedPrint.settings.show_address === false && savedPrint.settings.address === '验证用打印地址' &&
+      savedPrint.settings.email === 'print@example.com' && savedPrint.settings.footer_text === '验证页脚：请核对后签收' &&
+      Boolean(savedPrint.settings.updated_at) && savedPrint.settings.updated_by === '张慧',
+    JSON.stringify({ by: savedPrint.settings.updated_by, at: savedPrint.settings.updated_at, address: savedPrint.settings.address }))
+    const bootPrint = await mustCall('GET', '/bootstrap')
+    expect('bootstrap 透传打印设置供所有纸面使用', Boolean(bootPrint.printSettings) && bootPrint.printSettings.email === 'print@example.com' &&
+      bootPrint.printSettings.logo === printLogo && bootPrint.printSettings.show_address === false)
+    const settingsPrint = await mustCall('GET', '/settings')
+    expect('系统设置接口返回打印设置', Boolean(settingsPrint.printSettings) && settingsPrint.printSettings.footer_text === '验证页脚：请核对后签收')
+    const badLogo = await call('PUT', '/print-settings', { logo: 'data:text/html;base64,PHNjcmlwdD4=' })
+    expect('非图片 Logo 被拒绝', badLogo.status === 400 && /Logo/.test(badLogo.data.error || ''), badLogo.data.error || '')
+    const hugeLogo = await call('PUT', '/print-settings', { logo: 'data:image/png;base64,' + 'A'.repeat(700001) })
+    expect('超大 Logo 被拒绝', hugeLogo.status === 400 && /Logo/.test(hugeLogo.data.error || ''), hugeLogo.data.error || '')
+    const accountantLogin = await call('POST', '/auth/login', { username: 'accountant', password: '123456' })
+    expect('会计账号可登录', accountantLogin.status === 200 && Boolean(accountantLogin.data.token))
+    const deniedPrint = await call('PUT', '/print-settings', { footer_text: '越权修改' })
+    expect('非管理员不能修改打印设置', deniedPrint.status === 403 && /系统设置/.test(deniedPrint.data.error || ''), deniedPrint.data.error || '')
+    const adminAgain = await call('POST', '/auth/login', { username: 'admin', password: '123456' })
+    expect('恢复管理员会话', adminAgain.status === 200 && String(adminAgain.data.role && adminAgain.data.role.code) === 'admin')
+
     // ---------- 8. 客户端 bundle：新页面、AI 助手常显文字、两列描述与就地审批组件 ----------
     const bundlePath = path.join(PLUGIN, 'client', 'index.js')
     const cssPath = path.join(PLUGIN, 'client', 'index.css')
@@ -322,6 +354,64 @@ async function main() {
       expect('打印样式仅输出 A4 纸面', financeStyle.includes('.erp-fin-print-chrome') && financeStyle.includes('.erp-fin-print-sheet') && financeStyle.includes('print-color-adjust: exact'))
       expect('bundle 含 3D 货架细节、悬停明细与浮标', bundle.includes('erp-wh3d-tip') && bundle.includes('实时库存驱动') && bundle.includes('已选 ') && bundle.includes('货架'))
       expect('3D 样式含浮层编辑面板与刻度提示', financeStyle.includes('.erp-wh3d-float') && financeStyle.includes('.erp-wh3d-tip') && financeStyle.includes('.erp-wh3d-compass') && financeStyle.includes('.erp-wh3d-zoom'))
+      expect('bundle 含打印设置页、Logo 与公司信息配置', bundle.includes('打印设置') && bundle.includes('保存打印设置') && bundle.includes('erp-print-preview-sheet') && bundle.includes('erp-print-logo-input'))
+      expect('bundle 含公共打印品牌与页脚样式', bundle.includes('erp-print-brand') && financeStyle.includes('.erp-print-brand-logo') && financeStyle.includes('.erp-print-brand-info') && financeStyle.includes('.erp-print-brand-footer'))
+      expect('打印设置页纳入系统设置导航', bundle.includes('print-settings') && bundle.includes('Logo 与显示开关') && bundle.includes('公司抬头与信息项'))
+      const brandSources = {
+        finance: fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'finance-report.jsx'), 'utf8'),
+        doc: fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'doc-print.jsx'), 'utf8'),
+        report: fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'reports', 'report-common.jsx'), 'utf8'),
+        kit: fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'supply', 'kit.jsx'), 'utf8'),
+        voucher: fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'finance', 'voucher-paper.jsx'), 'utf8'),
+        settings: fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'system', 'print-settings.jsx'), 'utf8'),
+      }
+      expect('财务 / 单据 / 报表纸面 / 生产纸面 / 凭证统一接入打印品牌',
+        brandSources.finance.includes('PrintBrandHeader') && brandSources.doc.includes('PrintBrandHeader') &&
+        brandSources.report.includes('PrintBrandHeader') && brandSources.kit.includes('PrintBrandHeader') &&
+        brandSources.voucher.includes('PrintBrandHeader'))
+      expect('打印设置页支持上传、移除 Logo 与显示开关', brandSources.settings.includes('logoFromFile') && brandSources.settings.includes('移除 Logo') &&
+        brandSources.settings.includes('show_company') && brandSources.settings.includes('show_logo') && brandSources.settings.includes('footer_text'))
+      const navSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'nav.js'), 'utf8')
+      const registrySource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'registry.jsx'), 'utf8')
+      expect('打印设置页已注册到导航与页面注册表', navSource.includes("id: 'print-settings'") && registrySource.includes("'print-settings': PrintSettingsPage"))
+      expect('bundle 含年-月-日日期控件与日历面板', bundle.includes('erp-date-field') && bundle.includes('erp-date-pop') && bundle.includes('年 / 月 / 日') && bundle.includes('打开日历选择'))
+      expect('日期控件样式按年 / 月 / 日与日历选中态实现', financeStyle.includes('.erp-date-field') && financeStyle.includes('.erp-date-pop') && financeStyle.includes('.erp-date-day.is-selected') && financeStyle.includes('.erp-date-trigger'))
+      const dateInputSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'date-input.jsx'), 'utf8')
+      const uiSourceForDate = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'ui.jsx'), 'utf8')
+      expect('Input 统一接管 date 类型并接入年-月-日面板', uiSourceForDate.includes("if (type === 'date') return <DateInput {...props} />") &&
+        dateInputSource.includes('todayParts()') && dateInputSource.includes('parseDateInputText(raw, today.year)') && dateInputSource.includes('createPortal'))
+      const rowMenuSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'ui.jsx'), 'utf8')
+      const rowMenuHelper = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'row-menu.js'), 'utf8')
+      expect('行操作更多菜单 Portal 到 .erp-root 并按视口定位', rowMenuSource.includes("import { createPortal } from 'react-dom'") &&
+        rowMenuSource.includes('collapsible && menu ? createPortal(') && rowMenuSource.includes('rowMenuPositionOf(rect') && rowMenuHelper.includes('export function rowMenuPositionOf'))
+      expect('行操作菜单层级高于表格 / 抽屉且打印时隐藏', financeStyle.includes('.erp-tab-menu { position: fixed; z-index: 1000;') &&
+        financeStyle.includes('max-height: min(420px, calc(100vh - 16px)); overflow-y: auto;') &&
+        financeStyle.includes('.erp-table-foot, .erp-tab-menu, .erp-date-pop, .erp-search-select-pop { display: none !important; }'))
+      const linkSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'focus.js'), 'utf8')
+      const barcodeSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'supply', 'barcode-trace.jsx'), 'utf8')
+      expect('单据深链统一映射并覆盖上下游 / 追溯类型', linkSource.includes("sales_quotation: 'sales-quotations'") &&
+        linkSource.includes("material: 'materials'") && linkSource.includes("shipment: 'mes-fulfillment'") && linkSource.includes('CustomEvent(FOCUS_EVENT') &&
+        linkSource.includes('useRef(open)'))
+      expect('条码追溯已导入深链并定义 navigate，目标页接入详情消费', barcodeSource.includes("import { DOCUMENT_PAGE_MAP, openDocumentDetail } from '../../focus.js'") &&
+        barcodeSource.includes('const { bootstrap, toast, navigate } = useErp()') &&
+        fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'mes', 'fulfillment.jsx'), 'utf8').includes("useFocusDetail('mes-fulfillment'") &&
+        fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'mes', 'report.jsx'), 'utf8').includes("useFocusDetail('mes-report'"))
+      const visibilitySource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'action-visibility.js'), 'utf8')
+      const salesOrderSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'supply', 'sales-orders.jsx'), 'utf8')
+      const orderFlowSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', 'supply', 'order-flow.jsx'), 'utf8')
+      const docFlowSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'doc-flow.jsx'), 'utf8')
+      expect('单据操作可见性统一规则覆盖状态 / 权限 / 期间 / 审批', visibilitySource.includes('export function actionVisible') &&
+        visibilitySource.includes('export function useActionGate') && visibilitySource.includes('finance.cash') && visibilitySource.includes('approvalRequired'))
+      expect('订单下推入口按可下推动作 + 写权限显示，非可执行动作不再渲染按钮', salesOrderSource.includes('push_available_count') &&
+        salesOrderSource.includes("approval: 'passed'") && docFlowSource.includes('flowActionablePushes') && orderFlowSource.includes('row.next_enabled') &&
+        !salesOrderSource.includes('需审批通过后确认') && visibilitySource.includes('flowActionablePushes') === false)
+      expect('财务 / MES / 生产 / 供应链页面接入统一可见性且隐藏无效写操作', [
+        'finance/vouchers.jsx', 'finance/voucher-audit.jsx', 'finops/vat-filing.jsx', 'mes/fulfillment.jsx', 'mes/quality.jsx',
+        'production/work-orders.jsx', 'production/order-changes.jsx', 'supply/sales-contracts.jsx', 'supply/purchase-requisitions.jsx',
+      ].every((file) => {
+        const source = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'pages', file), 'utf8')
+        return source.includes('useActionGate') || source.includes('canPermission') || source.includes('usePermission')
+      }))
       expect('bundle 含库位容量与上架弹窗', bundle.includes('erp-wh-planning') && bundle.includes('物料上架 / 移库'))
       expect('bundle 含未规划物料与容量口径', bundle.includes('未规划物料') && bundle.includes('容量按库存数量口径'))
       const styleSource = fs.readFileSync(path.join(PLUGIN, 'client', 'erp', 'styles.js'), 'utf8')

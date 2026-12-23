@@ -298,9 +298,9 @@ function buildRisks(analysis, plastic) {
     push({
       severity: 'low',
       code: '2d-assumption',
-      title: '2D 图纸按板件近似',
+      title: '二维图纸按板件近似',
       detail: '输入只有二维图纸，产品按外轮廓 + 圆孔拉伸成板件；台阶、凸台、侧面特征与真实拔模不在模型内',
-      suggestion: '有 STEP/IGES 三维模型时优先用 3D 输入；按 2D 出的模具方案需与结构工程师复核',
+      suggestion: '有三维模型时优先用三维输入；按二维图纸出的模具方案需与结构工程师复核',
     })
     if (analysis.drawing && analysis.drawing.thicknessMm) {
       const thickness = analysis.drawing.thicknessMm
@@ -331,6 +331,9 @@ function markdownTable(headers, rows) {
 function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
   const product = analysis.product
   const source = analysis.source
+  const wallMethods = { 'ray-sample': '壁厚分布抽样', '2v/s': '体积/面积估算', extrusion: '按板厚拉伸' }
+  const severityText = { high: '高', medium: '中', low: '低' }
+  const undercutKinds = { 'side-hole': '侧向孔', boss: '横向凸台', 'side-opening': '侧向开口' }
   const lines = []
   lines.push('# 产品输入分析 · ' + name)
   lines.push('')
@@ -338,8 +341,8 @@ function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
   lines.push('')
   lines.push(markdownTable(['项目', '内容'], [
     ['文件', source.file],
-    ['格式', source.format.toUpperCase()],
-    ['解析方式', source.base === '3d' ? '三维实体/网格（Python CADQuery/OCP）' : '二维图纸（Python 图纸解析 + CADQuery 拉伸）'],
+    ['输入类型', source.base === '3d' ? '三维模型' : '二维图纸'],
+    ['解析方式', source.base === '3d' ? '按实体或网格几何直接分析' : '按主视图轮廓拉伸近似'],
     ['长度单位', 'mm'],
   ]))
   lines.push('')
@@ -353,7 +356,7 @@ function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
     ['表面积', formatNumber(product.surfaceAreaMm2, 1) + ' mm²'],
     ['投影面积', formatNumber(product.projectedAreaMm2, 1) + ' mm²（' + formatNumber(product.projectedAreaMm2 / 100, 2) + ' cm²）'],
     ['壁厚', formatNumber(product.wallThicknessMm.min, 2) + ' ~ ' + formatNumber(product.wallThicknessMm.mean, 2)
-      + ' mm（' + product.wallThicknessMm.method + '）'],
+      + ' mm（' + (wallMethods[product.wallThicknessMm.method] || '采样估算') + '）'],
     ['拔模角', '最小 ' + formatNumber(product.draftDeg.min, 1) + '° / 平均 ' + formatNumber(product.draftDeg.mean, 1)
       + '° / 加权 ' + formatNumber(product.draftDeg.weightedMean, 1) + '°'],
     ['实体数 / 面数', String(product.solidCount) + ' / ' + String(product.faceCount)],
@@ -379,7 +382,7 @@ function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
     lines.push('')
     lines.push(markdownTable(['编号', '类型', '尺寸 mm', '说明'], product.undercuts.map((item) => [
       item.id,
-      item.kind,
+      undercutKinds[item.kind] || item.kind,
       formatNumber(item.sizeMm, 2),
       item.note,
     ])))
@@ -401,7 +404,7 @@ function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
   lines.push('')
   if (risks.length) {
     lines.push(markdownTable(['等级', '风险', '说明', '建议'], risks.map((risk) => [
-      risk.severity,
+      severityText[risk.severity] || '中',
       risk.title,
       risk.detail,
       risk.suggestion,
@@ -422,12 +425,6 @@ function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
     for (const warning of warnings) lines.push('- ' + warning)
     lines.push('')
   }
-  if (files.length) {
-    lines.push('## 输出文件')
-    lines.push('')
-    for (const file of files) lines.push('- ' + file.path + '（' + file.label + '）')
-    lines.push('')
-  }
   return lines.join('\n')
 }
 
@@ -438,17 +435,17 @@ function resolvePathField(value, baseDir) {
 
 function validateMeshFile(meshPath, warnings) {
   if (!meshPath || !fs.existsSync(meshPath)) {
-    warnings.push('Python 未生成产品预览网格，3D 预览可能缺失产品实体')
+    warnings.push('未生成产品预览网格，三维预览可能缺失产品实体')
     return null
   }
   try {
     const mesh = JSON.parse(fs.readFileSync(meshPath, 'utf8'))
     if (!mesh || mesh.schema !== MESH_SCHEMA || !Array.isArray(mesh.vertices) || !Array.isArray(mesh.indices)) {
-      warnings.push('产品网格文件 schema 不符（应为 ' + MESH_SCHEMA + '）')
+      warnings.push('产品网格文件格式不符，三维预览可能缺失产品实体')
       return null
     }
     if (mesh.vertices.length < 9 || mesh.indices.length < 3) {
-      warnings.push('产品网格为空，3D 预览可能缺少产品实体')
+      warnings.push('产品网格为空，三维预览可能缺少产品实体')
       return null
     }
   } catch (error) {
@@ -461,9 +458,7 @@ function validateMeshFile(meshPath, warnings) {
 function errorText(run, payload) {
   if (payload && typeof payload.error === 'string' && payload.error.trim() !== '') return payload.error.trim()
   if (run && typeof run.error === 'string' && run.error.trim() !== '') return run.error.trim()
-  const stderr = String((run && run.stderr) || '').trim().split('\n').slice(-4).join(' ')
-  if (stderr) return '产品分析失败：' + stderr.slice(-500)
-  return '产品分析失败：Python 辅助进程没有返回结果'
+  return '产品分析失败：计算组件没有返回结果，请稍后重试或检查输入文件。'
 }
 
 /**
@@ -478,7 +473,7 @@ export async function analyzeInput(args, env) {
     : ''
   const rawPath = String(input.path || '').trim()
   if (rawPath === '') {
-    return { ok: false, error: '缺少产品文件路径：请提供 STEP/IGES/STL/DXF/DWG/PDF 文件', warnings }
+    return { ok: false, error: '缺少产品文件路径：请提供产品图纸或三维模型文件', warnings }
   }
   if (workspace === '') {
     return { ok: false, error: '缺少会话工作区，无法读取产品文件；请在会话里上传产品图纸后重试', warnings }
@@ -519,13 +514,13 @@ export async function analyzeInput(args, env) {
   if (!pythonInfo || !pythonInfo.command) {
     return {
       ok: false,
-      error: '缺少 Python 几何环境：需要 cadquery / OCP / ezdxf / numpy。请安装后在插件设置里填写 Python 解释器路径',
+      error: '缺少三维几何计算环境，请在插件设置中检查计算环境配置，或安装所需几何组件后重试。',
       warnings,
     }
   }
   const helperPath = path.join(pluginRootOf(options), 'host', 'python', 'mold_analyze.py')
   if (!fs.existsSync(helperPath)) {
-    return { ok: false, error: '找不到产品分析 Python 脚本：' + helperPath, warnings }
+    return { ok: false, error: '找不到产品分析计算组件，请检查插件安装是否完整。', warnings }
   }
   const timeoutMs = clampNumber(options.timeoutMs, 15000, 600000, 180000)
   const materialRaw = typeof input.material === 'string' ? normalizeMaterialId(input.material) : ''
@@ -580,7 +575,7 @@ export async function analyzeInput(args, env) {
   if (stepPath && fs.existsSync(stepPath) && fs.statSync(stepPath).size > 200) {
     analysis.productStepPath = stepPath
   } else {
-    if (stepPath) warnings.push('产品实体 STEP 未生成，3D 装配将对镶件做盒形凹腔降级')
+    if (stepPath) warnings.push('产品实体模型未生成，三维装配将对镶件做盒形凹腔降级')
     analysis.productStepPath = null
   }
   analysis.risks = buildRisks(analysis, plastic)
@@ -588,13 +583,13 @@ export async function analyzeInput(args, env) {
     analysis.notes.push(analysis.source.base === '3d' ? '三维输入按实体几何分析' : '二维输入按图纸轮廓拉伸近似')
   }
   const analysisPath = path.join(inputDir, 'analysis.json')
-  const reportPath = path.join(inputDir, 'input-report.md')
+  const reportPath = path.join(inputDir, '产品分析说明.md')
   const writtenLabels = []
   try {
     fs.writeFileSync(analysisPath, JSON.stringify(analysis, null, 2) + '\n', 'utf8')
-    writtenLabels.push({ path: analysisPath, label: '产品分析 JSON' })
+    writtenLabels.push({ path: analysisPath, label: '产品分析记录' })
   } catch (error) {
-    warnings.push('analysis.json 写入失败：' + (error instanceof Error ? error.message : String(error)))
+    warnings.push('产品分析记录写入失败，请检查方案目录的写入权限。')
   }
   try {
     const report = buildInputReportMarkdown({
@@ -602,20 +597,20 @@ export async function analyzeInput(args, env) {
       analysis,
       risks: analysis.risks,
       files: [
-        { path: analysisPath, label: '产品分析 JSON' },
+        { path: analysisPath, label: '产品分析记录' },
         ...(analysis.productMeshPath ? [{ path: analysis.productMeshPath, label: '产品预览网格' }] : []),
-        ...(analysis.productStepPath ? [{ path: analysis.productStepPath, label: '产品实体 STEP' }] : []),
+        ...(analysis.productStepPath ? [{ path: analysis.productStepPath, label: '产品模型' }] : []),
       ],
       warnings,
     })
     fs.writeFileSync(reportPath, report + '\n', 'utf8')
-    writtenLabels.push({ path: reportPath, label: '产品分析报告' })
+    writtenLabels.push({ path: reportPath, label: '产品分析说明' })
   } catch (error) {
-    warnings.push('input-report.md 写入失败：' + (error instanceof Error ? error.message : String(error)))
+    warnings.push('产品分析说明写入失败，请检查方案目录的写入权限。')
   }
   const files = [...writtenLabels]
   if (analysis.productMeshPath) files.push({ path: analysis.productMeshPath, label: '产品预览网格' })
-  if (analysis.productStepPath) files.push({ path: analysis.productStepPath, label: '产品实体 STEP' })
+  if (analysis.productStepPath) files.push({ path: analysis.productStepPath, label: '产品模型' })
   if (options.logger && typeof options.logger.info === 'function') {
     options.logger.info('产品分析完成', {
       format: ext,

@@ -4,6 +4,7 @@
  * 处理器只做参数整理、调用服务与审计留痕，业务校验和事务都在 services/purchase.js。
  */
 import { queryText } from './helpers.js'
+import { orderPushSummaryOf } from '../services/flow.js'
 import {
   closePurchaseOrder, confirmPurchaseOrder, deletePurchaseInbound, deletePurchaseInvoice,
   deletePurchaseOrder, deletePurchaseReturn, getPurchaseInbound, getPurchaseInvoice,
@@ -29,8 +30,15 @@ function listQuery(api) {
 }
 
 export const routes = [
-  ['GET', '/purchase/orders', (api) => listPurchaseOrders(api.db, listQuery(api))],
-  ['GET', '/purchase/orders/:id', (api) => getPurchaseOrder(api.db, api.params.id)],
+  ['GET', '/purchase/orders', (api) => {
+    const result = listPurchaseOrders(api.db, listQuery(api))
+    return { ...result, rows: (result.rows || []).map((row) => ({ ...row, ...orderPushSummaryOf(api.store, 'purchase_order', row) })) }
+  }],
+  ['GET', '/purchase/orders/:id', (api) => {
+    const result = getPurchaseOrder(api.db, api.params.id)
+    if (result && result.row) result.row = { ...result.row, ...orderPushSummaryOf(api.store, 'purchase_order', result.row) }
+    return result
+  }],
   ['POST', '/purchase/orders', (api) => {
     const result = savePurchaseOrder(api.db, api.body)
     api.audit(api.body && api.body.id ? 'purchase.order.update' : 'purchase.order.create', 'purchase_order', result.row.id, result.row.number)

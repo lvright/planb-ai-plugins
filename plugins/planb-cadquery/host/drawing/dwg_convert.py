@@ -146,6 +146,8 @@ def validate_dxf(path: str) -> Dict[str, Any]:
         result["warnings"].append("没有 DIMENSION 实体：标注可能被拆成线/文字，尺寸不可直接复用")
     if not finite_ext:
         result["errors"].append("$EXTMIN/$EXTMAX 非法或超出 ±1e12：CAD 缩放/编辑会异常")
+    if len(doc.blocks) < 5 and not inserts:
+        result["errors"].append("块定义不足且无块参照，请核对图纸结构或提供原始 DXF")
     # 3D/澄清用途的硬要求：至少块结构或布局 + 文字；否则只能作为视觉参考
     usable = entities >= 50 and finite_ext and (len(doc.blocks) >= 5 or len(inserts) > 0)
     result["ok"] = usable

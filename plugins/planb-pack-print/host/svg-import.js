@@ -533,7 +533,7 @@ export function analyzeSvg(svgText, options = {}) {
   const findings = []
   const unsupported = []
   const rootMatch = text.match(/<svg\b([^>]*)>/i)
-  if (!rootMatch) throw new Error('文件不是有效的 SVG：缺少 <svg> 根元素。')
+  if (!rootMatch) throw new Error('文件不是有效的刀版图纸，请确认图纸格式后重新导出。')
   const rootAttrs = parseAttributes(rootMatch[1])
   const viewBox = parseViewBox(rootAttrs.viewbox)
   const rootWidth = parseLength(rootAttrs.width)
@@ -550,14 +550,14 @@ export function analyzeSvg(svgText, options = {}) {
     } else if (viewBox) {
       scale = 1
       unit = 'user'
-      warnings.push('SVG 没有物理宽高单位，按 1 用户单位 = 1 mm 解析；请用 unitScale 或 mm 宽高修正。')
+      warnings.push('图纸没有标注物理尺寸，已按 1 个绘图单位 = 1 mm 暂估；请在导入时校准比例，或改用毫米尺寸重新导出。')
     } else if (rootWidth.mm > 0) {
       scale = UNIT_MM[rootWidth.unit] || UNIT_MM.px
       unit = rootWidth.unit
     } else {
       scale = UNIT_MM.px
       unit = 'px'
-      warnings.push('SVG 缺少 viewBox/width/height，按 96dpi px 估算，可能无法保证 1:1 尺寸。')
+      warnings.push('图纸缺少画布尺寸，已按屏幕像素估算，可能无法保证 1:1 实物尺寸。')
     }
   }
   const viewWidth = viewBox ? viewBox.width : (rootWidth.value || 100)
@@ -639,7 +639,7 @@ export function analyzeSvg(svgText, options = {}) {
       }
     }
   }
-  if (shapes.length === 0) throw new Error('SVG 中没有可解析的刀线/压痕/工艺路径；请检查 path/polyline 图层。')
+  if (shapes.length === 0) throw new Error('图纸中没有可用的刀线、压痕或工艺轮廓，请检查图层后重试。')
   const stitchedCuts = stitchCutShapes(shapes.filter((shape) => shape.kind === 'cut'))
   const cutShapes = stitchedCuts.length > 0 ? stitchedCuts : shapes.filter((shape) => shape.kind === 'cut')
   const designShapes = shapes.filter((shape) => shape.kind !== 'bleed')
@@ -655,12 +655,12 @@ export function analyzeSvg(svgText, options = {}) {
   const outer = closedCuts.slice().sort((left, right) => polygonArea(right.points) - polygonArea(left.points))[0] || null
   const holes = outer ? closedCuts.filter((shape) => shape !== outer && polygonArea(shape.points) < polygonArea(outer.points) && pointInPolygon(shape.points[0], outer.points)) : []
   const extraOutlines = outer ? closedCuts.filter((shape) => shape !== outer && !holes.includes(shape)) : []
-  if (extraOutlines.length > 0) findings.push({ severity: 'medium', code: 'multiple-disconnected-outlines', title: '存在多个互不包含的闭合刀线', detail: '除最大外轮廓外还有 ' + extraOutlines.length + ' 个闭合轮廓，当前只把最大轮廓作为排样材料边界。', suggestion: '确认是否应合并为同一刀版；多件套方案请拆成多个 SVG 或补充多件排样数据。' })
-  if (!outer) findings.push({ severity: 'high', code: 'no-closed-cut', title: '没有闭合刀线外轮廓', detail: '未找到闭合 cut 图层，无法建立材料边界与拼版单元。', suggestion: '在 SVG 中用闭合 path/polygon 或标记 cut/刀线图层绘制外轮廓。' })
+  if (extraOutlines.length > 0) findings.push({ severity: 'medium', code: 'multiple-disconnected-outlines', title: '存在多个互不包含的闭合刀线', detail: '除最大外轮廓外还有 ' + extraOutlines.length + ' 个闭合轮廓，当前只把最大轮廓作为排样材料边界。', suggestion: '确认是否应合并为同一刀版；多件套方案请拆成多份刀版图纸或补充多件排样数据。' })
+  if (!outer) findings.push({ severity: 'high', code: 'no-closed-cut', title: '没有闭合刀线外轮廓', detail: '未找到闭合的刀线图层，无法建立材料边界与拼版单元。', suggestion: '请用闭合的刀线轮廓绘制外轮廓，并确认图层命名包含刀线或模切字样。' })
   const openCuts = cutShapes.filter((shape) => !shape.closed)
-  if (openCuts.length > 0) findings.push({ severity: 'medium', code: 'open-cut-lines', title: '存在开放刀线', detail: '有 ' + openCuts.length + ' 条 cut 路径未闭合；可能是半切/虚线或漏闭合。', suggestion: '确认开放线是否为半切/压痕；外轮廓必须闭合。' })
-  if (!shapes.some((shape) => shape.kind === 'crease')) findings.push({ severity: 'medium', code: 'no-crease', title: '没有压痕/折线图层', detail: '未识别到 crease/压痕路径，无法判断折叠结构。', suggestion: '把折线放到 crease/压痕图层，或命名包含 fold/crease。' })
-  if (unsupported.length > 0) findings.push({ severity: 'low', code: 'unsupported-elements', title: '部分 SVG 元素未解析', detail: '跳过：' + Array.from(new Set(unsupported)).join('、'), suggestion: '刀版请使用 path/polyline 等矢量几何，文字需转曲，图片需转为矢量。' })
+  if (openCuts.length > 0) findings.push({ severity: 'medium', code: 'open-cut-lines', title: '存在开放刀线', detail: '有 ' + openCuts.length + ' 条刀线未闭合；可能是半切、虚线或漏闭合。', suggestion: '确认开放线是否为半切或压痕；外轮廓必须闭合。' })
+  if (!shapes.some((shape) => shape.kind === 'crease')) findings.push({ severity: 'medium', code: 'no-crease', title: '没有压痕/折线图层', detail: '未识别到压痕或折线，无法判断折叠结构。', suggestion: '把折线放到压痕图层，命名包含压痕、折线等字样。' })
+  if (unsupported.length > 0) findings.push({ severity: 'low', code: 'unsupported-elements', title: '部分文字或图片元素未解析', detail: '已跳过 ' + unsupported.length + ' 处文字或图片元素。', suggestion: '刀版请使用矢量线条，文字需转曲，图片需转为矢量。' })
   const tiny = shapes.flatMap((shape) => {
     const segments = []
     for (let index = 1; index < shape.points.length; index += 1) segments.push([shape.points[index - 1], shape.points[index]])
@@ -689,7 +689,7 @@ export function analyzeSvg(svgText, options = {}) {
       findings.push({ severity: 'medium', code: 'process-outside-die', title: '工艺图层超出刀线', detail: process.name + ' 有元素在外轮廓之外。', suggestion: '把烫金/UV/击凸等工艺限制在刀线内并留安全距离。' })
     }
   }
-  if (processes.length === 0) findings.push({ severity: 'low', code: 'no-process-layer', title: '未发现特殊工艺图层', detail: '没有 foil/uv/emboss/window 等命名图层；如有多工艺，请按图层命名。', suggestion: '用独立图层命名烫金/UV/击凸/开窗等，或使用独立颜色/class。' })
+  if (processes.length === 0) findings.push({ severity: 'low', code: 'no-process-layer', title: '未发现特殊工艺图层', detail: '没有发现烫金、局部 UV、击凸、开窗等工艺图层；如有多工艺，请按图层命名。', suggestion: '请用独立图层标注烫金、局部 UV、击凸、开窗等工艺，或使用独立颜色区分。' })
   const unitText = unit === 'user' ? '用户单位（按 mm 假设）' : unit.toUpperCase()
   const cutLengthMm = cutShapes.reduce((sum, shape) => sum + segmentLength(shape.points, shape.closed), 0)
   const creaseLengthMm = shapes.filter((shape) => shape.kind === 'crease').reduce((sum, shape) => sum + segmentLength(shape.points, shape.closed), 0)

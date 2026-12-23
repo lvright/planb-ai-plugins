@@ -324,7 +324,7 @@ function Tabs({ tab, onChange, scene }) {
           )
         })}
       </div>
-      <span className="fhmold-tabs-note"><Icon name="info" size={11} />只读 .hmold 方案 JSON</span>
+      <span className="fhmold-tabs-note"><Icon name="info" size={11} />只读五金模具方案</span>
     </nav>
   )
 }
@@ -630,7 +630,7 @@ function SceneErrorCard({ error, filePath, onRetry }) {
         <button type="button" className="fhmold-btn is-primary" onClick={onRetry}>
           <Icon name="refresh" size={12} />重新解析
         </button>
-        <span className="fhmold-muted" style={{ fontSize: 12 }}>若文件缺失，请在方案目录重新生成 .hmold 方案。</span>
+        <span className="fhmold-muted" style={{ fontSize: 12 }}>若文件缺失，请在方案目录重新生成五金模具方案。</span>
       </div>
     </div>
   )
@@ -641,7 +641,7 @@ function EmptyDocumentCard() {
     <div className="fhmold-empty">
       <div className="fhmold-empty-icon" aria-hidden="true"><Icon name="die" size={18} /></div>
       <div className="fhmold-empty-title">未读取到方案内容</div>
-      <div className="fhmold-empty-desc">宿主没有返回 .hmold 文本内容；文件可能已被移动、超出预览大小上限，或不是五金模具方案。请用 hardware_scheme_generate 重新生成。</div>
+      <div className="fhmold-empty-desc">系统没有返回方案内容；文件可能已被移动、超出预览大小上限，或不是五金模具方案。请重新生成方案后再打开。</div>
     </div>
   )
 }
@@ -652,7 +652,7 @@ function LoadingCard() {
       <div className="fhmold-loading" role="status">
         <div className="fhmold-spinner" aria-hidden="true" />
         <div className="fhmold-empty-title">正在读取五金模具方案…</div>
-        <div className="fhmold-empty-desc">预览等待宿主返回 .hmold 内容；若长时间没有响应，请确认文件路径是否在工作区内。</div>
+        <div className="fhmold-empty-desc">预览等待方案内容；若长时间没有响应，请确认文件路径是否在工作区内。</div>
       </div>
     </div>
   )
@@ -670,7 +670,7 @@ export function HardwareMoldPreview({ document: doc, context }) {
     } catch (error) {
       const normalized = error instanceof HardwareSceneError
         ? error
-        : new HardwareSceneError(error instanceof Error ? error.message : String(error), '预览无法解析方案数据，请重新生成 .hmold 文件。', 'invalid')
+        : new HardwareSceneError(error instanceof Error ? error.message : String(error), '预览无法读取方案内容，请重新生成五金模具方案。', 'invalid')
       return { error: normalized }
     }
     // attempt 参与依赖，重新解析按钮会触发一次重新解码。

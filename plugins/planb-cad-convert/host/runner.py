@@ -22,8 +22,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import traceback
 import xml.etree.ElementTree as ET
+
+from analytic_profile import Profile, closed_profile, planar_profile
+from bore_features import axial_bores, project_bores
 
 RESULT_PREFIX = 'PLANB_CAD_CONVERT_RESULT '
 
@@ -89,15 +91,15 @@ except Exception:
     KERNEL_ZONE_LAYOUT = None
     KERNEL_NOTES_HEIGHT = None
 
-# HLR 视图定义：direction = 投影方向，xdir = 水平轴。
+# 投影轴指向观察者，纵轴由 direction × xdir 给出。各视图共用右手坐标系。
 VIEWS = {
     'front': {'direction': (0.0, -1.0, 0.0), 'xdir': (1.0, 0.0, 0.0), 'label': '主视图 / FRONT', 'label_cn': '主视图', 'label_en': 'FRONT', 'ascii': 'FRONT'},
     'back': {'direction': (0.0, 1.0, 0.0), 'xdir': (-1.0, 0.0, 0.0), 'label': '后视图 / BACK', 'label_cn': '后视图', 'label_en': 'BACK', 'ascii': 'BACK'},
-    'top': {'direction': (0.0, 0.0, -1.0), 'xdir': (1.0, 0.0, 0.0), 'label': '俯视图 / TOP', 'label_cn': '俯视图', 'label_en': 'TOP', 'ascii': 'TOP'},
-    'bottom': {'direction': (0.0, 0.0, 1.0), 'xdir': (1.0, 0.0, 0.0), 'label': '仰视图 / BOTTOM', 'label_cn': '仰视图', 'label_en': 'BOTTOM', 'ascii': 'BOTTOM'},
-    'right': {'direction': (-1.0, 0.0, 0.0), 'xdir': (0.0, 1.0, 0.0), 'label': '右视图 / RIGHT', 'label_cn': '右视图', 'label_en': 'RIGHT', 'ascii': 'RIGHT'},
-    'left': {'direction': (1.0, 0.0, 0.0), 'xdir': (0.0, -1.0, 0.0), 'label': '左视图 / LEFT', 'label_cn': '左视图', 'label_en': 'LEFT', 'ascii': 'LEFT'},
-    'iso': {'direction': (-1.0, -1.0, -1.0), 'xdir': (1.0, -1.0, 0.0), 'label': '轴测图 / ISO', 'label_cn': '轴测图', 'label_en': 'ISO', 'ascii': 'ISO'},
+    'top': {'direction': (0.0, 0.0, 1.0), 'xdir': (1.0, 0.0, 0.0), 'label': '俯视图 / TOP', 'label_cn': '俯视图', 'label_en': 'TOP', 'ascii': 'TOP'},
+    'bottom': {'direction': (0.0, 0.0, -1.0), 'xdir': (1.0, 0.0, 0.0), 'label': '仰视图 / BOTTOM', 'label_cn': '仰视图', 'label_en': 'BOTTOM', 'ascii': 'BOTTOM'},
+    'right': {'direction': (1.0, 0.0, 0.0), 'xdir': (0.0, 1.0, 0.0), 'label': '右视图 / RIGHT', 'label_cn': '右视图', 'label_en': 'RIGHT', 'ascii': 'RIGHT'},
+    'left': {'direction': (-1.0, 0.0, 0.0), 'xdir': (0.0, -1.0, 0.0), 'label': '左视图 / LEFT', 'label_cn': '左视图', 'label_en': 'LEFT', 'ascii': 'LEFT'},
+    'iso': {'direction': (1.0, -1.0, 1.0), 'xdir': (1.0, 1.0, 0.0), 'label': '轴测图 / ISO', 'label_cn': '轴测图', 'label_en': 'ISO', 'ascii': 'ISO'},
 }
 VIEW_ORDER = ['front', 'top', 'right', 'left', 'back', 'bottom', 'iso']
 SIX_VIEWS = ['front', 'top', 'right', 'left', 'back', 'bottom']
@@ -105,7 +107,11 @@ DEFAULT_VIEWS = ['front', 'top', 'right']
 DEFAULT_PART_VIEWS = ['front', 'top', 'right', 'iso']
 ORTHO_POSITIONS = {
     'left': (0, 1), 'front': (1, 1), 'right': (2, 1), 'back': (3, 1),
-    'top': (1, 0), 'bottom': (1, 2), 'iso': (3, 0),
+    'top': (1, 0), 'bottom': (1, 2), 'iso': (2, 0),
+}
+FIRST_ANGLE_POSITIONS = {
+    'right': (0, 1), 'front': (1, 1), 'left': (2, 1), 'back': (3, 1),
+    'bottom': (1, 0), 'top': (1, 2), 'iso': (0, 2),
 }
 # 精度容差（mm）：HLR 曲线离散、2D 曲线展平、栅格轮廓简化的默认最大偏差。
 DEFAULT_PRECISION_MM = 0.01
@@ -122,10 +128,9 @@ PAPER_SIZES = {
     'A1': (841.0, 594.0),
     'A0': (1189.0, 841.0),
 }
-STANDARD_RATIOS = [100.0, 50.0, 20.0, 10.0, 5.0, 4.0, 3.0, 2.5, 2.0, 1.5, 1.0, 0.5, 0.4, 0.3, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002]
-# 每页自适应放大可用的标准比例：补齐 GB/T 14690 的 1:1.5、1:3、1:4 等档，
-# 避免 1:2 的页只能跳到 1:1 而放不下、最终仍停在 1:2 造成大块空白
-PAGE_SCALE_LADDER = [2.5, 2.0, 1.5, 1.0, 2.0 / 3.0, 0.5, 0.4, 1.0 / 3.0, 0.25, 0.2, 1.0 / 6.0, 0.125, 0.1]
+# 采用国内外常用的优先比例系列。手工给定的比例仍可在图幅允许时保留。
+STANDARD_RATIOS = (100.0, 50.0, 20.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1,
+                   0.05, 0.02, 0.01, 0.005, 0.002, 0.001, 0.0005)
 # 工序指导书模板：参考客户工艺流程图图纸的右侧工序栏 + 底部标题栏/BOM 布局。
 # 固定 A3 横放，图框 10 mm，右侧工序栏 62 mm，底部标题带 46 mm。
 PROCESS_SIDEBAR_WIDTH = 62.0
@@ -135,6 +140,30 @@ PROCESS_DEFAULT_FLOW = ['来料检验 (000)', '加工 (010)', '检验 (020)', '�
 FORMATS_3D = ('svg', 'dxf', 'png', 'pdf', 'dwg')
 RASTER_EXTENSIONS = ('.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp')
 SHEET_MODES = ('views', 'combined', 'six', 'parts', 'auto')
+FORMAT_LABELS = {
+    'svg': '矢量图纸',
+    'dxf': '二维图纸',
+    'png': '预览图',
+    'pdf': '图纸文件',
+    'dwg': 'DWG 图纸',
+    'step': '三维模型',
+    'stl': '三维模型',
+    'json': '装配信息',
+}
+
+
+def fmt_label(fmt):
+    """
+    把内部格式代号转成面向用户的图纸类型叫法
+    """
+    return FORMAT_LABELS.get(str(fmt or '').lower(), '图纸')
+
+
+def view_cn(name):
+    """
+    把内部视图名转成中文视图名
+    """
+    return VIEWS.get(name, {}).get('label_cn', '视图')
 
 
 def emit(payload):
@@ -253,7 +282,7 @@ def load_3d_shape(path, warnings=None):
         reader = STEPControl_Reader()
         status = reader.ReadFile(path)
         if status != 1:
-            raise RuntimeError('STEP 读取失败（状态 ' + str(status) + '）')
+            raise RuntimeError('三维模型读取失败，请确认文件未损坏或重新导出后再试')
         reader.TransferRoots()
         shape = reader.OneShape()
         source = 'step'
@@ -262,7 +291,7 @@ def load_3d_shape(path, warnings=None):
         reader = IGESControl_Reader()
         status = reader.ReadFile(path)
         if status != 1:
-            raise RuntimeError('IGES 读取失败（状态 ' + str(status) + '）')
+            raise RuntimeError('三维模型读取失败，请确认文件未损坏或重新导出后再试')
         reader.TransferRoots()
         shape = reader.OneShape()
         source = 'iges'
@@ -271,14 +300,14 @@ def load_3d_shape(path, warnings=None):
         shape = TopoDS_Shape()
         ok = StlAPI_Reader().Read(shape, path)
         if not ok or shape.IsNull():
-            raise RuntimeError('STL 读取失败')
+            raise RuntimeError('三维网格文件读取失败，请确认文件未损坏或重新导出后再试')
         shape, unified = unify_stl_shape(shape)
         if warnings is not None:
-            warnings.append('STL 网格已在 HLR 前合并共面相邻三角面，减少三角网内部边'
-                            if unified else 'STL 网格拓扑清理未生效，按原始三角面出图')
+            warnings.append('三维网格已合并共面相邻面，减少投影中的多余内部线'
+                            if unified else '三维网格整理未生效，已按原始网格出图，请复核图线')
         source = 'stl'
     else:
-        raise RuntimeError('不支持的三维文件类型：' + ext)
+        raise RuntimeError('不支持的三维模型文件类型：' + ext)
     if shape is None or shape.IsNull():
         raise RuntimeError('文件里没有可用的几何体')
     return shape, source
@@ -298,7 +327,7 @@ def shape_bbox(shape):
     except Exception:
         BRepBndLib.Add_s(shape, box)
     if box.IsVoid():
-        raise RuntimeError('模型包围盒为空，无法投影')
+        raise RuntimeError('模型没有可投影的几何尺寸，无法生成图纸')
     xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
     return {
         'min': [round(xmin, 4), round(ymin, 4), round(zmin, 4)],
@@ -390,9 +419,9 @@ def xcaf_parts(path):
     except Exception:
         pass
     if reader.ReadFile(path) != IFSelect_RetDone:
-        raise RuntimeError('STEP XCAF 读取失败')
+        raise RuntimeError('装配信息读取失败')
     if not reader.Transfer(doc):
-        raise RuntimeError('STEP XCAF 装配转移失败')
+        raise RuntimeError('装配信息无法读取')
     shape_tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     free = TDF_LabelSequence()
     shape_tool.GetFreeShapes(free)
@@ -441,8 +470,8 @@ def load_parts(path, shape, source, warnings):
     if source == 'step':
         try:
             parts = xcaf_parts(path)
-        except Exception as error:
-            warnings.append('STEP 装配名称读取失败，按实体拆分：' + tail(str(error), 160))
+        except Exception:
+            warnings.append('装配名称未能读取，已按实体拆分零件')
             parts = []
     if not parts:
         solids = split_solids(shape)
@@ -466,17 +495,46 @@ def load_parts(path, shape, source, warnings):
 
 
 # HLR 投影
+class ProjectedArc(list):
+    """
+    图纸排版共用采样点，交换格式另保留解析曲线
+    """
+
+    def __init__(self, curve, first, last, tolerance):
+        circle = curve.Circle()
+        self.center = (circle.Location().X(), circle.Location().Y())
+        self.radius = circle.Radius()
+        self.full = abs(last - first - math.tau) < 1e-7
+        step = 2 * math.acos(max(-1.0, 1.0 - tolerance / self.radius))
+        count = min(MAX_EDGE_POINTS - 1, max(8, math.ceil((last - first) / max(step, 1e-9))))
+        start = curve.Value(first)
+        angle = math.atan2(start.Y() - self.center[1], start.X() - self.center[0])
+        sweep = (last - first) * (1 if circle.Axis().Direction().Z() > 0 else -1)
+        self.angles = (angle, angle + sweep) if sweep > 0 else (angle + sweep, angle)
+        # 将四个象限极值纳入尺寸计算，避免离散步长改变总尺寸。
+        angles = {angle + sweep * i / count for i in range(count + 1)}
+        for k in range(-6, 7):
+            a = k * math.pi / 2
+            if self.angles[0] < a < self.angles[1]:
+                angles.add(a)
+        super().__init__(dedupe([(self.center[0] + math.cos(a) * self.radius,
+                                  self.center[1] + math.sin(a) * self.radius)
+                                 for a in sorted(angles, reverse=sweep < 0)]))
+
+
 def sample_edge(edge, tolerance=DEFAULT_PRECISION_MM):
     """
     按弦高容差采样投影边：直线保留端点，曲线按最大偏差自适应加点
     """
     from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.GeomAbs import GeomAbs_Line
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
     from OCP.GCPnts import GCPnts_QuasiUniformDeflection
     curve = BRepAdaptor_Curve(edge)
     first, last = curve.FirstParameter(), curve.LastParameter()
     if not (math.isfinite(first) and math.isfinite(last)) or last <= first:
         return []
+    if curve.GetType() == GeomAbs_Circle and curve.Circle().Radius() > 1e-9:
+        return ProjectedArc(curve, first, last, tolerance)
     if curve.GetType() == GeomAbs_Line:
         points = []
         for t in (first, last):
@@ -553,7 +611,9 @@ def compound_polylines(compound, tolerance=DEFAULT_PRECISION_MM):
 
 
 def polyline_key(points):
-    normalized = [round_point(point, 2) for point in points]
+    if isinstance(points, ProjectedArc) and points.full:
+        return ('circle', round_point(points.center, 6), round(points.radius, 6))
+    normalized = [round_point(point, 6) for point in points]
     reversed_points = list(reversed(normalized))
     forward = tuple(normalized)
     backward = tuple(reversed_points)
@@ -578,10 +638,14 @@ def project_view(shape, view_name, tolerance=DEFAULT_PRECISION_MM):
     visible_parts = [hlr.VCompound(), hlr.OutLineVCompound(), hlr.Rg1LineVCompound()]
     hidden_parts = [hlr.HCompound(), hlr.OutLineHCompound(), hlr.Rg1LineHCompound()]
     visible = []
+    seen = set()
     for part in visible_parts:
-        visible.extend(compound_polylines(part, tolerance))
+        for points in compound_polylines(part, tolerance):
+            key = polyline_key(points)
+            if key not in seen:
+                visible.append(points)
+                seen.add(key)
     hidden = []
-    seen = {polyline_key(points) for points in visible}
     for part in hidden_parts:
         for points in compound_polylines(part, tolerance):
             key = polyline_key(points)
@@ -601,7 +665,7 @@ def projection_bounds(projection):
                 xs.append(x)
                 ys.append(y)
     if not xs:
-        raise RuntimeError('HLR 投影没有生成任何边')
+        raise RuntimeError('视图投影没有生成任何图线，模型可能不是实体')
     return min(xs), min(ys), max(xs), max(ys)
 
 
@@ -619,6 +683,7 @@ class Projector(object):
         self.parts = parts
         self.tolerance = tolerance
         self.cache = {}
+        self.bore_cache = {}
         self.errors = []
 
     def get(self, scope, index, view_name):
@@ -628,9 +693,19 @@ class Projector(object):
         shape = self.overall_shape if scope == 'overall' else self.parts[index]['shape']
         try:
             projection = project_view(shape, view_name, self.tolerance)
-        except Exception as error:
-            self.errors.append('HLR 投影失败（' + view_name + '）：' + tail(str(error), 240))
+        except Exception:
+            self.errors.append('视图投影未完成（' + VIEWS.get(view_name, {}).get('label_cn', '视图') + '），已跳过该视图；请复核模型几何')
             projection = {'visible': [], 'hidden': []}
+        if view_name != 'iso' and (scope != 'overall' or len(self.parts) == 1):
+            part = index
+            if part not in self.bore_cache:
+                try:
+                    self.bore_cache[part] = axial_bores(shape)
+                except Exception:
+                    self.bore_cache[part] = ([], 1)
+                    self.errors.append('圆柱孔分析未完成，请复核孔系。')
+            bores, _ = self.bore_cache[part]
+            projection['bores'] = project_bores(bores, VIEWS[view_name])
         self.cache[key] = projection
         return projection
 
@@ -646,6 +721,9 @@ class SheetDrawing(object):
         self.height = float(height)
         self.lines = []
         self.texts = []
+        self.dimensions = []
+        self.bore_records = []
+        self.bore_table = {"origin": "view-bounds-lower-left", "axes": "right-up", "drawn": False}
 
     def line(self, points, layer='VIEW', width=None, dash=None):
         clean = [(float(x), float(y)) for x, y in points]
@@ -673,9 +751,10 @@ class SheetDrawing(object):
 LAYER_STYLE = {
     'FRAME': {'width': 0.6, 'color': (17, 24, 39), 'dash': None},
     'TITLE': {'width': 0.35, 'color': (17, 24, 39), 'dash': None},
-    'VIEW': {'width': 0.32, 'color': (17, 24, 39), 'dash': None},
-    'HIDDEN': {'width': 0.22, 'color': (107, 114, 128), 'dash': (2.2, 1.4)},
-    'GUIDE': {'width': 0.16, 'color': (156, 163, 175), 'dash': (0.7, 0.7)},
+    'VIEW': {'width': 0.5, 'color': (17, 24, 39), 'dash': None},
+    'HIDDEN': {'width': 0.25, 'color': (85, 91, 102), 'dash': (3.0, 1.5)},
+    'CENTER': {'width': 0.25, 'color': (75, 85, 99), 'dash': (8.0, 1.5, 0.5, 1.5)},
+    'GUIDE': {'width': 0.25, 'color': (55, 65, 81), 'dash': None},
     'ZONE': {'width': 0.35, 'color': (17, 24, 39), 'dash': None},
     'TEXT': {'width': 0.0, 'color': (17, 24, 39), 'dash': None},
     # 特征标注独占一个图层，让 audit_drawing() 能把这些文本从通用“文本压几何”
@@ -687,7 +766,7 @@ LAYER_STYLE = {
 DXF_LAYER = {
     'FRAME': 'FRAME', 'TITLE': 'TITLE', 'VIEW': 'VISIBLE', 'HIDDEN': 'HIDDEN',
     'GUIDE': 'NOTES', 'ZONE': 'FRAME', 'TEXT': 'NOTES', 'CALLOUT': 'NOTES',
-    'DIM': 'NOTES',
+    'DIM': 'DIMENSIONS', 'CENTER': 'CENTER',
 }
 TEXT_LAYER = 'NOTES'
 
@@ -757,12 +836,13 @@ def paper_size(paper, orientation):
     return width, height
 
 
-def ortho_positions(views):
+def ortho_positions(views, first_angle=False):
     names = [view['name'] for view in views]
     if len(names) == 1:
         return {names[0]: (0, 0)}
     if len(names) >= 2 and all(name in ORTHO_POSITIONS for name in names):
-        raw = {name: ORTHO_POSITIONS[name] for name in names}
+        grid = FIRST_ANGLE_POSITIONS if first_angle else ORTHO_POSITIONS
+        raw = {name: grid[name] for name in names}
         cols = sorted(set(value[0] for value in raw.values()))
         rows = sorted(set(value[1] for value in raw.values()))
         col_map = {value: index for index, value in enumerate(cols)}
@@ -979,12 +1059,6 @@ def zone_count(span):
     return count if count % 2 == 0 else count + 1
 
 
-COMPACT_SIX_POSITIONS = {
-    # 六视图模式的紧凑 3 x 2 图纸：标签保持可读，
-    # 且产品可用比标准 4 x 3 布局大得多的比例。
-    'top': (0, 0), 'front': (1, 0), 'right': (2, 0),
-    'bottom': (0, 1), 'back': (1, 1), 'left': (2, 1),
-}
 
 def annotation_extents(dimensions):
     """
@@ -1020,7 +1094,7 @@ def layout_group(group, ratio, extents=None, title_band=GROUP_TITLE_BAND):
     views = [view for view in views if view['name'] in dims]
     if not views:
         return None
-    positions = COMPACT_SIX_POSITIONS if set(view['name'] for view in views) == set(SIX_VIEWS) else ortho_positions(views)
+    positions = ortho_positions(views, group.get('first_angle', False))
     col_w = {}
     row_h = {}
     extra = extents or {}
@@ -1255,11 +1329,12 @@ def choose_page_setup(pages, request, warnings, notes_meta=None, extents=None):
         orientation = 'landscape'
     paper_arg = parse_paper(request.get('paper'))
     if paper_arg is None:
-        fail('paper 无效；可选 auto / A4 / A3 / A2 / A1 / A0')
+        fail('图幅设置无效；可选自动、A4、A3、A2、A1 或 A0')
     preferred = parse_ratio(request.get('drawingScale'))
     explicit_scale = preferred is not None
     if preferred is None:
         preferred = parse_ratio(request.get('scale'))
+        explicit_scale = preferred is not None and preferred != 1.0
     if preferred is None or not math.isfinite(preferred) or preferred <= 0:
         preferred = 1.0
     preferred = max(0.002, min(100.0, float(preferred)))
@@ -1303,8 +1378,8 @@ def choose_page_setup(pages, request, warnings, notes_meta=None, extents=None):
     if pages_fit(pages, preferred, paper, orientation, template, notes_meta, extents):
         # 没有显式比例时，利用图纸余量，而不是把 1:1 的小产品留在 A3/A2 大图框中央。
         # 限制自动放大倍数，避免小零件变成示意图。
-        if not explicit_scale and preferred < 4.0:
-            for ratio in (4.0, 3.0, 2.5, 2.0, 1.5):
+        if not explicit_scale and preferred < 5.0:
+            for ratio in (5.0, 2.0):
                 if ratio <= preferred + 1e-9:
                     continue
                 if pages_fit(pages, ratio, paper, orientation, template, notes_meta, extents):
@@ -1321,7 +1396,7 @@ def choose_page_setup(pages, request, warnings, notes_meta=None, extents=None):
     if chosen is None:
         chosen = exact_fit_ratio(pages, paper, orientation, preferred, template, notes_meta, extents)
     if chosen <= 0.0003:
-        fail('视图过多/过大，无法排入 ' + paper + ' 图纸')
+        fail('视图过多或过大，无法排入 ' + paper + ' 图纸；请减少视图或改用更大图幅')
     if abs(chosen - preferred) > 1e-9:
         warnings.append('图纸比例由 ' + scale_label(preferred) + ' 自动调整为 ' + scale_label(chosen)
                         + ' 以排入 ' + paper + ' 图幅' + ('（指定 drawingScale 已生效但需缩放）' if explicit_scale else ''))
@@ -1427,7 +1502,7 @@ def normalize_process_flow(raw, warnings):
     if isinstance(raw, str):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
-        warnings.append('processFlow 必须是数组；已忽略')
+        warnings.append('工序流程格式不正确，已忽略')
         return []
     entries = []
     for position, item in enumerate(raw):
@@ -1438,7 +1513,7 @@ def normalize_process_flow(raw, warnings):
         else:
             text = str(item or '').strip()
         if not text:
-            warnings.append('processFlow 第 %d 项为空；已跳过' % (position + 1))
+            warnings.append('第 %d 项工序为空，已跳过' % (position + 1))
             continue
         entries.append(text)
     return entries[:6]
@@ -1889,16 +1964,20 @@ def draw_process_template(drawing, sheet, meta):
 
 def notes_lines(meta):
     lines = [
-        '1. 尺寸单位为毫米（mm），未注公差按 GB/T 1804-m；图样不得量取。',
+        '1. 尺寸单位为毫米（mm），请按标注及模型复核，不得量图取数。',
         '2. ' + ('第一角投影' if 'FIRST' in str(meta.get('projection', '')).upper() else '第三角投影')
         + '（' + str(meta.get('projection', 'THIRD ANGLE PROJECTION')) + '）。',
         '3. 可见轮廓用粗实线，隐藏轮廓用细虚线。',
-        '4. 未注圆角 R1，未注倒角 C0.5。',
-        '5. 去毛刺、锐边倒钝，表面不得有划伤。',
-        '6. 源文件 ' + str(meta.get('source_name', '') or '-') + '；由 planb-cad-convert 依据 OCCT HLR 自动生成。',
+        '4. 未注公差、圆角、倒角及表面要求由设计方确认。',
+        '5. 自动标注为模型名义尺寸，孔深按圆柱段计算，工艺及尺寸链待审签。',
+        '6. 源文件 ' + str(meta.get('source_name', '') or '-') + '，按模型消隐投影生成。',
     ]
     if not meta.get('include_hidden', True):
         lines[2] = '3. 可见轮廓用粗实线，隐藏轮廓已省略。'
+    if meta.get("image_profile"):
+        resolution = meta.get("image_mm_per_pixel")
+        source = "（%g mm/像素）" % resolution if resolution else ""
+        lines[4] = "5. 图片拟合参考图%s，开口按贯通假设建模。请复核实长、板厚、孔深及槽窗形状。" % source
     parts = meta.get('parts') or []
     if int(meta.get('solid_count') or 0) > 1 and parts:
         groups = []
@@ -1969,12 +2048,22 @@ def draw_notes_legacy(drawing, sheet, meta):
 
 
 
+def record_linear_dimension(drawing, start, p1, p2, base, angle):
+    glyphs = drawing.lines[start:]
+    text = drawing.texts[-1]
+    for item in [*glyphs, text]:
+        item['dimension'] = True
+    drawing.dimensions.append({'p1': p1, 'p2': p2, 'base': base, 'angle': angle,
+                               'glyphs': glyphs, 'text': text})
+
+
 def dimension_h(drawing, x0, x1, y, label, offset=5.0):
     """
     视图下方的水平总尺寸，带尺寸界线和箭头
     """
     if x1 <= x0:
         return
+    start = len(drawing.lines)
     dy = y + offset
     drawing.line([(x0, y), (x0, dy + 2.0)], layer='GUIDE')
     drawing.line([(x1, y), (x1, dy + 2.0)], layer='GUIDE')
@@ -1991,6 +2080,7 @@ def dimension_h(drawing, x0, x1, y, label, offset=5.0):
     drawing.line([(x1, dy), (x1 - 2.2, dy - 1.2)], layer='GUIDE')
     drawing.line([(x1, dy), (x1 - 2.2, dy + 1.2)], layer='GUIDE')
     drawing.text((x0 + x1) / 2.0, dy - 1.4, label, size=2.2, anchor='middle', layer='TEXT', prefer_ascii=True)
+    record_linear_dimension(drawing, start, (x0, y), (x1, y), (x0, dy), 0)
 
 
 def dimension_v(drawing, x, y0, y1, label, offset=5.0):
@@ -1999,6 +2089,7 @@ def dimension_v(drawing, x, y0, y1, label, offset=5.0):
     """
     if y1 <= y0:
         return
+    start = len(drawing.lines)
     dx = x - offset
     drawing.line([(x, y0), (dx - 2.0, y0)], layer='GUIDE')
     drawing.line([(x, y1), (dx - 2.0, y1)], layer='GUIDE')
@@ -2009,6 +2100,7 @@ def dimension_v(drawing, x, y0, y1, label, offset=5.0):
     drawing.line([(dx, y1), (dx + 1.2, y1 - 2.2)], layer='GUIDE')
     drawing.text(dx - 1.8, (y0 + y1) / 2.0, label, size=2.2, anchor='middle',
                  layer='TEXT', prefer_ascii=True, rotate=90)
+    record_linear_dimension(drawing, start, (x, y1), (x, y0), (dx, y1), 90)
 
 
 # 特征标注
@@ -2142,8 +2234,8 @@ def draw_view_callouts(drawing, mapped, dims, view_name, callouts, warnings, sta
         if not inside:
             state['warned'].add(index)
             if warnings is not None:
-                warnings.append('callout #%d（view=%s）坐标 (%.3f, %.3f) 超出该视图投影范围；已跳过'
-                                % (index, view_name, ax, ay))
+                warnings.append('第 %d 条引线（%s）的位置 (%.3f, %.3f) 超出该视图范围，已跳过'
+                                % (index, view_cn(view_name), ax, ay))
             continue
         draw_feature_callout(drawing, mapped, callout['at'], callout['to'], callout['text'])
         state['drawn'].add(index)
@@ -2262,10 +2354,17 @@ def draw_view_dimensions(drawing, mapped, dims, view_name, dimensions, warnings,
         if not points_inside_view(dims, (dimension['from'], dimension['to'])):
             state['warned'].add(index)
             if warnings is not None:
-                warnings.append('dimension #%d（view=%s）的 from/to 超出该视图投影范围；已跳过'
-                                % (index, view_name))
+                warnings.append('第 %d 条尺寸标注（%s）的起止点超出该视图范围，已跳过'
+                                % (index, view_cn(view_name)))
             continue
+        first = len(drawing.lines)
         draw_linear_dimension(drawing, mapped, dimension)
+        p1, p2 = mapped(dimension['from']), mapped(dimension['to'])
+        horizontal = dimension['type'] == 'horizontal'
+        base = drawing.lines[first + 2]['points'][0]
+        record_linear_dimension(drawing, first, p1, p2, base, 0 if horizontal else 90)
+        if dimension.get('override'):
+            drawing.dimensions[-1]['override'] = dimension['text']
         state['drawn'].add(index)
         drawn += 1
     return drawn
@@ -2379,8 +2478,8 @@ def draw_view_gdt(drawing, mapped, dims, view_name, gdt_entries, warnings, state
         if not points_inside_view(dims, (entry['at'],)):
             state['warned'].add(index)
             if warnings is not None:
-                warnings.append('gdt #%d（view=%s）坐标 (%.3f, %.3f) 超出该视图投影范围；已跳过'
-                                % (index, view_name, entry['at'][0], entry['at'][1]))
+                warnings.append('第 %d 条形位公差（%s）的位置 (%.3f, %.3f) 超出该视图范围，已跳过'
+                                % (index, view_cn(view_name), entry['at'][0], entry['at'][1]))
             continue
         draw_gdt_entry(drawing, mapped, entry)
         state['drawn'].add(index)
@@ -2405,8 +2504,8 @@ def draw_view_datums(drawing, mapped, dims, view_name, datums, warnings, state,
         if not points_inside_view(dims, (entry['at'],)):
             state['warned'].add(index)
             if warnings is not None:
-                warnings.append('datum #%d（view=%s）坐标 (%.3f, %.3f) 超出该视图投影范围；已跳过'
-                                % (index, view_name, entry['at'][0], entry['at'][1]))
+                warnings.append('第 %d 个基准符号（%s）的位置 (%.3f, %.3f) 超出该视图范围，已跳过'
+                                % (index, view_cn(view_name), entry['at'][0], entry['at'][1]))
             continue
         draw_datum_entry(drawing, mapped, entry)
         state['drawn'].add(index)
@@ -2633,6 +2732,150 @@ def apply_shared_annotation_solver(drawing, sheet):
     return moves
 
 
+def draw_projection(drawing, view, mapped, ratio, include_hidden):
+    centers = {}
+    for group, layer in (('hidden', 'HIDDEN'), ('visible', 'VIEW')):
+        if group == 'hidden' and not include_hidden:
+            continue
+        for points in view['projection'].get(group, []):
+            drawing.line([mapped(point) for point in points], layer=layer)
+            if not isinstance(points, ProjectedArc):
+                continue
+            center = mapped(points.center)
+            radius = points.radius * ratio
+            drawing.lines[-1]['arc'] = (center, radius, None if points.full else points.angles)
+            if points.full and layer == 'VIEW' and view['name'] != 'iso':
+                key = tuple(round(v, 5) for v in center)
+                centers[key] = max(radius, centers.get(key, 0))
+    for (x, y), radius in centers.items():
+        if radius < 0.6:
+            continue
+        arm = radius + min(2.0, radius * 0.65)
+        # 从中心向两侧展开，使点画线的长划在圆心相交。
+        for dx, dy in ((arm, 0), (-arm, 0), (0, arm), (0, -arm)):
+            drawing.line([(x, y), (x + dx, y + dy)], layer='CENTER')
+
+
+def bore_value(drawing, value):
+    # 像素分辨率限制标注的有效位数，原始测量记录仍保留完整精度。
+    precision = getattr(drawing, "bore_decimals", 3)
+    rounded = round(value, precision)
+    return fmtValue(rounded if rounded or not value else value)
+
+
+def draw_bore_labels(drawing, requests, warnings):
+    frame = drawing.frame
+    occupied = [text_extent(item) for item in drawing.texts]
+    occupied.extend((x, y, x + w, y + h) for x, y, w, h in drawing.view_boxes)
+    occupied.extend((b['x'], b['y'], b['x'] + b['w'], b['y'] + b['h']) for b in drawing.reserved)
+    for group in requests:
+        cx, cy, radius = group['paper']
+        entries = group['entries']
+        feature = entries[0]
+        label = (str(len(entries)) + '×' if len(entries) > 1 else '') + 'Ø' + bore_value(drawing, feature['diameterMm'])
+        label += ' 通孔' if feature['through'] else ' 深 ' + bore_value(drawing, feature['depthMm'])
+        if feature.get('recess') == 'counterbore':
+            label += '  沉孔 Ø%g 深 %g' % (feature['mouthDiameterMm'], feature['recessDepthMm'])
+        elif feature.get('recess') == 'countersink':
+            label += '  锥孔 Ø%g×%g°' % (feature['mouthDiameterMm'], feature['includedAngleDeg'])
+        record = {'view': group['view'], 'label': label, 'features': entries, 'drawn': False}
+        drawing.bore_records.append(record)
+        x, y, width, height = group['rect']
+        positions = []
+        for step in range(7):
+            for sign in (1, -1):
+                for side in (1, -1):
+                    tx = x + width + 9 if side == 1 else x - 10
+                    ty = cy + sign * (7 + step * 5)
+                    positions.append((tx, ty, side))
+                    positions.append((cx + side * (9 + step * 5), y - 5 if sign < 0 else y + height + 11, side))
+        for tx, ty, side in sorted(positions, key=lambda p: math.hypot(p[0] - cx, p[1] - cy)):
+            anchor = 'start' if side == 1 else 'end'
+            box = text_extent({'text': label, 'x': tx, 'y': ty, 'size': 3.0, 'anchor': anchor})
+            if (box[0] < frame['left'] + 2 or box[1] < frame['top'] + 2 or
+                    box[2] > frame['right'] - 2 or box[3] > frame['bottom'] - 2 or
+                    any(rects_overlap(box, previous, -1.2) for previous in occupied)):
+                continue
+            elbow = (tx - 4 * side, ty - 1)
+            dx, dy = elbow[0] - cx, elbow[1] - cy
+            distance = math.hypot(dx, dy)
+            if distance < radius + 3 or dx * side <= 0:
+                continue
+            ux, uy = dx / distance, dy / distance
+            tip = (cx + radius * ux, cy + radius * uy)
+            drawing.line([tip, elbow, (tx - side, ty - 1)], layer='CALLOUT')
+            for sign in (1, -1):
+                drawing.line([tip, (tip[0] + 2.5 * ux - sign * 0.5 * uy,
+                                    tip[1] + 2.5 * uy + sign * 0.5 * ux)], layer='CALLOUT')
+            drawing.text(tx, ty, label, 3.0, anchor, layer='CALLOUT')
+            occupied.append(box)
+            record['drawn'] = True
+            break
+    missing = sum(not r['drawn'] for r in drawing.bore_records)
+    if missing and warnings is not None:
+        warnings.append('有 %d 组孔位没有足够的标注空间，请放大图幅或拆分视图。' % missing)
+
+
+def draw_bore_table(drawing, sheet, warnings):
+    rows = []
+    for group in drawing.bore_records:
+        for feature in group["features"]:
+            x, y = feature["offsetMm"]
+            detail = "通孔" if feature["through"] else "深 " + bore_value(drawing, feature["depthMm"])
+            if feature.get("recess") == "counterbore":
+                detail += "  沉孔 Ø%g 深 %g" % (feature["mouthDiameterMm"], feature["recessDepthMm"])
+            elif feature.get("recess") == "countersink":
+                detail += "  锥孔 Ø%g×%g°" % (feature["mouthDiameterMm"], feature["includedAngleDeg"])
+            rows.append((view_label_lines(group["view"])[0], bore_value(drawing, x), bore_value(drawing, y),
+                         "Ø" + bore_value(drawing, feature["diameterMm"]), detail))
+    if not rows:
+        return
+    headers = ("视图", "X / mm", "Y / mm", "直径 / mm", "深度与入口 / mm")
+    rows.sort(key=lambda row: (row[0], float(row[2]), float(row[1]), row[3]))
+    rows.insert(0, headers)
+    height = (len(rows) + 1) * 7.0
+    widths = [max(minimum, math.ceil(max(text_width(row[i], 2.5) for row in rows) * 1.15 + 5))
+              for i, minimum in enumerate((17, 17, 17, 19, 30))]
+    width = sum(widths)
+    area = sheet["area"]
+    left, top = area["left"], area["top"]
+    right, bottom = area["right"] - width, area["bottom"] - height
+    # 优先利用图框角部空白。只允许整表放入，防止部分孔位静默缺失。
+    occupied = [text_extent(item) for item in drawing.texts]
+    occupied.extend((x, y, x + w, y + h) for x, y, w, h in drawing.view_boxes)
+    occupied.extend((b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in drawing.reserved)
+    for line in drawing.lines:
+        if line["layer"] in ("FRAME", "ZONE", "VIEW", "HIDDEN"):
+            continue
+        for a, b in zip(line["points"], line["points"][1:]):
+            occupied.append((min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])))
+    candidates = [(x, y) for y in (top, bottom) for x in (right, left)]
+    candidates.extend((x, y) for x in (right, left)
+                      for y in range(math.ceil(top), math.floor(bottom) + 1, 5))
+    for x, y in candidates:
+        if x < left or y < top or x > right or y > bottom:
+            continue
+        if any(rects_overlap((x, y, x + width, y + height), box, -1.5) for box in occupied):
+            continue
+        drawing.rect(x, y, width, height, layer="TITLE")
+        drawing.text(x + 2, y + 4.7, "孔位表   各视图外形左下角为原点，X 向右，Y 向上", 2.5)
+        for i, row in enumerate(rows):
+            line_y = y + (i + 1) * 7
+            drawing.line([(x, line_y), (x + width, line_y)], layer="GUIDE")
+            cursor = x
+            for cell, size in zip(row, widths):
+                drawing.text(cursor + size / 2, line_y + 4.7, cell, 2.5, "middle")
+                cursor += size
+        for i in range(1, len(widths)):
+            split = x + sum(widths[:i])
+            drawing.line([(split, y + 7), (split, y + height)], layer="GUIDE")
+        drawing.bore_table["drawn"] = True
+        drawing.bore_table["rectMm"] = [x, y, width, height]
+        return
+    if warnings is not None:
+        warnings.append("孔位表未能整表放入当前图幅，请拆分视图或放大图幅后重试。")
+
+
 def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
                         callouts=None, warnings=None, callout_state=None,
                         dimensions=None, dimension_state=None,
@@ -2643,20 +2886,23 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
     sheet = sheet_geometry(paper, orientation, template, meta)
     width, height = sheet['width'], sheet['height']
     drawing = SheetDrawing(width, height)
+    resolution = meta.get("image_mm_per_pixel")
+    drawing.bore_decimals = min(3, max(0, math.ceil(-math.log10(resolution)))) if resolution else 3
     drawing.frame = sheet['frame']
     drawing.template = sheet.get('template')
     drawing.reserved = [box for box in (sheet['title'], sheet['notes'], sheet.get('parts_list'),
                                        sheet.get('parts_list_right'), sheet.get('sidebar')) if box]
     drawing.view_boxes = []
+    drawing.view_layout = []
     balloon_requests = []
+    bore_requests, labeled_bores = [], set()
     # 每页按实际可用区域放大视图：总装页受多组视图限制，零件分页可单独用更大比例，
     # 避免 A3 上零件视图过小、标签被挤成“右…”这类截断
     area = sheet.get('area') or {}
     avail_w = max(10.0, float(area.get('right') or 0.0) - float(area.get('left') or 0.0))
     avail_h = max(10.0, float(area.get('bottom') or 0.0) - float(area.get('top') or 0.0))
-    if auto_scale and ratio > 0 and ratio < 4.0:
-        ladder = sorted({value for value in ([4.0, 3.0] + list(PAGE_SCALE_LADDER))
-                         if value > ratio * 1.08 + 1e-9 and value <= 4.0}, reverse=True)
+    if auto_scale and 0 < ratio < 5.0:
+        ladder = [value for value in STANDARD_RATIOS if ratio < value <= 5.0]
         for candidate in ladder:
             fitted_groups = layout_page_groups(page, candidate, extents)
             if not fitted_groups:
@@ -2668,6 +2914,7 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
                 meta = dict(meta)
                 meta['drawing_scale'] = scale_label(ratio)
                 break
+    drawing.scale_ratio = ratio
     if callout_state is None:
         callout_state = {'drawn': set(), 'warned': set(), 'count': 0}
     if dimension_state is None:
@@ -2727,6 +2974,7 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
             drawing.text(ox, oy + 3.8, title, size=3.5, weight='bold', layer='TEXT',
                          ascii_value=laid.get('ascii_title', ''))
             drawing.line([(ox, oy + 5.6), (ox + laid['width'], oy + 5.6)], layer='GUIDE')
+        measured_axes = set()
         for view in laid['views']:
             name = view['name']
             dims = view['dims']
@@ -2748,23 +2996,42 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
                     oy + view['y'] + (dims['maxy'] - float(point[1])) * ratio,
                 )
 
-            for points in view['projection'].get('visible', []):
-                drawing.line([mapped(point) for point in points], layer='VIEW')
-            if meta.get('include_hidden', True):
-                for points in view['projection'].get('hidden', []):
-                    drawing.line([mapped(point) for point in points], layer='HIDDEN')
+            draw_projection(drawing, view, mapped, ratio, meta.get('include_hidden', True))
             if meta.get('include_dimensions', True) and name != 'iso':
+                circles = [p for p in view['projection']['visible'] if isinstance(p, ProjectedArc) and p.full]
+                by_size = {}
+                for hole in view['projection'].get('bores', []):
+                    if hole['id'] in labeled_bores or not any(
+                            math.dist(p.center, hole['center']) < 1e-4 and
+                            abs(2 * p.radius - hole.get('mouthDiameterMm', hole['diameterMm'])) < 1e-4 for p in circles):
+                        continue
+                    labeled_bores.add(hole['id'])
+                    key = tuple(hole.get(field) for field in ('diameterMm', 'through', 'depthMm', 'recess',
+                                                              'mouthDiameterMm', 'recessDepthMm', 'includedAngleDeg'))
+                    offset = [round(hole['center'][0] - dims['minx'], 5),
+                              round(hole['center'][1] - dims['miny'], 5)]
+                    by_size.setdefault(key, []).append(dict(hole, offsetMm=offset))
+                for holes in by_size.values():
+                    bore_requests.append({'view': name, 'entries': holes,
+                                          'rect': (ox + view['x'], oy + view['y'], view['w'], view['h']),
+                                          'paper': (*mapped(holes[0]['center']),
+                                                    holes[0].get('mouthDiameterMm', holes[0]['diameterMm']) * ratio / 2)})
                 width_value = dims['maxx'] - dims['minx']
                 height_value = dims['maxy'] - dims['miny']
-                dimension_h(drawing, ox + view['x'], ox + view['x'] + view['w'], oy + view['y'] + view['h'],
-                             'W %.1f' % width_value)
+                axis_h, axis_v = ('YZ' if name in ('left', 'right') else
+                                  'XY' if name in ('top', 'bottom') else 'XZ')
+                if axis_h not in measured_axes:
+                    dimension_h(drawing, ox + view['x'], ox + view['x'] + view['w'], oy + view['y'] + view['h'],
+                                ('%.3f' % width_value).rstrip('0').rstrip('.'))
+                    measured_axes.add(axis_h)
                 # 竖直尺寸的旋转标签需要视图左侧的空间。每行只有最左边的视图有这个空隙；
                 # 如果每个视图都画，紧凑六视图布局里标签会压到相邻视图的几何上。
                 row_peers = [peer for peer in laid['views']
                              if abs(peer['label_top'] - view['label_top']) < 0.01]
-                if row_peers and min(row_peers, key=lambda peer: peer['x']) is view:
+                if axis_v not in measured_axes and row_peers and min(row_peers, key=lambda peer: peer['x']) is view:
                     dimension_v(drawing, ox + view['x'], oy + view['y'], oy + view['y'] + view['h'],
-                                 'H %.1f' % height_value)
+                                 ('%.3f' % height_value).rstrip('0').rstrip('.'))
+                    measured_axes.add(axis_v)
                 if callouts:
                     callout_state['count'] += draw_view_callouts(
                         drawing, mapped, dims, name, callouts, warnings, callout_state,
@@ -2787,10 +3054,16 @@ def build_sheet_drawing(page, laid_groups, paper, orientation, ratio, meta,
                     by = oy + view['y'] + (dims['maxy'] - float(balloon['y'])) * ratio
                     balloon_requests.append({'number': balloon['number'], 'x': bx, 'y': by})
             drawing.view_boxes.append((ox + view['x'], oy + view['y'], view['w'], view['h']))
+            drawing.view_layout.append({
+                'name': name, 'rect_mm': [round(v, 5) for v in drawing.view_boxes[-1]],
+                'origin_mm': [round(v, 5) for v in mapped((0, 0))],
+            })
         cursor_y += laid['height'] + GROUP_GAP
     if balloon_requests:
         place_balloons(balloon_requests, drawing, sheet)
     apply_shared_annotation_solver(drawing, sheet)
+    draw_bore_labels(drawing, bore_requests, warnings)
+    draw_bore_table(drawing, sheet, warnings)
     return drawing
 
 
@@ -2890,7 +3163,32 @@ def write_svg(drawing, target):
     with open(target, 'w', encoding='utf-8') as handle:
         handle.write('\n'.join(lines) + '\n')
     if os.path.getsize(target) <= 0:
-        raise RuntimeError('SVG 写入为空')
+        raise RuntimeError('矢量图纸写出失败')
+
+
+def write_linear_dimensions(msp, drawing):
+    from ezdxf.enums import TextEntityAlignment
+
+    def on_sheet(point):
+        return point[0], drawing.height - point[1]
+
+    attrs = {'layer': 'DIMENSIONS'}
+    for spec in drawing.dimensions:
+        item = spec['text']
+        dim = msp.add_linear_dim(
+            base=on_sheet(spec['base']), p1=on_sheet(spec['p1']), p2=on_sheet(spec['p2']),
+            angle=spec['angle'], dimstyle='Standard', text=spec.get('override', '<>'), dxfattribs=attrs,
+            override={'dimlfac': 1 / drawing.scale_ratio, 'dimdec': 3, 'dimzin': 8,
+                      'dimtxt': item['size'], 'dimasz': 2.2, 'dimgap': 0.8, 'dimtad': 1})
+        dim.render()
+        # 共用跨格式排版后的图元，保留原生测量点和 <>，让 CAD 修改后可以重算。
+        block = dim.dimension.get_geometry_block()
+        block.delete_all_entities()
+        for line in spec['glyphs']:
+            block.add_line(*map(on_sheet, line['points']), dxfattribs=attrs)
+        label = block.add_text(item['text'], height=item['size'],
+                               dxfattribs={**attrs, 'rotation': spec['angle']})
+        label.set_placement(on_sheet((item['x'], item['y'])), align=TextEntityAlignment.CENTER)
 
 
 def write_dxf(drawing, target, version='R2010', setup=True, check=True):
@@ -2901,13 +3199,16 @@ def write_dxf(drawing, target, version='R2010', setup=True, check=True):
     doc.header['$MEASUREMENT'] = 1
     doc.header['$LTSCALE'] = 1.0
     layer_specs = [
-        ('FRAME', 7, 50), ('TITLE', 7, 35), ('VISIBLE', 7, 35),
-        ('HIDDEN', 8, 25), ('NOTES', 8, 18),
+        ('FRAME', 7, 50), ('TITLE', 7, 35), ('VISIBLE', 7, 50),
+        ('HIDDEN', 8, 25), ('NOTES', 8, 18), ('CENTER', 8, 25), ('DIMENSIONS', 7, 25),
     ]
+    for name, pattern in [('DASHED', [4.5, 3, -1.5]), ('CENTER', [11.5, 8, -1.5, 0.5, -1.5])]:
+        if name not in doc.linetypes:
+            doc.linetypes.add(name, pattern=pattern)
     for name, color, lineweight in layer_specs:
         kwargs = {'color': color}
-        if name == 'HIDDEN' and 'DASHED' in doc.linetypes:
-            kwargs['linetype'] = 'DASHED'
+        if name in ('HIDDEN', 'CENTER'):
+            kwargs['linetype'] = 'DASHED' if name == 'HIDDEN' else 'CENTER'
         try:
             layer = doc.layers.add(name, **kwargs)
             layer.dxf.lineweight = lineweight
@@ -2919,21 +3220,34 @@ def write_dxf(drawing, target, version='R2010', setup=True, check=True):
     def entity_layer(layer):
         return DXF_LAYER.get(layer, 'NOTES')
 
+    write_linear_dimensions(msp, drawing)
     for item in drawing.lines:
+        if item.get('dimension'):
+            continue
         layer = entity_layer(item['layer'])
         points = [(float(x), float(height - y)) for x, y in item['points']]
         if len(points) < 2:
             continue
-        try:
-            msp.add_lwpolyline(points, dxfattribs={'layer': layer})
-        except Exception:
-            continue
+        attrs = {'layer': layer}
+        if item.get('arc'):
+            (x, y), radius, angles = item['arc']
+            if angles is None:
+                msp.add_circle((x, height - y), radius, dxfattribs=attrs)
+            else:
+                msp.add_arc((x, height - y), radius, math.degrees(angles[0]) % 360,
+                            math.degrees(angles[1]) % 360, dxfattribs=attrs)
+        elif len(points) == 2 and layer in ('VISIBLE', 'HIDDEN', 'CENTER'):
+            msp.add_line(*points, dxfattribs=attrs)
+        else:
+            msp.add_lwpolyline(points, dxfattribs=attrs)
     align_map = {
         'start': getattr(TextEntityAlignment, 'LEFT', 'LEFT'),
         'middle': getattr(TextEntityAlignment, 'CENTER', 'CENTER'),
         'end': getattr(TextEntityAlignment, 'RIGHT', 'RIGHT'),
     }
     for item in drawing.texts:
+        if item.get('dimension'):
+            continue
         value = item['text']
         if item.get('prefer_ascii') and item.get('ascii'):
             value = item['ascii']
@@ -2958,7 +3272,9 @@ def write_dxf(drawing, target, version='R2010', setup=True, check=True):
     if check:
         check_doc = ezdxf.readfile(target)
         if len(check_doc.modelspace()) < 1:
-            raise RuntimeError('DXF 写入后校验为空')
+            raise RuntimeError('二维图纸写出失败')
+        if len(check_doc.modelspace().query('DIMENSION')) != len(drawing.dimensions) or check_doc.audit().has_errors:
+            raise RuntimeError('二维图纸校验失败')
 
 
 def register_pdf_fonts():
@@ -2979,7 +3295,9 @@ def write_pdf(drawings, target, meta):
         from reportlab.lib.units import mm
         from reportlab.pdfgen import canvas
     except Exception:
+        meta['pdf_mode'] = 'raster'
         return write_pdf_pillow(drawings, target)
+    meta['pdf_mode'] = 'vector'
     register_pdf_fonts()
     first = drawings[0]
     pdf = canvas.Canvas(target, pagesize=(first.width * mm, first.height * mm), pageCompression=1)
@@ -3058,12 +3376,15 @@ def write_pdf(drawings, target, meta):
     pdf.save()
     with open(target, 'rb') as handle:
         if handle.read(4) != b'%PDF':
-            raise RuntimeError('PDF 写入校验失败')
+            raise RuntimeError('PDF 图纸写出失败')
 
 
 def write_pdf_pillow(drawings, target):
-    images = [render_drawing_image(drawing, long_edge=1600, supersample=1) for drawing in drawings]
-    images[0].save(target, 'PDF', resolution=150, save_all=True, append_images=images[1:])
+    # 同一套图纸共用分辨率，按物理图幅确定像素数，避免回退时打印比例漂移。
+    dpi = min(200, 25.4 * 5200 / max(max(d.width, d.height) for d in drawings))
+    images = [render_drawing_image(d, long_edge=round(max(d.width, d.height) * dpi / 25.4),
+                                   supersample=1) for d in drawings]
+    images[0].save(target, 'PDF', resolution=dpi, save_all=True, append_images=images[1:])
 
 
 FONT_CACHE = {}
@@ -3126,8 +3447,9 @@ def load_pil_font(size_px, bold=False, cjk=False, template=False):
     return font
 
 
-def dashed_segments(points, dash, gap):
-    segments = []
+def dashed_segments(points, pattern):
+    phase = 0
+    remaining = pattern[0]
     for index in range(len(points) - 1):
         start = points[index]
         end = points[index + 1]
@@ -3139,11 +3461,15 @@ def dashed_segments(points, dash, gap):
         ux, uy = dx / length, dy / length
         cursor = 0.0
         while cursor < length:
-            stop = min(cursor + dash, length)
-            segments.append([(start[0] + ux * cursor, start[1] + uy * cursor),
-                             (start[0] + ux * stop, start[1] + uy * stop)])
-            cursor = stop + gap
-    return segments
+            stop = min(cursor + remaining, length)
+            if phase % 2 == 0:
+                yield [(start[0] + ux * cursor, start[1] + uy * cursor),
+                       (start[0] + ux * stop, start[1] + uy * stop)]
+            remaining -= stop - cursor
+            cursor = stop
+            if remaining < 1e-8:
+                phase = (phase + 1) % len(pattern)
+                remaining = pattern[phase]
 
 
 def render_drawing_image(drawing, long_edge=1800, supersample=2):
@@ -3161,7 +3487,7 @@ def render_drawing_image(drawing, long_edge=1800, supersample=2):
         if len(points) < 2:
             continue
         if style.get('dash'):
-            for segment in dashed_segments(points, style['dash'][0] * factor, style['dash'][1] * factor):
+            for segment in dashed_segments(points, [v * factor for v in style['dash']]):
                 draw.line(segment, fill=color, width=line_width)
         else:
             draw.line(points, fill=color, width=line_width, joint='curve')
@@ -3247,40 +3573,88 @@ def find_executable(env_name, names):
 def convert_dxf_to_dwg(dxf_path, dwg_path):
     converter = find_executable('PLANB_DXF2DWG', ['dxf2dwg'])
     if not converter:
-        raise DwgUnavailable('未找到 DXF→DWG 转换器（dxf2dwg / libredwg / ODA File Converter）：'
-                             '请改用 DXF/PDF/SVG 输出，或安装转换器后重试。')
+        raise DwgUnavailable('当前环境无法生成 DWG 图纸，已跳过 DWG 输出；'
+                             '请改用 DXF、PDF 或矢量图，或让管理员启用 DWG 转换能力后重试。')
     if os.path.exists(dwg_path):
         os.remove(dwg_path)
     try:
         subprocess.run([converter, '-y', '-o', dwg_path, dxf_path], capture_output=True,
                        text=True, timeout=180)
-    except Exception as error:
-        raise RuntimeError('DXF→DWG 转换失败：' + tail(str(error), 240))
+    except Exception:
+        raise RuntimeError('DWG 图纸生成失败，请改用 DXF、PDF 或矢量图')
     if not os.path.exists(dwg_path) or os.path.getsize(dwg_path) <= 0:
-        raise RuntimeError('DXF→DWG 转换没有生成文件（libredwg 可能不支持该 DXF 版本）')
+        raise RuntimeError('DWG 图纸生成失败，请改用 DXF、PDF 或矢量图')
     with open(dwg_path, 'rb') as handle:
         magic = handle.read(6)
     if not magic.startswith(b'AC10'):
-        raise RuntimeError('DXF→DWG 输出不是有效 DWG 文件')
+        raise RuntimeError('DWG 图纸生成结果无效，请改用 DXF、PDF 或矢量图')
     return os.path.basename(converter)
 
 
 def write_outputs(drawings, out_dir, name, formats, meta, warnings):
+    # 在同一文件系统内写齐本批次，避免作业中断毁掉旧图，或把上次残页算作新图。
+    with tempfile.TemporaryDirectory(prefix='.drawings-', dir=out_dir) as stage:
+        files = render_outputs(drawings, stage, name, formats, meta, warnings)
+        ready = []
+        for fmt in formats:
+            group = [item for item in files if item['format'] == fmt]
+            if fmt == 'pdf':
+                complete = len(group) == 1 and group[0]['pages'] == len(drawings)
+            else:
+                complete = [f['page'] for f in group] == list(range(1, len(drawings) + 1))
+            if complete:
+                ready.extend(group)
+            elif fmt == 'dwg':
+                warnings.append('DWG 图纸未完整生成，已保留原有文件。')
+            else:
+                raise RuntimeError(fmt.upper() + ' 缺页，本次未替换原图。')
+        meta['output_formats'] = list(dict.fromkeys(item['format'] for item in ready))
+        if meta.get('pdf_mode') == 'raster':
+            warnings.append('当前环境无法生成矢量 PDF，已生成图片式 PDF。请按实际图幅打印并复核比例。')
+        publish_drawings(ready, out_dir)
+        return ready
+
+
+def publish_drawings(files, out_dir):
+    backups = tempfile.mkdtemp(prefix='.previous-', dir=out_dir)
+    changes = []
+    try:
+        for item in files:
+            source = item['path']
+            target = os.path.join(out_dir, os.path.basename(source))
+            old = None
+            if os.path.lexists(target):
+                if os.path.islink(target) or not os.path.isfile(target):
+                    raise ValueError('图纸目标不是普通文件，已停止替换 ' + target)
+                old = os.path.join(backups, os.path.basename(source))
+                os.replace(target, old)
+            changes.append((target, old))
+            os.replace(source, target)
+            item['path'] = target
+    except Exception as error:
+        restore_errors = []
+        for target, old in reversed(changes):
+            try:
+                if old:
+                    os.replace(old, target)
+                elif os.path.isfile(target):
+                    os.remove(target)
+            except OSError as exc:
+                restore_errors.append(str(exc))
+        if restore_errors:
+            raise RuntimeError('未能完整恢复图纸，原件备份保留在 ' + backups) from error
+        shutil.rmtree(backups, ignore_errors=True)
+        raise
+    shutil.rmtree(backups, ignore_errors=True)
+
+
+def render_outputs(drawings, out_dir, name, formats, meta, warnings):
     files = []
     multi = len(drawings) > 1
     dwg_missing = False
-    def remove_existing(target):
-        # 部分第三方写入器在覆盖同名旧文件时会崩溃；先删旧文件，保证重跑一定能替换
-        try:
-            if os.path.exists(target):
-                os.remove(target)
-        except OSError:
-            pass
-
     for fmt in formats:
         if fmt == 'pdf':
             target = os.path.join(out_dir, name + '.pdf')
-            remove_existing(target)
             write_pdf(drawings, target, meta)
             if os.path.getsize(target) > 0:
                 files.append({'format': 'pdf', 'path': target, 'bytes': os.path.getsize(target),
@@ -3289,9 +3663,8 @@ def write_outputs(drawings, out_dir, name, formats, meta, warnings):
         if fmt == 'dwg' and dwg_missing:
             continue
         for index, drawing in enumerate(drawings):
-            suffix = '' if not multi else '-sheet' + str(index + 1)
+            suffix = '' if not multi else '-第' + str(index + 1) + '页'
             target = os.path.join(out_dir, name + suffix + '.' + fmt)
-            remove_existing(target)
             try:
                 if fmt == 'svg':
                     write_svg(drawing, target)
@@ -3305,7 +3678,7 @@ def write_outputs(drawings, out_dir, name, formats, meta, warnings):
                         dxf_target = os.path.join(temp_dir, 'sheet.dxf')
                         write_dxf(drawing, dxf_target, version='R2000', setup=False, check=False)
                         converter = convert_dxf_to_dwg(dxf_target, target)
-                        warnings.append('DWG 由 ' + converter + ' 生成（libredwg/ODA 最佳努力，复杂图纸可能有兼容性差异）')
+                        warnings.append('DWG 图纸由本机转换工具生成，复杂图纸可能存在兼容性差异，请人工复核。')
                     finally:
                         shutil.rmtree(temp_dir, ignore_errors=True)
                 else:
@@ -3314,8 +3687,8 @@ def write_outputs(drawings, out_dir, name, formats, meta, warnings):
                 warnings.append(str(error))
                 dwg_missing = True
                 break
-            except Exception as error:
-                warnings.append(fmt.upper() + ' 输出失败：' + tail(str(error), 240))
+            except Exception:
+                warnings.append(fmt_label(fmt) + '输出失败，请检查输出目录与图纸内容后重试。')
                 continue
             if os.path.exists(target) and os.path.getsize(target) > 0:
                 files.append({'format': fmt, 'path': target, 'bytes': os.path.getsize(target),
@@ -3407,13 +3780,20 @@ def shoelace(polygon):
     return abs(total) * 0.5
 
 
-def dxf_unit_scale(doc):
+def dxf_unit_scale(doc, warnings=None):
     try:
         units = int(doc.header.get('$INSUNITS', 0))
     except Exception:
         units = 0
-    mapping = {0: 1.0, 1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 7: 1000.0,
-               8: 25.4e-6, 9: 0.0254, 10: 914.4}
+    # 微英寸、密耳和美国测量单位不在通用换算库的支持范围内。
+    survey_foot = 1200000 / 3937
+    mapping = {1: 25.4, 2: 304.8, 3: 1609344.0, 4: 1.0, 5: 10.0, 6: 1000.0, 7: 1000000.0,
+               8: 25.4e-6, 9: 0.0254, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 0.001,
+               14: 100.0, 15: 10000.0, 16: 100000.0, 17: 1e12, 18: 149597870700000.0,
+               19: 9.4607304725808e18, 20: 3.085677581491367e19,
+               21: survey_foot, 22: survey_foot / 12, 23: survey_foot * 3, 24: survey_foot * 5280}
+    if units not in mapping and warnings is not None:
+        warnings.append('图纸单位缺失或无法识别，暂按毫米处理，请用已知尺寸复核比例。')
     return mapping.get(units, 1.0), units
 
 
@@ -3426,8 +3806,7 @@ def read_dxf(path, warnings):
             from ezdxf import recover
             doc, auditor = recover.readfile(path)
             if len(auditor.errors) > 0:
-                warnings.append('DXF 恢复读取：修复 ' + str(len(auditor.fixes)) + ' 项，剩余 '
-                                + str(len(auditor.errors)) + ' 项问题')
+                warnings.append('图纸读取时已自动修复部分问题，仍有部分图元需要复核。')
             return doc
         except Exception:
             raise error
@@ -3447,7 +3826,7 @@ def chain_open_chains(chains, warnings, gap_mm=None, max_chains=MAX_CHAINS):
     """
     if len(chains) > int(max_chains):
         raise DxfTooLarge(
-            '选区内开放线段过多（%d 条，上限 %d）；请缩小 region，或用 layers / blocks 只取一个零件/视图。'
+            '选区内开放线段过多（%d 条，上限 %d）；请缩小框选范围，或按图层、块参照只取一个零件或视图。'
             % (len(chains), int(max_chains)))
     xs = [point[0] for chain in chains for point in chain]
     ys = [point[1] for chain in chains for point in chain]
@@ -3456,7 +3835,7 @@ def chain_open_chains(chains, warnings, gap_mm=None, max_chains=MAX_CHAINS):
         tolerance = float(gap_mm)
     else:
         tolerance = max(0.01, min(1.0, extent * 0.003))
-    warnings.append('端点吸附容差 %.3f mm（按选区尺寸 %.1f mm 自适应）' % (tolerance, extent))
+    warnings.append('曲线端点自动吸附容差 %.3f 毫米（按选区尺寸 %.1f 毫米自适应）' % (tolerance, extent))
 
     def joined(first, second):
         return abs(first[0] - second[0]) <= tolerance and abs(first[1] - second[1]) <= tolerance
@@ -3472,8 +3851,11 @@ def chain_open_chains(chains, warnings, gap_mm=None, max_chains=MAX_CHAINS):
             continue
         used[index] = True
         points = list(chains[index])
+        parts = [chains[index]]
         extended = True
         while extended:
+            if len(points) >= 4 and distance(points[0], points[-1]) < 1e-7:
+                break
             extended = False
             best = None
             for other_index in range(len(chains)):
@@ -3503,6 +3885,13 @@ def chain_open_chains(chains, warnings, gap_mm=None, max_chains=MAX_CHAINS):
             if best is not None:
                 _gap, other_index, mode = best
                 other = chains[other_index]
+                segment = other
+                if mode in ('end_end', 'start_start') and isinstance(other, Profile):
+                    segment = other.reversed()
+                if mode.startswith('end'):
+                    parts.append(segment)
+                else:
+                    parts.insert(0, segment)
                 if mode == 'end_start':
                     points = points + other[1:]
                 elif mode == 'end_end':
@@ -3516,11 +3905,15 @@ def chain_open_chains(chains, warnings, gap_mm=None, max_chains=MAX_CHAINS):
         if len(points) >= 4 and joined(points[0], points[-1]):
             loop = dedupe([round_point(point, 5) for point in points[:-1]])
             if len(loop) >= 3 and shoelace(loop) > 1e-6:
-                loops.append(loop)
+                result = closed_profile(loop, parts)
+                if result is loop and any(isinstance(part, Profile) and
+                                          any(len(edge) == 3 for edge in part.segments) for part in parts):
+                    warnings.append('含圆弧的轮廓已按折线近似拉伸，请复核轮廓')
+                loops.append(result)
                 continue
         leftovers += 1
     if loops:
-        warnings.append('已把 ' + str(len(loops)) + ' 组 LINE/ARC/SPLINE 首尾相连成闭合轮廓')
+        warnings.append('已把 ' + str(len(loops)) + ' 组线段与圆弧首尾相连成闭合轮廓')
     return loops, leftovers
 
 
@@ -3651,8 +4044,27 @@ def normalize_region(region):
     try:
         x0, y0, x1, y1 = [float(value) for value in region]
     except Exception:
-        raise ValueError('region 必须是 [x0, y0, x1, y1] 四个数字（图纸坐标）')
+        raise ValueError('框选范围必须由四个数字组成（图纸坐标）')
     return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+
+def collect_planar(entity, unit_scale, flatten, closed, chains):
+    try:
+        profile = planar_profile(entity, unit_scale, flatten * unit_scale)
+    except (ValueError, AttributeError, TypeError, ZeroDivisionError, StopIteration):
+        return False
+    if not profile:
+        return False
+    if profile.circle:
+        closed.append(profile)
+    elif len(profile) >= 4 and math.dist(profile[0], profile[-1]) < 1e-7:
+        profile.pop()
+        if shoelace(profile) < 1e-6:
+            return False
+        closed.append(profile)
+    else:
+        chains.append(profile)
+    return True
 
 
 def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
@@ -3668,7 +4080,7 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
     from ezdxf import path as ezpath
     warnings = []
     doc = read_dxf(path, warnings)
-    unit_scale, insunits = dxf_unit_scale(doc)
+    unit_scale, insunits = dxf_unit_scale(doc, warnings)
     # 展平容差是 mm；解析库的 flattening 按图纸单位计算，必须除以单位换算系数
     # （米制图纸 1 单位=1000 mm 时，固定 0.05 单位会被放大成 50 mm 误差）。
     flatten = max(1e-7, float(flatten_mm) / max(unit_scale, 1e-12))
@@ -3698,8 +4110,8 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
     if not (layer_set or block_set or region_box) and total_entities > max_entities:
         raise DxfTooLarge(
             '图纸过大（%d 个模型空间实体、%d 个块参照），疑似总装图；整图拉伸会生成大量无关轮廓。'
-            '请用 region=[x0,y0,x1,y1]（图纸坐标）或 layers=[...] / blocks=[...] 只转换一个视图/零件，'
-            '或传 allowLarge=true 强制继续。' % (total_entities, insert_count),
+            '请框选图纸范围，或按图层、块参照只转换一个视图或零件；确需整图转换时请显式跳过整图保护。'
+            % (total_entities, insert_count),
             total_entities, insert_count)
     closed = []
     chains = []
@@ -3719,7 +4131,7 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
             closed.append(points)
             return True
         if len(points) >= 3:
-            warnings.append('闭合轮廓自交或面积为零，已跳过（检查 DXF 轮廓是否打结/重叠）')
+            warnings.append('闭合轮廓自交或面积为零，已跳过（请检查图纸轮廓是否打结或重叠）')
         return False
 
     def collect(entity, inside_block=False):
@@ -3748,9 +4160,8 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
             # 展开块引用，让块内几何参与实体构建。
             try:
                 children = list(entity.virtual_entities())
-            except Exception as error:
-                warnings.append('块引用展开失败（' + str(entity.dxf.get('name', '?')) + '）：'
-                                + str(error)[:120])
+            except Exception:
+                warnings.append('块参照展开失败（' + str(entity.dxf.get('name', '?')) + '），已跳过；请复核图纸块定义')
                 skipped += 1
                 return
             exploded += 1
@@ -3763,8 +4174,8 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
         if kind == 'HATCH':
             try:
                 hatch_paths = ezpath.from_hatch(entity)
-            except Exception as error:
-                warnings.append('HATCH 边界解析失败：' + str(error)[:120])
+            except Exception:
+                warnings.append('填充边界解析失败，已跳过；请复核图纸填充区域')
                 skipped += 1
                 return
             if not isinstance(hatch_paths, (list, tuple)):
@@ -3779,6 +4190,8 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
                     hatch_count += 1
                 else:
                     skipped += 1
+            return
+        if collect_planar(entity, unit_scale, flatten, closed, chains):
             return
         try:
             entity_path = ezpath.make_path(entity)
@@ -3807,9 +4220,9 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
         closed.extend(loops)
         open_count = leftovers
     if exploded:
-        warnings.append('已展开 ' + str(exploded) + ' 个块引用（INSERT）')
+        warnings.append('已展开 ' + str(exploded) + ' 个块参照')
     if hatch_count:
-        warnings.append('已从 ' + str(hatch_count) + ' 条 HATCH 边界提取闭合轮廓')
+        warnings.append('已从 ' + str(hatch_count) + ' 条填充边界提取闭合轮廓')
     if region_box is not None:
         kept = []
         for polygon in closed:
@@ -3817,7 +4230,7 @@ def extract_dxf_profiles(path, layers=None, region=None, blocks=None, meta=None,
             if region_box[0] <= cx <= region_box[2] and region_box[1] <= cy <= region_box[3]:
                 kept.append(polygon)
         if len(kept) != len(closed):
-            warnings.append('按 region 过滤闭合轮廓：%d → %d（按轮廓中心点判断）'
+            warnings.append('已按指定区域过滤闭合轮廓：%d → %d（按轮廓中心点判断）'
                             % (len(closed), len(kept)))
         closed = kept
     if meta is not None:
@@ -3874,6 +4287,8 @@ def profiles_from_entities(entities, unit_scale, warnings, gap_mm=None,
                                 for vertex in hatch_path.flattening(flatten)])
                 except Exception:
                     continue
+            return
+        if collect_planar(entity, unit_scale, flatten, closed, chains):
             return
         try:
             entity_path = ezpath.make_path(entity)
@@ -4058,7 +4473,7 @@ def svg_parse_transform(text, warnings=None):
             item = (1.0, math.tan(math.radians(values[0])), 0.0, 1.0, 0.0, 0.0)
         if item is None:
             if warnings is not None:
-                warnings.append('忽略无法解析的 SVG transform：' + name)
+                warnings.append('已忽略无法识别的矢量变换设置')
             continue
         matrix = svg_matrix_multiply(matrix, item)
     return matrix
@@ -4082,7 +4497,7 @@ def svg_root_matrix(root, warnings):
         vx, vy, vw, vh = viewbox
         if width_mm is None and height_mm is None:
             width_mm, height_mm = vw, vh
-            warnings.append('SVG 缺少 width/height，按 viewBox 1 用户单位 = 1 mm 处理')
+            warnings.append('矢量图缺少尺寸标注，已按 1 用户单位 = 1 毫米处理')
         elif width_mm is None:
             width_mm = height_mm * vw / vh
         elif height_mm is None:
@@ -4102,7 +4517,7 @@ def svg_root_matrix(root, warnings):
         offset_y = (height_mm - vh * scale) * align_y
         return (scale, 0.0, 0.0, scale, offset_x - scale * vx, offset_y - scale * vy)
     if width_attr is None and height_attr is None:
-        warnings.append('SVG 缺少 width/height 与 viewBox，按 1 用户单位 = 1 mm 处理')
+        warnings.append('矢量图缺少尺寸与视框信息，已按 1 用户单位 = 1 毫米处理')
         return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     # 无 viewBox 时用户坐标单位是 px（CSS 96 DPI 假定）
     factor = 25.4 / 96.0
@@ -4223,7 +4638,7 @@ def parse_svg_path(d, tolerance=DEFAULT_VECTOR_PRECISION_MM):
         values = []
         for _ in range(count):
             if index >= len(stream):
-                raise ValueError('SVG path 数据不足')
+                raise ValueError('矢量图形路径数据不完整')
             values.append(float(stream[index]))
             index += 1
         return values
@@ -4250,7 +4665,7 @@ def parse_svg_path(d, tolerance=DEFAULT_VECTOR_PRECISION_MM):
                 last_control = None
                 continue
         elif command is None:
-            raise ValueError('SVG path 缺少命令')
+            raise ValueError('矢量图形路径缺少绘制指令')
         upper = command.upper()
         relative = command.islower()
         if upper == 'M':
@@ -4330,7 +4745,7 @@ def parse_svg_path(d, tolerance=DEFAULT_VECTOR_PRECISION_MM):
             current = end
             last_control = None
         else:
-            raise ValueError('不支持的 SVG path 命令：' + command)
+            raise ValueError('矢量图形路径包含不支持的绘制指令')
     flush()
     return subpaths
 
@@ -4388,7 +4803,7 @@ def parse_svg_profiles(path, precision_mm=DEFAULT_VECTOR_PRECISION_MM):
             href = str(href).strip()
             target = by_id.get(href.lstrip('#')) if href.startswith('#') else None
             if target is None:
-                warnings.append('SVG use 引用的元素不存在：' + href)
+                warnings.append('矢量图引用的图形不存在，已跳过')
                 return
             local_scale = svg_matrix_scale(local)
             x = svg_user_length(element.get('x'), 0.0, local_scale)
@@ -4462,7 +4877,7 @@ def parse_svg_profiles(path, precision_mm=DEFAULT_VECTOR_PRECISION_MM):
             else:
                 return
         except Exception as error:
-            warnings.append('跳过 ' + tag + '：' + str(error)[:120])
+            warnings.append('部分矢量图元无法识别，已跳过')
             return
         add_geometry(subpaths, local)
 
@@ -4527,7 +4942,7 @@ def extract_pdf_profiles(path, request, warnings):
     doc = fitz.open(path)
     try:
         if page_no < 1 or page_no > doc.page_count:
-            raise RuntimeError('PDF 页码超出范围：' + str(page_no) + '（共 ' + str(doc.page_count) + ' 页）')
+            raise RuntimeError('所选页码超出范围（共 ' + str(doc.page_count) + ' 页）')
         page = doc[page_no - 1]
         page_w = float(page.rect.width)
         page_h = float(page.rect.height)
@@ -4615,14 +5030,14 @@ def extract_pdf_profiles(path, request, warnings):
                     ys = [point[1] for point in converted]
                     if (max(xs) - min(xs) > page_w_mm * 0.9) and (max(ys) - min(ys) > page_h_mm * 0.9):
                         skipped += 1
-                        warnings.append('忽略 PDF 页面边框/背景级闭合路径')
+                        warnings.append('已忽略页面边框或背景类闭合路径')
                         continue
                     profiles.append(converted)
                 else:
                     open_count += 1
-        unit_note = ('PDF 第 ' + str(page_no) + ' 页矢量路径按 1 pt = 0.3528 mm × pdfScale='
-                     + ('%g' % pdf_scale) + ' 换算（1 视为 1:1 实长），曲线展平容差 '
-                     + ('%g' % precision_mm) + ' mm')
+        unit_note = ('按 PDF 第 ' + str(page_no) + ' 页读取，图纸比例系数 '
+                     + ('%g' % pdf_scale) + '，曲线细化精度 '
+                     + ('%g' % precision_mm) + ' 毫米')
         if not profiles:
             mode = str(request.get('pdfMode') or 'auto').lower()
             if mode != 'vector':
@@ -4632,11 +5047,11 @@ def extract_pdf_profiles(path, request, warnings):
                 image = Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
                 raster_options = dict(request)
                 raster_options['pixelSize'] = 25.4 / dpi
-                warnings.append('PDF 没有矢量闭合轮廓，已按 ' + str(int(dpi)) + ' DPI 栅格化提取')
+                warnings.append('PDF 中没有可用的矢量轮廓，已按图片方式提取')
                 r_profiles, r_open, r_skipped, r_warnings, _, raster_meta = extract_raster_profiles(
                     image, raster_options, warnings)
                 return (r_profiles, r_open, r_skipped, warnings,
-                        unit_note + '；矢量提取失败，已按 ' + str(int(dpi)) + ' DPI 栅格提取')
+                        unit_note + '；矢量轮廓提取失败，已按图片方式提取')
         return profiles, open_count, skipped, warnings, unit_note
     finally:
         doc.close()
@@ -4694,8 +5109,8 @@ def extract_raster_profiles(source, request, warnings):
         image = image.resize((max(1, int(original_w * downscale)), max(1, int(original_h * downscale))),
                              Image.Resampling.LANCZOS)
         mm_per_px = mm_per_px / downscale
-        warnings.append('图像长边 %d px 超过 %d px，已缩小 %.2f 倍；有效像素 %.4f mm/px'
-                        % (max(original_w, original_h), max_side, downscale, mm_per_px))
+        warnings.append('图片尺寸过大，已缩小 %.2f 倍以加快处理；换算比例约 %.4f 毫米/像素'
+                        % (downscale, mm_per_px))
     gray = np.array(image.convert('L'))
     height, width = gray.shape
     border = np.concatenate([gray[0, :], gray[-1, :], gray[:, 0], gray[:, -1]]).astype(np.float32)
@@ -4739,10 +5154,10 @@ def extract_raster_profiles(source, request, warnings):
             if x > 0 and y > 0 and x + w < width and y + h < height:
                 enclosed[labels == index] = 1
         mask = (enclosed * 255).astype(np.uint8)
-        warnings.append('栅格按线稿模式提取封闭区域（阈值 %.0f）' % threshold)
+        warnings.append('已按线稿模式识别封闭区域')
     else:
         mask = (fg * 255).astype(np.uint8)
-        warnings.append('栅格按轮廓/剪影模式提取前景区域（阈值 %.0f）' % threshold)
+        warnings.append('已按轮廓模式识别前景区域')
     contours, _ = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     # 简化容差按 mm 目标换算成像素，不再使用固定 0.8 px（随 DPI 变化的绝对误差）
     epsilon_px = max(0.5, precision_mm / max(1e-9, mm_per_px))
@@ -4786,11 +5201,11 @@ def extract_raster_profiles(source, request, warnings):
         ys = [point[1] for point in converted]
         if (max(xs) - min(xs) > 0.95 * width * mm_per_px) and (max(ys) - min(ys) > 0.95 * height * mm_per_px):
             skipped += 1
-            warnings.append('忽略栅格图像边框级闭合轮廓')
+            warnings.append('已忽略图片边缘的边框轮廓')
             continue
         profiles.append(converted)
-    unit_note = ('栅格图像按 ' + ('%.4f' % mm_per_px) + ' mm/px（' + ('%.0f' % dpi)
-                 + ' DPI）换算；轮廓简化/圆拟合容差 ' + ('%g' % precision_mm) + ' mm')
+    unit_note = ('图片按约 ' + ('%.4f' % mm_per_px) + ' 毫米/像素换算；轮廓简化与圆拟合精度 '
+                 + ('%g' % precision_mm) + ' 毫米')
     metadata = {'mode': mode, 'dpi': dpi, 'pixel_size_mm': round(mm_per_px, 6),
                 'precision_mm': precision_mm}
     return profiles, open_count, skipped, warnings, unit_note, metadata
@@ -4877,11 +5292,8 @@ def convert_dwg_to_dxf(path, work_dir):
         accepted = accept_dxf(result.get('dxf'), work_dir)
         if accepted:
             return accepted, str(result.get('converter') or 'shared')
-        validation = result.get('validation') or {}
-        detail = validation.get('errors') or [result.get('error') or '未知错误']
         raise DwgUnavailable(
-            'DWG 转换失败（' + '；'.join(str(item) for item in detail)[:300] + '）。'
-            '请安装 ODA File Converter，或让设计方另存为 DXF 后重试。')
+            'DWG 图纸暂时无法转换。请让设计方另存为 DXF 图纸后重试。')
     # 兼容只安装 cad-convert 的环境：odafc → dwg2dxf，且产物必须能被 DXF 解析库 读取
     output = os.path.join(work_dir, 'converted.dxf')
     try:
@@ -4893,8 +5305,7 @@ def convert_dwg_to_dxf(path, work_dir):
         pass
     converter = find_executable('PLANB_DWG2DXF', ['dwg2dxf', 'ODAFileConverter'])
     if not converter:
-        raise DwgUnavailable('DWG 输入需要 DWG→DXF 转换器（ODA File Converter 或 LibreDWG dwg2dxf）。'
-                             '请安装 ODA，或让设计方另存为 DXF 后重试。')
+        raise DwgUnavailable('当前环境无法读取 DWG 图纸；请先另存为 DXF 图纸后重试。')
     base = os.path.basename(converter).lower()
     if base.startswith('odafileconverter'):
         in_dir = os.path.join(work_dir, 'dwg-in')
@@ -4907,21 +5318,20 @@ def convert_dwg_to_dxf(path, work_dir):
         candidates = [os.path.join(out_dir, name) for name in os.listdir(out_dir)
                       if name.lower().endswith('.dxf')]
         if not candidates:
-            raise DwgUnavailable('ODA File Converter 没有生成 DXF')
+            raise DwgUnavailable('DWG 图纸转换没有生成可用结果；请另存为 DXF 图纸后重试。')
         output = max(candidates, key=os.path.getmtime)
     else:
         try:
             subprocess.run([converter, '-y', '-o', output, path], capture_output=True,
                            text=True, timeout=300)
-        except Exception as error:
-            raise DwgUnavailable('DWG→DXF 转换失败：' + tail(str(error), 240))
+        except Exception:
+            raise DwgUnavailable('DWG 图纸转换失败；请另存为 DXF 图纸后重试。')
     if not os.path.exists(output) or os.path.getsize(output) <= 0:
-        raise DwgUnavailable('DWG→DXF 转换没有生成文件（转换器可能不支持该 DWG 版本）')
+        raise DwgUnavailable('DWG 图纸转换没有生成可用结果；请另存为 DXF 图纸后重试。')
     accepted = accept_dxf(output, work_dir)
     if accepted:
         return accepted, os.path.basename(converter)
-    raise DwgUnavailable('DWG 转换出的 DXF 结构损坏（缺 EOF/重复句柄/块名丢失），不能用于 2D→3D；'
-                         '请安装 ODA File Converter，或让设计方另存为 DXF 后重试。')
+    raise DwgUnavailable('DWG 图纸转换结果无法读取；请让设计方另存为 DXF 图纸后重试。')
 
 
 # 2D -> 实体
@@ -5026,7 +5436,7 @@ def dedupe_profiles(profiles, warnings):
             if not keep[first]:
                 break
     if removed:
-        warnings.append('已合并 ' + str(removed) + ' 条重复轮廓（bbox/面积/质心几乎相同，非嵌套关系）')
+        warnings.append('已合并 ' + str(removed) + ' 条重复轮廓（外形、面积与位置几乎相同，非嵌套关系）')
     return [profiles[index] for index in range(len(profiles)) if keep[index]]
 
 
@@ -5087,23 +5497,75 @@ def build_solid_specs(profiles):
 
 def wire_from_points(points):
     import cadquery as cq
+    if isinstance(points, Profile):
+        return points.wire()
     return cq.Wire.makePolygon([cq.Vector(float(x), float(y), 0.0) for x, y in points], close=True)
+
+
+def export_step_checked(shape, target, checks):
+    import cadquery as cq
+    directory = os.path.dirname(CADQUERY_LAYOUT)
+    with tempfile.TemporaryDirectory(prefix='.step-', dir=os.path.dirname(target)) as temp:
+        candidate = os.path.join(temp, 'model.step')
+        cq.exporters.export(shape, candidate, 'STEP')
+        if os.path.isfile(os.path.join(directory, 'solid_check.py')):
+            if directory not in sys.path:
+                sys.path.insert(0, directory)
+            from solid_check import check_step, solid_facts
+            verification = check_step(candidate, solid_facts(shape))
+        else:
+            # 独立安装时同样复核数量、坐标和单体体积。
+            restored = cq.importers.importStep(candidate).val()
+            before, after = shape.Solids(), restored.Solids()
+            if not before or len(before) != len(after) or not restored.isValid():
+                raise ValueError('三维模型回读校验失败')
+            a, b = shape.BoundingBox(), restored.BoundingBox()
+            bounds = max(abs(getattr(a, key) - getattr(b, key)) for key in
+                         ('xmin', 'ymin', 'zmin', 'xmax', 'ymax', 'zmax'))
+            v1, v2 = sorted(s.Volume() for s in before), sorted(s.Volume() for s in after)
+            delta = max(abs(x - y) / max(x, 1e-5) for x, y in zip(v1, v2))
+            if not all(math.isfinite(v) and v > 0 for v in v1 + v2) or bounds > 0.01 or delta > 1e-4:
+                raise ValueError('三维模型回读尺寸偏差超出允许范围')
+            verification = {'valid': True, 'solids': len(after), 'maxBoundsDeltaMm': bounds,
+                            'maxVolumeDeltaRatio': delta, 'volumeMm3': sum(v2)}
+        checks['stepReadback'] = verification
+        os.replace(candidate, target)
+
+
+def export_mesh(shape, target, tolerance):
+    with tempfile.TemporaryDirectory(prefix='.mesh-', dir=os.path.dirname(target)) as temp:
+        candidate = os.path.join(temp, 'model.stl')
+        if not shape.exportStl(candidate, tolerance=tolerance, angularTolerance=0.08, relative=False):
+            raise ValueError('三维网格生成失败，请检查实体几何')
+        if os.path.getsize(candidate) <= 84:
+            raise ValueError('三维网格没有生成有效表面')
+        os.replace(candidate, target)
 
 
 def extrude_spec(spec, thickness):
     """
     拉伸一个外轮廓并逐个切掉它的孔。
 
-    逐个切割而不是用一个面加全部内环，可让重叠孔（槽穿过型腔）保持有效，样例板需要这一点；
-    面布尔还能给出精确的期望体积
+    互不相交的内环与外框直接构面，避免布尔求交把椭圆边改成近似样条。
+    交叠开口再逐个切除，保留槽穿过型腔等复合特征
     """
     import cadquery as cq
     height = float(thickness)
     outer_wire = wire_from_points(spec['outer'])
+    inner_wires = [wire_from_points(hole) for hole in spec['holes']]
+    if inner_wires:
+        try:
+            face = cq.Face.makeFromWires(outer_wire, inner_wires)
+            if face.isValid() and len(face.innerWires()) == len(inner_wires):
+                solid = cq.Solid.extrudeLinear(outer_wire, inner_wires, cq.Vector(0.0, 0.0, height))
+                expected = face.Area() * height
+                if solid.isValid() and math.isclose(solid.Volume(), expected, rel_tol=1e-6, abs_tol=1e-7):
+                    return solid, expected
+        except (ValueError, RuntimeError):
+            pass
     solid = cq.Solid.extrudeLinear(outer_wire, [], cq.Vector(0.0, 0.0, height))
     face = cq.Face.makeFromWires(outer_wire, [])
-    for hole in spec['holes']:
-        wire = wire_from_points(hole)
+    for wire in inner_wires:
         cutter = cq.Solid.extrudeLinear(wire, [], cq.Vector(0.0, 0.0, height * 2.0))
         cutter = cutter.translate(cq.Vector(0.0, 0.0, -height / 2.0))
         solid = solid.cut(cutter)
@@ -5134,8 +5596,8 @@ def extrude_profiles(profiles, thickness, warnings):
     for spec in specs:
         try:
             solid, expected = extrude_spec(spec, thickness)
-        except Exception as error:
-            warnings.append('轮廓拉伸失败（嵌套深度 ' + str(spec['depth']) + '）：' + str(error)[:160])
+        except Exception:
+            warnings.append('轮廓拉伸失败（轮廓嵌套层级 ' + str(spec['depth']) + '），已跳过；请复核图纸轮廓')
             continue
         try:
             volume = float(solid.Volume())
@@ -5152,14 +5614,14 @@ def extrude_profiles(profiles, thickness, warnings):
                     valid = bool(solid.isValid())
                     volume = float(solid.Volume())
                     if valid and volume > 1e-9:
-                        warnings.append('实体未通过校验，已自动修复（嵌套深度 ' + str(spec['depth']) + '）')
+                        warnings.append('实体未通过校验，已自动修复（轮廓嵌套层级 ' + str(spec['depth']) + '）')
             except Exception:
                 pass
         if valid and volume > 1e-9:
             solids.append(solid)
             expected_volume += max(0.0, float(expected)) if expected else 0.0
         else:
-            warnings.append('拉伸结果无效或体积为 0，已跳过一条轮廓（嵌套深度 ' + str(spec['depth']) + '）')
+            warnings.append('拉伸结果无效或体积为 0，已跳过一条轮廓（轮廓嵌套层级 ' + str(spec['depth']) + '）')
     if not solids:
         raise RuntimeError('所有轮廓拉伸后都不是有效实体；检查轮廓是否自交、重叠或退化')
     shape = cq.Compound.makeCompound(solids) if len(solids) > 1 else solids[0]
@@ -5191,7 +5653,7 @@ def validate_solid(shape, expected_volume, thickness, warnings):
             warnings.append('体积与「轮廓面积 x 厚度」相差 %.1f%%，可能存在自交或重叠轮廓'
                             % (delta * 100.0))
     if not checks['valid']:
-        warnings.append('实体未通过 BRepCheck 校验，可能存在自交面或退化边')
+        warnings.append('实体几何校验未通过，可能存在自交面或退化边')
     if checks['volume'] is not None and checks['volume'] <= 0:
         warnings.append('实体体积为 0，轮廓可能自交或退化')
     return checks
@@ -5219,13 +5681,22 @@ def render_selection_png(profiles, target, region=None):
                                linestyle='--', linewidth=1.2))
     ax.set_aspect('equal', adjustable='datalim')
     ax.grid(True, color='#e5e7eb', linewidth=0.5)
-    ax.set_title('2D selection preview (%d contours)' % len(profiles))
+    ax.set_title('二维选区预览（%d 条轮廓）' % len(profiles))
     fig.savefig(target, bbox_inches='tight')
     plt.close(fig)
     return True
 
 
 def render_solid_png(shape, target, size=1000):
+    directory = os.path.dirname(CADQUERY_LAYOUT)
+    if os.path.isfile(os.path.join(directory, 'solid_preview.py')):
+        sys.path.insert(0, directory)
+        from solid_preview import render_solid
+        return render_solid(shape, target, size)
+    return render_standalone_png(shape, target, size)
+
+
+def render_standalone_png(shape, target, size):
     import numpy as np
     from PIL import Image, ImageDraw
     vertices, triangles = shape.tessellate(0.2)
@@ -5285,7 +5756,7 @@ def normalize_views(request, key='views', default=None):
         if value in VIEWS and value not in views:
             views.append(value)
     if not views:
-        fail(key + ' 无效；可选 ' + ' / '.join(VIEW_ORDER))
+        fail('视图设置无效；可选主视图、俯视图、右视图、左视图、后视图、仰视图或轴测图')
     return views
 
 
@@ -5301,7 +5772,7 @@ def normalize_formats_3d(request):
     for item in raw:
         value = str(item).strip().lower().replace('.', '')
         if value not in FORMATS_3D:
-            fail('不支持的输出格式：' + str(item) + '（可选 ' + ' / '.join(FORMATS_3D) + '）')
+            fail('不支持的输出格式：' + str(item) + '；可选矢量图纸、二维图纸、预览图、PDF 或 DWG 图纸')
         if value not in formats:
             formats.append(value)
     return formats or ['svg']
@@ -5323,7 +5794,7 @@ def normalize_formats_2d(request):
             value = 'step'
         if value not in ('step', 'stl', 'png'):
             if requested:
-                fail('formats 无效：' + str(item) + '；cad_2d_to_3d 支持 step / stl / png')
+                fail('输出格式无效：' + str(item) + '；支持三维模型与预览图')
             continue
         if value not in formats:
             formats.append(value)
@@ -5342,35 +5813,35 @@ def normalize_callouts(raw, warnings):
     if isinstance(raw, dict):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
-        warnings.append('callouts 必须是数组；已忽略')
+        warnings.append('引线列表格式不正确，已忽略')
         return []
     callouts = []
     for position, item in enumerate(raw):
         number = position + 1
         if not isinstance(item, dict):
-            warnings.append('callout #%d 不是对象；已跳过' % number)
+            warnings.append('第 %d 条引线格式不正确，已跳过' % number)
             continue
         view = str(item.get('view') or '').strip().lower()
         if view not in VIEWS:
-            warnings.append('callout #%d 视图无效（%s）；已跳过' % (number, view or '空'))
+            warnings.append('第 %d 条引线的视图无效（%s），已跳过' % (number, view or '空'))
             continue
         at = callout_point(item.get('at'))
         if at is None:
-            warnings.append('callout #%d 的 at 必须是两个有限数字的数组；已跳过' % number)
+            warnings.append('第 %d 条引线缺少有效位置，已跳过' % number)
             continue
         to = callout_point(item.get('to'))
         if to is None:
             if item.get('to') not in (None, ''):
-                warnings.append('callout #%d 的 to 无效；已改用默认引线终点' % number)
+                warnings.append('第 %d 条引线的终点位置无效，已改用默认终点' % number)
             to = [at[0] + CALLOUT_DEFAULT_OFFSET, at[1] + CALLOUT_DEFAULT_OFFSET]
         text = str(item.get('text') or '').strip()
         if not text:
-            warnings.append('callout #%d 缺少 text；已跳过' % number)
+            warnings.append('第 %d 条引线缺少文字说明，已跳过' % number)
             continue
         kind = str(item.get('kind') or '').strip().lower() or 'feature'
         part, part_reason = parse_part(item.get('part'))
         if part_reason:
-            warnings.append('callout #%d 的 part 无效（%s）；已跳过' % (number, part_reason))
+            warnings.append('第 %d 条引线的所属零件无效（%s），已跳过' % (number, part_reason))
             continue
         callouts.append({'index': number, 'view': view, 'at': at, 'to': to,
                          'text': text, 'kind': kind, 'part': part})
@@ -5390,31 +5861,31 @@ def normalize_dimensions(raw, warnings):
     if isinstance(raw, dict):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
-        warnings.append('dimensions 必须是数组；已忽略')
+        warnings.append('尺寸标注列表格式不正确，已忽略')
         return []
     dimensions = []
     for position, item in enumerate(raw):
         number = position + 1
         if not isinstance(item, dict):
-            warnings.append('dimension #%d 不是对象；已跳过' % number)
+            warnings.append('第 %d 条尺寸标注格式不正确，已跳过' % number)
             continue
         view = str(item.get('view') or '').strip().lower()
         if view not in VIEWS:
-            warnings.append('dimension #%d 视图无效（%s）；已跳过' % (number, view or '空'))
+            warnings.append('第 %d 条尺寸标注的视图无效（%s），已跳过' % (number, view or '空'))
             continue
         kind = str(item.get('type') or '').strip().lower()
         if kind not in DIMENSION_TYPES:
-            warnings.append('dimension #%d 的 type 无效（%s）；可选 %s'
-                            % (number, kind or '空', ' / '.join(DIMENSION_TYPES)))
+            warnings.append('第 %d 条尺寸标注的方向无效（%s），可选水平或垂直'
+                            % (number, kind or '空'))
             continue
         start = callout_point(item.get('from'))
         end = callout_point(item.get('to'))
         if start is None or end is None:
-            warnings.append('dimension #%d 的 from/to 必须是两个有限数字的数组；已跳过' % number)
+            warnings.append('第 %d 条尺寸标注的起止点无效，已跳过' % number)
             continue
         span = abs(end[0] - start[0]) if kind == 'horizontal' else abs(end[1] - start[1])
         if span < 1e-9:
-            warnings.append('dimension #%d 的 %s 长度为 0；已跳过' % (number, kind))
+            warnings.append('第 %d 条尺寸标注的长度为 0，已跳过' % number)
             continue
         raw_offset = item.get('offset')
         if raw_offset in (None, ''):
@@ -5425,19 +5896,19 @@ def normalize_dimensions(raw, warnings):
             except (TypeError, ValueError):
                 offset = float('nan')
             if not math.isfinite(offset):
-                warnings.append('dimension #%d 的 offset 无效；已改用默认 %.1f mm'
+                warnings.append('第 %d 条尺寸标注的偏移量无效，已改用默认 %.1f 毫米'
                                 % (number, DIMENSION_DEFAULT_OFFSET))
                 offset = DIMENSION_DEFAULT_OFFSET
         text = str(item.get('text') or '').strip()
         if not text:
-            text = '%.1f' % span
+            text = ('%.3f' % span).rstrip('0').rstrip('.')
         part, part_reason = parse_part(item.get('part'))
         if part_reason:
-            warnings.append('dimension #%d 的 part 无效（%s）；已跳过' % (number, part_reason))
+            warnings.append('第 %d 条尺寸标注的所属零件无效（%s），已跳过' % (number, part_reason))
             continue
         dimensions.append({'index': number, 'view': view, 'type': kind,
                            'from': start, 'to': end, 'offset': offset,
-                           'text': text, 'part': part})
+                           'text': text, 'part': part, 'override': bool(str(item.get('text') or '').strip())})
     return dimensions
 
 
@@ -5460,19 +5931,19 @@ def normalize_gdt_frame(raw, number, warnings):
     校验单条 gdt 的 frame：{type, value, datums?}
     """
     if not isinstance(raw, dict):
-        warnings.append('gdt #%d 缺少 frame 对象；已跳过' % number)
+        warnings.append('第 %d 条形位公差缺少公差框信息，已跳过' % number)
         return None
     kind = str(raw.get('type') or '').strip().lower()
     if kind not in GDT_SYMBOLS:
-        warnings.append('gdt #%d 的 frame.type 无效（%s）；可选 %s'
-                        % (number, kind or '空', ' / '.join(GDT_TYPES)))
+        warnings.append('第 %d 条形位公差的公差类型无效（%s），请使用位置度、平面度、垂直度等约定类型'
+                        % (number, kind or '空'))
         return None
     value = gdt_value_text(raw.get('value'))
     if not value:
-        warnings.append('gdt #%d 的 frame.value 必须是数字或非空字符串；已跳过' % number)
+        warnings.append('第 %d 条形位公差的公差值必须是数字或非空文字，已跳过' % number)
         return None
     if len(value) > 24:
-        warnings.append('gdt #%d 的 frame.value 过长（>24 字符）；已跳过' % number)
+        warnings.append('第 %d 条形位公差的公差值过长（超过 24 个字符），已跳过' % number)
         return None
     datums = []
     raw_datums = raw.get('datums')
@@ -5481,16 +5952,16 @@ def normalize_gdt_frame(raw, number, warnings):
             for position, token in enumerate(raw_datums):
                 text = '' if token is None or isinstance(token, bool) else str(token).strip()
                 if not text or len(text) > 8:
-                    warnings.append('gdt #%d 的 datums[%d] 无效；已忽略该项'
+                    warnings.append('第 %d 条形位公差的第 %d 个基准无效，已忽略'
                                     % (number, position + 1))
                     continue
                 if len(datums) >= GDT_MAX_DATUMS:
-                    warnings.append('gdt #%d 的 datums 超过 %d 个；多余项已忽略'
+                    warnings.append('第 %d 条形位公差的基准超过 %d 个，多余项已忽略'
                                     % (number, GDT_MAX_DATUMS))
                     break
                 datums.append(text.upper())
         else:
-            warnings.append('gdt #%d 的 datums 必须是数组；已忽略' % number)
+            warnings.append('第 %d 条形位公差的基准列表格式不正确，已忽略' % number)
     return {'type': kind, 'value': value, 'datums': datums, 'text': ''}
 
 
@@ -5507,38 +5978,38 @@ def normalize_gdt(raw, warnings):
     if isinstance(raw, dict):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
-        warnings.append('gdt 必须是数组；已忽略')
+        warnings.append('形位公差列表格式不正确，已忽略')
         return []
     entries = []
     for position, item in enumerate(raw):
         number = position + 1
         if not isinstance(item, dict):
-            warnings.append('gdt #%d 不是对象；已跳过' % number)
+            warnings.append('第 %d 条形位公差格式不正确，已跳过' % number)
             continue
         view = str(item.get('view') or '').strip().lower()
         if view not in VIEWS:
-            warnings.append('gdt #%d 视图无效（%s）；已跳过' % (number, view or '空'))
+            warnings.append('第 %d 条形位公差的视图无效（%s），已跳过' % (number, view or '空'))
             continue
         at = callout_point(item.get('at'))
         if at is None:
-            warnings.append('gdt #%d 的 at 必须是两个有限数字的数组；已跳过' % number)
+            warnings.append('第 %d 条形位公差的位置无效，已跳过' % number)
             continue
         to = callout_point(item.get('to'))
         if to is None:
             if item.get('to') not in (None, ''):
-                warnings.append('gdt #%d 的 to 无效；已改用默认引线终点' % number)
+                warnings.append('第 %d 条形位公差的终点无效，已改用默认终点' % number)
             to = [at[0] + GDT_DEFAULT_OFFSET, at[1] + GDT_DEFAULT_OFFSET]
         frame = normalize_gdt_frame(item.get('frame'), number, warnings)
         if frame is None:
             continue
         text_cell = str(item.get('text') or '').strip()
         if len(text_cell) > 24:
-            warnings.append('gdt #%d 的 text 过长（>24 字符）；已忽略' % number)
+            warnings.append('第 %d 条形位公差的说明文字过长（超过 24 个字符），已忽略' % number)
             text_cell = ''
         frame['text'] = text_cell
         part, part_reason = parse_part(item.get('part'))
         if part_reason:
-            warnings.append('gdt #%d 的 part 无效（%s）；已跳过' % (number, part_reason))
+            warnings.append('第 %d 条形位公差的所属零件无效（%s），已跳过' % (number, part_reason))
             continue
         entries.append({'index': number, 'view': view, 'at': at, 'to': to,
                         'frame': frame, 'part': part})
@@ -5557,30 +6028,30 @@ def normalize_datums(raw, warnings):
     if isinstance(raw, dict):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
-        warnings.append('datums 必须是数组；已忽略')
+        warnings.append('基准符号列表格式不正确，已忽略')
         return []
     entries = []
     for position, item in enumerate(raw):
         number = position + 1
         if not isinstance(item, dict):
-            warnings.append('datum #%d 不是对象；已跳过' % number)
+            warnings.append('第 %d 个基准符号格式不正确，已跳过' % number)
             continue
         view = str(item.get('view') or '').strip().lower()
         if view not in VIEWS:
-            warnings.append('datum #%d 视图无效（%s）；已跳过' % (number, view or '空'))
+            warnings.append('第 %d 个基准符号的视图无效（%s），已跳过' % (number, view or '空'))
             continue
         at = callout_point(item.get('at'))
         if at is None:
-            warnings.append('datum #%d 的 at 必须是两个有限数字的数组；已跳过' % number)
+            warnings.append('第 %d 个基准符号的位置无效，已跳过' % number)
             continue
         label = item.get('label')
         label = '' if label is None or isinstance(label, bool) else str(label).strip()
         if not label or len(label) > 8:
-            warnings.append('datum #%d 的 label 必须是非空字符串；已跳过' % number)
+            warnings.append('第 %d 个基准符号的字母代号必须是 1–8 个字符，已跳过' % number)
             continue
         part, part_reason = parse_part(item.get('part'))
         if part_reason:
-            warnings.append('datum #%d 的 part 无效（%s）；已跳过' % (number, part_reason))
+            warnings.append('第 %d 个基准符号的所属零件无效（%s），已跳过' % (number, part_reason))
             continue
         entries.append({'index': number, 'view': view, 'at': at,
                         'label': label, 'part': part})
@@ -5651,7 +6122,7 @@ def plan_pages(projector, parts, request, warnings):
     if sheet == 'auto':
         sheet = 'combined' if len(parts) > 1 else 'views'
     if sheet not in ('views', 'combined', 'six', 'parts'):
-        fail('sheet 无效；可选 views / combined / six / parts / auto')
+        fail('图纸版式设置无效；可选按视图出图、总装分图、六视图、零件分图或自动')
     views = normalize_views(request, 'views', DEFAULT_VIEWS)
     part_views = normalize_views(request, 'partViews', DEFAULT_PART_VIEWS)
     include_parts = as_bool(request.get('includeParts'), True)
@@ -5668,15 +6139,18 @@ def plan_pages(projector, parts, request, warnings):
     pages = []
     if sheet == 'combined':
         groups = []
-        title_a = ('A — OVERALL · 3-VIEW / 总体三视图' if views == DEFAULT_VIEWS
-                   else 'A — OVERALL · VIEWS / 总体视图')
-        ascii_a = ('A - OVERALL 3-VIEW' if views == DEFAULT_VIEWS else 'A - OVERALL VIEWS')
-        group = group_from_projector(projector, title_a, ascii_a, 'overall', 0, views, warnings)
-        if group:
-            attach_balloons(group, projector, parts)
-            groups.append(group)
-        group = group_from_projector(projector, 'B — OVERALL · 6-VIEW / 总体六视图',
-                                      'B - OVERALL 6-VIEW', 'overall', 0, SIX_VIEWS, warnings)
+        if not set(SIX_VIEWS).issubset(views):
+            title_a = ('A — OVERALL · 3-VIEW / 总体三视图' if views == DEFAULT_VIEWS
+                       else 'A — OVERALL · VIEWS / 总体视图')
+            ascii_a = ('A - OVERALL 3-VIEW' if views == DEFAULT_VIEWS else 'A - OVERALL VIEWS')
+            group = group_from_projector(projector, title_a, ascii_a, 'overall', 0, views, warnings)
+            if group:
+                attach_balloons(group, projector, parts)
+                groups.append(group)
+        prefix = 'B - ' if groups else ''
+        group = group_from_projector(projector, prefix + 'OVERALL · 6-VIEW / 总体六视图',
+                                      prefix + 'OVERALL 6-VIEW', 'overall', 0,
+                                      SIX_VIEWS if groups else views, warnings)
         if group:
             attach_balloons(group, projector, parts)
             groups.append(group)
@@ -5722,7 +6196,7 @@ def plan_pages(projector, parts, request, warnings):
             attach_balloons(group, projector, parts)
             pages.append({'groups': [group], 'part_index': None})
     if not pages:
-        fail('没有可输出的视图：HLR 没有生成任何边，或文件不是实体。')
+        fail('没有可输出的视图：模型没有生成任何图线，或文件不是有效实体。')
     return pages, sheet, views
 
 
@@ -5742,13 +6216,16 @@ def op_3d_to_2d(request):
         shape, source = load_3d_shape(path, warnings)
         bbox = shape_bbox(shape)
         parts = load_parts(path, shape, source, warnings)
-    except Exception as error:
-        fail('无法读取三维文件：' + tail(str(error), 400))
+    except Exception:
+        fail('无法读取三维文件：文件可能已损坏、受保护或不是有效的三维模型；请确认文件能正常打开后重试。')
     if not parts:
-        fail('三维文件里没有可用的实体（solid）')
+        fail('三维文件里没有可用的实体，无法生成图纸。')
     projector = Projector(shape, parts, precision_mm)
     pages, sheet_mode, requested_views = plan_pages(projector, parts, request, warnings)
     warnings.extend(error for error in projector.errors if error not in warnings)
+    ambiguous_bores = sum(count for _, count in projector.bore_cache.values())
+    if ambiguous_bores:
+        warnings.append('%d 处圆柱内壁未能确认为普通孔，请复核台阶、锥底或相贯结构。' % ambiguous_bores)
     template = str(request.get('template') or '').strip().lower()
     if template not in COMPANY_TEMPLATES and template != 'process':
         template = None
@@ -5770,7 +6247,12 @@ def op_3d_to_2d(request):
     revision = str(request.get('revision') or 'A').strip().upper()[:8] or 'A'
     date_value = str(request.get('date') or '').strip() or datetime.date.today().isoformat()
     projection_raw = str(request.get('projection') or 'third').strip().lower()
+    if projection_raw not in ('first', '1', '第一视角', '第一角', 'third', '3', '第三视角', '第三角'):
+        fail('投影方式需要指定第一角法或第三角法')
     projection = 'FIRST ANGLE PROJECTION' if projection_raw in ('first', '1', '第一视角', '第一角') else 'THIRD ANGLE PROJECTION'
+    for page in pages:
+        for group in page['groups']:
+            group['first_angle'] = projection.startswith('FIRST')
     include_hidden = as_bool(request.get('includeHidden'), True)
     include_dimensions = as_bool(request.get('includeDimensions'), True)
     include_balloons = as_bool(request.get('includeBalloons'), True)
@@ -5778,7 +6260,12 @@ def op_3d_to_2d(request):
     dimensions = normalize_dimensions(request.get('dimensions'), warnings)
     gdt = normalize_gdt(request.get('gdt'), warnings)
     datums = normalize_datums(request.get('datums'), warnings)
+    resolution = request.get("imageMmPerPixel") if request.get("imageProfile") is True else None
+    if not isinstance(resolution, (int, float)) or not math.isfinite(resolution) or resolution <= 0:
+        resolution = None
     notes_meta = {
+        'image_profile': request.get('imageProfile') is True,
+        'image_mm_per_pixel': resolution,
         'source_name': source_name,
         'projection': projection,
         'include_hidden': include_hidden,
@@ -5787,16 +6274,18 @@ def op_3d_to_2d(request):
         'solid_count': len(parts),
     }
     extents = annotation_extents(dimensions if include_dimensions else [])
-    auto_scale = parse_ratio(request.get('drawingScale')) is None
+    auto_scale = parse_ratio(request.get('drawingScale')) is None and requested_scale == 1.0
     paper, orientation, ratio = choose_page_setup(pages, request, warnings, notes_meta, extents)
     if template in COMPANY_TEMPLATES and request.get('drawingScale') is None and request.get('scale') is None:
-        for candidate in (1.0, 0.8, 0.7, 0.6, 0.5, 0.4, 0.33, 0.25, 0.2, 0.15, 0.1):
+        for candidate in (1.0, 0.5, 0.2, 0.1):
             if pages_fit(pages, candidate, paper, orientation, template, notes_meta, extents):
                 ratio = candidate
                 break
     width, height = paper_size(paper, orientation)
 
     meta_base = {
+        'image_profile': notes_meta['image_profile'],
+        'image_mm_per_pixel': resolution,
         'source_format': source,
         'source_name': source_name,
         'source_name_ascii': ascii_text(source_name),
@@ -5906,10 +6395,10 @@ def op_3d_to_2d(request):
         part = entry.get('part')
         if part is not None and not any(part_matches(part, index, name)
                                         for index, name in page_parts):
-            return '%s #%d 的零件（%s）不在本次图纸中；已跳过' % (
-                label, entry['index'], part_description(part))
-        return '%s #%d 的视图 %s 不在本次图纸中；已跳过' % (
-            label, entry['index'], entry['view'])
+            return '第 %d 条%s的零件（%s）不在本次图纸中，已跳过' % (
+                entry['index'], label, part_description(part))
+        return '第 %d 条%s的视图（%s）不在本次图纸中，已跳过' % (
+            entry['index'], label, view_cn(entry['view']))
 
     for callout in active_callouts:
         index = callout['index']
@@ -5917,28 +6406,28 @@ def op_3d_to_2d(request):
             continue
         if callout['view'] == 'iso':
             continue
-        warnings.append(_scope_warning('callout', callout))
+        warnings.append(_scope_warning('引线', callout))
     for dimension in active_dimensions:
         index = dimension['index']
         if index in dimension_state['drawn'] or index in dimension_state['warned']:
             continue
         if dimension['view'] == 'iso':
             continue
-        warnings.append(_scope_warning('dimension', dimension))
+        warnings.append(_scope_warning('尺寸标注', dimension))
     for entry in active_gdt:
         index = entry['index']
         if index in gdt_state['drawn'] or index in gdt_state['warned']:
             continue
         if entry['view'] == 'iso':
             continue
-        warnings.append(_scope_warning('gdt', entry))
+        warnings.append(_scope_warning('形位公差', entry))
     for entry in active_datums:
         index = entry['index']
         if index in datum_state['drawn'] or index in datum_state['warned']:
             continue
         if entry['view'] == 'iso':
             continue
-        warnings.append(_scope_warning('datum', entry))
+        warnings.append(_scope_warning('基准符号', entry))
     meta_base['callouts_drawn'] = int(callout_state['count'])
     meta_base['dimensions_drawn'] = int(dimension_state['count'])
     meta_base['gdt_drawn'] = int(gdt_state['count'])
@@ -5947,17 +6436,25 @@ def op_3d_to_2d(request):
     meta_base['visible_edges'] = total_visible
     meta_base['hidden_edges'] = total_hidden
     if layout_issues:
-        warnings.append('图纸版式自检发现 ' + str(len(layout_issues)) + ' 处重叠/越界（已尽量压缩）；示例：'
-                        + '; '.join('%s:%s' % (item.get('kind'), item.get('a'))
-                                    for item in layout_issues[:4]))
+        warnings.append('图纸版式检查发现 ' + str(len(layout_issues)) + ' 处文字或视图重叠、越界，已尽量压缩；请人工复核图面。')
     meta_base['layout_issues'] = layout_issues[:20]
+    meta_base['page_layouts'] = [
+        {'scale': scale_label(drawing.scale_ratio), 'ratio': drawing.scale_ratio, 'views': drawing.view_layout,
+         'holeGroups': drawing.bore_records, 'holeTable': drawing.bore_table}
+        for drawing in drawings
+    ]
+    meta_base['hole_count'] = sum(len(group['features']) for d in drawings for group in d.bore_records)
+    meta_base['hole_groups_drawn'] = sum(g['drawn'] for d in drawings for g in d.bore_records)
+    meta_base['bore_faces_to_review'] = ambiguous_bores
+    meta_base['drawing_scale'] = scale_label(drawings[0].scale_ratio)
+    meta_base['drawing_scale_ratio'] = drawings[0].scale_ratio
     try:
         files = write_outputs(drawings, out_dir, name, formats, meta_base, warnings)
-    except Exception as error:
-        fail('写出图纸失败：' + tail(str(error), 400), warnings=warnings)
+    except Exception:
+        fail('图纸写出失败：输出未完整生成，本次未替换原有文件。请检查输出目录后重试。', warnings=warnings)
     if not files:
-        fail('转换完成但没有可用的输出文件（' + ' / '.join(formats) + '）。'
-             + ('DWG 需要 dxf2dwg；请改用 dxf/pdf/svg/png。' if 'dwg' in formats else ''),
+        fail('转换完成但没有可用的输出文件。'
+             + ('DWG 图纸未能生成，请改用二维图纸、矢量图、图片或 PDF。' if 'dwg' in formats else '请检查输出目录后重试。'),
              warnings=warnings)
     warnings = [warning for warning in warnings if warning]
     return {
@@ -6035,7 +6532,7 @@ def op_2d_to_assembly(request):
         else:
             dxf_path = path
         doc = read_dxf(dxf_path, warnings)
-        unit_scale, insunits = dxf_unit_scale(doc)
+        unit_scale, insunits = dxf_unit_scale(doc, warnings)
         layer_set = {str(item) for item in (layers or []) if str(item).strip()} or None
         block_set = {str(item) for item in (blocks or []) if str(item).strip()} or None
         region_box = normalize_region(region)
@@ -6058,8 +6555,8 @@ def op_2d_to_assembly(request):
                     continue
             try:
                 children = list(entity.virtual_entities())
-            except Exception as error:
-                warnings.append('块 %s 展开失败：%s' % (block_name, str(error)[:120]))
+            except Exception:
+                warnings.append('块 %s 展开失败，已跳过；请复核图纸块定义' % block_name)
                 continue
             profiles = profiles_from_entities(children, unit_scale, warnings, gap_mm,
                                                max_chains, layer_set, precision_mm)
@@ -6079,7 +6576,7 @@ def op_2d_to_assembly(request):
                 warnings.append('实例数达到上限 %d，其余块参照已忽略' % max_instances)
                 break
         if not raw_instances:
-            fail('没有可用的块实例（检查 blocks/layers/region 或块内是否有闭合轮廓）',
+            fail('没有可用的块实例（请检查筛选条件或块内是否有闭合轮廓）',
                  warnings=warnings, stats={'inserts': len(inserts)})
         raw_instances.sort(key=lambda item: (item['block'], item['insert'][1], item['insert'][0]))
         shapes = []
@@ -6088,8 +6585,8 @@ def op_2d_to_assembly(request):
             z_offset = index * (thickness + clearance) if mode == 'stack' else 0.0
             try:
                 shape, _expected = extrude_profiles(item['profiles'], thickness, warnings)
-            except Exception as error:
-                warnings.append('块 %s 实例拉伸失败：%s' % (item['block'], str(error)[:160]))
+            except Exception:
+                warnings.append('块 %s 的实例拉伸失败，已跳过' % item['block'])
                 continue
             if z_offset:
                 shape = shape.translate(cq.Vector(0.0, 0.0, z_offset))
@@ -6154,15 +6651,14 @@ def op_2d_to_assembly(request):
         files = []
         if 'step' in formats:
             target = os.path.join(out_dir, name + '.step')
-            exporters.export(combined, target, 'STEP')
+            export_step_checked(combined, target, checks)
             if os.path.getsize(target) > 0:
                 files.append({'format': 'step', 'path': target, 'bytes': os.path.getsize(target)})
         if 'stl' in formats:
             bbox = shape_bbox(combined)
             span = max(float(bbox.get('x', 0.0)), float(bbox.get('y', 0.0)))
             target = os.path.join(out_dir, name + '.stl')
-            exporters.export(combined, target, 'STL', tolerance=max(0.01, min(0.1, span / 2000.0)),
-                             angularTolerance=0.15)
+            export_mesh(combined, target, max(0.01, min(0.04, span / 2000.0)))
             if os.path.getsize(target) > 0:
                 files.append({'format': 'stl', 'path': target, 'bytes': os.path.getsize(target)})
         if 'png' in formats:
@@ -6174,7 +6670,6 @@ def op_2d_to_assembly(request):
         with open(json_path, 'w', encoding='utf-8') as handle:
             json.dump(assembly_doc, handle, ensure_ascii=False, indent=2)
             handle.write('\n')
-        files.append({'format': 'json', 'path': json_path, 'bytes': os.path.getsize(json_path)})
         meta = {
             'source_format': source,
             'input_kind': source,
@@ -6224,7 +6719,7 @@ def op_2d_to_3d(request):
     except (TypeError, ValueError):
         thickness = 3.0
     if not math.isfinite(thickness) or thickness <= 0:
-        fail('thickness 必须是正数（mm）')
+        fail('拉伸厚度必须是正数（毫米）')
     thickness = max(0.01, min(10000.0, thickness))
     formats = normalize_formats_2d(request)
     vector_precision = parse_precision_mm(request.get('precisionMm'), DEFAULT_VECTOR_PRECISION_MM)
@@ -6277,8 +6772,8 @@ def op_2d_to_3d(request):
                     path, layers=layers, region=region, blocks=blocks, meta=dxf_meta,
                     gap_mm=gap_mm, max_chains=max_chains, flatten_mm=vector_precision)
                 source = 'dxf'
-                unit_note = ('DXF $INSUNITS=' + str(insunits) + '，按 '
-                             + ('mm' if unit_scale == 1.0 else str(unit_scale) + ' mm/单位') + ' 换算')
+                unit_note = ('图纸按 '
+                             + ('毫米' if unit_scale == 1.0 else str(unit_scale) + ' 毫米/单位') + ' 换算')
             elif ext == '.dwg':
                 temp_dir = tempfile.mkdtemp(prefix='.dwg-', dir=out_dir)
                 temp_dirs.append(temp_dir)
@@ -6287,15 +6782,15 @@ def op_2d_to_3d(request):
                     dxf_path, layers=layers, region=region, blocks=blocks, meta=dxf_meta,
                     gap_mm=gap_mm, max_chains=max_chains, flatten_mm=vector_precision)
                 source = 'dwg'
-                unit_note = ('DWG 经 ' + dwg_converter + ' 转为 DXF 后解析；$INSUNITS=' + str(insunits)
-                             + '，按 ' + ('mm' if unit_scale == 1.0 else str(unit_scale) + ' mm/单位') + ' 换算')
+                unit_note = ('图纸按 '
+                             + ('毫米' if unit_scale == 1.0 else str(unit_scale) + ' 毫米/单位') + ' 换算')
             elif ext == '.svg':
                 profiles, open_count, warnings = parse_svg_profiles(path, vector_precision)
                 skipped = 0
                 unit_scale = 1.0
                 source = 'svg'
-                unit_note = ('SVG 按 width/height 与 viewBox 换算为 mm（物理单位 mm/cm/in/pt/pc，无单位按 96 DPI px），'
-                             '已应用元素/分组 transform 与 use；曲线展平容差 ' + ('%g' % vector_precision) + ' mm')
+                unit_note = ('矢量图已按图面尺寸换算为毫米，并应用图元变换与引用；曲线细化精度 '
+                             + ('%g' % vector_precision) + ' 毫米')
             elif ext == '.pdf':
                 try:
                     pdf_page = int(request.get('page') or 1)
@@ -6311,7 +6806,7 @@ def op_2d_to_3d(request):
                 source = 'image'
                 unit_scale = 1.0
             else:
-                fail('不支持的文件类型：' + ext + '（cad_2d_to_3d 支持 .dxf / .dwg / .pdf / .svg / .png / .jpg / .jpeg / .bmp / .tif / .tiff）')
+                fail('不支持的文件类型：' + ext + '；请提供二维图纸、矢量图或常见图片格式')
         except SystemExit:
             raise
         except DxfTooLarge as error:
@@ -6320,7 +6815,11 @@ def op_2d_to_3d(request):
         except DwgUnavailable as error:
             fail(str(error), warnings=warnings)
         except Exception as error:
-            fail('无法解析二维文件：' + tail(str(error), 500), warnings=warnings)
+            message = str(error) if isinstance(error, (DwgUnavailable,)) else ''
+            if message:
+                fail(message, warnings=warnings)
+            fail('无法解析二维图纸或图片：文件可能已损坏、受保护或包含不支持的图元；'
+                 '请确认文件能正常打开，或另存为常见图纸格式后重试。', warnings=warnings)
 
         unit_scale_arg = request.get('unitScale')
         if unit_scale_arg not in (None, ''):
@@ -6329,12 +6828,13 @@ def op_2d_to_3d(request):
             except (TypeError, ValueError):
                 factor = None
             if factor is None or not math.isfinite(factor) or factor <= 0:
-                fail('unitScale 必须是正数（例如 1、10、0.001）', warnings=warnings)
+                fail('单位换算系数必须是正数', warnings=warnings)
             if abs(factor - 1.0) > 1e-12:
-                profiles = [[(float(x) * factor, float(y) * factor) for x, y in polygon]
+                profiles = [polygon.scaled(factor) if isinstance(polygon, Profile)
+                            else [(float(x) * factor, float(y) * factor) for x, y in polygon]
                             for polygon in profiles]
                 unit_scale *= factor
-                unit_note += '；按 unitScale=' + ('%g' % factor) + ' 额外换算'
+                unit_note += '；已按额外换算系数 ' + ('%g' % factor) + ' 调整'
 
         profiles = dedupe_profiles(profiles, warnings)
         stats = {
@@ -6364,7 +6864,7 @@ def op_2d_to_3d(request):
                 thin_contours += 1
         stats['thin_contours'] = thin_contours
         if thin_contours:
-            warnings.append('薄件/小轮廓 %d 条（最小边 ≤ %.1f mm），已全部保留并拉伸' % (thin_contours, thin_limit))
+            warnings.append('薄件/小轮廓 %d 条（最小边 ≤ %.1f 毫米），已全部保留并拉伸' % (thin_contours, thin_limit))
         if gap_mm:
             stats['gap_tolerance_mm'] = gap_mm
         for key in ('entities', 'inserts', 'region', 'layers', 'blocks', 'drawingBbox'):
@@ -6373,14 +6873,13 @@ def op_2d_to_3d(request):
         if selection_bbox:
             stats['selection_bbox'] = selection_bbox
         if (region or layers or blocks) and source not in ('dxf', 'dwg'):
-            warnings.append('region / layers / blocks 仅对 DXF/DWG 生效，当前输入类型已忽略这些过滤')
+            warnings.append('范围框、图层或块参照筛选仅对二维图纸生效，当前输入已忽略这些筛选')
         if len(profiles) > max_contours:
-            fail('选区仍包含 %d 条闭合轮廓（上限 %d）；请缩小 region，或用 layers / blocks 只取一个零件/视图。'
+            fail('选区仍包含 %d 条闭合轮廓（上限 %d）；请缩小框选范围，或按图层、块参照只取一个零件或视图。'
                  % (len(profiles), max_contours), warnings=warnings, stats=stats)
         if not profiles:
-            fail('没有找到闭合轮廓（输入类型 ' + source + '）；检测到 ' + str(open_count)
-                 + ' 条开放轮廓。请用闭合的 LWPOLYLINE/POLYLINE/CIRCLE（DXF）、带 Z 的闭合 path/polygon/circle（SVG）、'
-                 + '闭合矢量路径（PDF）或清晰的封闭轮廓（PNG/JPG/DWG）。',
+            fail('没有找到闭合轮廓；检测到 ' + str(open_count)
+                 + ' 条开放轮廓。请确认图纸中的轮廓已经闭合，或提供轮廓清晰、对比明确的图纸或图片。',
                  warnings=warnings, stats=stats)
         outers, holes, max_depth = classify_profiles(profiles)
         stats['outer_contours'] = len(outers)
@@ -6393,48 +6892,54 @@ def op_2d_to_3d(request):
             shape = combined
             bbox = shape_bbox(shape) if not hasattr(shape, 'wrapped') else shape_bbox(shape.wrapped)
             checks = validate_solid(shape, expected_volume, thickness, warnings)
+            checks['exact_circles'] = sum(1 for p in profiles if isinstance(p, Profile) and p.circle)
+            checks['exact_arcs'] = sum(1 for p in profiles if isinstance(p, Profile)
+                                        for edge in p.segments if len(edge) == 3)
+            for kind in ('ELLIPSE', 'SPLINE'):
+                checks['exact_' + kind.lower() + 's'] = sum(
+                    1 for p in profiles if isinstance(p, Profile)
+                    for edge in p.segments if getattr(edge, 'kind', '') == kind)
             volume = checks.get('volume')
             stats['checks'] = checks
-            if volume is None or volume <= 0:
+            if not checks['valid'] or checks['solids'] < 1 or volume is None or not math.isfinite(volume) or volume <= 0:
                 fail('拉伸结果无效（体积 ' + str(volume) + '）：轮廓可能自交、重叠、未闭合或尺寸退化。',
                      warnings=warnings, stats=stats)
             span = max(float(bbox.get('x', 0.0)), float(bbox.get('y', 0.0)), float(bbox.get('z', 0.0)))
             if span > 5000.0 or span < 0.5:
-                warnings.append('模型跨度为 ' + ('%.1f' % span) + ' mm，疑似单位不对；'
-                                '请用 unitScale 校正（例如英寸图纸设 25.4）')
-            stl_tolerance = max(0.01, min(0.1, span / 2000.0))
+                warnings.append('模型尺寸跨度约 ' + ('%.1f' % span) + ' 毫米，疑似单位不正确；'
+                                '请核对图纸单位，必要时调整换算系数（例如英寸图纸填 25.4）')
+            stl_tolerance = max(0.01, min(0.04, span / 2000.0))
             files = []
             if 'step' in formats:
                 target = os.path.join(out_dir, name + '.step')
-                exporters.export(combined, target, 'STEP')
+                export_step_checked(combined, target, checks)
                 if os.path.getsize(target) > 0:
                     files.append({'format': 'step', 'path': target, 'bytes': os.path.getsize(target)})
                 else:
-                    warnings.append('STEP 导出为空')
+                    warnings.append('三维模型导出结果为空，请重试')
             if 'stl' in formats:
                 target = os.path.join(out_dir, name + '.stl')
-                exporters.export(combined, target, 'STL', tolerance=stl_tolerance,
-                                 angularTolerance=0.15)
+                export_mesh(combined, target, stl_tolerance)
                 if os.path.getsize(target) > 0:
                     files.append({'format': 'stl', 'path': target, 'bytes': os.path.getsize(target)})
                 else:
-                    warnings.append('STL 导出为空')
+                    warnings.append('三维网格导出结果为空，请重试')
             if 'png' in formats:
                 target = os.path.join(out_dir, name + '.png')
                 render_solid_png(shape, target)
                 if os.path.getsize(target) > 0:
                     files.append({'format': 'png', 'path': target, 'bytes': os.path.getsize(target)})
                 else:
-                    warnings.append('PNG 预览为空')
+                    warnings.append('预览图生成结果为空，请重试')
             if preview:
-                target = os.path.join(out_dir, name + '-selection.png')
+                target = os.path.join(out_dir, name + '-选区.png')
                 if render_selection_png(profiles, target, dxf_meta.get('region')):
                     files.append({'format': 'png', 'path': target,
                                   'bytes': os.path.getsize(target), 'kind': 'selection-preview'})
                 else:
-                    warnings.append('选区预览 PNG 生成失败（matplotlib 不可用）')
+                    warnings.append('选区预览图生成失败，请确认当前环境可以绘制图片后重试。')
             if not files:
-                fail('3D 实体已生成，但所有格式导出失败。', warnings=warnings, stats=stats)
+                fail('三维实体已生成，但所有输出格式都未能写出。请检查输出目录后重试。', warnings=warnings, stats=stats)
             meta = {
                 'source_format': source,
                 'input_kind': source,
@@ -6474,7 +6979,8 @@ def op_2d_to_3d(request):
         except SystemExit:
             raise
         except Exception:
-            fail('2D 拉伸失败：\n' + tail(traceback.format_exc(), 800), warnings=warnings, stats=stats)
+            fail('二维轮廓拉伸失败：轮廓可能自交、重叠、未闭合或尺寸异常；请检查图纸后重试。',
+                 warnings=warnings, stats=stats)
     finally:
         for temp_dir in temp_dirs:
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -6483,25 +6989,29 @@ def op_2d_to_3d(request):
 def main():
     raw = sys.stdin.readline()
     if not raw or not raw.strip():
-        emit({'ok': False, 'error': 'runner 没有收到请求', 'files': [], 'errors': [],
+        emit({'ok': False, 'error': '转换请求为空，请重试', 'files': [], 'errors': [],
               'warnings': [], 'meta': {}, 'stats': {}})
         return
     try:
         request = json.loads(raw)
-    except Exception as error:
-        emit({'ok': False, 'error': '请求 JSON 解析失败：' + str(error), 'files': [], 'errors': [],
+    except Exception:
+        emit({'ok': False, 'error': '转换请求无法读取，请重试', 'files': [], 'errors': [],
               'warnings': [], 'meta': {}, 'stats': {}})
         return
     op = request.get('op')
-    for key in ('input', 'outDir', 'name'):
+    for key in ('input', 'outDir'):
         if not isinstance(request.get(key), str) or request.get(key) == '':
-            emit({'ok': False, 'error': '请求缺少字段：' + key, 'files': [], 'errors': [],
+            emit({'ok': False, 'error': '转换请求不完整，请重试', 'files': [], 'errors': [],
                   'warnings': [], 'meta': {}, 'stats': {}})
             return
+    if not isinstance(request.get('name'), str) or request.get('name').strip() == '':
+        request['name'] = '三维实体' if op in ('2d_to_3d', '2d_to_assembly') else '工程图'
+    if request['name'] in ('.', '..') or any(mark in request['name'] for mark in ('/', '\\', '\x00')):
+        fail('输出名称不能包含目录或空字符')
     try:
         os.makedirs(request['outDir'], exist_ok=True)
-    except Exception as error:
-        emit({'ok': False, 'error': '无法创建输出目录：' + str(error), 'files': [], 'errors': [],
+    except Exception:
+        emit({'ok': False, 'error': '无法创建输出目录，请检查目录权限后重试', 'files': [], 'errors': [],
               'warnings': [], 'meta': {}, 'stats': {}})
         return
     try:
@@ -6512,7 +7022,7 @@ def main():
         elif op == '2d_to_assembly':
             result = op_2d_to_assembly(request)
         else:
-            emit({'ok': False, 'error': '未知操作：' + str(op), 'files': [], 'errors': [],
+            emit({'ok': False, 'error': '不支持的转换类型', 'files': [], 'errors': [],
                   'warnings': [], 'meta': {}, 'stats': {}})
             return
         emit(result)
@@ -6521,7 +7031,7 @@ def main():
     except Exception:
         emit({
             'ok': False,
-            'error': '转换异常：\n' + tail(traceback.format_exc(), 1200),
+            'error': '转换过程未能完成，请确认输入文件可以正常打开后重试；仍失败请联系管理员检查转换环境。',
             'files': [],
             'errors': [],
             'warnings': [],

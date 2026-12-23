@@ -15,6 +15,14 @@ import math
 import os
 import re
 import sys
+from pathlib import Path
+
+DRAWING_DIR = Path(__file__).resolve().parents[3] / "planb-cadquery" / "host" / "drawing"
+if (DRAWING_DIR / "engineering_fits.py").is_file():
+    sys.path.insert(0, str(DRAWING_DIR))
+    import engineering_fits
+else:
+    engineering_fits = None
 
 SCHEMA = "planb-mold/machining/v1"
 EXIT_OK = 0
@@ -475,7 +483,7 @@ def build_inserts(design, layout, warnings):
             "instances": [{"label": "整块", "cxMm": 0.0, "cyMm": 0.0}],
         })
     if integral:
-        warnings.append("镶件按模板直接加工（integral），加工计划不单列镶件与大件沉台")
+        warnings.append("镶件按模板直接加工（整体式），加工计划不单列镶件与大件沉台")
         return [], True
     return planned, False
 
@@ -560,7 +568,7 @@ def build_guide_pins(design, layout, warnings):
         else:
             fit = "clearance"
         plates.append({"plateId": plate["id"], "fit": fit, "depthMm": round_n(plate["thicknessMm"], 2)})
-    standard = part_standard(design, ("导柱",), source_text(guide, ("standard",), "GB/T 4169.4-2011"))
+    standard = part_standard(design, ("导柱",), source_text(guide, ("standard",), "GB/T 4169.4-2006"))
     source = part_source(design, ("导柱",), source_text(guide, ("source",), STANDARD_REFERENCE_NOTE))
     data_quality = source_text(guide, ("dataQuality",), "reference")
     fit_pin = source_text(guide, ("fitPin",), "H7/g6")
@@ -600,26 +608,27 @@ def build_guide_bushings(design, layout, guide_pins, warnings):
     if cavity_plate is None:
         warnings.append("模架缺少 A 板，加工计划省略导套")
         return []
-    standard = part_standard(design, ("导套",), source_text(guide, ("standard",), "GB/T 4169.5-2011"))
+    standard = part_standard(design, ("导套",), source_text(guide, ("standard",), "GB/T 4169.3-2006"))
     source = part_source(design, ("导套",), source_text(guide, ("source",), STANDARD_REFERENCE_NOTE))
     data_quality = source_text(guide, ("dataQuality",), "reference")
     fit_bushing = source_text(guide, ("fitBushing",), "H7/r6")
     bushings = []
     for index, pin in enumerate(guide_pins):
         dia = finite(pin.get("diaMm"), 20.0)
-        bore = clamp(first_data_number(guide, ("bushingBoreDiaMm",))
-                     or first_geometry_number(geometry, ("boreDiaMm",)) or dia + HOLE_CLEARANCE_MM,
-                     dia + 0.02, dia + 1.0)
+        bore = first_data_number(guide, ("bushingBoreDiaMm",)) or first_geometry_number(geometry, ("boreDiaMm",)) or dia
         outer = clamp(first_data_number(guide, ("bushingOuterDiaMm",))
                       or first_geometry_number(geometry, ("outerDiaMm",)) or dia + 8.0,
                       bore + 4.0, dia + 24.0)
         head_thickness = clamp(first_data_number(guide, ("bushingHeadThicknessMm",))
                                or first_geometry_number(geometry, ("headThicknessMm",)) or dia * 0.4,
                                4.0, 14.0)
-        head_thickness = min(head_thickness, max(4.0, cavity_plate["thicknessMm"] - 8.0))
-        length = clamp(first_data_number(guide, ("bushingLengthMm",))
-                       or first_geometry_number(geometry, ("lengthMm",)) or cavity_plate["thicknessMm"],
-                       10.0, cavity_plate["thicknessMm"] + 30.0)
+        length = cavity_plate["thicknessMm"]
+        head_thickness = min(head_thickness, length * 0.5, max(4.0, length - 8.0))
+        library_length = (first_data_number(guide, ("bushingLengthMm",))
+                          or first_geometry_number(geometry, ("lengthMm",)))
+        if index == 0 and library_length and abs(length - library_length) > 0.01:
+            warnings.append("导套目录长度 %g mm 与 A 板厚度 %g mm 不同，按模板端面齐平建模，需确认非标长度"
+                            % (library_length, length))
         head_dia = clamp(first_data_number(guide, ("bushingHeadDiaMm",))
                          or first_geometry_number(geometry, ("headDiaMm",)) or dia + 16.0,
                          outer + 2.0, outer + 24.0)
@@ -632,10 +641,12 @@ def build_guide_bushings(design, layout, guide_pins, warnings):
             "boreDiaMm": round_n(bore, 2),
             "outerDiaMm": round_n(outer, 2),
             "lengthMm": round_n(length, 2),
+            "libraryLengthMm": library_length,
+            "bodyLengthMm": round_n(length - head_thickness, 2),
             "headDiaMm": round_n(head_dia, 2),
             "headThicknessMm": round_n(head_thickness, 2),
             "chamferMm": round_n(chamfer, 2),
-            "pressFitLengthMm": round_n(min(length, cavity_plate["thicknessMm"]), 2),
+            "pressFitLengthMm": round_n(length - head_thickness - chamfer, 2),
             "pressFit": fit_bushing,
             "standard": standard,
             "source": source,
@@ -697,7 +708,7 @@ def build_return_pins(design, layout, guide_pin_dia, warnings):
     if retainer["id"] not in plate_ids and retainer["zBottomMm"] >= z_bottom - 0.01:
         plate_ids.insert(0, retainer["id"])
     head_plate_id = plate_ids[0] if plate_ids else retainer["id"]
-    standard = part_standard(design, ("回针", "复位杆"), "GB/T 4169.3-2011")
+    standard = part_standard(design, ("回针", "复位杆"), "GB/T 4169.13-2006")
     source = part_source(design, ("回针", "复位杆"), STANDARD_REFERENCE_NOTE)
     data_quality = source_text(data, ("dataQuality",), "reference")
     pins = []
@@ -1061,7 +1072,7 @@ def build_ejector_pins(design, layout, warnings, return_pins=None, guide_pins=No
                         or first_geometry_number(geometry, ("diaMm",)) or 4.0, 1.5, 12.0)
     head_dia_geometry = first_geometry_number(geometry, ("headDiaMm",))
     head_thickness_geometry = first_geometry_number(geometry, ("headThicknessMm",))
-    standard = part_standard(design, ("顶针",), "GB/T 4169.1-2011")
+    standard = part_standard(design, ("顶针",), "GB/T 4169.1-2006")
     source_note = part_source(design, ("顶针",), STANDARD_REFERENCE_NOTE)
     data_quality = source_text(ejector_data, ("dataQuality",), "reference")
     parting_position = finite(product.get("partingPositionMm"), finite(product.get("heightMm"), 10.0) * 0.5)
@@ -1169,6 +1180,12 @@ def build_springs(design, layout, return_pins, warnings):
     wire_dia = clamp(first_data_number(ejector_data, ("springWireDiaMm",))
                      or first_geometry_number(geometry, ("wireDiaMm",))
                      or round_n(outer_dia * 0.16, 1), 1.5, 10.0)
+    return_dia = max((finite(pin.get("diaMm"), 0.0) for pin in return_pins), default=0.0)
+    library_outer = outer_dia
+    if outer_dia - 2 * wire_dia < return_dia + 0.5:
+        outer_dia = math.ceil(return_dia + 2 * wire_dia + 0.5)
+        warnings.append("弹簧内孔与回针冲突，模型外径由 Φ%g 改为 Φ%g，刚度、压并行程和采购规格需重选" %
+                        (library_outer, outer_dia))
     free_length = clamp(first_data_number(ejector_data, ("springFreeLengthMm",))
                         or first_geometry_number(geometry, ("freeLengthMm",))
                         or first_number(r"[×xX*]\s*(\d+(?:\.\d+)?)", spec, 75.0), 20.0, 300.0)
@@ -1186,7 +1203,7 @@ def build_springs(design, layout, return_pins, warnings):
         coils = round_n(free_length / max(2.0, wire_dia * 2.6))
     coils = int(clamp(coils, 3, 12))
     rate = first_geometry_number(geometry, ("rateNPerMm",))
-    if not rate:
+    if not rate or library_outer != outer_dia:
         # 圆柱螺旋压缩弹簧刚度参考：G·d⁴/(8·D³·n)，G≈79000 N/mm²
         mean_dia = max(wire_dia * 2.0, outer_dia - wire_dia)
         rate = round_n(79000.0 * wire_dia ** 4 / (8.0 * mean_dia ** 3 * max(1, coils)), 2)
@@ -1196,6 +1213,10 @@ def build_springs(design, layout, return_pins, warnings):
     standard = part_standard(design, ("弹簧", "复位弹簧"), "GB/T 2089-2009")
     source_note = part_source(design, ("弹簧", "复位弹簧"), STANDARD_REFERENCE_NOTE)
     data_quality = source_text(ejector_data, ("dataQuality",), "reference")
+    if library_outer != outer_dia:
+        source_note = "按回针直径推算的避空外径，须按负载、行程、压并长度重新选型"
+        standard = "待选型"
+        data_quality = "reference"
     count = int(clamp(len(return_pins), 2, 8))
     if source and isinstance(source[0], dict):
         count = min(count, source_count(source[0], count, 1, 8))
@@ -1205,6 +1226,8 @@ def build_springs(design, layout, return_pins, warnings):
             "id": "SP-" + str(index + 1),
             "xMm": pin["xMm"],
             "yMm": pin["yMm"],
+            "libraryOuterDiaMm": library_outer,
+            "selectionRequired": library_outer != outer_dia,
             "outerDiaMm": round_n(outer_dia, 2),
             "wireDiaMm": round_n(wire_dia, 2),
             "freeLengthMm": round_n(free_length, 2),
@@ -1374,12 +1397,7 @@ def build_gating(design, layout, warnings):
             "runnerRadiusMm": 0.0,
             "runnerSegments": [],
             "gates": hot_gates,
-            "sprueBore": {
-                "topRadiusMm": finite(sprue.get("bigRadiusMm"), 4.0),
-                "bottomRadiusMm": finite(sprue.get("smallRadiusMm"), 2.0),
-                "topZmm": finite(sprue.get("topZmm"), 0.0),
-                "bottomZmm": 0.0,
-            },
+            "sprueBore": None,
             "runnerLengthMm": 0.0,
             "type": "hot-runner",
         }
@@ -1446,8 +1464,8 @@ def build_gating(design, layout, warnings):
         "runnerSegments": segments,
         "gates": gates,
         "sprueBore": {
-            "topRadiusMm": finite(sprue.get("bigRadiusMm"), 4.0),
-            "bottomRadiusMm": finite(sprue.get("smallRadiusMm"), 2.0),
+            "topRadiusMm": finite(sprue.get("smallRadiusMm"), 2.0),
+            "bottomRadiusMm": finite(sprue.get("bigRadiusMm"), 4.0),
             "topZmm": finite(sprue.get("topZmm"), 0.0),
             "bottomZmm": 0.0,
         },
@@ -1739,10 +1757,14 @@ def build_cooling(design, layout, inserts, guide_pins, guide_bushings, return_pi
             if not isinstance(item, dict):
                 continue
             hole_dia = clamp(finite(item.get("diaMm"), diameter), 4.0, 20.0)
-            z_top = round_n(-max(2.0, max(parting_position - distance, hole_dia)), 2)
+            # 预留型芯底壁，隔水片不可伸入产品实体。
+            z_top = round_n(-parting_position - max(2.5, hole_dia / 2), 2)
             z_bottom = round_n((core_plate["zBottomMm"] if core_plate is not None else insert_bottom) + 6.0, 2)
             if z_top - z_bottom < 12.0:
-                z_top = round_n(z_bottom + 12.0, 2)
+                z_bottom = round_n(max(core_plate["zBottomMm"] + 1, z_top - 12), 2)
+            if z_top - z_bottom < hole_dia:
+                warnings.append("型芯底壁不足以容纳冷却附件，已跳过并要求重选水路")
+                continue
             base_x = finite(item.get("xMm"), 0.0)
             base_y = finite(item.get("yMm"), 0.0)
             obstacle_list = obstacles.get(core_plate["id"], []) if core_plate is not None else []
@@ -2121,6 +2143,17 @@ def build_sliders(design, layout, inserts, context, warnings):
         # 倒扣在分型面以上时滑块装在 A 板（型腔侧），以下时装在 B 板（型芯侧）
         cavity_side = undercut_z > 0.0
         slot_plate = cavity_plate if cavity_side else core_plate
+        extent_key = "xMm" if which == "X" else "yMm"
+        half_span = half_width if which == "X" else half_length
+        insert_limit = max((finite(i.get("flange", {}).get(extent_key)) / 2 for i in inserts), default=0)
+        inner_limit = max(insert_limit, finite(product.get("widthMm" if which == "X" else "lengthMm")) / 2) + 1
+        available = half_span - edge_mm - inner_limit
+        if available < 24:
+            raise PlanError("滑块与镶件之间空间不足，请扩大模架或更改抽芯方向")
+        if which == "X":
+            body_x = min(body_x, available)
+        else:
+            body_y = min(body_y, available)
         seat_sign = 1.0 if cavity_side else -1.0
         body_center_z = round_n(seat_sign * (body_z / 2.0 + 0.8), 2)
         if which == "X":
@@ -2174,10 +2207,18 @@ def build_sliders(design, layout, inserts, context, warnings):
         pin_bottom_z = round_n(body_center_z + (1.0 if cavity_side else 1.0) * body_z / 2.0
                                - min(8.0, body_z * 0.25), 2)
         template_exit_z = top_clamp["zBottomMm"]
-        max_horizontal = ((top_clamp["widthMm"] if which == "X" else top_clamp["lengthMm"]) / 2.0) - 14.0
+        max_horizontal = half_span - head_dia / 2 - 3
         base_lateral = body_center_x if which == "X" else body_center_y
         tan_angle = math.tan(math.radians(angle))
-        exit_lateral = base_lateral
+        # 先保证斜导柱底部落在滑块内，再校验固定端能否留在座板上。
+        reach = top_z - pin_bottom_z
+        required = abs(inner_face) + pin_dia / 2 + 1
+        max_angle = math.degrees(math.atan((max_horizontal - required) / max(1.0, reach)))
+        if max_angle < 12:
+            raise PlanError("斜导柱无法同时满足头部边距与滑块啮合深度，请调整模架或抽芯机构")
+        angle = min(angle, math.floor(max_angle * 10) / 10)
+        tan_angle = math.tan(math.radians(angle))
+        exit_lateral = sign * max(abs(base_lateral), required + tan_angle * (template_exit_z - pin_bottom_z))
         entry_lateral = exit_lateral + sign * tan_angle * template_dz
         if abs(entry_lateral) > max_horizontal:
             allowed_tan = max(0.05, (max_horizontal - abs(exit_lateral)) / max(1.0, template_dz))
@@ -2252,8 +2293,12 @@ def build_sliders(design, layout, inserts, context, warnings):
             "yMm": round_n(clamp(size_mm + 16.0, 24.0, 60.0), 2),
             "zMm": round_n(clamp(body_z * 0.3, 10.0, 25.0), 2),
             "center": {
-                "xMm": round_n(body_center_x + (axis[0] * (body_x / 2.0 + size_mm / 2.0 + 2.0) if which == "X" else 0.0), 2),
-                "yMm": round_n(body_center_y + (axis[1] * (body_y / 2.0 + size_mm / 2.0 + 2.0) if which == "Y" else 0.0), 2),
+                "xMm": round_n(body_center_x + (axis[0] * (body_x / 2.0
+                                                              + clamp(size_mm + 20.0, 30.0, 80.0) / 2.0 + stroke)
+                                                  if which == "X" else 0.0), 2),
+                "yMm": round_n(body_center_y + (axis[1] * (body_y / 2.0
+                                                              + clamp(size_mm + 16.0, 24.0, 60.0) / 2.0 + stroke)
+                                                  if which == "Y" else 0.0), 2),
                 "zMm": round_n(body_center_z, 2),
             },
             "standard": "厂标（参考）",
@@ -2318,12 +2363,12 @@ def build_sliders(design, layout, inserts, context, warnings):
             "stopBlock": stop_block,
             "slot": slot,
             "screws": [
-                {"id": "SLD-SC-" + str(index + 1) + "-1", "xMm": round_n(body_center_x + (body_x / 2.0 - 12.0) * (1 if which == "X" else 0.0), 2),
-                 "yMm": round_n(body_center_y + (body_y / 2.0 - 12.0) * (1 if which == "Y" else 0.0), 2),
+                {"id": "SLD-SC-" + str(index + 1) + "-1", "xMm": round_n(body_center_x + (body_x / 2.0 - 12.0) * (1 if which == "Y" else 0.0), 2),
+                 "yMm": round_n(body_center_y + (body_y / 2.0 - 12.0) * (1 if which == "X" else 0.0), 2),
                  "zMm": round_n(body_center_z + body_z / 2.0, 2), "threadDiaMm": 8.0,
                  "standard": "GB/T 70.1-2008", "source": STANDARD_REFERENCE_NOTE},
-                {"id": "SLD-SC-" + str(index + 1) + "-2", "xMm": round_n(body_center_x - (body_x / 2.0 - 12.0) * (1 if which == "X" else 0.0), 2),
-                 "yMm": round_n(body_center_y - (body_y / 2.0 - 12.0) * (1 if which == "Y" else 0.0), 2),
+                {"id": "SLD-SC-" + str(index + 1) + "-2", "xMm": round_n(body_center_x - (body_x / 2.0 - 12.0) * (1 if which == "Y" else 0.0), 2),
+                 "yMm": round_n(body_center_y - (body_y / 2.0 - 12.0) * (1 if which == "X" else 0.0), 2),
                  "zMm": round_n(body_center_z + body_z / 2.0, 2), "threadDiaMm": 8.0,
                  "standard": "GB/T 70.1-2008", "source": STANDARD_REFERENCE_NOTE},
             ],
@@ -2388,7 +2433,7 @@ def build_lifters(design, layout, inserts, context, warnings):
     product = design.get("product") if isinstance(design.get("product"), dict) else {}
     parting_position = finite(product.get("partingPositionMm"), 0.0)
     # 斜顶头顶面留在产品底面以下 0.3 mm，避免与产品成型面接触（斜顶按机构参考建模，不参与产品成型）
-    product_lower = max(2.0, parting_position)
+    product_lower = max(2.0, parting_position, build_product_summary(design)["lowerHeightMm"])
     head_top_z = round_n(-product_lower - 0.3, 2)
     rod_bottom_z = round_n(ejector_plate["zTopMm"], 2)
     lifters = []
@@ -2471,6 +2516,19 @@ def build_lifters(design, layout, inserts, context, warnings):
             "yMm": slot_center_y,
             "zMm": round_n(-core_plate["thicknessMm"] * 0.5, 2),
         }
+        # 支承板只通过杆身，单侧耐磨板背靠槽壁，工作面与杆身留导向间隙。
+        guide_slot["center"] = {"xMm": slot_center_x, "yMm": slot_center_y}
+        if support_plate:
+            transverse = "yMm" if which == "X" else "xMm"
+            support_center = dict(guide_slot["center"])
+            support_center[transverse] += wear_thickness / 2
+            support_body = dict(guide_slot["body"])
+            support_body[transverse] = round_n(rod_dia + wear_thickness + 2 * guide_slot["clearanceMm"], 2)
+            support_body["zMm"] = support_plate["thicknessMm"]
+            guide_slot["support"] = {"plateId": support_plate["id"], "center": support_center, "body": support_body}
+            wear_center[transverse] = round_n(support_center[transverse] + rod_dia / 2 + guide_slot["clearanceMm"], 2)
+            wear_size["zMm"] = round_n(support_plate["thicknessMm"] * 0.8, 2)
+            wear_center["zMm"] = round_n((support_plate["zTopMm"] + support_plate["zBottomMm"]) / 2, 2)
         samples = mechanism_motion_samples(head_center, direction, stroke, angle, "lifter")
         status = "clear" if clearance >= 0.5 else ("warn" if clearance >= 0.2 else "block")
         if status != "clear":
@@ -2509,7 +2567,7 @@ def build_lifters(design, layout, inserts, context, warnings):
             "wearPlate": {
                 "xMm": wear_size["xMm"], "yMm": wear_size["yMm"], "zMm": wear_size["zMm"],
                 "thicknessMm": wear_thickness,
-                "plateId": core_plate["id"],
+                "plateId": (support_plate or core_plate)["id"],
                 "center": wear_center,
                 "standard": "厂标（参考）",
                 "source": STANDARD_REFERENCE_NOTE,
@@ -2528,7 +2586,44 @@ def build_lifters(design, layout, inserts, context, warnings):
     return lifters
 
 
-def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
+def place_connector_box(width, length, half_x, half_y, reserved, manifold_width, manifold_length, distance_to_box):
+    """
+    在面板四边找孔系无干涉的安装带，优先全支承再取最小悬伸
+    """
+    options = []
+    for along_x in (True, False):
+        half, across = (half_x, half_y) if along_x else (half_y, half_x)
+        depth, span = (width, length) if along_x else (length, width)
+        travel = across - span / 2.0 - 2
+        if travel < 0:
+            continue
+        for sign in (-1, 1):
+            for index in range(-12, 13):
+                shift = round_n(travel * index / 12, 2)
+                for overhang in range(0, int(depth - 24) + 1, 2):
+                    center = sign * (half - depth / 2 + overhang)
+                    x, y = (center, shift) if along_x else (shift, center)
+                    if any(distance_to_box(point, x, y, width, length) < 2.0 for point in reserved):
+                        continue
+                    base = sign * (half - 12)
+                    holes = []
+                    for end in (-1, 1):
+                        offset = shift + end * (span / 2 - 12)
+                        hx, hy = (base, offset) if along_x else (offset, base)
+                        if distance_to_box((hx, hy, 3.3), 0, 0, manifold_width, manifold_length) < 3.0:
+                            break
+                        holes.append({"xMm": round_n(hx, 2), "yMm": round_n(hy, 2),
+                                      "diaMm": 6.6, "tapDrillDiaMm": 5.0, "depthMm": 12.0, "thread": "M6×1"})
+                    if len(holes) == 2:
+                        options.append((overhang, abs(shift), x, y, holes))
+                        break
+    if not options:
+        raise PlanError("接线盒缺少双孔安装位置，请改用侧装支架或增大面板")
+    overhang, _, x, y, holes = min(options, key=lambda item: item[:2])
+    return round_n(x, 2), round_n(y, 2), overhang, holes
+
+
+def build_hot_runner(design, layout, inserts, warnings, locating_ring=None, fixtures=None):
     """
     热流道系统几何：分流板、热喷嘴、阀针与热浇口套
 
@@ -2569,42 +2664,55 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
     max_length = max(80.0, top_clamp["lengthMm"] - 40.0)
     manifold_width = clamp(finite(manifold_geo.get("widthMm"), span_x), 80.0, max_width)
     manifold_length = clamp(finite(manifold_geo.get("lengthMm"), span_y), 80.0, max_length)
-    # 分流板必须避开面板螺钉：按螺钉坐标收敛外形，避免分流板沉台与螺钉孔重叠；
-    # 单腔小分流板尤其容易罩住面板中排螺钉（对 4 腔不影响）
-    mold_base_data = design.get("moldBase") if isinstance(design.get("moldBase"), dict) else {}
-    top_screw_positions = []
-    top_screw_head = 16.0
-    for group in mold_base_data.get("screws") if isinstance(mold_base_data.get("screws"), list) else []:
-        if not isinstance(group, dict):
-            continue
-        plates_of_group = (text_of(group.get("fromPlate"), ""), text_of(group.get("toPlate"), ""))
-        if "top-clamp" not in plates_of_group:
-            continue
-        top_screw_head = max(top_screw_head, finite(group.get("headDiaMm"), 16.0))
-        for position in group.get("positions") if isinstance(group.get("positions"), list) else []:
-            if isinstance(position, dict):
-                top_screw_positions.append({
-                    "xMm": finite(position.get("xMm"), 0.0),
-                    "yMm": finite(position.get("yMm"), 0.0),
-                })
-    avoid_margin = top_screw_head / 2.0 + 4.0
+    fixtures = fixtures or {}
+    screws = [(item["xMm"], item["yMm"], item["headDiaMm"] / 2.0)
+              for item in fixtures.get("screws", [])
+              if top_clamp["id"] in (item["fromPlateId"], item["toPlateId"])]
+    guide_holes = [(pin["xMm"], pin["yMm"], pin["diaMm"] / 2.0)
+                   for pin in fixtures.get("guidePins", [])]
+    eye_heads = [(bolt["xMm"], bolt["yMm"], bolt["ringOuterDiaMm"] / 2.0)
+                 for bolt in fixtures.get("eyeBolts", []) if bolt["plateId"] == top_clamp["id"]]
+    angle_holes = []
+    for slider in fixtures.get("sliders", []):
+        pin = slider.get("anglePin") or {}
+        if top_clamp["id"] in pin.get("holePlateIds", []):
+            angle_holes.extend([(pin["entryX"], pin["entryY"], pin["headDiaMm"] / 2.0),
+                                (pin["exitX"], pin["exitY"], pin["templateHoleDiaMm"] / 2.0)])
+    obstacles = screws + guide_holes + eye_heads + angle_holes
+
+    def distance_to_box(point, cx, cy, width, length):
+        x, y, radius = point
+        dx = max(0.0, abs(x - cx) - width / 2.0)
+        dy = max(0.0, abs(y - cy) - length / 2.0)
+        return math.hypot(dx, dy) - radius
+
+    # 沉台需保留紧固孔与斜导柱的周边材料，角部障碍优先取损失较小的收缩方向。
     previous_width, previous_length = manifold_width, manifold_length
-    for _pass in range(2):
-        max_allowed_width = manifold_width
-        max_allowed_length = manifold_length
-        for position in top_screw_positions:
-            if abs(position["yMm"]) <= manifold_length / 2.0 + avoid_margin and abs(position["xMm"]) > 0.5:
-                max_allowed_width = min(max_allowed_width, max(80.0, 2.0 * (abs(position["xMm"]) - avoid_margin)))
-            if abs(position["xMm"]) <= manifold_width / 2.0 + avoid_margin and abs(position["yMm"]) > 0.5:
-                max_allowed_length = min(max_allowed_length, max(80.0, 2.0 * (abs(position["yMm"]) - avoid_margin)))
-        manifold_width = clamp(min(manifold_width, max_allowed_width), 80.0, max_width)
-        manifold_length = clamp(min(manifold_length, max_allowed_length), 80.0, max_length)
+    for point in obstacles:
+        x, y, radius = point
+        if distance_to_box(point, 0, 0, manifold_width, manifold_length) >= 4.0:
+            continue
+        width = max(0, 2 * (abs(x) - radius - 4.0))
+        length = max(0, 2 * (abs(y) - radius - 4.0))
+        if width * manifold_length >= length * manifold_width:
+            manifold_width = min(manifold_width, width)
+        else:
+            manifold_length = min(manifold_length, length)
+    if min(manifold_width, manifold_length) < 40:
+        raise PlanError("热流道分流板与面板孔系冲突，请增大模架或调整机构位置")
     if abs(manifold_width - previous_width) > 0.01 or abs(manifold_length - previous_length) > 0.01:
-        warnings.append("热流道分流板为避开面板螺钉收敛到 "
+        warnings.append("热流道分流板为避让面板孔系调整到 "
                         + str(round_n(manifold_width, 1)) + "×" + str(round_n(manifold_length, 1))
                         + " mm（原 " + str(round_n(previous_width, 1)) + "×" + str(round_n(previous_length, 1)) + "）")
-    manifold_thickness = clamp(finite(manifold_geo.get("thicknessMm"), top_clamp["thicknessMm"] - 8.0),
-                               10.0, max(10.0, top_clamp["thicknessMm"] - 4.0))
+    # 两侧沉台不能贯通，预留 3 mm 参考腹板、底部 0.1 mm 和上部 0.05 mm 间隙。
+    seat_depth = finite((locating_ring or {}).get("seatDepthMm"), 5.0)
+    max_thickness = top_clamp["thicknessMm"] - seat_depth - 3.15
+    if max_thickness < 10:
+        raise PlanError("面板厚度不足以同时布置定位圈止口与分流板沉台，请加厚面板")
+    requested = finite(manifold_geo.get("thicknessMm"), top_clamp["thicknessMm"] - 8.0)
+    manifold_thickness = round_n(clamp(requested, 10.0, max_thickness), 2)
+    if abs(manifold_thickness - requested) > 0.01:
+        warnings.append("分流板厚度按定位圈止口和面板余厚调整至 %g mm，请复核供应商规格和面板强度" % manifold_thickness)
     nozzle_dia = clamp(finite(nozzle_geo.get("diaMm"), 12.0), 6.0, 24.0)
     valve_pin_dia = clamp(finite(nozzle_geo.get("valvePinDiaMm"), 3.0), 1.5, nozzle_dia - 3.0)
     valve_bore = round_n(valve_pin_dia + HOLE_CLEARANCE_MM, 2)
@@ -2616,8 +2724,13 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
         sprue_outer = round_n(max(24.0, ring_inner - 0.4), 2)
         warnings.append("热浇口套外径按定位圈内孔收敛到 Φ" + str(sprue_outer) + " mm")
     sprue_bore = clamp(finite(sprue_geo.get("boreDiaMm"), 24.0), 8.0, sprue_outer - 8.0)
-    manifold_top = round_n(top_clamp["zBottomMm"] + manifold_thickness - 0.1, 2)
+    if ring_inner and sprue_outer + 0.4 > ring_inner + 1e-5:
+        raise PlanError("热浇口套外径超过定位圈内孔可用尺寸，请调整定位圈规格")
     manifold_bottom = round_n(top_clamp["zBottomMm"] + 0.1, 2)
+    manifold_top = round_n(manifold_bottom + manifold_thickness, 2)
+    pocket_depth = round_n(manifold_top + 0.05 - top_clamp["zBottomMm"], 2)
+    roof = round_n(top_clamp["thicknessMm"] - pocket_depth, 2)
+    mount_dia = round_n(sprue_outer + HOLE_CLEARANCE_MM, 2)
     nozzle_top = manifold_bottom
     nozzle_bottom = round_n(insert_top - 3.0, 2)
     if nozzle_top - nozzle_bottom <= 2.0:
@@ -2632,6 +2745,9 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
     nozzles = []
     valve_pins = []
     for index, instance in enumerate(instances):
+        if min(manifold_width / 2 - abs(instance["cxMm"]),
+               manifold_length / 2 - abs(instance["cyMm"])) < nozzle_dia / 2 + 2.0:
+            raise PlanError("分流板无法覆盖全部喷嘴座孔，请增大模架或调整型腔排位和面板孔系")
         nozzles.append({
             "id": "HR-N" + str(index + 1),
             "cavityLabel": instance["label"],
@@ -2640,6 +2756,7 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
             "diaMm": round_n(nozzle_dia, 2),
             "boreDiaMm": valve_bore,
             "plateBoreDiaMm": nozzle_bore,
+            "plateDepthMm": round_n(cavity_plate["zTopMm"] - insert_top_z, 2),
             "insertBoreDiaMm": nozzle_bore,
             "zTopMm": nozzle_top,
             "zBottomMm": nozzle_bottom,
@@ -2662,8 +2779,10 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
         "type": text_of(hot.get("type"), "针阀式热流道"),
         "pocketPlateId": top_clamp["id"],
         "center": {"xMm": 0.0, "yMm": 0.0,
-                   "zMm": round_n((manifold_top + manifold_bottom) / 2.0, 2)},
+                   "zMm": round_n((manifold_top + manifold_bottom) / 2.0, 3)},
         "size": {"xMm": manifold_width, "yMm": manifold_length, "zMm": manifold_thickness},
+        "pocketSize": {"xMm": round_n(manifold_width + 0.1, 2),
+                       "yMm": round_n(manifold_length + 0.1, 2), "zMm": pocket_depth},
         "zTopMm": manifold_top,
         "zBottomMm": manifold_bottom,
         "sprueBoreDiaMm": round_n(sprue_bore, 2),
@@ -2674,6 +2793,9 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
     sprue_bushings = [{
         "id": "HR-SB-1",
         "outerDiaMm": round_n(sprue_outer, 2),
+        "mountDiaMm": mount_dia,
+        "mountDepthMm": roof,
+        "fit": "热膨胀间隙待核",
         "boreDiaMm": round_n(sprue_bore, 2),
         "zBottomMm": manifold_top,
         "zTopMm": round_n(top_clamp["zTopMm"] + 6.0, 2),
@@ -2682,55 +2804,49 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
     }]
     # 热电偶：每个热嘴附近 1 支 + 主浇口 1 支，从面板顶面装入分流板；
     # 接线盒放在面板顶面一侧，避开定位圈与吊环，电缆走线不建实体只写路径说明
-    thermocouple_geo = geometry.get("thermocouple") if isinstance(geometry.get("thermocouple"), dict) else {}
-    connector_geo = geometry.get("connectorBox") if isinstance(geometry.get("connectorBox"), dict) else {}
+    thermocouple_geo = geometry.get("thermocouple") or hot.get("thermocouple") or {}
+    connector_geo = geometry.get("connectorBox") or hot.get("connectorBox") or {}
     tc_dia = clamp(finite(thermocouple_geo.get("diaMm"), 6.0), 3.0, 12.0)
-    tc_length = clamp(finite(thermocouple_geo.get("lengthMm"), 30.0), 15.0, 60.0)
+    head_dia = max(tc_dia + 2, finite(thermocouple_geo.get("headDiaMm"), 1.8 * tc_dia))
     tc_top = round_n(top_clamp["zTopMm"] + 2.0, 2)
     tc_bottom = round_n(max(manifold_bottom + 2.0, manifold_top - 8.0), 2)
+    ring_radius = finite((locating_ring or {}).get("outerDiaMm")) / 2.0
+    reserved = obstacles + [(0.0, 0.0, max(ring_radius, sprue_outer / 2))]
+    avoid = reserved + [(n["xMm"], n["yMm"], n["diaMm"] / 2) for n in nozzles]
+    edge = tc_dia / 2 + 2.5
+    hx, hy = manifold_width / 2 - edge, manifold_length / 2 - edge
+    candidates = [(round_n(i * hx / 12, 2), round_n(j * hy / 12, 2))
+                  for i in range(-12, 13) for j in range(-12, 13)]
     thermocouples = []
-    for index, nozzle in enumerate(nozzles):
-        offset = 30.0 if (index % 2 == 0) else -30.0
-        tc_x = nozzle["xMm"] + offset
-        tc_x = clamp(tc_x, -manifold_width / 2.0 + tc_dia + 4.0, manifold_width / 2.0 - tc_dia - 4.0)
-        tc_y = clamp(nozzle["yMm"], -manifold_length / 2.0 + tc_dia + 4.0, manifold_length / 2.0 - tc_dia - 4.0)
+    for index, target in enumerate(nozzles + [{"id": "sprue", "xMm": 0.0, "yMm": 0.0}]):
+        # 六角头要能从面板上方装入，感温端盲孔要落在分流板实体内。
+        valid = [(x, y) for x, y in candidates
+                 if all(math.hypot(x - ox, y - oy) >= r + head_dia / 2 + 2.0 for ox, oy, r in avoid)]
+        if not valid:
+            raise PlanError("分流板缺少热电偶安装空间，请增大分流板或调整定位圈和孔系")
+        tx, ty = target["xMm"], target["yMm"]
+        tc_x, tc_y = min(valid, key=lambda pos: math.hypot(pos[0] - tx, pos[1] - ty))
+        avoid.append((tc_x, tc_y, head_dia / 2))
+        reserved.append((tc_x, tc_y, head_dia / 2))
         thermocouples.append({
-            "id": "HR-TC-" + str(index + 1),
-            "nozzleId": nozzle["id"],
-            "xMm": round_n(tc_x, 2),
-            "yMm": round_n(tc_y, 2),
-            "zTopMm": tc_top,
-            "zBottomMm": tc_bottom,
-            "diaMm": round_n(tc_dia, 2),
-            "lengthMm": round_n(tc_length, 2),
-            "plateId": top_clamp["id"],
-            "manifoldId": "HR-1",
+            "id": "HR-TC-" + str(index + 1), "nozzleId": target["id"],
+            "xMm": tc_x, "yMm": tc_y, "zTopMm": tc_top, "zBottomMm": tc_bottom,
+            "diaMm": round_n(tc_dia, 2), "headDiaMm": round_n(head_dia, 2),
+            "lengthMm": round_n(tc_top - tc_bottom, 2),
+            "libraryLengthMm": finite(thermocouple_geo.get("lengthMm"), 30.0),
+            "mountDiaMm": round_n(tc_dia + 0.4, 2), "mountDepthMm": roof,
+            "plateId": top_clamp["id"], "manifoldId": "HR-1",
             "standard": text_of(thermocouple_geo.get("standard"), "供应商标准（J 型热电偶）"),
             "source": text_of(thermocouple_geo.get("source"), STANDARD_REFERENCE_NOTE),
         })
-    thermocouples.append({
-        "id": "HR-TC-" + str(len(nozzles) + 1),
-        "nozzleId": "sprue",
-        "xMm": round_n(max(manifold_width / 2.0 - tc_dia - 8.0, 0.0), 2),
-        "yMm": round_n(min(-manifold_length / 2.0 + tc_dia + 8.0, 0.0), 2),
-        "zTopMm": tc_top,
-        "zBottomMm": tc_bottom,
-        "diaMm": round_n(tc_dia, 2),
-        "lengthMm": round_n(tc_length, 2),
-        "plateId": top_clamp["id"],
-        "manifoldId": "HR-1",
-        "standard": text_of(thermocouple_geo.get("standard"), "供应商标准（J 型热电偶）"),
-        "source": text_of(thermocouple_geo.get("source"), STANDARD_REFERENCE_NOTE),
-    })
     box_width = clamp(finite(connector_geo.get("widthMm"), 120.0), 60.0, 200.0)
     box_length = clamp(finite(connector_geo.get("lengthMm"), 80.0), 50.0, 160.0)
     box_height = clamp(finite(connector_geo.get("heightMm"), 40.0), 20.0, 80.0)
-    box_x = round_n(-(top_clamp["widthMm"] / 2.0 - box_width / 2.0 - 12.0), 2)
-    box_y = 0.0
-    locating_inner = finite((locating_ring or {}).get("outerDiaMm"), 0.0) / 2.0
-    if abs(box_x) < locating_inner + box_width / 2.0 + 4.0:
-        box_y = round_n(top_clamp["lengthMm"] / 2.0 - box_length / 2.0 - 12.0, 2)
-        box_x = 0.0
+    half_x, half_y = top_clamp["widthMm"] / 2, top_clamp["lengthMm"] / 2
+    box_x, box_y, overhang, mount_holes = place_connector_box(
+        box_width, box_length, half_x, half_y, reserved, manifold_width, manifold_length, distance_to_box)
+    if overhang:
+        warnings.append("热流道接线盒沿面板边缘悬伸 %g mm，需复核支承、机台净空与电缆路径" % overhang)
     connector_box = {
         "id": "HR-CB-1",
         "type": text_of(hot.get("type"), "针阀式热流道") + " 接线盒",
@@ -2744,54 +2860,37 @@ def build_hot_runner(design, layout, inserts, warnings, locating_ring=None):
         "lengthMm": round_n(box_length, 2),
         "heightMm": round_n(box_height, 2),
         "pins": max(8, len(nozzles) * 2 + 4),
-        "mountHoles": [
-            {"xMm": round_n(box_x - box_width / 2.0 + 12.0, 2), "yMm": round_n(box_y - box_length / 2.0 + 12.0, 2),
-             "diaMm": 6.6, "depthMm": 12.0},
-            {"xMm": round_n(box_x + box_width / 2.0 - 12.0, 2), "yMm": round_n(box_y + box_length / 2.0 - 12.0, 2),
-             "diaMm": 6.6, "depthMm": 12.0},
-        ],
+        "mountHoles": mount_holes,
+        "overhangMm": overhang,
         "standard": text_of(connector_geo.get("standard"), "供应商标准（接线盒）"),
         "source": text_of(connector_geo.get("source"), STANDARD_REFERENCE_NOTE),
     }
     plate_cuts = [
         {"plateId": top_clamp["id"], "feature": "pocket", "purpose": "热流道分流板沉台",
-         "center": {"xMm": 0.0, "yMm": 0.0, "zMm": round_n((manifold_top + manifold_bottom) / 2.0, 2)},
-         "size": {"xMm": round_n(manifold_width + 0.1, 2), "yMm": round_n(manifold_length + 0.1, 2),
-                  "zMm": round_n(manifold_thickness + 0.1, 2)}},
+         "center": {"xMm": 0.0, "yMm": 0.0, "zMm": round_n(top_clamp["zBottomMm"] + pocket_depth / 2, 3)},
+         "size": manifolds[0]["pocketSize"]},
         {"plateId": top_clamp["id"], "feature": "hole", "purpose": "热浇口套过孔",
-         "xMm": 0.0, "yMm": 0.0, "diaMm": round_n(sprue_outer + HOLE_CLEARANCE_MM, 2),
-         "zTopMm": round_n(top_clamp["zTopMm"] + 0.5, 2), "zBottomMm": round_n(top_clamp["zBottomMm"] - 0.5, 2)},
+         "xMm": 0.0, "yMm": 0.0, "diaMm": mount_dia, "depthMm": roof,
+         "zTopMm": top_clamp["zTopMm"], "zBottomMm": round_n(top_clamp["zTopMm"] - roof, 2)},
         {"plateId": cavity_plate["id"], "feature": "hole", "purpose": "热喷嘴过孔",
          "count": len(nozzles), "diaMm": nozzle_bore,
-         "zTopMm": round_n(cavity_plate["zTopMm"] + 0.5, 2), "zBottomMm": round_n(cavity_plate["zBottomMm"] - 0.5, 2)},
+         "zTopMm": cavity_plate["zTopMm"], "zBottomMm": insert_top_z},
         {"plateId": top_clamp["id"], "feature": "hole", "purpose": "热电偶安装孔",
          "count": len(thermocouples), "diaMm": round_n(tc_dia + 0.4, 2),
-         "zTopMm": tc_top, "zBottomMm": tc_bottom},
+         "zTopMm": top_clamp["zTopMm"], "zBottomMm": round_n(top_clamp["zTopMm"] - roof, 2)},
         {"plateId": top_clamp["id"], "feature": "tapped-hole", "purpose": "接线盒安装螺纹孔",
-         "count": len(connector_box["mountHoles"]), "diaMm": 6.6, "depthMm": 12.0},
+         "count": len(connector_box["mountHoles"]), "diaMm": 5.0, "depthMm": 12.0, "thread": "M6×1"},
         {"plateId": insert_id, "feature": "hole", "purpose": "热喷嘴进胶孔（型腔镶件）",
          "count": len(nozzles), "diaMm": nozzle_bore, "zTipMm": nozzle_tip_z},
     ]
     # 热流道配合间隙：喷嘴与镶件孔、阀针与喷嘴孔、分流板与面板螺钉的最小距离
-    manifold_to_screw = 999.0
-    mold_base = design.get("moldBase") if isinstance(design.get("moldBase"), dict) else {}
-    for group in mold_base.get("screws") if isinstance(mold_base.get("screws"), list) else []:
-        if not isinstance(group, dict):
-            continue
-        if "top-clamp" not in (text_of(group.get("fromPlate"), ""), text_of(group.get("toPlate"), "")):
-            continue
-        head_dia = finite(group.get("headDiaMm"), 16.0)
-        for position in group.get("positions") if isinstance(group.get("positions"), list) else []:
-            if not isinstance(position, dict):
-                continue
-            dx = max(0.0, abs(finite(position.get("xMm"))) - manifold_width / 2.0)
-            dy = max(0.0, abs(finite(position.get("yMm"))) - manifold_length / 2.0)
-            distance = math.hypot(dx, dy) - head_dia / 2.0
-            manifold_to_screw = min(manifold_to_screw, distance)
+    manifold_to_screw = min((distance_to_box(point, 0, 0, manifold_width, manifold_length)
+                             for point in screws), default=0.0)
     clearances = {
         "nozzleToInsertMm": round_n(min([item["clearanceToInsertMm"] for item in nozzles] or [0.0]), 3),
         "valvePinToNozzleMm": round_n(max(0.0, (valve_bore - valve_pin_dia) / 2.0), 3),
-        "manifoldToScrewMm": round_n(manifold_to_screw if manifold_to_screw < 900.0 else 0.0, 3),
+        "manifoldToScrewMm": round_n(manifold_to_screw, 3),
+        "seatWebMm": round_n(roof - seat_depth, 2),
         "status": "pass",
         "note": "间隙为公称配合参考：喷嘴外径与镶件孔单边间隙、阀针与喷嘴孔单边间隙、分流板到面板螺钉净距",
     }
@@ -2841,12 +2940,8 @@ def build_eye_bolts(design, layout, warnings):
     half_width = layout["widthMm"] / 2.0
     half_length = layout["lengthMm"] / 2.0
     margin = max(thread * 1.5, 22.0)
-    positions = [
-        (round_n(half_width - margin, 2), round_n(half_length - margin, 2)),
-        (round_n(-half_width + margin, 2), round_n(half_length - margin, 2)),
-        (round_n(half_width - margin, 2), round_n(-half_length + margin, 2)),
-        (round_n(-half_width + margin, 2), round_n(-half_length + margin, 2)),
-    ]
+    positions = [(round_n(sx * (half_width - margin), 2), round_n(sy * half_length / 2, 2))
+                 for sy in (1, -1) for sx in (1, -1)]
     bolts = []
     for index, position in enumerate(positions):
         bolts.append({
@@ -3088,7 +3183,7 @@ def build_dowel_pins(design, layout, guide_pins, screws, warnings):
     dia = clamp(first_geometry_number(geometry, ("diaMm",)) or 8.0, 4.0, 16.0)
     library_length = clamp(first_geometry_number(geometry, ("lengthMm",)) or 40.0, 10.0, 120.0)
     chamfer = clamp(first_geometry_number(geometry, ("chamferMm",)) or dia * 0.0625, 0.2, 1.5)
-    standard = part_standard(design, ("销钉", "圆柱销"), "GB/T 119.1-2000")
+    standard = part_standard(design, ("销钉", "圆柱销"), "GB/T 119.2-2000")
     source = part_source(design, ("销钉", "圆柱销"), STANDARD_REFERENCE_NOTE)
     tolerance = source_text(geometry, ("tolerance",), "m6")
     requested = 4
@@ -3201,6 +3296,9 @@ def plate_feature_counts(plan):
         if plate_id in counts:
             counts[plate_id][key] += amount
 
+    for plate in layout_of(plan)["plates"]:
+        if plate.get("windowMm"):
+            bump(plate["id"], "pockets")
     for insert in plan.get("inserts", []):
         bump(insert["pocket"]["plateId"], "pockets")
     for pin in plan.get("guidePins", []):
@@ -3369,6 +3467,11 @@ def plate_machining_features(plan):
                                  diameter_mm, depth_mm, tolerance, fit, purpose, standard, counts, source)
         features[plate_id].append(feature)
 
+    for plate in plates:
+        if plate.get("windowMm"):
+            add(plate["id"], "pocket", 0, 0, depth_mm=plate["thicknessMm"], purpose="顶出机构通窗",
+                counts={"pockets": 1}, source="spacer")
+            features[plate["id"]][-1]["sizeMm"] = plate["windowMm"]
     for insert in plan.get("inserts", []):
         pocket = insert.get("pocket") if isinstance(insert.get("pocket"), dict) else {}
         body = pocket.get("body") if isinstance(pocket.get("body"), dict) else {}
@@ -3390,32 +3493,32 @@ def plate_machining_features(plan):
     for bushing in plan.get("guideBushings", []):
         plate_id = bushing.get("plateId", "")
         add(plate_id, "counterbore", bushing.get("xMm", 0.0), bushing.get("yMm", 0.0),
-            bushing.get("outerDiaMm"), bushing.get("pressFitLengthMm") or bushing.get("lengthMm") or thickness_of(plate_id),
+            bushing.get("outerDiaMm"), bushing.get("bodyLengthMm") or bushing.get("lengthMm") or thickness_of(plate_id),
             tolerance="H7", fit=str(bushing.get("pressFit") or "H7/r6"), purpose="导套压入孔",
             standard=str(bushing.get("standard") or ""),
             counts={"holes": 1, "counterbores": 1, "bushings": 1}, source="guideBushings")
     for pin in plan.get("returnPins", []):
         for plate_id in pin.get("plateIds", []):
-            add(plate_id, "through", pin.get("xMm", 0.0), pin.get("yMm", 0.0), pin.get("diaMm"),
-                thickness_of(plate_id), tolerance="H7", fit=str(pin.get("fit") or "H7/g6"),
+            add(plate_id, "through", pin.get("xMm", 0.0), pin.get("yMm", 0.0), pin["diaMm"] + HOLE_CLEARANCE_MM,
+                thickness_of(plate_id), tolerance="待核", fit="避空",
                 purpose="回针过孔", standard=str(pin.get("standard") or ""),
                 counts={"holes": 1, "returnPinHoles": 1}, source="returnPins")
         head_plate_id = pin.get("headPlateId")
         if head_plate_id:
             add(head_plate_id, "counterbore", pin.get("xMm", 0.0), pin.get("yMm", 0.0),
-                pin.get("headDiaMm"), pin.get("headThicknessMm") or thickness_of(head_plate_id),
-                tolerance="H7", fit="沉头配合", purpose="回针头沉孔",
+                pin["headDiaMm"] + HOLE_CLEARANCE_MM, pin.get("headThicknessMm") or thickness_of(head_plate_id),
+                tolerance="待核", fit="避空", purpose="回针头沉孔",
                 standard=str(pin.get("standard") or ""), counts={"counterbores": 1}, source="returnPins")
     for screw in plan.get("screws", []):
         thread_dia = screw.get("threadDiaMm", 0.0)
         for plate_id in screw.get("clearancePlateIds", []):
-            add(plate_id, "through", screw.get("xMm", 0.0), screw.get("yMm", 0.0), thread_dia,
-                thickness_of(plate_id), tolerance="H13", fit="6H/6g", purpose="螺钉过孔",
+            add(plate_id, "through", screw.get("xMm", 0.0), screw.get("yMm", 0.0), thread_dia + HOLE_CLEARANCE_MM,
+                thickness_of(plate_id), tolerance="待核", fit="避空", purpose="螺钉过孔",
                 standard=str(screw.get("standard") or ""),
                 counts={"holes": 1, "screwHoles": 1}, source="screws")
         add(screw.get("fromPlateId", ""), "counterbore", screw.get("xMm", 0.0), screw.get("yMm", 0.0),
-            screw.get("headDiaMm"), screw.get("headDepthMm") or thickness_of(screw.get("fromPlateId", "")),
-            tolerance="H13", fit="沉头配合", purpose="螺钉沉孔",
+            screw["headDiaMm"] + HOLE_CLEARANCE_MM, screw.get("headDepthMm") or thickness_of(screw.get("fromPlateId", "")),
+            tolerance="待核", fit="避空", purpose="螺钉沉孔",
             standard=str(screw.get("standard") or ""), counts={"counterbores": 1}, source="screws")
         to_plate_id = screw.get("toPlateId", "")
         add(to_plate_id, "thread", screw.get("xMm", 0.0), screw.get("yMm", 0.0), thread_dia,
@@ -3427,13 +3530,13 @@ def plate_machining_features(plan):
         for fit_entry in pin.get("plateIds", []):
             plate_id = fit_entry.get("plateId", "")
             if fit_entry.get("fit") == "head-pocket":
-                add(plate_id, "counterbore", pin.get("xMm", 0.0), pin.get("yMm", 0.0), pin.get("headDiaMm"),
-                    fit_entry.get("depthMm") or pin.get("headThicknessMm"), tolerance="H7", fit="顶针头沉孔",
+                add(plate_id, "counterbore", pin.get("xMm", 0.0), pin.get("yMm", 0.0), pin["headDiaMm"] + HOLE_CLEARANCE_MM,
+                    pin["headThicknessMm"], tolerance="待核", fit="避空",
                     purpose="顶针头沉孔", standard=str(pin.get("standard") or ""),
                     counts={"holes": 1, "counterbores": 1}, source="ejectorPins")
             else:
-                add(plate_id, "ejector", pin.get("xMm", 0.0), pin.get("yMm", 0.0), pin.get("diaMm"),
-                    fit_entry.get("depthMm") or thickness_of(plate_id), tolerance="H7", fit="顶针间隙配合",
+                add(plate_id, "ejector", pin.get("xMm", 0.0), pin.get("yMm", 0.0), pin["diaMm"] + HOLE_CLEARANCE_MM,
+                    fit_entry.get("depthMm") or thickness_of(plate_id), tolerance="待核", fit="避空",
                     purpose="顶针过孔", standard=str(pin.get("standard") or ""),
                     counts={"holes": 1}, source="ejectorPins")
     for hole in plan.get("koHoles", []):
@@ -3448,13 +3551,13 @@ def plate_machining_features(plan):
             standard=str(bolt.get("standard") or ""), counts={"holes": 1, "tappedHoles": 1}, source="eyeBolts")
     for pillar in plan.get("supportPillars", []):
         for plate_id in pillar.get("throughPlateIds", []):
-            add(plate_id, "through", pillar.get("xMm", 0.0), pillar.get("yMm", 0.0), pillar.get("diaMm"),
-                thickness_of(plate_id), tolerance="H7", fit="支撑柱过孔", purpose="支撑柱过孔",
+            add(plate_id, "through", pillar.get("xMm", 0.0), pillar.get("yMm", 0.0), pillar["diaMm"] + HOLE_CLEARANCE_MM,
+                thickness_of(plate_id), tolerance="待核", fit="避空", purpose="支撑柱过孔",
                 standard=str(pillar.get("standard") or ""), counts={"holes": 1}, source="supportPillars")
         for plate_id in pillar.get("seatPlateIds", []):
             add(plate_id, "counterbore", pillar.get("xMm", 0.0), pillar.get("yMm", 0.0),
-                pillar.get("seatDiaMm") or pillar.get("diaMm"), pillar.get("seatDepthMm"),
-                tolerance="H7", fit="支撑柱座孔", purpose="支撑柱座孔",
+                pillar["seatDiaMm"] + HOLE_CLEARANCE_MM, pillar.get("seatDepthMm"),
+                tolerance="待核", fit="避空", purpose="支撑柱座孔",
                 standard=str(pillar.get("standard") or ""),
                 counts={"counterbores": 1, "supportPillarSeats": 1}, source="supportPillars")
     for pin in plan.get("dowelPins", []):
@@ -3498,14 +3601,14 @@ def plate_machining_features(plan):
         for plate in plates:
             if finite(plate.get("zBottomMm")) >= -0.01 and finite(plate.get("zTopMm")) <= top_z + 0.01:
                 add(plate["id"], "through", finite(center.get("xMm")), finite(center.get("yMm")),
-                    bushing.get("bigDiaMm") or bushing.get("outerDiaMm"), thickness_of(plate["id"]),
-                    tolerance="H7", fit="浇口套压入孔", purpose="浇口套安装孔",
+                    bushing["mountDiaMm"], thickness_of(plate["id"]),
+                    tolerance="待核", fit=bushing["fit"], purpose="浇口套安装孔",
                     standard=str(bushing.get("standard") or ""), counts={"holes": 1}, source="sprueBushing")
         target = max(plates, key=lambda item: finite(item.get("zTopMm")), default=None)
         if target is not None:
             add(target["id"], "counterbore", finite(center.get("xMm")), finite(center.get("yMm")),
-                bushing.get("bigDiaMm") or bushing.get("outerDiaMm"), thickness_of(target["id"]),
-                tolerance="H7", fit="浇口套法兰沉孔", purpose="浇口套法兰沉孔",
+                bushing["flangeSeatDiaMm"], bushing["flangeThicknessMm"],
+                tolerance="待核", fit="避空", purpose="浇口套法兰沉孔",
                 standard=str(bushing.get("standard") or ""), counts={"counterbores": 1}, source="sprueBushing")
     ring = plan.get("locatingRing") if isinstance(plan.get("locatingRing"), dict) else None
     if ring:
@@ -3513,8 +3616,8 @@ def plate_machining_features(plan):
         target = max(plates, key=lambda item: finite(item.get("zTopMm")), default=None)
         if target is not None:
             add(target["id"], "counterbore", finite(center.get("xMm")), finite(center.get("yMm")),
-                ring.get("outerDiaMm"), ring.get("thicknessMm") or thickness_of(target["id"]),
-                tolerance="H7", fit="定位圈止口", purpose="定位圈安装止口",
+                ring["seatDiaMm"], ring["seatDepthMm"],
+                tolerance="待核", fit=ring["fit"], purpose="定位圈安装止口",
                 standard=str(ring.get("standard") or ""), counts={"counterbores": 1}, source="locatingRing")
     for slider in plan.get("sliders", []):
         slot = slider.get("slot") if isinstance(slider.get("slot"), dict) else {}
@@ -3538,12 +3641,15 @@ def plate_machining_features(plan):
     for lifter in plan.get("lifters", []):
         guide_slot = lifter.get("guideSlot") if isinstance(lifter.get("guideSlot"), dict) else {}
         for plate_id in guide_slot.get("plateIds") if isinstance(guide_slot.get("plateIds"), list) else []:
-            body = guide_slot.get("body") if isinstance(guide_slot.get("body"), dict) else {}
-            add(plate_id, "pocket", finite(lifter.get("body", {}).get("center", {}).get("xMm")),
-                finite(lifter.get("body", {}).get("center", {}).get("yMm")),
-                body.get("xMm"), body.get("zMm") or thickness_of(plate_id), tolerance="H7", fit="斜顶导滑槽",
+            support = guide_slot.get("support") or {}
+            slot = support if plate_id == support.get("plateId") else guide_slot
+            body = slot.get("body") or {}
+            center = slot.get("center") or lifter.get("body", {}).get("center", {})
+            add(plate_id, "pocket", finite(center.get("xMm")), finite(center.get("yMm")),
+                body.get("xMm"), thickness_of(plate_id), tolerance="待核", fit="斜顶导滑槽",
                 purpose="斜顶导滑槽", standard="厂标（参考）",
                 counts={"pockets": 1}, source="lifters")
+            features[plate_id][-1]["sizeMm"] = body
     hot_runner = plan.get("hotRunner") if isinstance(plan.get("hotRunner"), dict) else {}
     cavity_plate = None
     for plate in plates:
@@ -3552,39 +3658,37 @@ def plate_machining_features(plan):
             break
     for manifold in hot_runner.get("manifolds", []) if isinstance(hot_runner, dict) else []:
         pocket_plate_id = manifold.get("pocketPlateId", "")
-        pocket_size = manifold.get("size") if isinstance(manifold.get("size"), dict) else {}
+        pocket_size = manifold.get("pocketSize") or manifold["size"]
         add(pocket_plate_id, "pocket", finite(manifold.get("center", {}).get("xMm")),
             finite(manifold.get("center", {}).get("yMm")), pocket_size.get("xMm"),
-            pocket_size.get("zMm") or thickness_of(pocket_plate_id), tolerance="H7", fit="热流道分流板开框",
+            pocket_size.get("zMm") or thickness_of(pocket_plate_id), tolerance="待核", fit="热流道分流板开框",
             purpose="热流道分流板安装框", standard="供应商标准", counts={"pockets": 1}, source="hotRunner")
         for nozzle in manifold.get("nozzles", []):
             if cavity_plate is None:
                 continue
             add(cavity_plate["id"], "through", nozzle.get("xMm", 0.0), nozzle.get("yMm", 0.0),
                 nozzle.get("plateBoreDiaMm") or nozzle.get("diaMm"),
-                max(1.0, finite(nozzle.get("zTopMm")) - finite(nozzle.get("zBottomMm"))),
-                tolerance="H7", fit="热喷嘴安装孔", purpose="热喷嘴过孔",
+                nozzle["plateDepthMm"],
+                tolerance="待核", fit="热喷嘴安装孔", purpose="热喷嘴过孔",
                 standard="供应商标准", counts={"holes": 1}, source="hotRunner")
     for bushing in hot_runner.get("sprueBushings", []) if isinstance(hot_runner, dict) else []:
         top_plate = max(plates, key=lambda item: finite(item.get("zTopMm")), default=None)
         if top_plate is not None:
             add(top_plate["id"], "through", finite(bushing.get("center", {}).get("xMm")),
-                finite(bushing.get("center", {}).get("yMm")), bushing.get("outerDiaMm"),
-                max(1.0, finite(bushing.get("zTopMm")) - finite(bushing.get("zBottomMm"))),
-                tolerance="H7", fit="热浇口套安装孔", purpose="热浇口套过孔",
+                finite(bushing.get("center", {}).get("yMm")), bushing["mountDiaMm"],
+                bushing["mountDepthMm"], tolerance="待核", fit=bushing["fit"], purpose="热浇口套过孔",
                 standard=str(bushing.get("standard") or ""), counts={"holes": 1}, source="hotRunner")
     for thermocouple in hot_runner.get("thermocouples", []) if isinstance(hot_runner, dict) else []:
         add(thermocouple.get("plateId", ""), "through", finite(thermocouple.get("xMm")),
-            finite(thermocouple.get("yMm")), thermocouple.get("diaMm"),
-            thermocouple.get("lengthMm") or thickness_of(thermocouple.get("plateId", "")),
-            tolerance="H8", fit="热电偶安装孔", purpose="热电偶安装孔",
+            finite(thermocouple.get("yMm")), thermocouple["mountDiaMm"], thermocouple["mountDepthMm"],
+            tolerance="待核", fit="热电偶安装孔", purpose="热电偶安装孔",
             standard=str(thermocouple.get("standard") or ""), counts={"holes": 1}, source="hotRunner")
     connector_box = hot_runner.get("connectorBox") if isinstance(hot_runner, dict) else None
     if isinstance(connector_box, dict):
         for hole in connector_box.get("mountHoles", []):
             plate_id = connector_box.get("plateId", "")
-            add(plate_id, "thread", finite(hole.get("xMm")), finite(hole.get("yMm")), hole.get("diaMm"),
-                hole.get("depthMm") or thickness_of(plate_id), tolerance="6H", fit="接线盒安装螺纹",
+            add(plate_id, "thread", finite(hole.get("xMm")), finite(hole.get("yMm")), hole["tapDrillDiaMm"],
+                hole.get("depthMm") or thickness_of(plate_id), tolerance="待核", fit="接线盒 M6×1 底孔",
                 purpose="热流道接线盒安装孔", standard=str(connector_box.get("standard") or "供应商标准"),
                 counts={"holes": 1, "tappedHoles": 1}, source="hotRunner")
     for spring in plan.get("springs", []):
@@ -3648,7 +3752,7 @@ def attach_detail_features(plan, warnings):
         "note": "features 来自加工计划孔系/镶件/水路/机构参数推导，坐标为模板局部中心坐标；公差带为规则参考值，需模具厂复核",
     }
     if mismatches:
-        warnings.append("加工特征 features 与 holes/counterbores/pockets 计数不一致：" + "；".join(mismatches[:4]))
+        warnings.append("加工特征与孔、沉头、沉台计数不一致：" + "；".join(mismatches[:4]))
     plan["detailFeatureSummary"] = summary
     return summary
 
@@ -3946,6 +4050,20 @@ def build_plan(design, options=None):
     guide_bushings = build_guide_bushings(design, layout, guide_pins, warnings)
     guide_dia = finite(guide_pins[0].get("diaMm"), 20.0) if guide_pins else 20.0
     return_pins = build_return_pins(design, layout, guide_dia, warnings)
+    product = design.get("product") or {}
+    # 投影边界内的回针将穿透零件，先沿短边移出，再由实体干涉检查复核。
+    for pin in return_pins:
+        half_x = finite(product.get("widthMm")) / 2
+        half_y = finite(product.get("lengthMm")) / 2
+        radius = pin["diaMm"] / 2
+        for instance in cavity_instances(design):
+            dx = pin["xMm"] - instance["cxMm"]
+            dy = pin["yMm"] - instance["cyMm"]
+            if math.hypot(max(0, abs(dx) - half_x), max(0, abs(dy) - half_y)) < radius + 2:
+                x = instance["cxMm"] + math.copysign(half_x + radius + 4, dx)
+                if abs(x) + pin["headDiaMm"] / 2 < layout["widthMm"] / 2 - 5:
+                    pin["xMm"] = round_n(x, 2)
+                    warnings.append(pin["id"] + " 回针避开产品投影，按加工计划坐标配钻")
     screws = build_screws(design, layout, inserts, warnings)
     ko_holes = build_ko_holes(design, layout, warnings)
     # 支撑柱先算出来参与顶针避让，避免顶针被平移到支撑柱孔内
@@ -3954,15 +4072,28 @@ def build_plan(design, options=None):
                                       guide_pins=guide_pins, ko_holes=ko_holes, screws=screws,
                                       support_pillars=support_pillars)
     springs = build_springs(design, layout, return_pins, warnings)
+    spacer = find_plate(layout, role="spacer")
+    if spacer and springs:
+        window = {}
+        for axis, dimension in [("xMm", "widthMm"), ("yMm", "lengthMm")]:
+            half = max(abs(s[axis]) + s["outerDiaMm"] / 2 + 3 for s in springs)
+            half = max([half] + [abs(pin[axis]) + pin["diaMm"] / 2 + 3 for pin in ejector_pins])
+            if half > spacer[dimension] / 2 - 8:
+                raise PlanError("方铁开窗后边缘余量不足，请增大模架或调整弹簧布置")
+            window[axis] = round_n(2 * half, 2)
+        spacer["windowMm"] = window
+        # 窗内已无材料。保留装配间隙检查，避免在清单、制图和切削中重复开孔。
+        for part in return_pins + ejector_pins + support_pillars:
+            radius = (part["diaMm"] + HOLE_CLEARANCE_MM) / 2
+            if any(abs(part[k]) + radius > half_size / 2 for k, half_size in window.items()):
+                continue
+            key = "throughPlateIds" if "throughPlateIds" in part else "plateIds"
+            refs = part[key]
+            part[key] = [ref for ref in refs
+                         if (ref.get("plateId") if isinstance(ref, dict) else ref) != spacer["id"]]
+            if len(part[key]) < len(refs):
+                part["windowPlateId"] = spacer["id"]
     gating = build_gating(design, layout, warnings)
-    hot_runner = build_hot_runner(design, layout, inserts, warnings, locating_ring=locating_ring)
-    if hot_runner.get("enabled"):
-        sprue_bushing = None
-        warnings.append("热流道方案：不生成冷流道浇口套，改由分流板 + 热喷嘴 + 热浇口套进胶")
-    dowel_pins = build_dowel_pins(design, layout, guide_pins, screws, warnings)
-    cooling = build_cooling(design, layout, inserts, guide_pins, guide_bushings, return_pins,
-                            ejector_pins, screws, sprue_bushing, warnings, dowel_pins=dowel_pins)
-    cooling = attach_cooling_threads(cooling, water_config)
     mechanism_context = {
         "returnPins": return_pins,
         "guidePins": guide_pins,
@@ -3974,6 +4105,19 @@ def build_plan(design, options=None):
     sliders = build_sliders(design, layout, inserts, mechanism_context, warnings)
     lifters = build_lifters(design, layout, inserts, mechanism_context, warnings)
     eye_bolts = build_eye_bolts(design, layout, warnings)
+    # 滑块会调整面板螺钉位置，流道和冷却孔必须按最终孔位避让。
+    if locating_ring:
+        locating_ring["seatDepthMm"] = sprue["seatDepthMm"]
+    hot_runner = build_hot_runner(design, layout, inserts, warnings, locating_ring=locating_ring,
+                                  fixtures={"screws": screws, "sliders": sliders,
+                                            "guidePins": guide_pins, "eyeBolts": eye_bolts})
+    if hot_runner.get("enabled"):
+        sprue_bushing = None
+        warnings.append("热流道方案：不生成冷流道浇口套，改由分流板 + 热喷嘴 + 热浇口套进胶")
+    dowel_pins = build_dowel_pins(design, layout, guide_pins, screws, warnings)
+    cooling = build_cooling(design, layout, inserts, guide_pins, guide_bushings, return_pins,
+                            ejector_pins, screws, sprue_bushing, warnings, dowel_pins=dowel_pins)
+    cooling = attach_cooling_threads(cooling, water_config)
     water_fittings = assign_water_parts(cooling, design, water_config, warnings)
     if options.get("skipCooling") is True:
         cooling = {"circuits": []}
@@ -4015,9 +4159,50 @@ def build_plan(design, options=None):
         "warnings": warnings,
     }
     plan["product"] = build_product_summary(design)
+    # 避空量描述模型几何，不能作为客户指定的孔轴配合公差。
+    if locating_ring:
+        locating_ring.update({
+            "fit": "止口配合待核",
+            "seatDepthMm": sprue["seatDepthMm"],
+            "seatDiaMm": round_n(locating_ring["outerDiaMm"] + HOLE_CLEARANCE_MM, 3),
+        })
+    if sprue_bushing:
+        top = sprue["topZmm"]
+        bottom = max(top - sprue_bushing["lengthMm"], plan["product"]["upperHeightMm"] + 0.05)
+        length = round_n(top - bottom, 3)
+        if length < 10 or sprue["bigRadiusMm"] >= sprue_bushing["outerDiaMm"] / 2.0 - 0.8:
+            raise PlanError("浇口套可用长度或内锥壁厚不足，请复核喷嘴、分型高度与供应商规格")
+        sprue_bushing.update({
+            "fit": "安装配合待核",
+            "lengthMm": length,
+            "mountDiaMm": round_n(sprue_bushing["outerDiaMm"] + HOLE_CLEARANCE_MM, 3),
+            "flangeSeatDiaMm": round_n(sprue_bushing["flangeDiaMm"] + HOLE_CLEARANCE_MM, 3),
+            "flangeThicknessMm": min(sprue_bushing["flangeThicknessMm"], round_n(0.6 * length, 3)),
+            "smallDiaMm": 2 * sprue["smallRadiusMm"], "bigDiaMm": 2 * sprue["bigRadiusMm"],
+            "boreMm": 2 * sprue["bigRadiusMm"],
+        })
+        sprue_bushing["center"]["zMm"] = round_n(top - length / 2, 4)
+        gating["sprueBore"] = {
+            "topRadiusMm": sprue["smallRadiusMm"], "bottomRadiusMm": sprue["bigRadiusMm"],
+            "topZmm": top, "bottomZmm": round_n(bottom, 3),
+        }
     plan["validationInputs"] = build_validation_inputs(plan, layout)
     plan["mechanismInputs"] = build_mechanism_inputs(plan)
     plan["detailFeatureSummary"] = attach_detail_features(plan, warnings)
+    plan["guideFits"] = []
+    if engineering_fits:
+        engineering_fits.plate_limits(layout["plates"])
+        for pin, bush in zip(guide_pins, guide_bushings):
+            fit = engineering_fits.guide_fit(pin, bush, pin["diaMm"], bush["outerDiaMm"],
+                                              pin["fit"], bush["pressFit"])
+            fit["pinId"], fit["bushingId"] = pin["id"], bush["id"]
+            if abs(bush["boreDiaMm"] - pin["diaMm"]) > 1e-6:
+                fit["catalogBoreMm"] = bush["boreDiaMm"]
+                fit["needsReview"] = True
+                warnings.append(bush["id"] + " 目录孔径与导柱基本尺寸不一致，需复核目录与导向配合")
+            plan["guideFits"].append(fit)
+    else:
+        warnings.append("缺少配合偏差表，导向极限尺寸未校核")
     plan["stats"] = build_stats(plan, design)
     plan["stats"]["features"] = plan["detailFeatureSummary"]["featureCount"]
     return plan
@@ -4029,19 +4214,19 @@ def looks_like_design(payload):
 
 def run_plan(request):
     if not isinstance(request, dict):
-        return {"ok": False, "plan": None, "warnings": [], "error": "请求必须是 JSON 对象"}
+        return {"ok": False, "plan": None, "warnings": [], "error": "请求内容异常，请重试"}
     design = request.get("design") if isinstance(request.get("design"), dict) else None
     if design is None and looks_like_design(request):
         design = request
     if design is None:
-        return {"ok": False, "plan": None, "warnings": [], "error": "请求里没有可用的模具设计方案（design）"}
+        return {"ok": False, "plan": None, "warnings": [], "error": "请求里没有可用的模具设计方案"}
     options = request.get("options") if isinstance(request.get("options"), dict) else {}
     try:
         plan = build_plan(design, options)
     except PlanError as exc:
-        return {"ok": False, "plan": None, "warnings": [], "error": str(exc)}
+        return {"ok": False, "plan": None, "warnings": [], "error": "加工计划生成失败，请检查设计方案与产品模型"}
     except Exception as exc:
-        return {"ok": False, "plan": None, "warnings": [], "error": "加工计划生成失败：" + str(exc)[:400]}
+        return {"ok": False, "plan": None, "warnings": [], "error": "加工计划生成失败，请检查设计方案与产品模型"}
     return {"ok": True, "plan": plan, "warnings": plan.get("warnings", []), "error": None}
 
 

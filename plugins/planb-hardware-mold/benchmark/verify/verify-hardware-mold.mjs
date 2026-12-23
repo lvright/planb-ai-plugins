@@ -2,7 +2,7 @@
 /**
  * planb-hardware-mold 示意级端到端验收。
  *
- * 覆盖契约第 14 节 verify-hardware-mold：数据目录与目录 API、七个工具 apply 假 ctx 注册、
+ * 覆盖五金模具数据目录与目录 API、八个工具的注册与释放、
  * 真实 DXF/STEP 板件分析（夹具 make-fixtures.py，DXF 必须 $INSUNITS=4）、
  * detail=schematic 全链路方案、设计/BOM/工艺/报价自洽与模块级确定性、4 张 2D 图纸 SVG/DXF 可解析、
  * 3D STEP/STL 可重导入、.hmold schema/体积/量化网格（用客户端 decode.js 解码）、
@@ -398,6 +398,7 @@ async function main() {
     const schemeParams = orchestrator.tools.hardware_scheme_generate.definition.parameters.properties || {}
     assert.ok(schemeParams.path && schemeParams.analysis && schemeParams.overwrite && schemeParams.options, 'hardware_scheme_generate 参数不完整')
     assert.deepEqual(schemeParams.detail.enum, ['schematic', 'machining'], 'detail 枚举不符')
+    assert.equal(schemeParams.detail.default, 'machining', '五金方案默认加工级')
     const quoteParams = orchestrator.tools.hardware_quote.definition.parameters || {}
     assert.deepEqual(quoteParams.required, ['scheme'], 'hardware_quote required 应为 scheme')
     assert.equal(typeof orchestrator.dispose, 'function', 'apply 未返回 disposer')
@@ -430,7 +431,7 @@ async function main() {
     assert.ok(Array.isArray(dxfAnalysis.risks), 'analysis.risks 应为数组')
     assert.equal(dxfFit.schema, FIT_SCHEMA, 'processFit schema')
     assert.equal(dxfFit.verdict, 'suitable', 'judgment：' + dxfFit.verdict + ' · ' + dxfFit.summary)
-    assert.ok(fs.existsSync(path.join(folderOf('verify-analyze-dxf'), 'input', 'input-report.md')), '未写出 input-report.md')
+    assert.ok(fs.existsSync(path.join(folderOf('verify-analyze-dxf'), 'input', '板件分析报告.md')), '未写出板件分析报告.md')
     return 'bbox ' + dxfAnalysis.product.bboxMm.x.toFixed(1) + '×' + dxfAnalysis.product.bboxMm.y.toFixed(1) + '×' + dxfAnalysis.product.thicknessMm + ' mm · 4 孔 · ' + dxfAnalysis.product.bends.length + ' 折弯 · 判定 ' + dxfFit.verdict
   })
 
@@ -506,22 +507,25 @@ async function main() {
     assert.ok(schemeDurationMs > 0 && schemeDurationMs < 300000, '方案生成耗时异常：' + schemeDurationMs)
     schemeState.folder = folderOf(schemeState.name)
     assert.ok(fs.existsSync(path.join(schemeState.folder, 'report.json')), '未生成 report.json')
-    assert.ok(fs.existsSync(path.join(schemeState.folder, schemeState.name + '.hmold')), '未生成 .hmold')
+    assert.ok(fs.existsSync(path.join(schemeState.folder, '五金模具方案.hmold')), '未生成 .hmold')
     schemeState.report = readJson(path.join(schemeState.folder, 'report.json'))
-    schemeState.scene = readJson(path.join(schemeState.folder, schemeState.name + '.hmold'))
+    schemeState.scene = readJson(path.join(schemeState.folder, '五金模具方案.hmold'))
     return '耗时 ' + (schemeDurationMs / 1000).toFixed(1) + ' s · deliverables ' + result.deliverables.length + ' · 目录 ' + rel(schemeState.folder)
   })
 
   await check('方案产物齐全：报告/说明书/HTML/工艺卡/报价单/4 CSV/4 图纸/3D', () => {
     const folder = schemeState.folder
     const required = [
-      'report.json', schemeState.name + '.hmold', 'scheme.md', 'report.html', 'process.md', 'quote.md',
-      'bom.csv', 'standard-parts.csv', 'process.csv', 'quote.csv',
+      'report.json', '五金模具方案.hmold', '方案说明书.md', '方案报告.html', '工艺说明.md', '报价单.md',
+      '物料清单.csv', '标准件清单.csv', '工艺路线.csv', '报价明细.csv',
     ]
     for (const file of required) {
       const target = path.join(folder, file)
       assert.ok(fs.existsSync(target), '缺少 ' + file)
       assert.ok(fs.statSync(target).size > 100, file + ' 内容为空')
+    }
+    for (const legacy of ['scheme.md', 'report.html', 'process.md', 'quote.md', 'bom.csv', 'standard-parts.csv', 'process.csv', 'quote.csv', schemeState.name + '.hmold']) {
+      assert.ok(!fs.existsSync(path.join(folder, legacy)), '仍存在英文交付名：' + legacy)
     }
     const drawings = schemeState.report.drawings
     assert.ok(Array.isArray(drawings) && drawings.length === 4, '图纸数量应为 4，实际 ' + (drawings || []).length)
@@ -533,11 +537,11 @@ async function main() {
       assert.ok(fs.statSync(path.join(folder, sheet.svg)).size > 500, sheet.svg + ' 过小')
       assert.ok(sheet.widthMm > 0 && sheet.heightMm > 0, sheet.id + ' 图幅尺寸缺失')
     }
-    const stepPath = path.join(folder, '3d', 'die-assembly.step')
-    const stlPath = path.join(folder, '3d', 'die-assembly.stl')
+    const stepPath = path.join(folder, '3d', '模具装配.step')
+    const stlPath = path.join(folder, '3d', '模具装配.stl')
     assert.ok(fs.existsSync(stepPath) && fs.statSync(stepPath).size > 20000, '3D STEP 缺失或过小')
     assert.ok(fs.existsSync(stlPath) && fs.statSync(stlPath).size > 5000, '3D STL 缺失或过小')
-    assert.ok(fs.existsSync(path.join(folder, '3d', 'isometric.svg')), '等轴测 SVG 缺失')
+    assert.ok(fs.existsSync(path.join(folder, '3d', '等轴测图.svg')), '等轴测 SVG 缺失')
     return '报告/说明书/HTML/工艺/报价/4 CSV · 4 图纸 · STEP ' + formatBytes(fs.statSync(stepPath).size) + ' · STL ' + formatBytes(fs.statSync(stlPath).size)
   })
 
@@ -682,26 +686,26 @@ async function main() {
     assert.equal(cost.rfq.schema, 'planb-hardware-mold/rfq/v1', 'rfq schema')
     assert.ok(typeof cost.rfq.markdown === 'string' && cost.rfq.markdown.length > 500, '询价包 markdown 过短')
     assert.ok(cost.rfq.markdown.includes('询价'), '询价包缺少询价标题')
-    const quoteMd = readText(path.join(schemeState.folder, 'quote.md'))
+    const quoteMd = readText(path.join(schemeState.folder, '报价单.md'))
     assert.ok(quoteMd.length > 500 && /报价|总价/.test(quoteMd), 'quote.md 缺少报价内容')
     return '总价 ¥' + finite(cost.totalCny).toFixed(2) + ' · 单件 ¥' + finite(cost.perPartCny).toFixed(2) + ' · 区间 ' + finite(range.lowCny).toFixed(0) + '–' + finite(range.highCny).toFixed(0) + '（' + range.confidence + '）· ' + cost.sensitivity.length + ' 敏感性/' + cost.drivers.length + ' 驱动'
   })
 
   await check('报告文本：scheme.md 章节齐全、report.html 自包含可打印', () => {
-    const markdown = readText(path.join(schemeState.folder, 'scheme.md'))
+    const markdown = readText(path.join(schemeState.folder, '方案说明书.md'))
     assert.ok(markdown.length > 3000, 'scheme.md 过短：' + markdown.length)
     for (const token of ['工艺可行性', '排样', '模架', '冲裁', '折弯', '压力机', 'BOM', '工艺', '交期', '报价', '风险', '假设', '边界']) {
       assert.ok(markdown.includes(token), 'scheme.md 缺少章节/关键词：' + token)
     }
-    const html = readText(path.join(schemeState.folder, 'report.html'))
+    const html = readText(path.join(schemeState.folder, '方案报告.html'))
     assert.ok(html.length > 3000, 'report.html 过短')
     assert.ok(html.includes('<html') && html.includes('</html>'), 'report.html 不是完整 HTML')
     assert.ok(!/<(?:script|link)[^>]+(?:src|href)="https?:/i.test(html), 'report.html 含外链资源，不满足自包含')
     assert.ok(!/https?:\/\//i.test(html.replace(/<a\b[^>]*>/gi, '')), 'report.html 正文含外部 URL')
     assert.ok(html.includes('工艺可行性'), 'report.html 缺少工艺可行性章节')
-    const processMd = readText(path.join(schemeState.folder, 'process.md'))
+    const processMd = readText(path.join(schemeState.folder, '工艺说明.md'))
     assert.ok(processMd.length > 300 && processMd.includes('工序'), 'process.md 内容异常')
-    return 'scheme.md ' + formatBytes(markdown.length) + ' · report.html ' + formatBytes(html.length) + ' · 自包含'
+    return '方案说明书.md ' + formatBytes(markdown.length) + ' · 方案报告.html ' + formatBytes(html.length) + ' · 自包含'
   })
 
   await check('多开口示意方案：design.punches 含 profile、关键规格体现开口、BOM/.hmold 保留异形冲头', async () => {
@@ -721,7 +725,7 @@ async function main() {
     assert.equal(result.ok, true, '多开口方案生成失败：' + (result.error || ''))
     const folder = folderOf(name)
     const report = readJson(path.join(folder, 'report.json'))
-    const scene = readJson(path.join(folder, name + '.hmold'))
+    const scene = readJson(path.join(folder, '五金模具方案.hmold'))
     const profilePunches = report.design.punches.filter((punch) => punch.kind === 'profile')
     assert.ok(profilePunches.length >= 1, 'design.punches 缺少 kind=profile 的异形冲头')
     const profileQuantity = profilePunches.reduce((sum, punch) => sum + finite(punch.quantity, 1), 0)
@@ -740,7 +744,7 @@ async function main() {
     const bomProfileRows = scene.bom.filter((row) => row.group === 'punch' && /异形/.test(row.name))
     assert.ok(bomProfileRows.length >= 1, '.hmold BOM 未保留异形冲头行')
     const decode = await import(pathToFileURL(path.join(clientDir, 'decode.js')).href)
-    const decoded = decode.decodeScene(readText(path.join(folder, name + '.hmold')))
+    const decoded = decode.decodeScene(readText(path.join(folder, '五金模具方案.hmold')))
     assert.equal(decoded.product.openingStats.total, 8, '客户端解码开口数应为 8')
     assert.equal(decoded.product.openingStats.circle, 4, '客户端解码圆孔数应为 4')
     assert.equal(decoded.product.openingStats.profile, 4, '客户端解码异形开口数应为 4')
@@ -796,7 +800,7 @@ async function main() {
     assert.ok(Array.isArray(scene.boundaries) && scene.boundaries.length >= 3, 'boundaries 缺失')
     assert.ok(Array.isArray(scene.artifacts) && scene.artifacts.length >= 8, 'artifacts 不足：' + (scene.artifacts || []).length)
     assert.ok(Array.isArray(scene.warnings), 'warnings 应为数组')
-    const text = readText(path.join(schemeState.folder, schemeState.name + '.hmold'))
+    const text = readText(path.join(schemeState.folder, '五金模具方案.hmold'))
     assert.ok(!text.includes(workspace), '.hmold 含工作区绝对路径')
     const bytes = Buffer.byteLength(text, 'utf8')
     assert.ok(bytes <= 1900 * 1024, '.hmold 超过 1900 KB 预算：' + formatBytes(bytes))
@@ -806,7 +810,7 @@ async function main() {
 
   await check('.hmold 量化网格（int16/uint16 base64）可被客户端 decode.js 解码', async () => {
     const decode = await import(pathToFileURL(path.join(clientDir, 'decode.js')).href)
-    const scene = decode.decodeScene(readText(path.join(schemeState.folder, schemeState.name + '.hmold')))
+    const scene = decode.decodeScene(readText(path.join(schemeState.folder, '五金模具方案.hmold')))
     assert.equal(scene.schema, SCENE_SCHEMA, '客户端解码 schema')
     assert.equal(scene.detail, 'schematic', '客户端解码 detail')
     assert.equal(scene.stats.renderableParts, schemeState.scene.parts.length, '可渲染零件数')
@@ -853,15 +857,50 @@ async function main() {
     return drawings.map((sheet) => sheet.id + '(' + sheet.sheetSize + ')').join('、') + ' · DXF 实体 ' + entitySum + ' · 参考尺寸 ' + dimSum
   })
 
-  await check('示意图纸排版审计（P0 warning）：互压/压线/越界/字号', () => {
-    return auditDrawingFolder(python, [path.join(schemeState.folder, 'drawings')])
+  await check('示意图纸排版审计：互压/压线/越界/字号', () => {
+    return auditDrawingFolder(python, [path.join(schemeState.folder, 'drawings'), path.join(folderOf('verify-multi'), 'drawings')], {
+      requireZero: ['text-line', 'text-overlap', 'outside-frame', 'small-font'],
+    })
+  })
+
+  await check('铝板双排用料、旋转方向、排距与偏心圆孔', async () => {
+    const input = structuredClone(schemeState.report)
+    input.options = { ...input.options, material: 'AL5052', dieType: 'progressive', stripMode: 'double-row' }
+    const { design } = HOST.scheme.buildScheme(input)
+    const strip = design.strip
+    assert.equal(strip.rowCount, 2)
+    const across = strip.rotationDeg === 90 ? design.part.blankLengthMm : design.part.blankWidthMm
+    approx(strip.widthMm, 2 * (strip.edgeMm + across) + strip.bridgeMm, 0.02, '条宽')
+    approx(strip.materialWeightPer1000Kg, strip.widthMm * strip.pitchMm * design.part.thicknessMm * 2.68 / 2000, 0.05, '双排用料')
+    input.design = design
+    Object.assign(strip, { widthMm: 380, pitchMm: 97, bridgeMm: 2, edgeMm: 9, rotationDeg: 90, rowSpacingMm: 182 })
+    input.analysis.product.openings = [input.analysis.product.openings[0]]
+    input.analysis.product.holes = [input.analysis.product.holes[0]]
+    const { buildDrawings } = await import('../../host/drawing.js')
+    const sheet = buildDrawings(input).sheets.find((item) => item.id === '02-strip-layout')
+    const file = path.join(outRoot, 'double-row.dxf')
+    fs.writeFileSync(file, sheet.dxf)
+    const result = pythonEval([
+      'import sys, ezdxf',
+      'm = ezdxf.readfile(sys.argv[1]).modelspace()',
+      'circles = [c for c in m.query("CIRCLE") if c.dxf.layer == "PUNCH"]',
+      'assert len(circles) == 2 * int(sys.argv[2]), len(circles)',
+      'scale = circles[0].dxf.radius / 4',
+      'pts = [v for line in m.query("LINE") if line.dxf.layer == "STRIP" for v in [line.dxf.start, line.dxf.end]]',
+      'x0, y0 = min(p.x for p in pts), min(p.y for p in pts)',
+      'actual = sorted((round((c.dxf.center.x-x0)/scale, 2), round((c.dxf.center.y-y0)/scale, 2)) for c in circles)',
+      'expected = [(97*i + 48.5 + 17.5, y - 60) for i in range(int(sys.argv[2])) for y in [99, 281]]',
+      'assert actual == expected, (actual, expected)',
+    ].join('\n'), [file, String(strip.stages.length)])
+    assert.equal(result.status, 0, result.stderr)
+    return strip.stages.length + ' 工位，双排孔位逐个核对'
   })
 
   await check('3D 示意装配：STEP 可重导入、STL 体积、等轴测 SVG', () => {
     const folder = schemeState.folder
-    const stepPath = path.join(folder, '3d', 'die-assembly.step')
-    const stlPath = path.join(folder, '3d', 'die-assembly.stl')
-    const isoPath = path.join(folder, '3d', 'isometric.svg')
+    const stepPath = path.join(folder, '3d', '模具装配.step')
+    const stlPath = path.join(folder, '3d', '模具装配.stl')
+    const isoPath = path.join(folder, '3d', '等轴测图.svg')
     const checked = pythonJson('STEPCHECK', STEP_CHECK_CODE, [stepPath])
     const design = schemeState.report.design
     const dieBase = design.dieBase
@@ -880,10 +919,10 @@ async function main() {
   await check('4 个 CSV 可解析：BOM / 标准件 / 工艺 / 报价行数合理', () => {
     const folder = schemeState.folder
     const expectations = [
-      ['bom.csv', 10, 'name'],
-      ['standard-parts.csv', 5, 'standard'],
-      ['process.csv', 9, 'stage'],
-      ['quote.csv', 8, 'group'],
+      ['物料清单.csv', 10, '名称'],
+      ['标准件清单.csv', 5, '标准'],
+      ['工艺路线.csv', 9, '阶段'],
+      ['报价明细.csv', 8, '费用组'],
     ]
     const details = []
     for (const [file, minRows, token] of expectations) {
@@ -926,7 +965,7 @@ async function main() {
   })
 
   await check('hardware_quote 重算报价：数量/地区生效且两次结果一致', async () => {
-    const schemeRel = rel(path.join(schemeState.folder, schemeState.name + '.hmold'))
+    const schemeRel = rel(path.join(schemeState.folder, '五金模具方案.hmold'))
     const before = readJson(path.join(schemeState.folder, 'report.json'))
     const first = await toolRun('hardware_quote', { scheme: schemeRel, quantity: 50000, region: 'suzhou' })
     assert.equal(first.ok, true, 'hardware_quote 失败：' + (first.error || ''))
@@ -937,7 +976,7 @@ async function main() {
     assert.notEqual(Math.round(after.cost.totalCny), Math.round(before.cost.totalCny), '重算后总价未变化')
     approx(after.cost.perPartCny, after.cost.totalCny / 50000, 0.02, '重算后单件摊销')
     assert.ok(after.cost.estimateRange && Math.abs(after.cost.estimateRange.typicalCny - after.cost.totalCny) < 0.02, '重算后区间典型值不等于总价')
-    assert.ok(readText(path.join(schemeState.folder, 'quote.md')).length > 500, 'quote.md 未更新')
+    assert.ok(readText(path.join(schemeState.folder, '报价单.md')).length > 500, 'quote.md 未更新')
     const second = await toolRun('hardware_quote', { scheme: schemeRel, quantity: 50000, region: 'suzhou' })
     assert.equal(second.ok, true, '第二次报价失败')
     const afterAgain = readJson(path.join(schemeState.folder, 'report.json'))
@@ -947,19 +986,19 @@ async function main() {
   })
 
   await check('hardware_3d_build 按 .hmold 重建示意装配', async () => {
-    const schemeRel = rel(path.join(schemeState.folder, schemeState.name + '.hmold'))
+    const schemeRel = rel(path.join(schemeState.folder, '五金模具方案.hmold'))
     const result = await toolRun('hardware_3d_build', { scheme: schemeRel })
     assert.equal(result.ok, true, 'hardware_3d_build 失败：' + (result.error || ''))
     assert.match(String(result.output || ''), /模具 3D 装配已重建/, '输出缺少重建提示')
     assert.ok((result.deliverables || []).length >= 3, '3D deliverables 不足：' + (result.deliverables || []).length)
-    const scene = readJson(path.join(schemeState.folder, schemeState.name + '.hmold'))
+    const scene = readJson(path.join(schemeState.folder, '五金模具方案.hmold'))
     assert.ok(Array.isArray(scene.parts) && scene.parts.length >= 6, '重建后 .hmold parts 丢失')
     assert.equal(scene.detail, 'schematic', '重建后 detail')
     return (result.deliverables || []).length + ' 个交付物 · 零件 ' + scene.parts.length + ' · ' + (finite(result.durationMs) / 1000).toFixed(1) + ' s'
   })
 
   await check('hardware_2d_drawings 按 .hmold 重建 4 张图纸', async () => {
-    const schemeRel = rel(path.join(schemeState.folder, schemeState.name + '.hmold'))
+    const schemeRel = rel(path.join(schemeState.folder, '五金模具方案.hmold'))
     const result = await toolRun('hardware_2d_drawings', { scheme: schemeRel, formats: ['dxf', 'svg'] })
     assert.equal(result.ok, true, 'hardware_2d_drawings 失败：' + (result.error || ''))
     assert.match(String(result.output || ''), /模具 2D 图纸已重建/, '输出缺少重建提示')
@@ -1011,7 +1050,7 @@ async function main() {
     assert.match(String(missing.error), /找不到/, '缺少图纸错误文案异常')
     const noArgs = await toolRun('hardware_scheme_generate', { name: 'verify-empty' })
     assert.equal(noArgs.ok, false, '缺少 path/analysis 应失败')
-    assert.match(String(noArgs.error), /path|analysis/, '缺少参数错误文案异常')
+    assert.match(String(noArgs.error), /板件图纸|分析结果/, '缺少参数错误文案异常')
     const badScheme = await toolRun('hardware_3d_build', { scheme: 'hardware-mold/not-exist/not-exist.hmold' })
     assert.equal(badScheme.ok, false, '非法方案应失败')
     assert.match(String(badScheme.error), /找不到|不是|缺少|不存在/, '非法方案错误文案异常')

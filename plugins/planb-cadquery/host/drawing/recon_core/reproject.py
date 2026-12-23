@@ -27,6 +27,9 @@ import sys
 
 import numpy as np
 
+ROLE_LABELS = {'front': '主视', 'back': '后视', 'top': '俯视', 'bottom': '仰视',
+               'left': '左视', 'right': '右视', 'iso': '轴测'}
+
 CORE_DIR = os.path.dirname(os.path.abspath(__file__))
 if CORE_DIR not in sys.path:
     sys.path.insert(0, CORE_DIR)
@@ -381,10 +384,10 @@ def verify_shape(shape, ir, outdir=None, views=None, roles=None, grid=512, write
             continue
         overlay_path = None
         if outdir and write_overlay:
-            overlay_path = os.path.join(outdir, 'overlay-%s.png' % role)
+            overlay_path = os.path.join(outdir, '重投影对比-%s.png' % ROLE_LABELS.get(role, '视图'))
         try:
             metrics = compare_view(shape, view, grid=grid, overlay_path=overlay_path,
-                                   title='%s %s' % (label, role))
+                                   title='%s %s' % (label, ROLE_LABELS.get(role, role)))
         except Exception as error:  # noqa: BLE001
             metrics = {'ok': False, 'reason': str(error)[:300]}
         view_metrics[role] = metrics

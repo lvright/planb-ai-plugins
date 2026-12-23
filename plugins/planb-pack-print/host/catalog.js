@@ -35,6 +35,18 @@ export const RATE_DEFAULTS = RATES_DATA.defaults
 export const COST_RULES = RATES_DATA.cost
 export const STRUCTURES = STRUCTURES_DATA.structures
 
+export const FAMILY_NAMES = {
+  'folding-carton': '折叠纸盒',
+  corrugated: '瓦楞箱',
+  flexible: '软包装',
+  label: '标签',
+  commercial: '商业印品',
+}
+
+export function familyName(family) {
+  return FAMILY_NAMES[family] || String(family || '')
+}
+
 export function getBoard(id) {
   return BOARDS.find((item) => item.id === id) || null
 }
@@ -84,12 +96,12 @@ export function listFinishings(family) {
 }
 
 export function listPrintMethods(family) {
-  return Object.values(PRINT_METHODS).filter((item) => item.family === family)
+  return Object.values(PRINT_METHODS).filter((item) => item.family === family || item.families?.includes(family))
 }
 
 export function listSheetParents(family, printMethodId) {
   return SHEET_PARENTS.filter((parent) => {
-    if (parent.family !== family) return false
+    if (parent.family !== family && !parent.families?.includes(family)) return false
     if (!printMethodId) return true
     return parent.printMethods.includes(printMethodId)
   })
@@ -122,9 +134,9 @@ export function boardThicknessMm(board) {
 export function styleDefaults(style) {
   const dims = (style && style.defaults) || {}
   return {
-    lengthMm: Number(dims.lengthMm) || 90,
-    widthMm: Number(dims.widthMm) || 55,
-    depthMm: Number(dims.depthMm) || 130,
+    lengthMm: Number(dims.lengthMm ?? 90),
+    widthMm: Number(dims.widthMm ?? 55),
+    depthMm: Number(dims.depthMm ?? 130),
   }
 }
 

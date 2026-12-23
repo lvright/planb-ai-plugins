@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from ocr_utils import build_sketch, build_view_regions, parse_dimension, run_ocr
+from image_to_3d import detect_plate
 
 RESULT = 'IMAGE_CAD_ANALYZE_RESULT '
 
@@ -24,7 +25,7 @@ def emit(payload):
 def read_image(path):
     image = cv2.imread(path, cv2.IMREAD_COLOR)
     if image is None:
-        raise RuntimeError('cannot read image: ' + path)
+        raise RuntimeError('无法读取图片：' + path)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     if float(gray.mean()) < 118.0:
         gray = cv2.bitwise_not(gray)
@@ -33,7 +34,7 @@ def read_image(path):
     if scale < 1.0:
         gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    return image, gray
+    return image, gray, scale
 
 
 def merge_lines(lines, angle_tol=3.5, offset_tol=5.0):
@@ -124,8 +125,13 @@ def graph_from_lines(lines, tolerance=5.0):
 
 
 def analyze(path, remove_text=False):
-    image, gray = read_image(path)
+    image, gray, pixel_scale = read_image(path)
     height, width = gray.shape[:2]
+    try:
+        plate = detect_plate(gray)
+        plate_error = None
+    except (ValueError, cv2.error) as error:
+        plate, plate_error = None, str(error)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     enhanced = clahe.apply(gray)
     blurred = cv2.bilateralFilter(enhanced, 7, 45, 45)
@@ -160,6 +166,10 @@ def analyze(path, remove_text=False):
     parallel, perpendicular = line_constraints(lines)
     graph = graph_from_lines(lines)
     ocr_items, ocr_available = ([], False) if remove_text else run_ocr(path)
+    if pixel_scale != 1:
+        for item in ocr_items:
+            for key in ('x', 'y', 'w', 'h'):
+                item[key] *= pixel_scale
     dimensions = [dim for dim in (parse_dimension(item) for item in ocr_items) if dim is not None][:160]
     view_regions = build_view_regions(ocr_items, width, height, lines, circles, contours)
     sketch = build_sketch(lines, circles, dimensions, parallel, perpendicular)
@@ -175,6 +185,9 @@ def analyze(path, remove_text=False):
         'image': os.path.basename(path),
         'width': width,
         'height': height,
+        'pixelScale': pixel_scale,
+        'plateProfile': plate,
+        'plateError': plate_error,
         'scale': {'known': False, 'unit': 'px', 'note': 'pixel coordinates; calibration required for mm'},
         'lines': lines,
         'circles': circles,
@@ -209,6 +222,10 @@ def write_svg(path, data):
 def write_dxf(path, data):
     import ezdxf
     doc = ezdxf.new('R2010')
+    # 原始线框坐标仍是像素，禁止写成已标定的毫米或米。
+    doc.units = 0
+    for layer in ('WIREFRAME', 'CIRCLES', 'CONTOURS'):
+        doc.layers.add(layer)
     model = doc.modelspace()
     for line in data['lines']:
         model.add_line((line['x1'], -line['y1']), (line['x2'], -line['y2']), dxfattribs={'layer': 'WIREFRAME'})
@@ -221,7 +238,7 @@ def write_dxf(path, data):
 
 def main():
     if len(sys.argv) < 2:
-        emit({'ok': False, 'error': 'missing request path'})
+        emit({'ok': False, 'error': '缺少图片分析请求'})
         return
     request = json.load(open(sys.argv[1], 'r', encoding='utf-8'))
     out_dir = request['outDir']
@@ -234,21 +251,23 @@ def main():
             data, image, edges = analyze(image_path, bool(request.get('removeText')))
             data['view_index'] = index
             views.append(data)
-            prefix = 'view-%d' % (index + 1)
+            prefix = '视图%d' % (index + 1)
             # 保存与坐标同尺度的 Canny 边缘图，供 sketch_features.py 做圆周边缘支撑校验
             # （过滤尺寸线/引线造成的假圆）。像素坐标与该视图的 lines/circles/contours 完全一致。
-            canny_name = prefix + '-canny.png'
+            canny_name = prefix + '-边缘图.png'
             cv2.imwrite(os.path.join(out_dir, canny_name), edges)
             data['canny'] = canny_name
-            write_svg(os.path.join(out_dir, prefix + '-wireframe.svg'), data)
-            write_dxf(os.path.join(out_dir, prefix + '-wireframe.dxf'), data)
-            open(os.path.join(out_dir, prefix + '-sketch.json'), 'w', encoding='utf-8').write(json.dumps(data['sketch'], ensure_ascii=False, indent=2))
+            edges_name = prefix + '-边缘叠加.png'
+            data['edges'] = edges_name
+            write_svg(os.path.join(out_dir, prefix + '-线框轮廓.svg'), data)
+            write_dxf(os.path.join(out_dir, prefix + '-线框轮廓.dxf'), data)
+            open(os.path.join(out_dir, prefix + '-草图数据.json'), 'w', encoding='utf-8').write(json.dumps(data['sketch'], ensure_ascii=False, indent=2))
             overlay = cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR)
             for line in data['lines']:
                 cv2.line(overlay, (int(line['x1']), int(line['y1'])), (int(line['x2']), int(line['y2'])), (40, 170, 255), 1)
             for circle in data['circles']:
                 cv2.circle(overlay, (int(circle['cx']), int(circle['cy'])), int(circle['r']), (60, 80, 240), 1)
-            cv2.imwrite(os.path.join(out_dir, prefix + '-edges.png'), overlay)
+            cv2.imwrite(os.path.join(out_dir, edges_name), overlay)
         except Exception as error:
             warnings.append(str(error))
     result = {
@@ -258,7 +277,7 @@ def main():
         'multiView': len(views) > 1,
         'ocrAvailable': any(view.get('ocr_available') for view in views),
         'dimensionCount': sum(len(view.get('dimensions') or []) for view in views),
-        'note': 'Wireframe + OCR analysis. Dimensions, hidden edges and part boundaries still require user/assembly review.',
+        'note': '线框与文字识别结果；尺寸、隐藏边与零件边界仍需人工或装配复核。',
     }
     open(os.path.join(out_dir, 'analysis.json'), 'w', encoding='utf-8').write(json.dumps(result, ensure_ascii=False, indent=2))
     emit(result)

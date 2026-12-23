@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
 import { useErp, useQuery, useDebounced } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, Input, Kpi,
   LoadingBlock, Modal, PageHeader, Pagination, Progress, RowActions, SearchInput, Section, Select,
@@ -105,15 +106,27 @@ function StepCard(props) {
         <Badge tone={done ? 'success' : 'neutral'}>{done ? '已完成' : '待完成'}</Badge>
       </div>
       <div className="erp-small erp-muted" style={{ marginBottom: 6 }}>{step.hint}</div>
-      <Textarea rows={3} value={content} disabled={!canWrite || busy} onChange={(event) => setContent(event.target.value)} placeholder={'填写' + step.phase_label + '内容…'} />
-      <div className="erp-8d-step-meta">
-        <Field label="责任人"><Input value={owner} disabled={!canWrite || busy} onChange={(event) => setOwner(event.target.value)} placeholder="责任人" /></Field>
-        <Field label="计划完成"><Input type="date" value={dueDate} disabled={!canWrite || busy} onChange={(event) => setDueDate(event.target.value)} /></Field>
-        <Button size="sm" variant="outline" icon="save" busy={saving} disabled={!canWrite || busy} onClick={() => save(undefined)}>保存</Button>
-        <Button size="sm" variant={done ? 'outline' : 'primary'} icon={done ? 'rotate-ccw' : 'check-circle'} busy={saving}
-          disabled={!canWrite || busy || (!done && !String(content).trim())}
-          onClick={() => save(done ? 'pending' : 'done')}>{done ? '重新打开' : '标记完成'}</Button>
-      </div>
+      {canWrite ? (
+        <>
+          <Textarea rows={3} value={content} disabled={busy} onChange={(event) => setContent(event.target.value)} placeholder={'填写' + step.phase_label + '内容…'} />
+          <div className="erp-8d-step-meta">
+            <Field label="责任人"><Input value={owner} disabled={busy} onChange={(event) => setOwner(event.target.value)} placeholder="责任人" /></Field>
+            <Field label="计划完成"><Input type="date" value={dueDate} disabled={busy} onChange={(event) => setDueDate(event.target.value)} /></Field>
+            <Button size="sm" variant="outline" icon="save" busy={saving} disabled={busy} onClick={() => save(undefined)}>保存</Button>
+            <Button size="sm" variant={done ? 'outline' : 'primary'} icon={done ? 'rotate-ccw' : 'check-circle'} busy={saving}
+              disabled={busy || (!done && !String(content).trim())}
+              onClick={() => save(done ? 'pending' : 'done')}>{done ? '重新打开' : '标记完成'}</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="erp-small" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{content || <span className="erp-dim">尚未填写</span>}</div>
+          <div className="erp-8d-step-meta">
+            <span className="erp-small erp-muted">责任人：{owner || '—'}</span>
+            <span className="erp-small erp-muted">计划完成：{dueDate ? date(dueDate) : '—'}</span>
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -164,9 +177,10 @@ export function EightDPrintSheet(props) {
 }
 
 export default function EightDReportsPage() {
-  const { toast, confirm, can, bootstrap } = useErp()
+  const { toast, confirm, bootstrap } = useErp()
   const guard = usePeriodGuard()
-  const canWrite = can('business.write')
+  // 8D 报告不参与会计期间结账，写操作按状态与业务写权限判断
+  const { allow, canWrite } = useActionGate({ closedOf: () => false })
   const lookups = useLookups({ materials: true })
 
   const [tab, setTab] = useState('')
@@ -327,8 +341,13 @@ export default function EightDReportsPage() {
     { key: 'status', title: '状态', width: 64, render: (row) => statusBadge(row) },
   ]
 
-  const detailClosed = detailRow ? detailRow.status === 'closed' : false
-  const detailCancelled = detailRow ? detailRow.status === 'cancelled' : false
+  const canEditReport = Boolean(detailRow && allow({ statuses: ['open', 'in_progress'] }, detailRow))
+  const canReopenReport = Boolean(detailRow && allow({ statuses: ['closed'] }, detailRow))
+  // 关闭前必须 D1-D8 全部完成，未满八步不显示关闭按钮
+  const canCloseReport = Boolean(detailRow && allow({
+    statuses: ['open', 'in_progress'],
+    when: (row) => Number(row.done_count) >= 8,
+  }, detailRow))
   const detailOverdue = detailRow ? detailRow.is_overdue : false
   const nextStep = detailRow && Array.isArray(detailRow.steps)
     ? detailRow.steps.find((step) => step.status !== 'done')
@@ -353,12 +372,12 @@ export default function EightDReportsPage() {
       <PageHeader
         title="8D 报告"
         subtitle="质量问题八步解决法：D1 成立团队 → D8 团队认可关闭，全程留痕并可打印归档"
-        actions={(
+        actions={canWrite ? (
           <>
-            <Button icon="search" onClick={() => setInspectionOpen(true)} disabled={!canWrite}>从检验单发起</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={!canWrite}>新建 8D</Button>
+            <Button icon="search" onClick={() => setInspectionOpen(true)}>从检验单发起</Button>
+            <Button icon="plus" variant="primary" onClick={openCreate}>新建 8D</Button>
           </>
-        )}
+        ) : null}
       />
 
       <div className="erp-kpi-grid is-4" style={{ marginBottom: 12 }}>
@@ -393,7 +412,7 @@ export default function EightDReportsPage() {
           selectedKey={detailId}
           emptyTitle="还没有 8D 报告"
           emptyDescription="可从不合格检验单发起，或手工登记一条质量问题 8D。"
-          emptyAction={<Button size="sm" onClick={() => setInspectionOpen(true)}>从检验单发起</Button>}
+          emptyAction={canWrite ? <Button size="sm" onClick={() => setInspectionOpen(true)}>从检验单发起</Button> : undefined}
         />
         <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />
       </Section>
@@ -407,10 +426,10 @@ export default function EightDReportsPage() {
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
             <Button icon="printer" onClick={() => setPrintData(detailRow)}>打印 8D</Button>
-            {canWrite && !detailClosed && !detailCancelled ? <Button icon="edit" onClick={openEdit}>编辑信息</Button> : null}
-            {canWrite && !detailClosed && !detailCancelled ? <Button icon="x-circle" onClick={cancelReport}>作废</Button> : null}
-            {canWrite && detailClosed ? <Button icon="rotate-ccw" onClick={reopenReport}>重新打开</Button> : null}
-            {canWrite && !detailClosed && !detailCancelled ? <Button icon="check-circle" variant="primary" onClick={closeReport}>关闭 8D</Button> : null}
+            {canEditReport ? <Button icon="edit" onClick={openEdit}>编辑信息</Button> : null}
+            {canEditReport ? <Button icon="x-circle" onClick={cancelReport}>作废</Button> : null}
+            {canReopenReport ? <Button icon="rotate-ccw" onClick={reopenReport}>重新打开</Button> : null}
+            {canCloseReport ? <Button icon="check-circle" variant="primary" onClick={closeReport}>关闭 8D</Button> : null}
           </>
         ) : null}
       >
@@ -432,7 +451,8 @@ export default function EightDReportsPage() {
             <div className="erp-8d-progress-big">
               <Progress value={detailRow.progress} />
               <span className="erp-small erp-muted">{detailRow.done_count}/8 步已完成</span>
-              {!detailClosed && !detailCancelled && nextStep ? (
+              {canEditReport && !canCloseReport ? <span className="erp-small erp-muted">D1-D8 全部完成后可关闭</span> : null}
+              {canEditReport && nextStep ? (
                 <Button size="xs" variant="soft" icon="arrow-right" onClick={focusNextStep}>继续 {nextStep.phase.toUpperCase()}</Button>
               ) : null}
             </div>
@@ -440,7 +460,7 @@ export default function EightDReportsPage() {
             <div className="erp-stack">
               {(detailRow.steps || []).map((step) => (
                 <div key={step.phase} id={'erp-8d-step-' + detailRow.id + '-' + step.phase}>
-                  <StepCard step={step} busy={stepBusy} canWrite={canWrite && !detailClosed && !detailCancelled} onSave={saveStep} />
+                  <StepCard step={step} busy={stepBusy} canWrite={canEditReport} onSave={saveStep} />
                 </div>
               ))}
             </div>
@@ -457,7 +477,7 @@ export default function EightDReportsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)} disabled={formBusy}>取消</Button>
-            <Button variant="primary" busy={formBusy} onClick={saveForm}>{editMode ? '保存修改' : '创建 8D'}</Button>
+            {canWrite ? <Button variant="primary" busy={formBusy} onClick={saveForm}>{editMode ? '保存修改' : '创建 8D'}</Button> : null}
           </>
         )}
       >
@@ -499,7 +519,9 @@ export default function EightDReportsPage() {
             { key: 'material', title: '物料', width: 180, render: (row) => (row.material_code || '') + ' ' + (row.material_name || '') },
             { key: 'qty', title: '不合格', width: 82, align: 'right', render: (row) => qty(row.unqualified_qty) },
             { key: 'inspector', title: '检验员', width: 90, render: (row) => row.inspector || '—' },
-            { key: 'actions', title: '操作', width: 96, render: (row) => <Button size="xs" variant="primary" busy={sourceBusy} onClick={() => createFromInspection(row)}>发起 8D</Button> },
+            { key: 'actions', title: '操作', width: 96, render: (row) => (canWrite
+              ? <Button size="xs" variant="primary" busy={sourceBusy} onClick={() => createFromInspection(row)}>发起 8D</Button>
+              : <span className="erp-dim">—</span>) },
           ]}
           emptyTitle="没有可发起 8D 的检验单"
           emptyDescription="需要先有已完成且判定不合格或让步接收的检验单。"

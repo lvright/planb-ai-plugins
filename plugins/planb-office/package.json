@@ -1,7 +1,7 @@
 {
   "name": "planb-office",
-  "version": "0.2.0",
-  "description": "Office 文档插件：Word/Excel 直接写 OOXML，PowerPoint 使用构建期打包的版式引擎；运行时不装依赖，不需要 Office 或 LibreOffice。",
+  "version": "0.4.0",
+  "description": "Office 文档插件：Word/Excel/PDF 生成与 PowerPoint 内容驱动编排、自由画布和原生编辑；运行时不装依赖，不需要 Office 或 LibreOffice。",
   "main": "host/index.js",
   "type": "commonjs",
   "files": [
@@ -19,6 +19,7 @@
     "docx",
     "xlsx",
     "pptx",
+    "pdf",
     "ooxml"
   ],
   "license": "MIT",

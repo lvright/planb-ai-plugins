@@ -14,7 +14,8 @@ import {
   PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Textarea, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
-import { ApprovalLaunchModal } from './approval-launch.jsx'
+import { useActionGate } from '../../action-visibility.js'
+import { ApprovalLaunchModal, submitApprovalBatch } from './approval-launch.jsx'
 import { ApprovalWorkflowDrawer } from '../../approval-flow.jsx'
 import { date, money, periodLabel, qty, statusLabel } from '../../format.js'
 import {
@@ -88,8 +89,9 @@ function emptyForm(period) {
 }
 
 export default function PurchaseRequisitionsPage() {
-  const { toast, confirm, navigate, refreshBootstrap } = useErp()
+  const { toast, confirm, navigate, refreshBootstrap, currentUser } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed })
   const lookups = useLookups({ materials: true, departments: true, suppliers: true })
 
   const [keyword, setKeyword] = useState('')
@@ -132,6 +134,31 @@ export default function PurchaseRequisitionsPage() {
   const detailApproval = detailApprovalQuery.data && Array.isArray(detailApprovalQuery.data.rows)
     ? (detailApprovalQuery.data.rows[0] || null)
     : null
+  /**
+   * 审批流启用时，submitted 单据以最新审批申请为准：加载中 / 读取失败 / 缺少申请一律按审批中处理，
+   * 避免手工审批、驳回、作废与下推按钮闪现；撤销后无待审批申请，允许重新提交审核。
+   */
+  const pendingOf = (row, latest, loading, error) => {
+    if (!approvalFlowEnabled || !row || row.status !== 'submitted') return false
+    if (loading || error) return true
+    if (!latest) return true
+    return String(latest.status || '') === 'pending'
+  }
+  const rowLatest = (row) => latestById[Number(row && row.id)] || null
+  const rowPending = (row) => pendingOf(row, rowLatest(row), latestQuery.loading, latestQuery.error)
+  const canCreate = canWrite && !guard.currentClosed
+  const canLaunchDraft = (row, pending = rowPending(row)) => allow({ statuses: ['draft'], when: () => !pending }, row)
+  const canRelaunch = (row, latest = rowLatest(row), pending = rowPending(row)) => allow({
+    statuses: ['submitted'],
+    when: () => approvalFlowEnabled && !pending && Boolean(latest) && ['cancelled', 'rejected'].includes(String(latest.status || '')),
+  }, row)
+  const canSubmit = (row, latest, pending) => canLaunchDraft(row, pending) || canRelaunch(row, latest, pending)
+  const canEditDraft = (row, pending = rowPending(row)) => allow({ statuses: ['draft'], when: () => !pending }, row)
+  const canDeleteDraft = (row, pending = rowPending(row)) => allow({ statuses: ['draft'], when: () => !pending }, row)
+  const canCancel = (row, pending = rowPending(row)) => allow({ statuses: ['draft', 'submitted', 'approved'], when: () => !pending }, row)
+  // 手工审批只在未启用审批流时提供；启用审批流后统一在审批中心 / 审批流抽屉处理
+  const canManualApprove = (row, pending = rowPending(row)) => allow({ statuses: ['submitted'], when: () => !approvalFlowEnabled && !pending }, row)
+  const canConvert = (row, pending = rowPending(row)) => allow({ statuses: ['approved'], when: () => !pending }, row)
   const [launchDoc, setLaunchDoc] = useState(null)
   // 就地审批目标：只记单据类型与主键，由审批流抽屉按 /approvals/latest 查询申请
   const [approvalTarget, setApprovalTarget] = useState(null)
@@ -163,6 +190,12 @@ export default function PurchaseRequisitionsPage() {
   /** 审批结论会回写申请单状态，操作后刷新列表、详情、审批进度与顶栏待办角标。 */
   const onApprovalChanged = () => { reloadAll(); refreshBootstrap() }
   const onApprovalCreated = () => { setLaunchDoc(null); reloadAll() }
+
+  /** 提交申请：审批流启用时打开审批申请弹窗，未启用时走宿主手工提交。 */
+  const submitDraft = (row) => {
+    if (approvalFlowEnabled) setLaunchDoc(row)
+    else runAction(row, 'submit', { title: '提交采购申请单', description: '提交后申请单进入待审批状态，不能再修改明细。', confirmText: '提交申请', done: '采购申请单已提交' })
+  }
 
   const openCreate = () => {
     setForm(emptyForm(guard.currentPeriod))
@@ -394,20 +427,20 @@ export default function PurchaseRequisitionsPage() {
     {
       key: 'actions', title: '操作', width: 216, align: 'center',
       render: (row) => {
-        const latest = latestById[Number(row.id)] || null
+        const latest = rowLatest(row)
+        const pending = rowPending(row)
         const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
-        if (approvalFlowEnabled && latest && latest.status === 'pending') items.push({ key: 'approval', label: '查看审批', onClick: () => openApprovalFor(row) })
+        if (approvalFlowEnabled && latest) items.push({ key: 'approval', label: '查看审批', onClick: () => openApprovalFor(row) })
         if (row.status === 'draft') {
-          items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEditRow(row) })
-          items.push({
-            key: 'submit',
-            label: '提交申请',
-            onClick: () => (approvalFlowEnabled ? setLaunchDoc(row) : runAction(row, 'submit', { title: '提交采购申请单', description: '提交后申请单进入待审批状态，不能再修改明细。', confirmText: '提交申请', done: '采购申请单已提交' })),
-          })
-          items.push({ key: 'delete', label: '删除草稿', danger: true, onClick: () => removeRequisition(row) })
-          items.push({ key: 'cancel', label: '作废申请', danger: true, onClick: () => cancelRequisition(row) })
+          if (canEditDraft(row, pending)) items.push({ key: 'edit', label: '编辑草稿', onClick: () => openEditRow(row) })
+          if (canLaunchDraft(row, pending)) items.push({ key: 'submit', label: '提交申请', onClick: () => submitDraft(row) })
+          if (canDeleteDraft(row, pending)) items.push({ key: 'delete', label: '删除草稿', danger: true, onClick: () => removeRequisition(row) })
         }
-        if (row.status === 'submitted' && (!approvalFlowEnabled || !latest)) {
+        // 审批撤销后 submitted 可重新发起审批申请
+        if (canRelaunch(row, latest, pending)) {
+          items.push({ key: 'submit', label: '重新提交审核', onClick: () => submitDraft(row) })
+        }
+        if (canManualApprove(row, pending)) {
           items.push({
             key: 'approve',
             label: '审批通过',
@@ -415,11 +448,10 @@ export default function PurchaseRequisitionsPage() {
           })
           items.push({ key: 'reject', label: '驳回申请', danger: true, onClick: () => openReject(row) })
         }
-        const approvalPending = Boolean(approvalFlowEnabled && latest && latest.status === 'pending')
-        if (row.status === 'approved' || (row.status === 'submitted' && !approvalPending)) {
+        if (canCancel(row, pending)) {
           items.push({ key: 'cancel', label: '作废申请', danger: true, onClick: () => cancelRequisition(row) })
         }
-        if (row.status === 'approved') {
+        if (canConvert(row, pending)) {
           items.push({ key: 'convert', label: '下推采购订单', shortLabel: '下推', onClick: () => openConvert(row) })
         }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
@@ -451,15 +483,44 @@ export default function PurchaseRequisitionsPage() {
     listQuery.reload()
   }
 
+  /** 审批流启用时的批量提交审核：逐张创建审批申请，失败逐条提示原因。 */
+  const runApprovalBatch = async (rowsToRun, helpers) => {
+    const result = await submitApprovalBatch({
+      docType: 'purchase_requisition',
+      docs: rowsToRun,
+      confirm,
+      toast,
+      applicant: (currentUser && (currentUser.display_name || currentUser.username)) || '',
+      remark: '采购申请批量提交审核',
+    })
+    if (!result) return
+    if (helpers && typeof helpers.clear === 'function') helpers.clear()
+    reloadAll()
+  }
+
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const drafts = list.filter((row) => row.status === 'draft')
-    const submitted = list.filter((row) => row.status === 'submitted')
+    const launchables = list.filter((row) => canSubmit(row))
+    const manual = approvalFlowEnabled ? [] : list.filter((row) => canApproveManual(row))
+    const deletable = list.filter((row) => canDeleteDraft(row))
     const items = []
-    if (drafts.length) items.push({ key: 'submit', label: '批量提交 (' + drafts.length + ')', onClick: async () => { await batchAction('submit', drafts, '提交'); helpers.clear() } })
-    if (submitted.length) items.push({ key: 'approve', label: '批量审批 (' + submitted.length + ')', onClick: async () => { await batchAction('approve', submitted, '审批'); helpers.clear() } })
-    if (drafts.length) items.push({ key: 'delete', label: '批量删除 (' + drafts.length + ')', danger: true, onClick: async () => { await batchAction('delete', drafts, '删除'); helpers.clear() } })
+    if (launchables.length) {
+      items.push({
+        key: 'submit',
+        label: approvalFlowEnabled ? '批量提交审核 (' + launchables.length + ')' : '批量提交 (' + launchables.length + ')',
+        onClick: async () => {
+          if (approvalFlowEnabled) await runApprovalBatch(launchables, helpers)
+          else {
+            await batchAction('submit', launchables, '提交')
+            helpers.clear()
+            reloadAll()
+          }
+        },
+      })
+    }
+    if (manual.length) items.push({ key: 'approve', label: '批量审批 (' + manual.length + ')', onClick: async () => { await batchAction('approve', manual, '审批'); helpers.clear(); reloadAll() } })
+    if (deletable.length) items.push({ key: 'delete', label: '批量删除 (' + deletable.length + ')', danger: true, onClick: async () => { await batchAction('delete', deletable, '删除'); helpers.clear(); reloadAll() } })
     return items
   }
 
@@ -467,6 +528,8 @@ export default function PurchaseRequisitionsPage() {
   const detailRow = detail && detail.row ? detail.row : null
   const detailLines = detail && Array.isArray(detail.lines) ? detail.lines : []
   const detailMeta = detailRow ? statusMeta(detailRow.status) : null
+  const detailLatest = detailApproval || rowLatest(detailRow)
+  const detailPending = pendingOf(detailRow, detailLatest, detailApprovalQuery.loading, detailApprovalQuery.error)
 
   return (
     <div>
@@ -476,7 +539,7 @@ export default function PurchaseRequisitionsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} title="新增采购申请单">新增申请单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate} title="新增采购申请单">新增申请单</Button> : null}
           </>
         )}
       />
@@ -523,7 +586,7 @@ export default function PurchaseRequisitionsPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的采购申请单"
           emptyDescription="调整筛选条件，或新建一张申请单，由部门提交、审批后下推采购订单。"
-          emptyAction={<Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增申请单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增申请单</Button> : undefined}
         />
       )}
 
@@ -585,32 +648,21 @@ export default function PurchaseRequisitionsPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            {detailRow.status === 'draft' ? (
-              <>
-                <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button>
-                <Button icon="trash" variant="outline" onClick={() => removeRequisition(detailRow)}>删除</Button>
-                <Button icon="x-circle" variant="outline" onClick={() => cancelRequisition(detailRow)}>作废申请</Button>
-                <Button icon="send" variant="primary" onClick={() => (approvalFlowEnabled ? setLaunchDoc(detailRow) : runAction(detailRow, 'submit', { title: '提交采购申请单', description: '提交后申请单进入待审批状态，不能再修改明细。', confirmText: '提交申请', done: '采购申请单已提交' }))}>提交申请</Button>
-              </>
-            ) : null}
-            {detailRow.status === 'submitted' && approvalFlowEnabled && detailApproval && detailApproval.status === 'pending' ? (
+            {approvalFlowEnabled && detailLatest ? (
               <Button icon="check-circle" onClick={() => openApprovalFor(detailRow)}>查看审批</Button>
             ) : null}
-            {detailRow.status === 'submitted' && (!approvalFlowEnabled || !detailApproval) ? (
+            {canEditDraft(detailRow, detailPending) ? <Button icon="edit" onClick={() => openEdit(detailRow, detailLines)}>编辑草稿</Button> : null}
+            {canDeleteDraft(detailRow, detailPending) ? <Button icon="trash" variant="outline" onClick={() => removeRequisition(detailRow)}>删除</Button> : null}
+            {canLaunchDraft(detailRow, detailPending) ? <Button icon="send" variant="primary" onClick={() => submitDraft(detailRow)}>提交申请</Button> : null}
+            {canRelaunch(detailRow, detailLatest, detailPending) ? <Button icon="send" variant="primary" onClick={() => submitDraft(detailRow)}>重新提交审核</Button> : null}
+            {canManualApprove(detailRow, detailPending) ? (
               <>
                 <Button icon="x-circle" variant="outline" onClick={() => openReject(detailRow)}>驳回</Button>
                 <Button icon="check-circle" variant="primary" onClick={() => runAction(detailRow, 'approve', { title: '审批采购申请单', description: '审批通过后可以下推采购订单草稿。', confirmText: '审批通过', done: '采购申请单已审批通过' })}>审批通过</Button>
               </>
             ) : null}
-            {detailRow.status === 'submitted' && !(approvalFlowEnabled && detailApproval && detailApproval.status === 'pending') ? (
-              <Button icon="x-circle" variant="outline" onClick={() => cancelRequisition(detailRow)}>作废申请</Button>
-            ) : null}
-            {detailRow.status === 'approved' ? (
-              <>
-                <Button icon="x-circle" variant="outline" onClick={() => cancelRequisition(detailRow)}>作废申请</Button>
-                <Button icon="clipboard" variant="primary" onClick={() => openConvert(detailRow)}>下推采购订单…</Button>
-              </>
-            ) : null}
+            {canCancel(detailRow, detailPending) ? <Button icon="x-circle" variant="outline" onClick={() => cancelRequisition(detailRow)}>作废申请</Button> : null}
+            {canConvert(detailRow, detailPending) ? <Button icon="clipboard" variant="primary" onClick={() => openConvert(detailRow)}>下推采购订单…</Button> : null}
             {detailRow.status === 'converted' ? (
               <>
                 <span className="erp-small erp-muted" style={{ marginLeft: 'auto' }}>已生成采购订单：{detailRow.order_number || '—'}</span>
@@ -688,7 +740,9 @@ export default function PurchaseRequisitionsPage() {
         </FormGrid>
       </Modal>
 
-      <ApprovalLaunchModal open={Boolean(launchDoc)} docType="purchase_requisition" doc={launchDoc} onClose={() => setLaunchDoc(null)} onCreated={onApprovalCreated} />
+      <ApprovalLaunchModal open={Boolean(launchDoc)} docType="purchase_requisition" doc={launchDoc}
+        applicant={launchDoc && launchDoc.applicant ? launchDoc.applicant : ''}
+        onClose={() => setLaunchDoc(null)} onCreated={onApprovalCreated} />
 
       <ApprovalWorkflowDrawer
         open={Boolean(approvalTarget)}

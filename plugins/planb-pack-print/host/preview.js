@@ -78,31 +78,37 @@ function copyMesh(mesh) {
   }
 }
 
+export function previewBox(box, spec) {
+  return {
+    style: box.style,
+    styleName: box.styleName,
+    styleCode: box.styleCode,
+    family: box.family,
+    closure: box.closure,
+    tuck: box.tuck,
+    dimensions: box.dimensions,
+    board: box.board,
+    structure: box.structure || null,
+    flat: copyFlat(box.flat),
+    fold: copyFold(box.fold),
+    mesh: spec.family === 'flexible' ? undefined : copyMesh(box.mesh),
+    meshStats: { vertices: box.mesh.vertexCount, triangles: box.mesh.triangleCount, bboxMm: box.mesh.bbox },
+    metrics: box.metrics,
+  }
+}
+
 /** 组装 PackScene。 */
 export function buildScene({ id, name, spec, box, imposition, plan, artifacts, warnings, boundaries }) {
   const scene = {
     schema: SCENE_SCHEMA,
     version: PLUGIN_VERSION,
-    id: String(id || spec.style || 'pack-scheme'),
+    id: String(id || spec.style || '包装方案'),
     name: String(name || spec.styleName || '包装印刷方案'),
     generatedAt: new Date().toISOString(),
     summary: plan.summary,
+    preflight: plan.preflight,
     spec,
-    box: {
-      style: box.style,
-      styleName: box.styleName,
-      styleCode: box.styleCode,
-      family: box.family,
-      closure: box.closure,
-      tuck: box.tuck,
-      dimensions: box.dimensions,
-      board: box.board,
-      structure: box.structure || null,
-      flat: copyFlat(box.flat),
-      fold: copyFold(box.fold),
-      mesh: copyMesh(box.mesh),
-      metrics: box.metrics,
-    },
+    box: previewBox(box, spec),
     imposition,
     printing: plan.printing,
     bom: plan.bom,
@@ -122,7 +128,7 @@ export function buildScene({ id, name, spec, box, imposition, plan, artifacts, w
   }
   const text = JSON.stringify(scene)
   if (Buffer.byteLength(text, 'utf8') > MAX_PREVIEW_BYTES) {
-    throw new Error('PackScene 超过宿主预览上限 2 MB：' + (Buffer.byteLength(text, 'utf8') / 1024).toFixed(0) + ' KB')
+    throw new Error('方案内容超过预览容量上限，请减少拼版候选或图纸数据后重试。')
   }
   return scene
 }

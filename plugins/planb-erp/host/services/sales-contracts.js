@@ -9,6 +9,7 @@ import {
   all, get, int, nextDocumentNumber, nowStamp, periodOfDate, round2, run, text, transaction,
 } from './common.js'
 import { assertDocApprovalBefore } from './approval-flows.js'
+import { assertPeriodOpen } from './voucher.js'
 
 const DEFAULT_TAX_RATE = 13
 const NON_CANCELLED_ORDER = "o.status <> 'cancelled'"
@@ -29,6 +30,12 @@ function mustRow(db, table, id, label) {
   const row = get(db, 'SELECT * FROM ' + table + ' WHERE id = ?', [int(id)])
   if (!row) throw new Error(label + '不存在。')
   return row
+}
+
+/** 审批中的合同不允许改单、删除或激活，必须先撤销审批再操作。 */
+function assertNoPendingApproval(db, docId) {
+  const pending = get(db, "SELECT number FROM approval_requests WHERE doc_type = 'sales_contract' AND doc_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [int(docId)])
+  if (pending) throw new Error('销售合同正在审批中，请先撤销审批再操作。')
 }
 
 function sumBy(list, key) {
@@ -211,7 +218,9 @@ function prepareContract(db, body = {}, existing) {
 function saveContract(db, body, existingId) {
   const existing = existingId ? mustRow(db, 'sales_contracts', existingId, '销售合同') : null
   if (existing && text(existing.status) !== 'draft') throw new Error('只有草稿状态的销售合同可以修改。')
+  if (existing) assertNoPendingApproval(db, existing.id)
   const { payload, lines } = prepareContract(db, body, existing)
+  assertPeriodOpen(db, payload.period)
   if (existingId) {
     const keys = Object.keys(payload)
     transaction(db, () => {
@@ -259,6 +268,8 @@ export function updateSalesContract(db, id, body = {}) {
 export function deleteSalesContract(db, id) {
   const contract = mustRow(db, 'sales_contracts', id, '销售合同')
   if (text(contract.status) !== 'draft') throw new Error('只有草稿状态的销售合同可以删除。')
+  assertPeriodOpen(db, contract.period)
+  assertNoPendingApproval(db, contract.id)
   transaction(db, () => {
     run(db, 'DELETE FROM sales_contract_lines WHERE contract_id = ?', [contract.id])
     run(db, 'DELETE FROM sales_contracts WHERE id = ?', [contract.id])
@@ -274,6 +285,8 @@ export function activateSalesContract(db, id) {
   const contract = mustRow(db, 'sales_contracts', id, '销售合同')
   if (text(contract.status) === 'active') throw new Error('销售合同已激活，不能重复激活。')
   if (text(contract.status) !== 'draft') throw new Error('只有草稿状态的销售合同可以激活。')
+  assertPeriodOpen(db, contract.period)
+  assertNoPendingApproval(db, contract.id)
   const customer = get(db, 'SELECT id FROM customers WHERE id = ?', [int(contract.customer_id)])
   if (!customer) throw new Error('销售合同客户不存在，不能激活。')
   const startDate = text(contract.start_date)
@@ -295,6 +308,7 @@ export function completeSalesContract(db, id) {
   const contract = mustRow(db, 'sales_contracts', id, '销售合同')
   if (text(contract.status) === 'completed') throw new Error('销售合同已完成。')
   if (text(contract.status) !== 'active') throw new Error('只有执行中的销售合同可以标记完成。')
+  assertPeriodOpen(db, contract.period)
   run(db, 'UPDATE sales_contracts SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?',
     ['completed', nowStamp(), nowStamp(), contract.id])
   return { row: getSalesContract(db, contract.id).row }
@@ -307,6 +321,7 @@ export function terminateSalesContract(db, id, reasonInput) {
   if (!reason) throw new Error('终止销售合同必须填写终止理由。')
   if (text(contract.status) === 'terminated') throw new Error('销售合同已终止。')
   if (text(contract.status) === 'draft') throw new Error('草稿销售合同无需终止，可直接删除。')
+  assertPeriodOpen(db, contract.period)
   run(db, 'UPDATE sales_contracts SET status = ?, terminated_at = ?, terminated_reason = ?, updated_at = ? WHERE id = ?',
     ['terminated', nowStamp(), reason, nowStamp(), contract.id])
   return { row: getSalesContract(db, contract.id).row }

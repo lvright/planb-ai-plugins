@@ -138,7 +138,7 @@ export function Drawing2D({ drawings }) {
   const safeSvg = useMemo(() => (active ? sanitizeSvg(active.svg) : ''), [active])
 
   if (sheets.length === 0) {
-    return <EmptyState title="方案未包含 2D 图纸" desc="方案 JSON 的 drawings 字段为空；生成方案时打开 build2d 选项后可查看模具总装图、排样图、凸模固定板/凹模板与零件明细。" />
+    return <EmptyState title="方案未包含二维图纸" desc="方案中没有二维图纸；生成方案时启用出图后可查看模具总装图、排样图、凸模固定板与凹模板、零件明细。" />
   }
 
   const setZoomClamped = (next) => setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next)))
@@ -188,14 +188,14 @@ export function Drawing2D({ drawings }) {
             <div className="fhmold-drawing-note">
               {active.title}
               {active.sheetSize ? ' · ' + active.sheetSize + ' 图幅' : ''}
-              {' · 已过滤脚本与事件属性'}
+              {' · 已通过安全检查'}
             </div>
           </div>
         </div>
       ) : (
         <EmptyState
           title="该图纸无法显示"
-          desc="图纸 SVG 为空，或包含 script / 事件属性等不安全内容，已被清理。可切到其他图纸，或重新生成方案。"
+          desc="图纸内容为空或未通过安全检查，已隐藏显示。可切换其他图纸，或重新生成方案。"
         />
       )}
     </div>

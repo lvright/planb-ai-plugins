@@ -7,7 +7,7 @@
     "模架价格不含开框、导柱孔等加工费用，加工费在工艺与报价模块单列",
     "非标尺寸、加厚板与非标材料需按供应商核价",
     "v2 字段中的 positions 均为绝对模具坐标（mm），原点为模具中心；Z 向由装配板叠推导",
-    "guide/screws/returnPins/supportPillars 的尺寸为公称推荐值：导柱按 GB/T 4169.4、导套按 GB/T 4169.5、回针按 GB/T 4169.3、螺钉按 GB/T 70.1 的公称规则推导",
+    "guide/screws/returnPins/supportPillars 的尺寸为公称推荐值：带头导柱、带头导套、回针分别参照 GB/T 4169.4、4169.3、4169.13，螺钉参照 GB/T 70.1；具体几何需按供应商目录复核",
     "HASCO-A / DME-A 条目为结构公称尺寸参考，code 是系列+尺寸组合的参考标识，不是厂商料号；禁止用于直接下单"
   ],
   "series": [
@@ -287,7 +287,7 @@
             "yMm": -51
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -409,7 +409,7 @@
             "yMm": -28
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 0,
@@ -419,7 +419,7 @@
         "note": "小型模架不设支撑柱"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -602,7 +602,7 @@
             "yMm": -66
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -724,7 +724,7 @@
             "yMm": -37.6
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 0,
@@ -734,7 +734,7 @@
         "note": "小型模架不设支撑柱"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -917,7 +917,7 @@
             "yMm": -70
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -1039,7 +1039,7 @@
             "yMm": -44
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -1058,7 +1058,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -1241,7 +1241,7 @@
             "yMm": -95
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -1363,7 +1363,7 @@
             "yMm": -69
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -1382,7 +1382,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -1565,7 +1565,7 @@
             "yMm": -87.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -1687,7 +1687,7 @@
             "yMm": -53.6
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -1706,7 +1706,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -1889,7 +1889,7 @@
             "yMm": -120
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -2011,7 +2011,7 @@
             "yMm": -94
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -2030,7 +2030,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -2213,7 +2213,7 @@
             "yMm": -112.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -2335,7 +2335,7 @@
             "yMm": -78.6
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -2354,7 +2354,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -2537,7 +2537,7 @@
             "yMm": -112.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -2659,7 +2659,7 @@
             "yMm": -75
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -2678,7 +2678,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -2861,7 +2861,7 @@
             "yMm": -130
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -2983,7 +2983,7 @@
             "yMm": -92.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -3002,7 +3002,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -3185,7 +3185,7 @@
             "yMm": -105
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -3307,7 +3307,7 @@
             "yMm": -58.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -3326,7 +3326,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -3509,7 +3509,7 @@
             "yMm": -130
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -3631,7 +3631,7 @@
             "yMm": -83.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -3650,7 +3650,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -3833,7 +3833,7 @@
             "yMm": -147.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -3955,7 +3955,7 @@
             "yMm": -92
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -3974,7 +3974,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -4157,7 +4157,7 @@
             "yMm": -165
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -4279,7 +4279,7 @@
             "yMm": -108
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -4306,7 +4306,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -4489,7 +4489,7 @@
             "yMm": -225
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -4611,7 +4611,7 @@
             "yMm": -165
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 50,
@@ -4638,7 +4638,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 8,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -4821,7 +4821,7 @@
             "yMm": -95
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -4943,7 +4943,7 @@
             "yMm": -69
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -4962,7 +4962,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -5145,7 +5145,7 @@
             "yMm": -112.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -5267,7 +5267,7 @@
             "yMm": -75
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -5286,7 +5286,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -5469,7 +5469,7 @@
             "yMm": -105
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -5591,7 +5591,7 @@
             "yMm": -58.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -5610,7 +5610,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -5793,7 +5793,7 @@
             "yMm": -130
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -5915,7 +5915,7 @@
             "yMm": -83.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -5934,7 +5934,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -6117,7 +6117,7 @@
             "yMm": -147.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -6239,7 +6239,7 @@
             "yMm": -92
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -6258,7 +6258,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -6441,7 +6441,7 @@
             "yMm": -190
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -6563,7 +6563,7 @@
             "yMm": -124
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 50,
@@ -6590,7 +6590,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 8,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -6773,7 +6773,7 @@
             "yMm": -120
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -6895,7 +6895,7 @@
             "yMm": -94
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -6914,7 +6914,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -7097,7 +7097,7 @@
             "yMm": -112.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -7219,7 +7219,7 @@
             "yMm": -75
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -7238,7 +7238,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -7421,7 +7421,7 @@
             "yMm": -130
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -7543,7 +7543,7 @@
             "yMm": -83.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -7562,7 +7562,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -7745,7 +7745,7 @@
             "yMm": -147.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -7867,7 +7867,7 @@
             "yMm": -92
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -7886,7 +7886,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -8069,7 +8069,7 @@
             "yMm": -165
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -8191,7 +8191,7 @@
             "yMm": -108
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -8218,7 +8218,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -8401,7 +8401,7 @@
             "yMm": -190
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -8523,7 +8523,7 @@
             "yMm": -124
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 50,
@@ -8550,7 +8550,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 8,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -8733,7 +8733,7 @@
             "yMm": -95
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -8855,7 +8855,7 @@
             "yMm": -69
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -8874,7 +8874,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -9057,7 +9057,7 @@
             "yMm": -112.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -9179,7 +9179,7 @@
             "yMm": -75
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -9198,7 +9198,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -9381,7 +9381,7 @@
             "yMm": -105
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -9503,7 +9503,7 @@
             "yMm": -58.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -9522,7 +9522,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -9705,7 +9705,7 @@
             "yMm": -147.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -9827,7 +9827,7 @@
             "yMm": -92
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -9846,7 +9846,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -10029,7 +10029,7 @@
             "yMm": -165
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -10151,7 +10151,7 @@
             "yMm": -108
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -10178,7 +10178,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -10361,7 +10361,7 @@
             "yMm": -190
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -10483,7 +10483,7 @@
             "yMm": -124
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 50,
@@ -10510,7 +10510,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 8,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -10693,7 +10693,7 @@
             "yMm": -70
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -10815,7 +10815,7 @@
             "yMm": -44
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -10834,7 +10834,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -11017,7 +11017,7 @@
             "yMm": -87.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -11139,7 +11139,7 @@
             "yMm": -59
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -11158,7 +11158,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -11341,7 +11341,7 @@
             "yMm": -87.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -11463,7 +11463,7 @@
             "yMm": -50
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -11482,7 +11482,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -11665,7 +11665,7 @@
             "yMm": -105
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -11787,7 +11787,7 @@
             "yMm": -67.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -11806,7 +11806,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -11989,7 +11989,7 @@
             "yMm": -105
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -12111,7 +12111,7 @@
             "yMm": -58.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -12130,7 +12130,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -12313,7 +12313,7 @@
             "yMm": -122.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -12435,7 +12435,7 @@
             "yMm": -76
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -12454,7 +12454,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -12637,7 +12637,7 @@
             "yMm": -122.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -12759,7 +12759,7 @@
             "yMm": -67
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -12778,7 +12778,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -12961,7 +12961,7 @@
             "yMm": -140
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -13083,7 +13083,7 @@
             "yMm": -83
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -13102,7 +13102,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -13285,7 +13285,7 @@
             "yMm": -70
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -13407,7 +13407,7 @@
             "yMm": -44
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -13426,7 +13426,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -13609,7 +13609,7 @@
             "yMm": -87.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -13731,7 +13731,7 @@
             "yMm": -59
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -13750,7 +13750,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -13933,7 +13933,7 @@
             "yMm": -87.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -14055,7 +14055,7 @@
             "yMm": -50
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 25,
@@ -14074,7 +14074,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 4,
         "springOuterDiaMm": 25,
         "springWireDiaMm": 4,
@@ -14257,7 +14257,7 @@
             "yMm": -105
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -14379,7 +14379,7 @@
             "yMm": -67.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -14398,7 +14398,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -14581,7 +14581,7 @@
             "yMm": -105
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -14703,7 +14703,7 @@
             "yMm": -58.5
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -14722,7 +14722,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -14905,7 +14905,7 @@
             "yMm": -122.5
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -15027,7 +15027,7 @@
             "yMm": -76
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 30,
@@ -15046,7 +15046,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 5,
         "springOuterDiaMm": 30,
         "springWireDiaMm": 4.8,
@@ -15229,7 +15229,7 @@
             "yMm": -140
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -15351,7 +15351,7 @@
             "yMm": -92
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -15370,7 +15370,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,
@@ -15553,7 +15553,7 @@
             "yMm": -165
           }
         ],
-        "standard": "GB/T 4169.4-2011 / GB/T 4169.5-2011"
+        "standard": "GB/T 4169.4-2006 / GB/T 4169.3-2006"
       },
       "screws": [
         {
@@ -15675,7 +15675,7 @@
             "yMm": -108
           }
         ],
-        "standard": "GB/T 4169.3-2011"
+        "standard": "GB/T 4169.13-2006"
       },
       "supportPillars": {
         "diaMm": 40,
@@ -15702,7 +15702,7 @@
         "standard": "厂标（参考）"
       },
       "ejector": {
-        "ejectorPinStd": "GB/T 4169.1-2011",
+        "ejectorPinStd": "GB/T 4169.1-2006",
         "ejectorPinDiaMm": 6,
         "springOuterDiaMm": 40,
         "springWireDiaMm": 6.4,

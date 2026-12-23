@@ -2,7 +2,8 @@
  * 应收单：客户应收单据查询、手工开单、逾期跟踪与导出。
  *
  * 列表由 /ar/receivables 驱动，服务端在筛选条件下同时返回金额汇总；
- * 手工应收单按价税合计入账并立即生成凭证，已结账期间禁止开单。
+ * 手工应收单按价税合计入账并立即生成凭证。新增开单按业务写权限与当前期间开放状态
+ * 直接隐藏；详情「去登记收款」另需余额未结清、出纳权限且无未过账收款草稿。
  */
 import { useState } from 'react'
 import { useFocusDetail } from '../../focus.js'
@@ -15,6 +16,7 @@ import {
 import { FinanceReportActions, listModelOf } from '../../finance-report.jsx'
 import { Icon } from '../../icons.jsx'
 import { date, money, periodLabel, statusLabel, today } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const STATUS_OPTIONS = ['open', 'partial', 'settled', 'overdue'].map((value) => ({
   value,
@@ -82,9 +84,13 @@ function downloadCsv(filename, headers, lines) {
 
 export default function ReceivablesPage() {
   const { bootstrap, currentPeriod, toast, refreshBootstrap, navigate } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.business })
+  const canBusiness = canPermission(ACTION_PERMISSIONS.business)
+  const canCash = canPermission(ACTION_PERMISSIONS.cash)
   const company = (bootstrap && bootstrap.company) || {}
   const periodStatus = periodMapOf(bootstrap && bootstrap.periods)
   const currentClosed = (periodStatus.get(currentPeriod) || 'open') === 'closed'
+  const canCreate = canBusiness && !currentClosed
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -123,6 +129,7 @@ export default function ReceivablesPage() {
   const changeFilter = (setter) => (value) => { setter(value); setPage(1) }
 
   const openCreate = () => {
+    if (!canCreate) return
     const inCurrent = today().slice(0, 7) === currentPeriod
     setForm({
       customer_id: '', date: inCurrent ? today() : (currentPeriod ? currentPeriod + '-01' : today()),
@@ -264,6 +271,15 @@ export default function ReceivablesPage() {
 
   const detailRow = detail && detail.row ? detail.row : null
   const detailCustomer = detail && detail.customer ? detail.customer : null
+  const detailDraftCount = detail ? Number(detail.open_draft_count) || 0 : 0
+  // 登记收款按出纳权限、当前期间开放、余额未结清与无未过账收款草稿判定
+  const canRegisterReceipt = Boolean(detailRow) && canCash && !currentClosed
+    && Number(detailRow.balance) > 0.004 && detailDraftCount === 0
+  const registerHint = !detailRow ? ''
+    : !canCash ? '当前账号无出纳权限，无法登记收款'
+      : currentClosed ? '当前期间已结账，暂不能登记收款'
+        : detailDraftCount > 0 ? '该应收单已有未过账的收款草稿，请先在收款单过账'
+          : ''
 
   return (
     <div>
@@ -273,20 +289,20 @@ export default function ReceivablesPage() {
         actions={(
           <>
             <FinanceReportActions title="应收单列表" period={currentPeriod} orientation="landscape" disabled={!rows.length} filename={'应收单列表-' + currentPeriod}  fetchModel={fetchReportModel} />
-            <Button
-              icon="plus"
-              variant="primary"
-              onClick={openCreate}
-              disabled={currentClosed}
-              title={currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新增应收单' : '新增手工应收单'}
-            >新增应收单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate}>新增应收单</Button> : null}
           </>
         )}
       />
       {currentClosed ? (
         <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}>
           <Icon name="lock" size={14} />
-          <span>当前期间 {currentPeriod} 已结账，新增应收单等写操作已禁用；请在顶部期间菜单切换到开放期间。</span>
+          <span>当前期间 {currentPeriod} 已结账，新增应收单已隐藏；请在顶部期间菜单切换到开放期间。</span>
+        </div>
+      ) : null}
+      {!canBusiness ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，新增应收单已隐藏，仅可查看与导出。</span>
         </div>
       ) : null}
 
@@ -332,7 +348,7 @@ export default function ReceivablesPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的应收单"
           emptyDescription="调整筛选条件，或为已开票未收款业务补录一张手工应收单。"
-          emptyAction={currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增应收单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增应收单</Button> : undefined}
         />
       )}
 
@@ -344,7 +360,7 @@ export default function ReceivablesPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeCreate} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy} disabled={formPeriodClosed}>保存并生成凭证</Button>
+            {canCreate && !formPeriodClosed ? <Button variant="primary" onClick={save} busy={busy}>保存并生成凭证</Button> : null}
           </>
         )}
       >
@@ -394,9 +410,13 @@ export default function ReceivablesPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            {detailRow && Number(detailRow.balance) > 0.004 ? (
+            {detailRow && Number(detailRow.balance) <= 0.004 ? (
+              <span className="erp-small erp-muted" style={{ marginLeft: 'auto' }}>该应收单已结清，无需登记收款</span>
+            ) : canRegisterReceipt ? (
               <Button icon="download" onClick={() => { setDetailId(0); navigate('receipts') }}>去登记收款</Button>
-            ) : detailRow ? <span className="erp-small erp-muted" style={{ marginLeft: 'auto' }}>该应收单已结清，无需登记收款</span> : null}
+            ) : detailRow ? (
+              <span className="erp-small erp-muted" style={{ marginLeft: 'auto' }}>{registerHint}</span>
+            ) : null}
           </>
         )}
       >

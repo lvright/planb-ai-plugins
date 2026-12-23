@@ -140,7 +140,7 @@ def main():
     with open(os.path.join(output_dir, "dxf-bom.json"), "w", encoding="utf-8") as handle:
         json.dump(result["bom"], handle, ensure_ascii=False, indent=2)
 
-    lines = ["# DWG/DXF 图纸集审计", "", "- 目录：`" + result["folder"] + "`", "- 文件：%d | 解析成功：%d" % (summary["files"], summary["parsed"])]
+    lines = ["# 图纸集审计报告", "", "- 目录：`" + result["folder"] + "`", "- 文件：%d | 解析成功：%d" % (summary["files"], summary["parsed"])]
     if primary:
         lines += ["- 主 BOM：%s（机械件 %d / 外购 %d）" % (primary["file"], len(mechanical), len(purchased)),
                   "- 有图：%d / 机械件 %d；缺图：%d" % (summary["withDrawings"], len(mechanical), len(missing))]
@@ -169,7 +169,7 @@ def main():
     lines.append("## 文件")
     for sheet in sheets:
         if not sheet.get("ok"):
-            lines.append("- " + sheet["file"] + "：失败 " + str(sheet.get("error"))[:120])
+            lines.append("- " + sheet["file"] + "：读取失败，请检查图纸文件是否完整")
         else:
             title = sheet.get("title") or {}
             profile_note = ""
@@ -178,7 +178,7 @@ def main():
                     len(sheet["degradedProfiles"]), (sheet.get("profiles") or {}).get("total", 0))
             lines.append("- %s | 图号 %s | 名称 %s | 视图 %d | BOM %d%s" % (
                 sheet["file"], title.get("number") or "-", title.get("name") or "-", sheet.get("views") or 0, len(sheet.get("bom") or []), profile_note))
-    with open(os.path.join(output_dir, "dxf-audit.md"), "w", encoding="utf-8") as handle:
+    with open(os.path.join(output_dir, "图纸集审计报告.md"), "w", encoding="utf-8") as handle:
         handle.write("\n".join(lines))
     print(MARKER + json.dumps({"ok": True, "summary": summary, "outputDir": output_dir}, ensure_ascii=False))
 
@@ -187,5 +187,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print(MARKER + json.dumps({"ok": False, "error": str(exc), "trace": traceback.format_exc(limit=3)}, ensure_ascii=False))
+        print(MARKER + json.dumps({"ok": False, "error": '图纸集审计未完成，请检查图纸文件是否完整可读。'}, ensure_ascii=False))
         sys.exit(1)

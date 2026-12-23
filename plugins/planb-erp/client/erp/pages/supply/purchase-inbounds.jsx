@@ -13,12 +13,13 @@ import {
   PageHeader, Pagination, RowActions, SearchInput, Select, StatusBadge, Tabs, Toolbar,
 } from '../../ui.jsx'
 import { Icon } from '../../icons.jsx'
+import { useActionGate } from '../../action-visibility.js'
 import { DocumentPrintModal } from '../../doc-print.jsx'
 import { DocumentPickerField } from '../../document-picker.jsx'
 import { date, money, periodLabel, qty, statusLabel } from '../../format.js'
 import {
   ClosedPeriodNotice, LinesTable, LinesTotal, defaultDateOf, downloadCsv, labelOptions,
-  newLine, recalcStockLines, sumOf, useLookups, usePeriodGuard,
+  newLine, recalcStockLines, sumOf, todayText, useLookups, usePeriodGuard,
 } from './kit.jsx'
 
 const STATUS_TABS = [
@@ -92,7 +93,21 @@ const sourceSummaryOf = (row) => [row.number, row.supplier_short_name || row.sup
 export default function PurchaseInboundsPage() {
   const { currentPeriod, toast, confirm, refreshBootstrap, currentUser } = useErp()
   const guard = usePeriodGuard()
+  const { allow, canWrite } = useActionGate({ closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed })
   const lookups = useLookups({ suppliers: true, materials: true, warehouses: true })
+  const canCreate = canWrite && !guard.currentClosed
+  // 关联采购订单关闭后不能过账；已被发票冲暂估的入库单不能作废，均由宿主返回字段判定
+  const orderPostable = (row) => !row || !row.order_id || row.order_status === undefined || row.order_status === 'confirmed'
+  const voidable = (row) => Boolean(row) && row.voidable !== 0 && row.voidable !== false
+  const canPost = (row) => allow({ statuses: ['draft'], when: orderPostable }, row)
+  const canDelete = (row) => allow({ statuses: ['draft'] }, row)
+  const canVoid = (row) => allow({ statuses: ['posted'], when: voidable }, row)
+  // 报检由宿主按当天所属期间校验期间，因此这里按「当前期间 + 当天期间」开放与写权限判断
+  const inspectionClosed = guard.currentClosed || guard.isClosed(todayText().slice(0, 7))
+  const canInspect = (row) => allow({
+    statuses: ['draft', 'posted'],
+    when: (item) => (item.inspection_status || 'none') !== 'pending',
+  }, row, { closed: inspectionClosed })
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -296,12 +311,13 @@ export default function PurchaseInboundsPage() {
   const batchActions = (selectedRows, helpers) => {
     const list = Array.isArray(selectedRows) ? selectedRows : []
     if (!list.length) return []
-    const drafts = list.filter((row) => row.status === 'draft' && !guard.isClosed(row.period))
-    const posted = list.filter((row) => row.status === 'posted' && !guard.isClosed(row.period))
+    const postable = list.filter(canPost)
+    const deletable = list.filter(canDelete)
+    const posted = list.filter(canVoid)
     const items = []
-    if (drafts.length) items.push({ key: 'post', label: '批量过账 (' + drafts.length + ')', onClick: async () => { if (await batchAction('post', drafts, '过账')) helpers.clear() } })
+    if (postable.length) items.push({ key: 'post', label: '批量过账 (' + postable.length + ')', onClick: async () => { if (await batchAction('post', postable, '过账')) helpers.clear() } })
     if (posted.length) items.push({ key: 'void', label: '批量作废 (' + posted.length + ')', danger: true, onClick: async () => { if (await batchAction('void', posted, '作废')) helpers.clear() } })
-    if (drafts.length) items.push({ key: 'delete', label: '批量删除 (' + drafts.length + ')', danger: true, onClick: async () => { if (await batchAction('delete', drafts, '删除草稿')) helpers.clear() } })
+    if (deletable.length) items.push({ key: 'delete', label: '批量删除 (' + deletable.length + ')', danger: true, onClick: async () => { if (await batchAction('delete', deletable, '删除草稿')) helpers.clear() } })
     return items
   }
 
@@ -328,40 +344,16 @@ export default function PurchaseInboundsPage() {
     {
       key: 'actions', title: '操作', width: 170, align: 'center',
       render: (row) => {
-        const closed = guard.isClosed(row.period)
         const items = [
           { key: 'view', icon: 'eye', label: '查看详情', onClick: () => setDetailId(row.id) },
           { key: 'print', icon: 'printer', label: '打印', onClick: () => setPrintId(row.id) },
         ]
         // 已存在待检单时禁止重复报检；已入库、已过账的单据仍可补报来料检验
-        if ((row.inspection_status || 'none') !== 'pending') {
-          items.push({
-            key: 'inspect', icon: 'shield', label: guard.currentClosed ? '期间已结账' : '报检',
-            disabled: guard.currentClosed,
-            onClick: () => reportInspection(row),
-          })
-        }
-        if (row.status === 'draft') {
-          items.push({
-            key: 'post', icon: 'check',
-            label: closed ? row.period + ' 期间已结账，不能过账' : '过账',
-            disabled: closed,
-            onClick: () => runAction(row, 'post'),
-          })
-          items.push({
-            key: 'delete', icon: 'trash', danger: true,
-            label: closed ? row.period + ' 期间已结账，不能删除' : '删除草稿',
-            disabled: closed,
-            onClick: () => removeRow(row),
-          })
-        }
-        if (row.status === 'posted') {
-          items.push({
-            key: 'void', icon: 'rotate-ccw', danger: true,
-            label: closed ? row.period + ' 期间已结账，不能作废' : '作废',
-            disabled: closed,
-            onClick: () => runAction(row, 'void'),
-          })
+        if (canInspect(row)) items.push({ key: 'inspect', icon: 'shield', label: '报检', onClick: () => reportInspection(row) })
+        if (canPost(row)) items.push({ key: 'post', icon: 'check', label: '过账', onClick: () => runAction(row, 'post') })
+        if (canDelete(row)) items.push({ key: 'delete', icon: 'trash', danger: true, label: '删除草稿', onClick: () => removeRow(row) })
+        if (canVoid(row)) {
+          items.push({ key: 'void', icon: 'rotate-ccw', danger: true, label: '作废', onClick: () => runAction(row, 'void') })
         }
         return <div onClick={(event) => event.stopPropagation()}><RowActions items={items} /></div>
       },
@@ -381,8 +373,7 @@ export default function PurchaseInboundsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed}
-              title={guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新增采购入库单' : '新增采购入库单'}>新增入库单</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate} title="新增采购入库单">新增入库单</Button> : null}
           </>
         )}
       />
@@ -430,7 +421,7 @@ export default function PurchaseInboundsPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的采购入库单"
           emptyDescription="从已确认采购订单选单带入待收入库数量；保存后核对到货价再过账。"
-          emptyAction={guard.currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增入库单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增入库单</Button> : undefined}
         />
       )}
 
@@ -510,17 +501,12 @@ export default function PurchaseInboundsPage() {
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
             <Button icon="printer" onClick={() => setPrintId(detailRow.id)}>打印</Button>
-            {(detailRow.inspection_status || 'none') !== 'pending' ? (
-              <Button icon="shield" onClick={() => reportInspection(detailRow)} disabled={guard.currentClosed}
-                title={guard.currentClosed ? '当前期间已结账，不能报检' : '按入库明细生成来料检验单'}>报检</Button>
+            {canInspect(detailRow) ? (
+              <Button icon="shield" onClick={() => reportInspection(detailRow)} title="按入库明细生成来料检验单">报检</Button>
             ) : null}
-            {detailRow.status === 'draft' && !detailClosed ? (
-              <>
-                <Button icon="trash" variant="outline" onClick={() => removeRow(detailRow)}>删除</Button>
-                <Button icon="check-circle" variant="primary" onClick={() => runAction(detailRow, 'post')}>过账</Button>
-              </>
-            ) : null}
-            {detailRow.status === 'posted' && !detailClosed ? (
+            {canDelete(detailRow) ? <Button icon="trash" variant="outline" onClick={() => removeRow(detailRow)}>删除</Button> : null}
+            {canPost(detailRow) ? <Button icon="check-circle" variant="primary" onClick={() => runAction(detailRow, 'post')}>过账</Button> : null}
+            {canVoid(detailRow) ? (
               <Button icon="rotate-ccw" variant="warning" onClick={() => runAction(detailRow, 'void')}>作废</Button>
             ) : null}
           </>

@@ -9,6 +9,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
 import { useQuery, useErp, useDebounced } from '../../hooks.js'
+import { useActionGate } from '../../action-visibility.js'
 import {
   Badge, Button, DataTable, DescriptionList, Drawer, ErrorBlock, Field, FormGrid, Input,
   PageHeader, Pagination, RowActions, SearchInput, Select, Tabs, Toolbar,
@@ -91,9 +92,13 @@ function stopClick(event) {
 }
 
 export default function QualityDispositionsPage() {
-  const { currentPeriod, toast, confirm, can } = useErp()
+  const { currentPeriod, toast, confirm } = useErp()
   const guard = usePeriodGuard()
-  const canWrite = can('business.write')
+  // 写操作统一按状态 + 权限 + 期间判断：不满足条件的按钮直接不渲染
+  const { allow } = useActionGate({
+    closedOf: (row) => guard.isClosed(row && row.period) || guard.currentClosed,
+  })
+  const canCreate = allow({}, null)
 
   const [tab, setTab] = useState('')
   const [keyword, setKeyword] = useState('')
@@ -164,6 +169,8 @@ export default function QualityDispositionsPage() {
   useEffect(() => {
     const data = takePrefill()
     if (!data) return
+    // 无写权限或当前期间已结账时不自动打开新建抽屉，避免绕过新建入口
+    if (!canCreate) return
     setPrefillId(data.inspection_id)
     setForm({
       inspection_id: String(data.inspection_id), disposition: 'rework', qty: '',
@@ -212,6 +219,8 @@ export default function QualityDispositionsPage() {
   }
 
   const formClosed = Boolean(form && form.date) && guard.isClosed(String(form.date).slice(0, 7))
+  // 表单保存与新建同口径：无写权限或期间已结账时不显示保存按钮
+  const canSaveForm = Boolean(form && allow({}, { period: String(form.date || '').slice(0, 7) }))
 
   const save = async () => {
     if (!form.inspection_id) { setFormError('请选择需要处置的检验单。'); return }
@@ -308,11 +317,10 @@ export default function QualityDispositionsPage() {
   }
 
   const rowActions = (row) => {
-    const closed = guard.isClosed(row.period) || guard.currentClosed || !canWrite
     const items = [{ key: 'view', label: '查看详情', onClick: () => setDetailId(row.id) }]
-    if (row.status === 'draft') {
-      items.push({ key: 'post', label: '提交处置', disabled: closed, onClick: () => runPost(row) })
-      items.push({ key: 'cancel', label: '作废', danger: true, disabled: closed, onClick: () => runCancel(row) })
+    if (allow({ statuses: ['draft'] }, row)) {
+      items.push({ key: 'post', label: '提交处置', onClick: () => runPost(row) })
+      items.push({ key: 'cancel', label: '作废', danger: true, onClick: () => runCancel(row) })
     }
     return items
   }
@@ -347,6 +355,7 @@ export default function QualityDispositionsPage() {
   const detailRow = detail && detail.row ? detail.row : null
   const detailInspection = detail && detail.inspection ? detail.inspection : null
   const detailClosed = detailRow ? (guard.isClosed(detailRow.period) || guard.currentClosed) : false
+  const canEditDraft = Boolean(detailRow && allow({ statuses: ['draft'] }, detailRow))
 
   return (
     <div>
@@ -357,9 +366,7 @@ export default function QualityDispositionsPage() {
         actions={(
           <>
             <Button icon="download" onClick={exportCsv}>导出 CSV</Button>
-            <Button icon="plus" variant="primary" onClick={openCreate} disabled={guard.currentClosed || !canWrite}
-              title={!canWrite ? '当前操作员没有业务单据写权限'
-                : (guard.currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能新建不良处置' : '新建不良处置')}>新建不良处置</Button>
+            {canCreate ? <Button icon="plus" variant="primary" onClick={openCreate}>新建不良处置</Button> : null}
           </>
         )}
       />
@@ -403,7 +410,7 @@ export default function QualityDispositionsPage() {
             onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的不良处置单"
           emptyDescription="对已完成检验且仍有不合格数量的检验单登记处置；报废提交时会自动扣减库存。"
-          emptyAction={guard.currentClosed || !canWrite ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建不良处置</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新建不良处置</Button> : undefined}
         />
       )}
 
@@ -415,7 +422,7 @@ export default function QualityDispositionsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy} disabled={formClosed}>保存草稿</Button>
+            {canSaveForm ? <Button variant="primary" onClick={save} busy={busy}>保存草稿</Button> : null}
           </>
         )}
       >
@@ -467,7 +474,7 @@ export default function QualityDispositionsPage() {
         footer={detailRow ? (
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
-            {detailRow.status === 'draft' && !detailClosed && canWrite ? (
+            {canEditDraft ? (
               <>
                 <Button icon="archive" variant="danger" onClick={() => runCancel(detailRow)}>作废</Button>
                 <Button icon="check-circle" variant="primary" onClick={() => runPost(detailRow)}>提交处置</Button>

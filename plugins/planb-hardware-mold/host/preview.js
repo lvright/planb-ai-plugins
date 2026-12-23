@@ -214,6 +214,12 @@ function costSlice(cost) {
   }
 }
 
+// 只移除路径指令两侧的空格，保留独立面法线、全部坐标和原始图纸文件。
+export function compactDrawing(svg) {
+  return String(svg || '').replace(/ d="([^"]*)"/g, (attr, path) =>
+    ' d="' + path.replace(/\s*([MLHVZ])\s*/g, '$1') + '"')
+}
+
 function drawingsSlice(drawings) {
   const out = []
   for (const sheet of Array.isArray(drawings) ? drawings : []) {
@@ -224,7 +230,7 @@ function drawingsSlice(drawings) {
       sheetSize: String(sheet.sheetSize || 'A2'),
       widthMm: Number(sheet.widthMm) || 594,
       heightMm: Number(sheet.heightMm) || 420,
-      svg: sheet.svg,
+      svg: compactDrawing(sheet.svg),
     })
   }
   return out
@@ -448,7 +454,7 @@ export function buildPreview(input) {
   }
 
   if (bytes > MAX_PREVIEW_BYTES && preview.drawings.length > 1) {
-    warnings.push('预览体积超过 2 MB：2D 预览只内嵌总装图，其余图纸以 drawings/ 下的 DXF/SVG 文件为准')
+    warnings.push('预览体积超过 2 MB：二维预览只内嵌总装图，其余图纸以图纸目录下的二维图纸文件为准')
     preview = { ...preview, drawings: preview.drawings.slice(0, 1) }
     bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
   }
@@ -463,7 +469,7 @@ export function buildPreview(input) {
   }
 
   if (bytes > MAX_PREVIEW_BYTES && preview.process.length > 30) {
-    warnings.push('预览体积超过 2 MB：工艺表只内嵌前 30 道工序，完整工艺见 process.csv')
+    warnings.push('预览体积超过 2 MB：工艺表只内嵌前 30 道工序，完整工艺见工艺路线')
     preview = { ...preview, process: preview.process.slice(0, 30) }
     bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
   }

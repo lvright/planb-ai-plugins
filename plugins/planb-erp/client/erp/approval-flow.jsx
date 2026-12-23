@@ -14,6 +14,7 @@ import {
 } from './ui.jsx'
 import { Icon } from './icons.jsx'
 import { dateTime, money, roleLabel, statusLabel } from './format.js'
+import { ACTION_PERMISSIONS, usePermission } from './action-visibility.js'
 import { DocumentDetailPanel } from './document-detail.jsx'
 import { APPROVAL_STATUS_META, DOC_TYPE_LABELS, approvalStatusMeta } from './pages/supply/approval-launch.jsx'
 
@@ -44,15 +45,15 @@ const NODE_COLORS = {
   skipped: 'var(--ink-4)',
 }
 
-function nameOf(user) {
+/** 申请人匹配与宿主 isSamePerson 同口径：同时比对显示名与登录名。 */
+function samePerson(applicant, user) {
+  const target = String(applicant || '').trim().toLowerCase()
+  if (!target) return false
   const source = user && typeof user === 'object' ? user : {}
-  return String(source.display_name || source.username || '').trim()
-}
-
-function samePerson(left, right) {
-  const a = String(left || '').trim().toLowerCase()
-  const b = String(right || '').trim().toLowerCase()
-  return Boolean(a) && a === b
+  return [source.display_name, source.username]
+    .map((value) => String(value || '').trim().toLowerCase())
+    .filter(Boolean)
+    .includes(target)
 }
 
 function docLabelOf(row, fallback) {
@@ -112,11 +113,11 @@ export function useApprovalRequest(options = {}) {
 
 /**
  * 当前操作员对审批单的可执行动作：与宿主 assertDecidable 同口径。
- * 返回 canApprove / canCancel 与不可审批原因，页面据此禁用或提示。
+ * 返回 canApprove / canCancel 与不可审批原因，页面据此隐藏按钮或提示。
  */
 export function useApprovalActions(row) {
-  const { currentUser, role, can } = useErp()
-  const operator = nameOf(currentUser)
+  const { currentUser, role } = useErp()
+  const canWrite = usePermission(ACTION_PERMISSIONS.business)
   return useMemo(() => {
     if (!row) {
       return { canApprove: false, canCancel: false, reason: '该单据还没有提交审批' }
@@ -124,17 +125,19 @@ export function useApprovalActions(row) {
     if (row.status !== 'pending') {
       return { canApprove: false, canCancel: false, reason: '审批状态为「' + statusMeta(row.status).label + '」，无需处理' }
     }
-    const canWrite = typeof can === 'function' ? can('business.write') : true
+    const isApplicant = samePerson(row.applicant, currentUser)
+    // 撤销条件与宿主 cancelApprovalRequest 一致：待审批且申请人本人或管理员；写接口仍需业务单据写权限。
+    const canCancel = canWrite && (role === 'admin' || isApplicant)
     if (!canWrite) return { canApprove: false, canCancel: false, reason: '当前操作员没有业务单据写权限' }
-    if (role !== 'admin' && samePerson(row.applicant, operator)) {
-      return { canApprove: false, canCancel: Boolean(role === 'admin') || samePerson(row.applicant, operator), reason: '申请由本人提交，需由其他审批人处理' }
+    if (role !== 'admin' && isApplicant) {
+      return { canApprove: false, canCancel, reason: '申请由本人提交，需由其他审批人处理' }
     }
     const assignedUserId = Number(row.assigned_user_id) || 0
     if (assignedUserId) {
       const sameUser = Number(currentUser && currentUser.id) === assignedUserId
       return {
         canApprove: sameUser,
-        canCancel: true,
+        canCancel,
         reason: sameUser ? '' : '当前节点由指定审批人「' + (row.assigned_label || '—') + '」处理',
       }
     }
@@ -142,10 +145,10 @@ export function useApprovalActions(row) {
     const canApprove = role === 'admin' || (assignedRole && role === assignedRole)
     return {
       canApprove,
-      canCancel: true,
+      canCancel,
       reason: canApprove ? '' : '当前节点需「' + roleLabel(assignedRole) + '」审批',
     }
-  }, [row, currentUser, role, can, operator])
+  }, [row, currentUser, role, canWrite])
 }
 
 /** 审批流程进度条：节点圆点 + 连线 + 当前节点高亮，详情与抽屉共用。 */

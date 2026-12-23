@@ -21,6 +21,14 @@ import re
 import sys
 import time
 import traceback
+from pathlib import Path
+
+DRAWING_DIR = Path(__file__).resolve().parents[3] / "planb-cadquery" / "host" / "drawing"
+if (DRAWING_DIR / "engineering_fits.py").is_file():
+    sys.path.insert(0, str(DRAWING_DIR))
+    import engineering_fits
+else:
+    engineering_fits = None
 
 try:
     import hmold_detail as detail_lib
@@ -458,25 +466,40 @@ def product_openings_of(analysis):
 
 def expand_outline(points, distance):
     """
-    轮廓外扩（按包围盒各向异性缩放）：径向放大在细长件上会让长边间隙趋近 0，
-    使落料凸模与凹模刃口只剩 0.01 mm 的假接触；按 X/Y 半长分别缩放可保证各边都外扩 distance
+    按轮廓各边的法线等距偏移，正值外放、负值内缩
     """
-    if distance <= 0 or not points:
-        return [[finite_number(point[0]), finite_number(point[1])] for point in points]
-    bounds = polygon_bounds(points)
-    width = max(0.1, bounds[2] - bounds[0])
-    height = max(0.1, bounds[3] - bounds[1])
-    center_x = (bounds[0] + bounds[2]) / 2.0
-    center_y = (bounds[1] + bounds[3]) / 2.0
-    scale_x = 1.0 + 2.0 * distance / width
-    scale_y = 1.0 + 2.0 * distance / height
-    expanded = []
-    for point in points:
-        x = finite_number(point[0])
-        y = finite_number(point[1])
-        expanded.append([round_number(center_x + (x - center_x) * scale_x, 4),
-                         round_number(center_y + (y - center_y) * scale_y, 4)])
-    return expanded
+    if len(points or []) < 3:
+        raise AssemblyError("冲裁轮廓至少需要三个有效顶点")
+    coords = [(float(p[0]), float(p[1])) for p in points]
+    if any(not all(map(math.isfinite, p)) for p in coords):
+        raise AssemblyError("冲裁轮廓坐标包含非有限值")
+    try:
+        from shapely.geometry import Polygon
+    except ImportError:
+        import cadquery as cq
+        wire = cq.Workplane("XY").polyline(coords).close().val()
+        loops = wire.offset2D(distance, kind="intersection")
+        if len(loops) != 1 or not loops[0].isValid() or not loops[0].IsClosed():
+            raise AssemblyError("轮廓等距偏移后不闭合或分裂，请复核最小筋宽")
+        from OCP.BRepTools import BRepTools_WireExplorer
+        from OCP.BRep import BRep_Tool
+        cursor = BRepTools_WireExplorer(loops[0].wrapped)
+        output = []
+        while cursor.More():
+            point = BRep_Tool.Pnt_s(cursor.CurrentVertex())
+            output.append((point.X(), point.Y()))
+            cursor.Next()
+    else:
+        source = Polygon(coords)
+        if not source.is_valid or source.area <= 1e-8:
+            raise AssemblyError("冲裁轮廓自交或退化，无法确定刃口间隙")
+        offset = source.buffer(distance, join_style=2, mitre_limit=5)
+        if offset.is_empty or offset.geom_type != "Polygon" or offset.interiors or not offset.is_valid:
+            raise AssemblyError("偏移 %.4g mm 后轮廓分裂、产生孤岛或退化，请检查最小筋宽" % distance)
+        output = list(offset.exterior.coords)[:-1]
+    if len(output) < 3 or (abs(polygon_area(output)) - abs(polygon_area(coords))) * distance <= 0:
+        raise AssemblyError("冲裁轮廓偏移方向异常或尺寸退化")
+    return [[round_number(x, 6), round_number(y, 6)] for x, y in output]
 
 
 def polygon_bounds(points):
@@ -682,34 +705,38 @@ def build_machining_plan(design, analysis, options, warnings):
     guide_holes = [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                     "diameterMm": round_number(guide_diameter, 3)} for point in guide_positions]
     bushing_outer = round_number(guide_diameter + 12.0, 2)
-    die_insert_holes = []
+    piercing_holes = []
     for hole in holes:
-        die_insert_holes.append({
+        piercing_holes.append({
             "xMm": hole["xMm"],
             "yMm": hole["yMm"],
             "diameterMm": round_number(hole["diameterMm"] + 2.0 * punching_clearance, 3),
             "kind": "pierce-clearance",
         })
-    die_insert_profile_openings = []
+    piercing_profiles = []
     for opening in profile_openings:
-        die_insert_profile_openings.append({
+        piercing_profiles.append({
             "points": expand_outline(opening.get("points") or [], punching_clearance),
             "kind": "pierce-opening",
             "shape": opening.get("shape"),
             "clearanceMm": round_number(punching_clearance, 3),
         })
     punches = []
-    blank_profile_expanded = expand_outline(outline, punching_clearance)
+    # 落料以凹模为尺寸基准；冲孔以凸模为尺寸基准，冲孔刃口位于对侧凸凹模。
+    blank_profile = expand_outline(outline, -punching_clearance)
     insert_opening = {
-        "points": blank_profile_expanded,
+        "points": outline,
         "kind": "blank-opening",
         "clearanceMm": round_number(punching_clearance, 3),
     }
     blank_punch = {
         "id": "punch-blank",
-        "name": "落料凸模",
+        "name": "落料凸凹模" if holes or profile_openings else "落料凸模",
         "kind": "blank",
-        "profile": outline,
+        "profile": blank_profile,
+        "holes": piercing_holes,
+        "openings": piercing_profiles,
+        "clearanceMm": round_number(punching_clearance, 3),
         "z0Mm": round_number(die_top - 0.2, 3),
         "z1Mm": round_number(retainer_top, 3),
         "lengthMm": round_number(retainer_top - die_top + 0.2, 2),
@@ -729,9 +756,10 @@ def build_machining_plan(design, analysis, options, warnings):
             "headHeightMm": 6.0,
             "xMm": hole["xMm"],
             "yMm": hole["yMm"],
-            "z0Mm": round_number(die_top - 0.2, 3),
-            "z1Mm": round_number(retainer_top, 3),
-            "lengthMm": round_number(retainer_top - die_top + 0.2, 2),
+            "z0Mm": lower["z0Mm"],
+            "z1Mm": round_number(material_top + 0.2, 3),
+            "lengthMm": round_number(material_top + 0.2 - lower["z0Mm"], 3),
+            "mount": "lower",
             "quantity": 1,
             "materialId": "SKD11",
             "materialName": "SKD11",
@@ -750,9 +778,10 @@ def build_machining_plan(design, analysis, options, warnings):
             "perimeterMm": opening.get("perimeterMm"),
             "xMm": opening.get("xMm"),
             "yMm": opening.get("yMm"),
-            "z0Mm": round_number(die_top - 0.2, 3),
-            "z1Mm": round_number(retainer_top, 3),
-            "lengthMm": round_number(retainer_top - die_top + 0.2, 2),
+            "z0Mm": lower["z0Mm"],
+            "z1Mm": round_number(material_top + 0.2, 3),
+            "lengthMm": round_number(material_top + 0.2 - lower["z0Mm"], 3),
+            "mount": "lower",
             "quantity": 1,
             "materialId": "SKD11",
             "materialName": "SKD11",
@@ -788,9 +817,6 @@ def build_machining_plan(design, analysis, options, warnings):
     }]
     stripper_holes = feature_holes(guide_positions, guide_diameter + 0.6, "guide-clearance")
     stripper_holes.append({"xMm": 0.0, "yMm": 0.0, "diameterMm": 0.0, "kind": "blank-clearance"})
-    for hole in holes:
-        stripper_holes.append({"xMm": hole["xMm"], "yMm": hole["yMm"],
-                               "diameterMm": round_number(hole["diameterMm"] + 0.5, 3), "kind": "punch-clearance"})
     stripper_threads = [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                          "diameterMm": bolt_diameter, "depthMm": 16.0, "side": "top",
                          "kind": "bolt-thread"} for point in positions["stripperBolts"]]
@@ -799,23 +825,20 @@ def build_machining_plan(design, analysis, options, warnings):
     retainer_threads = [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                          "diameterMm": screw_diameter, "depthMm": 16.0, "side": "top",
                          "kind": "screw-thread"} for point in positions["screws"]]
-    retainer_pockets = [{
-        "xMm": 0.0, "yMm": 0.0, "wMm": round_number(blank_length + 2.0 * punching_clearance + 0.4, 2),
-        "lMm": round_number(blank_width + 2.0 * punching_clearance + 0.4, 2),
-        "depthMm": retainer["thicknessMm"], "through": True, "kind": "blank-punch-pocket",
-    }]
-    retainer_cbs = [{"xMm": hole["xMm"], "yMm": hole["yMm"],
+    lower_cbs += [{"xMm": hole["xMm"], "yMm": hole["yMm"],
                      "diameterMm": round_number(hole["diameterMm"] + 6.0, 3),
-                     "depthMm": 6.0, "side": "top", "kind": "punch-head-pocket"} for hole in holes]
-    stripper_profile_openings = [{"points": expand_outline(opening.get("points") or [], 0.5),
-                                  "kind": "punch-clearance", "shape": opening.get("shape")}
-                                 for opening in profile_openings]
-    retainer_profile_openings = [{"points": expand_outline(opening.get("points") or [], 0.3),
+                     "depthMm": 6.0, "side": "bottom", "kind": "punch-head-pocket"} for hole in holes]
+    lower_seats = [{"xMm": hole["xMm"], "yMm": hole["yMm"], "diameterMm": hole["diameterMm"],
+                    "kind": "punch-seat", "through": True} for hole in holes]
+    lower_profile_openings = [{"points": opening.get("points") or [],
                                   "kind": "punch-seat", "shape": opening.get("shape")}
                                  for opening in profile_openings]
-    backing_profile_openings = [{"points": expand_outline(opening.get("points") or [], 0.6),
+    relief = punching_clearance + 0.6
+    backing_profile_openings = [{"points": expand_outline(opening.get("points") or [], relief),
                                  "kind": "punch-clearance", "shape": opening.get("shape")}
                                 for opening in profile_openings]
+    waste_holes = [{"xMm": h["xMm"], "yMm": h["yMm"], "diameterMm": round_number(h["diameterMm"] + 2*relief, 3),
+                    "kind": "scrap-relief", "through": True} for h in holes]
     backing_holes = feature_holes(guide_positions, guide_diameter + 0.6, "guide-clearance")
     backing_holes += feature_holes(positions["screws"], screw_diameter + 1.0, "screw-clearance")
     backing_holes += feature_holes(positions["stripperBolts"], bolt_diameter + 0.5, "bolt-clearance")
@@ -834,8 +857,8 @@ def build_machining_plan(design, analysis, options, warnings):
          "thicknessMm": lower["thicknessMm"], "z0Mm": lower["z0Mm"], "z1Mm": lower["z1Mm"],
          "wMm": lower["wMm"], "lMm": lower["lMm"], "materialId": lower["materialId"],
          "hardnessHRC": lower["hardnessHRC"],
-         "holes": lower_guides + lower_screws + lower_dowels, "counterbores": lower_cbs,
-         "threads": [], "pockets": [], "openings": []},
+         "holes": lower_guides + lower_screws + lower_dowels + lower_seats, "counterbores": lower_cbs,
+         "threads": [], "pockets": [], "openings": lower_profile_openings},
         {"id": die_plate["id"], "name": die_plate["name"], "role": die_plate["role"],
          "thicknessMm": die_plate["thicknessMm"], "z0Mm": die_plate["z0Mm"], "z1Mm": die_plate["z1Mm"],
          "wMm": die_plate["wMm"], "lMm": die_plate["lMm"], "materialId": die_plate["materialId"],
@@ -848,27 +871,27 @@ def build_machining_plan(design, analysis, options, warnings):
          "hardnessHRC": stripper["hardnessHRC"],
          "holes": [item for item in stripper_holes if item.get("diameterMm", 0) > 0],
          "counterbores": [], "threads": stripper_threads, "pockets": [],
-         "openings": [{"points": expand_outline(outline, 0.8), "kind": "blank-clearance"}] + stripper_profile_openings},
+         "openings": [{"points": expand_outline(blank_profile, 0.8), "kind": "blank-clearance"}]},
         {"id": retainer["id"], "name": retainer["name"], "role": retainer["role"],
          "thicknessMm": retainer["thicknessMm"], "z0Mm": retainer["z0Mm"], "z1Mm": retainer["z1Mm"],
          "wMm": retainer["wMm"], "lMm": retainer["lMm"], "materialId": retainer["materialId"],
          "hardnessHRC": retainer["hardnessHRC"],
-         "holes": retainer_holes, "counterbores": retainer_cbs, "threads": retainer_threads,
-         "pockets": retainer_pockets, "openings": retainer_profile_openings},
+         "holes": retainer_holes, "counterbores": [], "threads": retainer_threads,
+         "pockets": [], "openings": [{"points": expand_outline(blank_profile, 0.15), "kind": "blank-punch-seat"}]},
         {"id": backing["id"], "name": backing["name"], "role": backing["role"],
          "thicknessMm": backing["thicknessMm"], "z0Mm": backing["z0Mm"], "z1Mm": backing["z1Mm"],
          "wMm": backing["wMm"], "lMm": backing["lMm"], "materialId": backing["materialId"],
          "hardnessHRC": backing["hardnessHRC"],
-         "holes": backing_holes, "counterbores": [], "threads": [], "pockets": [], "openings": backing_profile_openings},
+         "holes": backing_holes + waste_holes, "counterbores": [], "threads": [], "pockets": [], "openings": backing_profile_openings},
         {"id": upper["id"], "name": upper["name"], "role": upper["role"],
          "thicknessMm": upper["thicknessMm"], "z0Mm": upper["z0Mm"], "z1Mm": upper["z1Mm"],
          "wMm": upper["wMm"], "lMm": upper["lMm"], "materialId": upper["materialId"],
          "hardnessHRC": upper["hardnessHRC"],
-         "holes": upper_holes, "counterbores": upper_cbs, "threads": [], "pockets": [], "openings": []},
+         "holes": upper_holes + waste_holes, "counterbores": upper_cbs, "threads": [], "pockets": [], "openings": backing_profile_openings},
     ]
-    insert["holes"] = die_insert_holes
+    insert["holes"] = []
     insert["threads"] = insert_extra_holes
-    insert["openings"] = [insert_opening] + die_insert_profile_openings
+    insert["openings"] = [insert_opening]
     feature_records = []
     for plate in plates_plan + [insert]:
         features = detail_lib.plate_feature_list(plate) if detail_lib is not None else []
@@ -904,6 +927,9 @@ def build_machining_plan(design, analysis, options, warnings):
         "pitchMm": round_number(finite_number(strip_info.get("pitchMm"), blank_length + 8.0), 2),
         "bridgeMm": round_number(finite_number(strip_info.get("bridgeMm"), 4.0), 2),
         "edgeMm": round_number(finite_number(strip_info.get("edgeMm"), 4.0), 2),
+        "rotationDeg": strip_info.get("rotationDeg"),
+        "rowSpacingMm": strip_info.get("rowSpacingMm"),
+        "materialWeightPer1000Kg": strip_info.get("materialWeightPer1000Kg"),
         "thicknessMm": material_thickness,
         "rowCount": int(clamp_number(finite_number(strip_info.get("rowCount"), 1), 1, 2)),
         "stageCount": int(clamp_number(station_count, 1, 8)),
@@ -932,15 +958,20 @@ def build_machining_plan(design, analysis, options, warnings):
         "layout": layout,
         "plates": plates_plan,
         "dieInsert": insert,
+        "cuttingEdges": {"layout": "opposed-compound", "clearancePerSideMm": punching_clearance,
+                         "blankingDatum": "die-insert", "piercingDatum": "lower-punch",
+                         "piercingCount": len(piercing_holes) + len(piercing_profiles),
+                         "requiresReview": True},
         "punches": punches,
         "guides": {
             "posts": [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                        "diameterMm": round_number(guide_diameter, 3),
+                       "fixedLengthMm": round_number(lower["z1Mm"] - lower["z0Mm"] - 5.0, 3),
                        "z0Mm": round_number(lower["z0Mm"] + 5.0, 3),
                        "z1Mm": round_number(upper["z1Mm"] - 8.0, 3)} for point in guide_positions],
             "bushings": [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                           "outerDiameterMm": bushing_outer,
-                          "innerDiameterMm": round_number(guide_diameter + 0.24, 3),
+                          "innerDiameterMm": guide_diameter,
                           "z0Mm": round_number(upper["z0Mm"], 3),
                           "z1Mm": round_number(upper["z1Mm"], 3)} for point in guide_positions],
         },
@@ -1017,13 +1048,22 @@ def build_machining_plan(design, analysis, options, warnings):
             "insertCount": 1,
             "stripMode": strip_plan["mode"],
             "dieOpeningCount": 1,
-            "totalHoles": int(sum(len(plate["holes"]) for plate in plates_plan)) + len(die_insert_holes),
+            "totalHoles": int(sum(len(plate["holes"]) for plate in plates_plan)),
         },
         "warnings": [
             "加工计划由设计参数推导：孔位/板厚/镶块尺寸取自设计方案与产品分析，正式加工前须人工复核",
-            "凹模间隙按单边 " + str(round_number(punching_clearance, 3)) + " mm 近似外扩轮廓",
+            "落料按凹模外形、冲孔按凸模尺寸定基准，单边间隙 " + str(round_number(punching_clearance, 3)) + " mm",
+            "工作零件按单工位复合冲裁复核，需确认上下模固定、顶件、排废通道及实际行程，不代表连续模工位排布",
         ],
     }
+    plan["guideFits"] = []
+    if engineering_fits:
+        for post, bush in zip(plan["guides"]["posts"], plan["guides"]["bushings"]):
+            fit = engineering_fits.guide_fit(post, bush, post["diameterMm"], bush["outerDiameterMm"])
+            plan["guideFits"].append(fit)
+        engineering_fits.plate_limits(plates_plan)
+    else:
+        warnings.append("缺少配合偏差表，导向极限尺寸未校核")
     if detail_lib is not None:
         plan["detailFeatureSummary"] = detail_lib.feature_summary(feature_records)
         plan["detailFeatureTotal"] = len(feature_records)
@@ -1055,14 +1095,11 @@ def solid_profile(cq, points, z0, z1, warnings, label="轮廓"):
     try:
         workplane = cq.Workplane("XY").polyline(local).close().extrude(height)
         solid = workplane.val()
-        if solid is None:
-            raise AssemblyError("拉伸结果为空")
+        if not shape_usable(solid):
+            raise AssemblyError("拉伸实体无效")
         return solid.translate(cq.Vector(0, 0, z0))
     except Exception as exc:
-        bounds = polygon_bounds(local)
-        warnings.append(label + "无法按轮廓拉伸，改用包围盒盒体近似：" + str(exc)[:120])
-        return solid_box(cq, (bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0, z0, z1,
-                         max(1.0, bounds[2] - bounds[0]), max(1.0, bounds[3] - bounds[1]))
+        raise AssemblyError(label + "无法按轮廓拉伸，请检查闭合与自交：" + str(exc)[:120]) from exc
 
 
 def hole_cutter(cq, hole, z0, z1):
@@ -1270,32 +1307,12 @@ def build_punches(cq, plan, warnings):
         z1 = finite_number(punch.get("z1Mm"))
         if punch.get("kind") == "blank":
             solid = solid_profile(cq, punch.get("profile") or [], z0, z1, warnings, "落料凸模")
-            # 冲孔凸模穿过落料凸模：杆部通孔 + 头部沉孔，头部区域必须在落料凸模上真实让开
-            shaft_cutters = []
-            head_cutters = []
-            for other in plan.get("punches") or []:
-                if other.get("kind") == "profile":
-                    # 异形冲头是直壁等截面，落料凸模按单边 0.2 mm 通孔让位即可；
-                    # 不能再叠加 4 mm 放大头部让位（大轮廓放大后会互相重叠，触发 OCC 布尔丢刀）
-                    profile_points = other.get("profile") or []
-                    if len(profile_points) >= 3:
-                        shaft_cutters.append(solid_profile(cq, expand_outline(profile_points, 0.2),
-                                                           z0 - 0.5, z1 + 0.5, warnings,
-                                                           "落料凸模异形让位"))
-                    continue
-                if other.get("kind") != "hole":
-                    continue
-                diameter = finite_number(other.get("diameterMm"))
-                head_diameter = finite_number(other.get("headDiameterMm"), diameter + 6.0)
-                head_height = finite_number(other.get("headHeightMm"), 6.0)
-                center_x = finite_number(other.get("xMm"))
-                center_y = finite_number(other.get("yMm"))
-                head_bottom = z1 - head_height
-                shaft_cutters.append(solid_cylinder(cq, center_x, center_y, z0 - 0.5, head_bottom,
-                                                    diameter / 2.0))
-                head_cutters.append(solid_cylinder(cq, center_x, center_y, head_bottom, z1 + 0.5,
-                                                   head_diameter / 2.0))
-            solid = cut_groups(solid, [shaft_cutters, head_cutters], warnings, "落料凸模冲孔让位")
+            cutting = [hole_cutter(cq, hole, z0, z1) for hole in punch.get("holes") or []]
+            cutting.extend(solid_profile(cq, entry["points"], z0 - 0.5, z1 + 0.5, warnings, "凸凹模冲孔刃口")
+                           for entry in punch.get("openings") or [])
+            solid = cut_groups(solid, [cutting], warnings, "凸凹模冲孔刃口")
+            if not shape_usable(solid) or len(solid.Solids()) != 1:
+                raise AssemblyError("凸凹模刃口分裂或退化，请核实轮廓、孔距和单边间隙")
         elif punch.get("kind") == "profile":
             solid = solid_profile(cq, punch.get("profile") or [], z0, z1, warnings,
                                   "异形冲孔凸模 " + str(punch.get("id")))
@@ -1309,13 +1326,11 @@ def build_punches(cq, plan, warnings):
             center_y = finite_number(punch.get("yMm"))
             head_diameter = finite_number(punch.get("headDiameterMm"), diameter + 6.0)
             head_height = finite_number(punch.get("headHeightMm"), 6.0)
-            shaft = solid_cylinder(cq, center_x, center_y, z0, z1 - head_height, diameter / 2.0)
-            head = solid_cylinder(cq, center_x, center_y, z1 - head_height, z1, head_diameter / 2.0)
-            try:
-                solid = shaft.fuse(head)
-            except Exception as exc:
-                warnings.append("冲头 " + str(punch.get("id")) + " 头部融合失败：" + str(exc)[:120])
-                solid = shaft
+            shaft = solid_cylinder(cq, center_x, center_y, z0 + head_height, z1, diameter / 2.0)
+            head = solid_cylinder(cq, center_x, center_y, z0, z0 + head_height, head_diameter / 2.0)
+            solid = shaft.fuse(head)
+            if not shape_usable(solid) or len(solid.Solids()) != 1:
+                raise AssemblyError("冲头 " + str(punch.get("id")) + " 头部融合失败")
         components.append({
             "id": str(punch.get("id")),
             "name": punch.get("name") or punch.get("id"),
@@ -1326,7 +1341,7 @@ def build_punches(cq, plan, warnings):
             "standard": False,
             "visible": True,
             "opacity": 1.0,
-            "explode": {"xMm": 0.0, "yMm": 0.0, "zMm": 24.0},
+            "explode": {"xMm": 0.0, "yMm": 0.0, "zMm": -24.0 if punch.get("mount") == "lower" else 24.0},
         })
     return components
 
@@ -1351,7 +1366,11 @@ def build_standard_components(cq, plan, warnings):
 
     for index, post in enumerate(guides.get("posts") or []):
         diameter = finite_number(post.get("diameterMm"), 25.0)
+        model_diameter = finite_number(post.get("modelShaftDiaMm"), diameter)
         span = finite_number(post.get("z1Mm"), 0.0) - finite_number(post.get("z0Mm"), 0.0)
+        fixed_length = finite_number(post.get("fixedLengthMm"), min(40.0, span * 0.55))
+        if not 0 < fixed_length < span:
+            raise ValueError("导柱固定段长度与下模座不匹配")
         component = None
         if detail_lib is not None:
             component, error = detail_lib.standard_component(
@@ -1360,13 +1379,14 @@ def build_standard_components(cq, plan, warnings):
                 "guide-post", PART_COLORS.get("guide", "#9aa6b2"),
                 finite_number(post.get("xMm")), finite_number(post.get("yMm")),
                 finite_number(post.get("z0Mm")), finite_number(post.get("z1Mm")),
-                fit="H7/g6", data_quality="library", overrides={"fixedDiaMm": diameter})
+                fit="H7/g6", data_quality="library",
+                overrides={"fixedDiaMm": diameter, "guideDiaMm": model_diameter, "fixedLengthMm": fixed_length})
         if component is None:
             if detail_lib is not None:
                 warnings.append("导柱标准件库回退简化几何：" + str(error))
-            solid = solid_cylinder(cq, finite_number(post.get("xMm")), finite_number(post.get("yMm")),
-                                   finite_number(post.get("z0Mm")), finite_number(post.get("z1Mm")),
-                                   diameter / 2.0)
+            x, y, z = post["xMm"], post["yMm"], post["z0Mm"]
+            fixed = solid_cylinder(cq, x, y, z, z + fixed_length, diameter / 2.0)
+            solid = fixed.fuse(solid_cylinder(cq, x, y, z + fixed_length, post["z1Mm"], model_diameter / 2.0))
             component = fallback("guide-post-" + str(index + 1), "导柱 Φ" + str(round_number(diameter, 1)),
                                  "guide-post", "guide", PART_COLORS.get("guide", "#9aa6b2"), solid,
                                  {"xMm": 0.0, "yMm": 0.0, "zMm": 30.0})
@@ -1374,6 +1394,7 @@ def build_standard_components(cq, plan, warnings):
     for index, bushing in enumerate(guides.get("bushings") or []):
         outer = finite_number(bushing.get("outerDiameterMm"), 40.0)
         inner = finite_number(bushing.get("innerDiameterMm"), outer - 8.0)
+        model_bore = finite_number(bushing.get("modelBoreDiaMm"), inner)
         component = None
         if detail_lib is not None:
             component, error = detail_lib.standard_component(
@@ -1384,13 +1405,13 @@ def build_standard_components(cq, plan, warnings):
                 "guide-bushing", PART_COLORS.get("guide", "#9aa6b2"),
                 finite_number(bushing.get("xMm")), finite_number(bushing.get("yMm")),
                 finite_number(bushing.get("z0Mm")), finite_number(bushing.get("z1Mm")),
-                fit="H7/r6", data_quality="library", flip_x=True)
+                fit="H7/r6", data_quality="library", flip_x=True, overrides={"boreMm": model_bore})
         if component is None:
             if detail_lib is not None:
                 warnings.append("导套标准件库回退简化几何：" + str(error))
             solid = solid_tube(cq, finite_number(bushing.get("xMm")), finite_number(bushing.get("yMm")),
                                finite_number(bushing.get("z0Mm")), finite_number(bushing.get("z1Mm")),
-                               outer / 2.0, inner / 2.0)
+                               outer / 2.0, model_bore / 2.0)
             component = fallback("guide-bushing-" + str(index + 1), "导套 Φ" + str(round_number(outer, 1)),
                                  "guide-bushing", "guide", PART_COLORS.get("guide", "#9aa6b2"), solid,
                                  {"xMm": 0.0, "yMm": 0.0, "zMm": 40.0})
@@ -1646,13 +1667,12 @@ def shape_bbox(shape):
 
 
 def tessellate_shape(shape, tolerance, angular=0.5):
-    vertices, triangles = shape.tessellate(tolerance, angular)
-    points = [[round_number(vertex.x, 3), round_number(vertex.y, 3), round_number(vertex.z, 3)]
-              for vertex in vertices]
-    indices = []
-    for triangle in triangles:
-        indices.extend([int(triangle[0]), int(triangle[1]), int(triangle[2])])
-    return points, indices
+    try:
+        from solid_check import preview_mesh
+    except ImportError as exc:
+        raise ImportError("缺少网格校验模块，请同步安装匹配版本的 planb-cadquery。") from exc
+
+    return preview_mesh(shape, tolerance, angular)
 
 
 def preview_priority_of(component):
@@ -1674,14 +1694,15 @@ def build_preview_records(components, max_parts, max_triangles, warnings):
         warnings.append("预览零件数 " + str(len(ordered)) + " 超过上限 " + str(max_parts)
                         + "，已按 异形冲头/板件/凹模/普通冲头/条料/导向/弹簧/紧固件 优先级保留 "
                         + str(len(selected)) + " 件（逐件 STEP 与明细完整）")
-    tolerance = 0.9
+    tolerance = 0.15
+    angular = 0.5
     best = None
-    for _attempt in range(4):
+    for attempt in range(3):
         records = []
         total = 0
         for component in selected:
             try:
-                points, indices = tessellate_shape(component["shape"], tolerance, 0.65)
+                points, indices = tessellate_shape(component["shape"], tolerance, angular)
             except Exception as exc:
                 warnings.append("零件 " + component["name"] + " 三角化失败：" + str(exc)[:120])
                 continue
@@ -1699,61 +1720,29 @@ def build_preview_records(components, max_parts, max_triangles, warnings):
                 "explode": component.get("explode") or {"xMm": 0.0, "yMm": 0.0, "zMm": 0.0},
                 "mesh": {"vertices": points, "indices": indices},
             })
-        if best is None or total < best["triangles"]:
-            best = {"records": records, "triangles": total}
-        if MIN_PREVIEW_TRIANGLES <= total <= max_triangles * 0.92:
-            best = {"records": records, "triangles": total}
+        if best is None or total <= max_triangles or total < best["triangles"]:
+            best = {"records": records, "triangles": total, "tolerance": tolerance}
+        if MIN_PREVIEW_TRIANGLES <= total <= max_triangles:
             break
         if total > max_triangles:
-            tolerance = min(3.0, tolerance * 2.0)
+            tolerance *= 2.0
+            angular *= 1.35
+        elif attempt == 0:
+            tolerance *= 0.5
+            angular *= 0.65
         else:
-            tolerance = max(0.15, tolerance * 0.6)
-    records = best["records"] if best else []
-    total = best["triangles"] if best else 0
+            break
+    records = best["records"]
+    total = best["triangles"]
     if total > max_triangles:
-        # 最少保留 30 件：先把 fastener/spring/guide 等低优先级件整件裁掉，
-        # 到达下限后仍超预算则对三角面最多的零件抽稀，而不是继续丢冲头/板件
-        part_floor = min(len(records), 30) if len(records) >= 30 else len(records)
-        trimmed = []
-        while records and total > max_triangles and len(records) > part_floor:
-            removed = records.pop()
-            trimmed.append(removed)
-            total -= len(removed["mesh"]["indices"]) // 3
-        if trimmed:
-            counter = {}
-            for item in trimmed:
-                key = str(item["category"])
-                counter[key] = counter.get(key, 0) + 1
-            detail = "、".join(key + " " + str(value) for key, value in sorted(counter.items()))
-            warnings.append("预览三角总量超过上限 " + str(max_triangles) + "，已按 "
-                            "异形冲头→板件→凹模→普通冲头→条料→导向/弹簧/紧固件 优先级裁剪 "
-                            + str(len(trimmed)) + " 件（" + detail + "）；逐件 STEP 与明细仍完整")
-        decimated = 0
-        while total > max_triangles and records:
-            heaviest = max(records, key=lambda item: len(item["mesh"]["indices"]) // 3)
-            before = len(heaviest["mesh"]["indices"]) // 3
-            if before <= 8:
-                break
-            vertices = heaviest["mesh"]["vertices"]
-            indices = heaviest["mesh"]["indices"]
-            step = max(2, int(math.ceil(before / max(4.0, before * 0.6))))
-            next_vertices = []
-            next_indices = []
-            for triangle in range(0, before, step):
-                for corner in range(3):
-                    source = indices[triangle * 3 + corner]
-                    if source < 0 or source >= len(vertices):
-                        continue
-                    next_indices.append(len(next_vertices))
-                    next_vertices.append(vertices[source])
-            if len(next_indices) >= len(indices):
-                break
-            heaviest["mesh"] = {"vertices": next_vertices, "indices": next_indices}
-            total -= before - len(next_indices) // 3
-            decimated += 1
-        if decimated > 0:
-            warnings.append("预览三角预算不足，已对 " + str(decimated)
-                            + " 个最大零件的网格抽稀（异形冲头/板件仍保留在预览中）")
+        # 保留优先零件的完整网格，逐面抽样会把封闭曲面变成破面。
+        removed = []
+        while records and total > max_triangles:
+            part = records.pop()
+            removed.append(part["id"])
+            total -= len(part["mesh"]["indices"]) // 3
+        warnings.append("预览三角预算不足，未显示 " + str(len(removed)) + " 件，详见完整 STEP。"
+                        + "、".join(removed[:12]))
     if total < MIN_PREVIEW_TRIANGLES:
         warnings.append("预览三角总量仅 " + str(total) + " 个，低于建议的 " + str(MIN_PREVIEW_TRIANGLES)
                         + " 个，网格精度可能不足")
@@ -1877,7 +1866,8 @@ def restore_step_utf8(path, component_names, warnings):
 
 def export_stl(cq, shapes, path):
     compound = cq.Compound.makeCompound(shapes) if len(shapes) > 1 else shapes[0]
-    cq.exporters.export(compound, path, tolerance=0.2)
+    if not compound.exportStl(path, tolerance=0.04, angularTolerance=0.28, relative=False):
+        raise AssemblyError("STL 网格导出失败")
 
 
 def collect_projected_edges(shape, deflection=0.35):
@@ -1934,10 +1924,10 @@ def write_polylines_svg(polylines, name, layout, part_count, path):
                             + str(round_number(point[1] + offset_y, 2)))
         body.append('<path d="' + " ".join(commands) + '" fill="none" stroke="#33415a" stroke-width="0.55"'
                     + ' stroke-linecap="round"/>')
-    title = escape_xml(name) + " · 五金模具 3D 装配等轴测（HLR 可见线）"
+    title = escape_xml(name) + " · 五金模具三维装配等轴测图"
     subtitle = ("模架 " + str(round_number(layout["widthMm"], 1)) + " × " + str(round_number(layout["lengthMm"], 1))
                 + " × " + str(round_number(layout["heightMm"], 1)) + " mm · 零件 " + str(part_count)
-                + " 件 · 下模座底面 Z=0 · 真实隐藏线消除")
+                + " 件 · 下模座底面 Z=0 · 可见轮廓投影")
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + str(round_number(width, 2)) + " "
            + str(round_number(height, 2)) + '" width="' + str(round_number(width, 2)) + '" height="'
            + str(round_number(height, 2)) + '" font-family="Noto Sans SC, PingFang SC, Microsoft YaHei, sans-serif">'
@@ -1949,7 +1939,7 @@ def write_polylines_svg(polylines, name, layout, part_count, path):
            + escape_xml(subtitle) + '</text>'
            + "".join(body)
            + '<text x="' + str(round_number(padding, 2)) + '" y="' + str(round_number(height - 10, 2))
-           + '" font-size="10" fill="#7a8798">等轴测 HLR：真实棱线投影，加工级装配示意，不替代正式装配图</text>'
+           + '" font-size="10" fill="#7a8798">等轴测图：按实体棱线投影，加工级装配示意，不替代正式装配图</text>'
            + '</svg>')
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(svg)
@@ -2003,8 +1993,8 @@ def build_hlr_isometric_svg(cq, components, name, layout, path, warnings, timing
                + str(round_number(height, 2)) + '" width="' + str(round_number(width, 2)) + '" height="'
                + str(round_number(height, 2)) + '"><rect width="100%" height="100%" fill="#f8fafc"/>'
                + '<text x="20" y="30" font-size="14" fill="#0b1526">' + escape_xml(name)
-               + ' · 3D 装配等轴测（降级示意）</text>'
-               + '<text x="20" y="50" font-size="11" fill="#5b6b80">HLR 投影不可用，仅显示模架包围盒 · 零件 '
+               + ' · 三维装配等轴测图（降级示意）</text>'
+               + '<text x="20" y="50" font-size="11" fill="#5b6b80">轮廓投影不可用，仅显示模架外形轮廓 · 零件 '
                + str(len(components)) + " 件</text>"
                + '<rect x="' + str(round_number(padding, 2)) + '" y="' + str(round_number(50 + padding, 2))
                + '" width="' + str(round_number(max(10.0, width - padding * 2.0), 2)) + '" height="'
@@ -2024,7 +2014,8 @@ def pair_min_distance(shape_a, shape_b):
         distance.Perform()
         if not distance.IsDone():
             return None
-        return finite_number(distance.Value(), 0.0)
+        value = finite_number(distance.Value(), None)
+        return value if value is not None and value >= 0.0 else None
     except Exception:
         return None
 
@@ -2036,6 +2027,9 @@ def bbox_gap_of(shape_a, shape_b):
     try:
         box_a = shape_bbox(shape_a)
         box_b = shape_bbox(shape_b)
+        for box in (box_a, box_b):
+            if any(not math.isfinite(n) for n in box.values()) or min(box["xMm"], box["yMm"], box["zMm"]) <= 0:
+                return None
     except Exception:
         return None
     dx = max(box_a["xMin"] - box_b["xMax"], box_b["xMin"] - box_a["xMax"], 0.0)
@@ -2057,31 +2051,26 @@ def pair_distance(shape_a, shape_b):
         return None, "unavailable", False
     if gap > 0.02:
         return gap, "bbox", False
-    # 包围盒相交：距离取 0，后续用公共体积区分“贴合/间隙”与“真实重叠”
+    # 包围盒不能证明贴合，求交可确认干涉，未发现干涉时仍需复核距离。
     return 0.0, "bbox-overlap", False
 
 
 def pair_common_volume(shape_a, shape_b):
     """
-    两实体公共体积：BRepAlgoAPI_Common 返回裸 TopoDS 形状，必须包回 cq.Shape 才能算体积
-    失败返回 None，由调用方决定降级还是记 needsReview
+    直接测量求交结果，保留零体积与计算失败的区别
     """
     try:
-        import cadquery as cq
-
         operation = BRepAlgoAPI_Common(shape_a.wrapped, shape_b.wrapped)
         operation.Build()
         if not operation.IsDone():
             return None
         common = operation.Shape()
-        if common is None:
+        if common is None or common.IsNull():
             return None
-        try:
-            if common.IsNull():
-                return 0.0
-        except Exception:
-            pass
-        return shape_volume(cq.Shape.cast(common))
+        props = GProp_GProps()
+        BRepGProp.VolumeProperties_s(common, props)
+        volume = float(props.Mass())
+        return volume if math.isfinite(volume) and volume >= 0 else None
     except Exception:
         return None
 
@@ -2116,6 +2105,8 @@ def check_interference(cq, components, pairs, warnings):
         part_a = shapes.get(a_id)
         part_b = shapes.get(b_id)
         if part_a is None or part_b is None:
+            needs_review.append({"a": a_id, "b": b_id, "kind": raw_kind,
+                                 "reason": "missing-part", "reasonText": "缺少配对零件，无法校核装配关系"})
             continue
         kind = PAIR_ALIASES.get(raw_kind, raw_kind)
         rule = PAIR_RULES.get(kind)
@@ -2126,10 +2117,15 @@ def check_interference(cq, components, pairs, warnings):
         checked += 1
         stats = by_kind.setdefault(kind, {"label": rule["label"], "checked": 0, "expected": 0, "unexpected": 0})
         stats["checked"] += 1
-        # 包围盒间隙大于 1 mm 时无需再做精确距离：bbox 间隙是真实距离的下界，
-        # 超过所有配合/接触容差即可安全判定为分离，避免复杂标准件精确求距拖慢装配
+        tolerance = {"maxGapMm": rule["maxGapMm"], "maxOverlapMm3": rule["maxOverlapMm3"]}
+        basis = str(fit.get("basis") or "")
+        if fit.get("maxGapMm") is not None:
+            tolerance["maxGapMm"] = finite_number(fit.get("maxGapMm"), rule["maxGapMm"])
+            tolerance["basis"] = basis
+        max_gap = tolerance.get("maxGapMm")
+        # 包围盒间隙是真实距离下界，只能据此排除干涉或确认间隙过大。
         bbox_gap = bbox_gap_of(part_a["shape"], part_b["shape"])
-        if bbox_gap is not None and bbox_gap > 1.0:
+        if bbox_gap is not None and bbox_gap > max(1.0, max_gap or 0.0):
             distance, distance_method, distance_exact = bbox_gap, "bbox", False
         else:
             distance, distance_method, distance_exact = pair_distance(part_a["shape"], part_b["shape"])
@@ -2141,54 +2137,23 @@ def check_interference(cq, components, pairs, warnings):
             continue
         if not distance_exact:
             fallback_pairs += 1
-        tolerance = {"maxGapMm": rule["maxGapMm"], "maxOverlapMm3": rule["maxOverlapMm3"]}
-        basis = str(fit.get("basis") or "")
-        if fit.get("maxGapMm") is not None:
-            tolerance["maxGapMm"] = finite_number(fit.get("maxGapMm"), rule["maxGapMm"])
-            tolerance["basis"] = basis
-        if kind == "clear":
-            if distance > 0.02:
-                clear_pairs.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
-                                    "kind": kind, "minDistMm": round_number(distance, 3),
-                                    "expectedGapMm": None, "basis": basis,
-                                    "method": distance_method, "overlapChecked": True})
-                stats["expected"] += 1
-                continue
+        if kind == "clear" and distance > 0.02:
+            clear_pairs.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
+                                "kind": kind, "minDistMm": round_number(distance, 3),
+                                "expectedGapMm": None, "basis": basis,
+                                "method": distance_method, "overlapChecked": True})
+            stats["expected"] += 1
+            continue
+        if distance <= 1e-6 or kind == "clear":
             volume = pair_common_volume(part_a["shape"], part_b["shape"])
             if volume is None:
                 overlap_unverified += 1
-                clear_pairs.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
-                                    "kind": kind, "minDistMm": round_number(distance, 3),
-                                    "expectedGapMm": None, "basis": basis,
-                                    "method": distance_method, "overlapChecked": False})
-                stats["expected"] += 1
+                needs_review.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
+                                     "kind": kind, "reason": "overlap-unavailable", "reasonText": "公共体积计算失败",
+                                     "minDistMm": round_number(distance, 3), "tolerance": tolerance,
+                                     "method": distance_method, "overlapChecked": False})
                 continue
             if volume > rule["maxOverlapMm3"]:
-                entry = {"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
-                         "kind": kind, "kindLabel": rule["label"], "reason": "overlap-beyond-tolerance",
-                         "reasonText": "设计应为间隙的两零件实体重叠",
-                         "method": distance_method,
-                         "minDistMm": round_number(distance, 3), "overlapMm3": round_number(volume, 3),
-                         "expectedGapMm": tolerance.get("maxGapMm"), "basis": basis,
-                         "tolerance": tolerance}
-                key = (a_id, b_id, "overlap")
-                if key not in seen:
-                    seen.add(key)
-                    unexpected.append(entry)
-                    stats["unexpected"] += 1
-                    warnings.append("应有间隙的两零件实体重叠：" + part_a["name"] + " / " + part_b["name"]
-                                    + " 重叠体积 " + str(round_number(volume, 2)) + " mm3，需调整设计")
-            else:
-                needs_review.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
-                                     "kind": kind, "reason": "clear-pair-touching",
-                                     "reasonText": "设计应为间隙的两零件接触但无重叠，需人工确认",
-                                     "minDistMm": round_number(distance, 3), "tolerance": tolerance})
-            continue
-        if distance <= 1e-6:
-            volume = pair_common_volume(part_a["shape"], part_b["shape"])
-            if volume is None:
-                overlap_unverified += 1
-            elif volume > rule["maxOverlapMm3"]:
                 entry = {"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
                          "kind": kind, "kindLabel": rule["label"], "reason": "overlap-beyond-tolerance",
                          "reasonText": "实体重叠体积超过该类别容差",
@@ -2203,7 +2168,18 @@ def check_interference(cq, components, pairs, warnings):
                     warnings.append("检测到非预期重叠（" + rule["label"] + "）：" + part_a["name"] + " / "
                                     + part_b["name"] + " 重叠体积 " + str(round_number(volume, 2)) + " mm3")
                 continue
-        max_gap = tolerance.get("maxGapMm")
+        if not distance_exact and (max_gap is None or distance <= max_gap + 1e-9):
+            needs_review.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
+                                 "kind": kind, "reason": "distance-unavailable",
+                                 "reasonText": "仅有包围盒距离下界，无法确认装配间隙",
+                                 "method": distance_method, "tolerance": tolerance})
+            continue
+        if kind == "clear":
+            needs_review.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
+                                 "kind": kind, "reason": "clear-pair-touching",
+                                 "reasonText": "设计应有间隙，实测距离不超过 0.02 mm，需人工确认",
+                                 "minDistMm": round_number(distance, 3), "tolerance": tolerance})
+            continue
         if max_gap is None or distance <= max_gap + 1e-9:
             if kind in ("contact",):
                 expected_contacts.append({"a": a_id, "b": b_id, "aName": part_a["name"], "bName": part_b["name"],
@@ -2242,11 +2218,9 @@ def check_interference(cq, components, pairs, warnings):
     else:
         status = "ok"
     fallback_text = ""
-    if fallback_pairs > 0:
-        fallback_text = "（其中 " + str(fallback_pairs) + " 对用包围盒距离降级判定"
-        if overlap_unverified > 0:
-            fallback_text += "，" + str(overlap_unverified) + " 对公共体积不可用"
-        fallback_text += "）"
+    if fallback_pairs or overlap_unverified:
+        fallback_text = ("（包围盒距离下界 " + str(fallback_pairs) + " 对，公共体积不可用 "
+                         + str(overlap_unverified) + " 对）")
     summary_text = ("检查 " + str(checked) + " 对：配合接触 " + str(len(expected_contacts))
                     + " / 配合间隙 " + str(len(intended_pairs)) + " / 应有间隙 " + str(len(clear_pairs))
                     + " / 非预期 " + str(len(unexpected)) + " / 待确认 " + str(len(needs_review))
@@ -2267,10 +2241,9 @@ def check_interference(cq, components, pairs, warnings):
         "elapsedMs": round_number(elapsed, 0),
     }
     if fallback_pairs > 0:
-        warnings.append(str(fallback_pairs) + " 对干涉检查用包围盒距离降级判定（复杂轮廓精确距离不可用），"
-                        + "已在逐对记录里标注 method")
+        warnings.append(str(fallback_pairs) + " 对干涉检查采用包围盒距离下界，已在逐对记录里标注 method")
     if overlap_unverified > 0:
-        warnings.append(str(overlap_unverified) + " 对公共体积计算不可用，只能按包围盒重叠判定为配合/间隙，需人工复核")
+        warnings.append(str(overlap_unverified) + " 对公共体积不可用，已列入待复核清单")
     if needs_review:
         warnings.append(str(len(needs_review)) + " 对干涉检查无法自动判定，已写入 needsReview，需人工确认")
     return {
@@ -2316,19 +2289,15 @@ def build_interference_pairs(plan, layout, design):
     for punch in plan.get("punches") or []:
         punch_id = str(punch.get("id"))
         if punch.get("kind") == "blank":
-            add(punch_id, "plate-punch-retainer", "guided", 0.35, "落料凸模与固定板型孔单边约 0.3 mm")
+            add(punch_id, "plate-punch-retainer", "guided", 0.15, "落料凸模与固定板型孔单边 0.15 mm")
             add(punch_id, "plate-stripper", "clear", 0.5, "落料凸模穿过卸料板让位口")
-            add(punch_id, "die-insert", "clear", 0.2, "落料凸模与凹模刃口单边间隙")
+            add(punch_id, "die-insert", "clear", plan["cuttingEdges"]["clearancePerSideMm"], "落料凸模与凹模刃口单边间隙")
             add(punch_id, "plate-backing-plate", "contact", 0.12, "凸模端面顶住垫板")
         else:
-            # 复合模冲孔凸模固定在落料凸模内孔里，直接穿过固定板让位槽与卸料板让位口
-            add(punch_id, "plate-punch-retainer", "clear", 0.5, "冲孔凸模穿过固定板让位槽")
-            add(punch_id, "plate-stripper", "clear", 0.5, "冲孔凸模穿过卸料板让位口")
-            add(punch_id, "die-insert", "clear", 0.2, "冲孔凸模与凹模镶件孔单边间隙")
-            if punch.get("kind") == "profile":
-                add(punch_id, "punch-blank", "guided", 0.35, "异形冲头与落料凸模让位孔单边约 0.2 mm")
-            else:
-                add(punch_id, "punch-blank", "guided", 0.1, "冲孔凸模与落料凸模内孔配合")
+            add(punch_id, "plate-lower-shoe", "contact", 0.05, "下模座安装孔与冲孔凸模")
+            add(punch_id, "die-insert", "clear", None, "冲孔凸模位于落料口内")
+            add(punch_id, "punch-blank", "clear", plan["cuttingEdges"]["clearancePerSideMm"],
+                "冲孔凸模与凸凹模内刃口单边间隙")
     for index, post in enumerate((plan.get("guides") or {}).get("posts") or []):
         post_id = "guide-post-" + str(index + 1)
         add(post_id, "plate-lower-shoe", "contact", 0.08, "导柱压入下模座（H7/r6）")
@@ -2403,13 +2372,14 @@ def build_machining_report(plan, components, interference, timings, warnings):
     for component in components:
         volume = shape_volume(component["shape"])
         total_volume += volume
+    counts = {c["id"]: len(c["shape"].Solids()) for c in components if c.get("shape") is not None}
     for plate in plan["plates"]:
         plates_report.append({
             "id": plate["id"],
             "name": plate["name"],
             "role": plate["role"],
             "thicknessMm": plate["thicknessMm"],
-            "solidCount": 1,
+            "solidCount": counts.get("plate-" + plate["id"], 0),
         })
     features = summarize_plate_features(plan)
     stats = plan.get("stats") or {}
@@ -2436,7 +2406,9 @@ def build_machining_report(plan, components, interference, timings, warnings):
         "detail": "machining",
         "coordinate": plan.get("coordinate") or {},
         "partsCount": len(components),
-        "solidCount": sum(1 for component in components if component.get("shape") is not None),
+        "solidCount": sum(counts.values()),
+        "guideFits": plan.get("guideFits", []),
+        "cuttingEdges": plan.get("cuttingEdges"),
         "totalVolumeMm3": round_number(total_volume, 2),
         "bbox": bbox_payload,
         "plates": plates_report,
@@ -2493,7 +2465,7 @@ def run_machining_assembly(request):
         raise AssemblyError("缺少 outDir，无法写出加工级 3D 装配文件")
     out_dir = os.path.abspath(raw_out_dir)
     ensure_directory(out_dir)
-    name = str(request.get("name") or design_part(design).get("name") or "hardware-mold")
+    name = str(request.get("name") or design_part(design).get("name") or "五金模具方案")
     warnings = []
     timings = {"planMs": 0.0, "partsMs": 0.0, "hlrMs": 0.0, "totalMs": 0.0}
     started = time.time()
@@ -2530,7 +2502,7 @@ def run_machining_assembly(request):
         "previewMeshes": None,
         "parts": part_files,
     }
-    step_path = os.path.join(out_dir, "die-assembly.step")
+    step_path = os.path.join(out_dir, "模具装配.step")
     try:
         write_xcaf_assembly_step(cq, components, name, step_path, warnings)
         files["step"] = os.path.abspath(step_path)
@@ -2546,7 +2518,16 @@ def run_machining_assembly(request):
         except Exception as fallback_exc:
             warnings.append("普通装配 STEP 兜底也失败：" + str(fallback_exc)[:200])
     solids = [component["shape"] for component in components if component.get("shape") is not None]
-    stl_path = os.path.join(out_dir, "die-assembly.stl")
+    step_check = {"valid": False}
+    if files["step"]:
+        try:
+            from solid_check import check_assembly
+        except ImportError as exc:
+            raise ImportError("缺少实体校验模块，请同步安装匹配版本的 planb-cadquery。") from exc
+        step_check = check_assembly(files["step"], components)
+        if step_check["multiSolidComponents"]:
+            warnings.append("请复核多实体零件 " + "、".join(step_check["multiSolidComponents"]))
+    stl_path = os.path.join(out_dir, "模具装配.stl")
     try:
         if solids:
             export_stl(cq, solids, stl_path)
@@ -2562,10 +2543,14 @@ def run_machining_assembly(request):
     preview_path = os.path.join(out_dir, "preview-meshes.json")
     write_json(preview_path, {"schema": SCHEMA_PREVIEW, "parts": preview_records})
     files["previewMeshes"] = os.path.abspath(preview_path)
-    svg_path = os.path.join(out_dir, "isometric.svg")
+    svg_path = os.path.join(out_dir, "等轴测图.svg")
     files["isometricSvg"] = build_hlr_isometric_svg(cq, components, name, plan["layout"], svg_path, warnings, timings)
     timings["totalMs"] = round_number((time.time() - started) * 1000.0, 0)
     report = build_machining_report(plan, components, interference, timings, warnings)
+    report["stepVerification"] = step_check
+    if step_check and step_check.get("valid"):
+        from solid_check import steel_equivalent_mass
+        report["massEstimate"] = steel_equivalent_mass(manifest["parts"], step_check)
     report_path = os.path.join(out_dir, "assembly-report.json")
     write_json(report_path, report)
     files["assemblyReport"] = os.path.abspath(report_path)
@@ -2578,7 +2563,8 @@ def run_machining_assembly(request):
         "detail": "machining",
         "files": files,
         "warnings": warnings,
-        "degraded": files["step"] is None,
+        "degraded": (not step_check["valid"] or bool(interference.get("unexpected")) or bool(interference.get("needsReview")) or
+                     bool(step_check.get("multiSolidComponents"))),
         "partCount": len(components),
         "previewTriangles": preview_triangles,
         "report": report,
@@ -2780,7 +2766,7 @@ def run_schematic_assembly(request):
         raise AssemblyError("缺少 outDir，无法写出 3D 装配文件")
     out_dir = os.path.abspath(raw_out_dir)
     ensure_directory(out_dir)
-    name = str(request.get("name") or design_part(design).get("name") or "hardware-mold")
+    name = str(request.get("name") or design_part(design).get("name") or "五金模具方案")
     warnings = []
     timings = {"hlrMs": 0.0}
     started = time.time()
@@ -2789,7 +2775,7 @@ def run_schematic_assembly(request):
     if not shapes:
         raise AssemblyError("示意装配没有生成任何实体，请检查设计方案")
     files = {"step": None, "stl": None, "isometricSvg": None, "parts": None}
-    step_path = os.path.join(out_dir, "die-assembly.step")
+    step_path = os.path.join(out_dir, "模具装配.step")
     try:
         compound = cq.Compound.makeCompound(shapes) if len(shapes) > 1 else shapes[0]
         cq.exporters.export(compound, step_path)
@@ -2797,7 +2783,7 @@ def run_schematic_assembly(request):
             files["step"] = os.path.abspath(step_path)
     except Exception as exc:
         warnings.append("示意装配 STEP 导出失败：" + str(exc)[:240])
-    stl_path = os.path.join(out_dir, "die-assembly.stl")
+    stl_path = os.path.join(out_dir, "模具装配.stl")
     try:
         export_stl(cq, shapes, stl_path)
         if os.path.isfile(stl_path) and os.path.getsize(stl_path) > 200:
@@ -2827,7 +2813,7 @@ def run_schematic_assembly(request):
     meshes_path = os.path.join(out_dir, "assembly-meshes.json")
     write_json(meshes_path, {"schema": SCHEMA_MESH, "parts": part_records})
     files["parts"] = os.path.abspath(meshes_path)
-    svg_path = os.path.join(out_dir, "isometric.svg")
+    svg_path = os.path.join(out_dir, "等轴测图.svg")
     files["isometricSvg"] = build_hlr_isometric_svg(cq, components, name, layout, svg_path, warnings, timings)
     return {
         "ok": True,

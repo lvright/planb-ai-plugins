@@ -1,8 +1,8 @@
 """
 图纸 → 3D 确定性重建（planb-cadquery 插件）。
 
-一条命令完成：DWG/DXF/PDF（目录或单文件）→ cad-ir/v1 → 重建核心 → STEP/STL/PNG
-+ 2D 重投影 overlay + 逐件 recon.json + recon-report.md。
+一条命令完成：DWG/DXF/PDF（目录或单文件）→ 图纸数据 → 重建核心 → 三维模型/网格/预览图
++ 重投影对比图 + 逐件重建数据 + 重建报告.md。
 
 协议与本插件其他 Python 一致：argv[1] 是一个 JSON 请求，stdout 最后一行打印
 `PLANB_DRAWING_RECON_RESULT {json}`；失败也打印结果行并以非 0 退出。
@@ -13,7 +13,7 @@ outputDir   输出目录（由 host 限制在会话工作区内）
 part/parts  可选：按图名/图号/文件名子串筛选
 strategy    auto | profile_extrude | multi_view | section_sweep | revolve
 thickness   可选：显式板厚 mm（优先级最高）
-formats     可选：step/stl/png（默认全出；重投影 overlay 始终生成）
+formats     可选：step/stl/png（默认全出；重投影对比图始终生成）
 labCore     可选：真实重建核心 reconstruct.py 路径（默认读环境变量）
 timeout     可选：单文件重建超时秒数（默认 600）
 
@@ -30,7 +30,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import traceback
 
 MARKER = 'PLANB_DRAWING_RECON_RESULT '
 EXTRACT_DXF_MARKER = 'PLANB_DXF_RESULT '
@@ -44,6 +43,47 @@ IR_BUILDER_BY_EXT = {'.dwg': 'ir_from_dxf.py', '.dxf': 'ir_from_dxf.py', '.pdf':
 SHEETMETAL_BRIDGE = 'sheetmetal_bridge.py'
 SHEETMETAL_MARKER = 'PLANB_SHEETMETAL_RESULT '
 RASTER_UNIT_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 10: 914.4}
+ROLE_LABELS = {'front': '主视', 'back': '后视', 'top': '俯视', 'bottom': '仰视',
+               'left': '左视', 'right': '右视', 'iso': '轴测'}
+CHECK_LABELS = {
+    'bbox_vs_views': '外形尺寸核对', 'solid_valid': '实体有效性', 'single_solid': '单实体检查',
+    'valid_solid': '实体有效性', 'reprojection_primary': '主视轮廓重合度',
+    'structure_area': '轮廓面积核对', 'face_count': '面数检查', 'scale': '单位换算',
+    'web_openings': '腹板开口', 'flange_hole_counts': '翼缘孔数', 'volume_vs_analytic': '体积核对',
+    'silhouette_iou_front': '主视轮廓重合度', 'silhouette_iou_top': '上视轮廓重合度',
+    'silhouette_iou_left': '左视轮廓重合度', 'silhouette_iou_right': '右视轮廓重合度',
+    'contour_detected': '外轮廓识别', 'calibration': '尺寸校准', 'thickness': '板厚',
+    'step_dxf_readback': '模型与图纸回读',
+}
+CALIBRATION_SOURCES = {'dimensions': '尺寸标注', 'title': '标题栏比例', 'units': '图纸单位',
+                        'paper': '纸张尺寸', 'mixed': '混合来源', 'none': '未声明'}
+CONFIDENCE_LABELS = {'high': '高', 'medium': '中', 'low': '低'}
+TEXT_REPLACEMENTS = [
+    ('needsReview=true', '需人工确认'), ('needsReview', '需人工确认'),
+    ('cad-ir/v1', '图纸数据'), ('IoU', '轮廓重合度'), ('bbox', '外形尺寸'),
+    ('P95', '边线偏差'), ('LLM', '猜测'), ('STEP', '三维模型'),
+    ('BRepCheck', '实体有效性'), ('solidCount', '实体数'), ('faceCount', '面数'),
+    ('overlay', '重投影对比图'),
+]
+
+
+def human_text(value):
+    """把技术缩写替换为业务说法，避免交付文档暴露实现细节"""
+    text = str(value or '')
+    for old, new in TEXT_REPLACEMENTS:
+        text = text.replace(old, new)
+    for role, label in ROLE_LABELS.items():
+        text = re.sub(r'(?<![A-Za-z])' + role + r'(?![A-Za-z])', label, text)
+    return text
+
+
+def check_line(check):
+    """把自检项整理成业务说明，技术性细节不进入报告"""
+    label = CHECK_LABELS.get(str(check.get('name') or ''), '检查项')
+    detail = human_text(check.get('detail'))
+    clean_detail = bool(detail) and not re.search(r'[A-Za-z]{2,}', detail)
+    mark = '✓' if check.get('ok') else '✗'
+    return '- ' + mark + ' ' + label + ('：' + detail if clean_detail else '')
 
 
 # 基础
@@ -97,7 +137,7 @@ def run_python(script_path, payload, timeout_seconds, extra_env=None):
             capture_output=True, text=True, timeout=max(30, int(timeout_seconds)), env=env,
         )
     except subprocess.TimeoutExpired:
-        return None, '脚本超时（%s 秒）：%s' % (timeout_seconds, os.path.basename(script_path)), -1
+        return None, '图纸处理超时（%s 秒）' % timeout_seconds, -1
     result = parse_last_json(run.stdout, EXTRACT_DXF_MARKER) or parse_last_json(run.stdout, EXTRACT_PDF_MARKER) \
         or parse_last_json(run.stdout, CORE_MARKER)
     return result, tail(run.stderr), run.returncode
@@ -660,8 +700,8 @@ def extract_sources(input_path, files_filter, extract_dir, timeout_seconds):
                 script = os.path.join(host_dir, 'drawing_dxf.py')
                 result, stderr, code = run_python(script, {'path': target, 'outputDir': extract_dir}, timeout_seconds)
                 if not result or result.get('ok') is not True:
-                    entry['error'] = 'DWG/DXF 提取失败：' + str((result or {}).get('error') or tail(stderr) or ('退出码 %s' % code))
-                    entry['suggestion'] = '确认文件未损坏、Python 可导入 ezdxf；DWG 需要 ODA File Converter 或 LibreDWG（dwg2dxf）。'
+                    entry['error'] = 'DWG/DXF 图纸解析未成功：' + str((result or {}).get('error') or '请检查图纸文件是否完整')
+                    entry['suggestion'] = '请确认图纸文件未损坏，并已安装可用的 DWG/DXF 解析组件后重试。'
                     results.append(entry)
                     continue
                 json_path = os.path.join(extract_dir, os.path.splitext(os.path.basename(target))[0] + '.json')
@@ -680,8 +720,8 @@ def extract_sources(input_path, files_filter, extract_dir, timeout_seconds):
                     timeout_seconds,
                 )
                 if not result or result.get('ok') is not True:
-                    entry['error'] = 'PDF 提取失败：' + str((result or {}).get('error') or tail(stderr) or ('退出码 %s' % code))
-                    entry['suggestion'] = '确认该 Python 可导入 PyMuPDF（fitz）；扫描件 PDF 需要先做栅格链路（image_cad_ocr / image_cad_to_3d）。'
+                    entry['error'] = 'PDF 图纸解析未成功：' + str((result or {}).get('error') or '请检查图纸文件是否完整')
+                    entry['suggestion'] = '请确认 PDF 文件可正常读取；扫描件或照片请改用图片转模型流程。'
                     results.append(entry)
                     continue
                 json_path = os.path.join(extract_dir, os.path.splitext(os.path.basename(target))[0] + '.json')
@@ -692,9 +732,9 @@ def extract_sources(input_path, files_filter, extract_dir, timeout_seconds):
                 entry['payload'] = read_json(json_path)
             else:
                 entry['error'] = '不支持的文件类型：' + ext + '（支持 .dxf / .dwg / .pdf）'
-                entry['suggestion'] = '图片请先走 image_cad_ocr / image_cad_to_3d，或提供 DXF/PDF 矢量图纸。'
+                entry['suggestion'] = '图片请改用图片转模型流程，或提供 DXF / DWG / PDF 矢量图纸。'
         except Exception as exc:  # noqa: BLE001 - 单文件失败不阻断其它文件
-            entry['error'] = '提取异常：' + str(exc)
+            entry['error'] = '图纸解析未成功，请检查文件是否完整可读。'
         results.append(entry)
     return results
 
@@ -727,10 +767,10 @@ def run_adapter(adapter_path, ir_path, out_dir, strategy, thickness, name, lab_c
     try:
         run = subprocess.run(args, capture_output=True, text=True, timeout=max(60, int(timeout_seconds)), env=env)
     except subprocess.TimeoutExpired:
-        return None, '重建核心超时（%s 秒）' % timeout_seconds
+        return None, '模型重建超时（%s 秒）' % timeout_seconds
     result = parse_last_json(run.stdout, CORE_MARKER)
     if result is None:
-        return None, '重建核心没有返回结果。STDERR：' + tail(run.stderr, 600)
+        return None, '模型重建没有返回结果，请确认图纸可正常解析后重试'
     if result.get('ok') is not True:
         return result, str(result.get('error') or '重建核心失败')
     return result, None
@@ -738,23 +778,23 @@ def run_adapter(adapter_path, ir_path, out_dir, strategy, thickness, name, lab_c
 
 def build_report(set_payload, request):
     lines = [
-        '# 图纸确定性重建报告',
+        '# 图纸重建报告',
         '',
         '- 生成时间：' + set_payload['generatedAt'],
-        '- 输入：`' + str(request['path']) + '`',
-        '- 策略：' + str(set_payload['strategy']) + '（确定性链路，不调用 LLM 猜几何）',
-        '- 输出目录：`' + set_payload['outputDir'] + '`',
+        '- 输入：' + str(request['path']),
+        '- 重建方式：按图纸几何重建，不靠猜测',
+        '- 输出目录：' + set_payload['outputDir'],
         '',
-        '| 零件 | 状态 | bbox (mm) | 体积 (mm³) | 重投影 IoU | needsReview |',
+        '| 零件 | 状态 | 外形尺寸（毫米） | 体积（立方毫米） | 轮廓重合度 | 需人工确认 |',
         '| --- | --- | --- | --- | --- | --- |',
     ]
     for part in set_payload['parts']:
         geometry = part.get('geometry') or {}
         bbox = geometry.get('bboxMm')
         iou = ((part.get('verification') or {}).get('views') or {}).get('front', {}).get('iou')
-        status = 'ok' if part.get('ok') else '失败'
+        status = '完成' if part.get('ok') else '失败'
         if part.get('needsReview') and part.get('ok'):
-            status = 'ok（需人工确认）'
+            status = '完成（需人工确认）'
         lines.append('| %s | %s | %s | %s | %s | %s |' % (
             part['name'], status,
             ' × '.join('%.2f' % value for value in bbox) if bbox else '-',
@@ -765,48 +805,50 @@ def build_report(set_payload, request):
     summary = set_payload['summary']
     lines.extend([
         '',
-        '汇总：共 %d 件，成功 %d 件，失败 %d 件，其中 %d 件 needsReview 必须人工确认。' % (
+        '汇总：共 %d 件，成功 %d 件，失败 %d 件，其中 %d 件需人工确认。' % (
             summary['parts'], summary['ok'], summary['failed'], summary['needsReview']),
         '',
         '## 零件详情',
     ])
     for part in set_payload['parts']:
         lines.extend(['', '### ' + part['name']])
-        lines.append('- 来源：`' + str(part.get('file') or '') + '`；视图 %s 个；主视图 %s' % (
-            part.get('viewCount', '-'), part.get('profileView') or '-'))
+        lines.append('- 来源：' + str(part.get('file') or '') + '；视图 %s 个；主视图 %s' % (
+            part.get('viewCount', '-'), ROLE_LABELS.get(str(part.get('profileView') or ''), part.get('profileView') or '-')))
         calibration = part.get('calibration') or {}
-        lines.append('- 校准：来源 %s，置信度 %s' % (calibration.get('source', '-'), calibration.get('confidence', '-')))
+        lines.append('- 尺寸校准：依据 %s，可信度 %s' % (
+            CALIBRATION_SOURCES.get(str(calibration.get('source') or ''), '图纸信息'),
+            CONFIDENCE_LABELS.get(str(calibration.get('confidence') or ''), '待确认')))
         if part.get('error'):
-            lines.append('- 错误：' + part['error'])
+            lines.append('- 未完成原因：' + human_text(part['error']))
         if part.get('assumptions'):
             lines.append('- 假设：')
-            lines.extend(['  - ' + item for item in part['assumptions']])
+            lines.extend(['  - ' + human_text(item) for item in part['assumptions']])
         if part.get('reviewReasons'):
             lines.append('- 待人工确认：')
-            lines.extend(['  - ' + item for item in part['reviewReasons']])
+            lines.extend(['  - ' + human_text(item) for item in part['reviewReasons']])
         if part.get('checks'):
             lines.append('- 检查：')
-            lines.extend(['  - %s %s：%s' % ('✓' if check.get('ok') else '✗', check.get('name'), check.get('detail')) for check in part['checks']])
+            lines.extend(['  ' + check_line(check) for check in part['checks']])
         verification = part.get('verification') or {}
         for view_id, metrics in (verification.get('views') or {}).items():
-            lines.append('- 重投影 %s：IoU %s（图纸覆盖率 %s / 模型覆盖率 %s，投影 %s）' % (
-                view_id, metrics.get('iou'), metrics.get('drawingCoverage'), metrics.get('modelCoverage'), metrics.get('projection', '-')))
+            lines.append('- 重投影对比（%s）：轮廓重合度 %s，图纸覆盖率 %s，模型覆盖率 %s' % (
+                ROLE_LABELS.get(str(view_id), '视图'), metrics.get('iou'), metrics.get('drawingCoverage'), metrics.get('modelCoverage')))
         if part.get('files'):
-            lines.append('- 文件：')
-            lines.extend(['  - `' + str(path) + '`' for path in part['files'] if path])
+            lines.append('- 成果文件：')
+            lines.extend(['  - ' + str(path) for path in part['files'] if path])
         if part.get('needsReview'):
-            lines.append('- **needsReview=true：结果仅供核对，禁止据此声称可制造；必须人工确认假设与 overlay。**')
+            lines.append('- **本零件标记为需人工确认：结果仅供核对，不能直接据此认定可制造；请人工确认各项假设与重投影对比图。**')
     lines.extend(['', '## 说明与下一步', ''])
     if set_payload['warnings']:
-        lines.extend(['- 提取警告：'])
-        lines.extend(['  - ' + item for item in set_payload['warnings']])
+        lines.extend(['- 提取提醒：'])
+        lines.extend(['  - ' + human_text(item) for item in set_payload['warnings']])
     lines.extend([
-        '- 本报告由确定性链路生成：提取复用插件既有 DWG/DXF/PDF 解析，重建调用 cad-ir/v1 重建核心；没有 LLM 参与几何猜测。',
-        '- 人工核对顺序：先看 `overlay-front.png` 的红蓝差异，再核对 bbox/孔径与图纸标注，最后确认 assumptions。',
-        '- 策略由内置重建核心执行；多视图 / 剖面扫掠 / 回转体需核心支持对应策略。',
+        '- 本报告依据图纸解析与几何重建生成，几何来自图纸而非猜测。',
+        '- 人工核对顺序：先查看重投影对比图，再核对尺寸、孔径与图纸标注，最后确认各项假设。',
+        '- 多视图、剖面扫掠与回转重建需要对应的重建能力已就绪。',
     ])
     if any(part.get('needsReview') for part in set_payload['parts']):
-        lines.append('- 存在 needsReview 零件：交付前必须让用户确认，不得直接用于加工。')
+        lines.append('- 存在需人工确认的零件：交付前必须让用户确认，不得直接用于加工。')
     return '\n'.join(lines) + '\n'
 
 
@@ -895,7 +937,7 @@ def sheetmetal_result(request, out_dir, timeout_seconds):
     }
     recon_path = os.path.join(out_dir, 'recon.json')
     write_json(recon_path, set_payload)
-    report_path = os.path.join(out_dir, 'recon-report.md')
+    report_path = os.path.join(out_dir, '重建报告.md')
     with open(report_path, 'w', encoding='utf-8') as handle:
         handle.write(build_report(set_payload, request))
     return {
@@ -1063,11 +1105,11 @@ def reconstruct(request):
         if calibration.get('confidence') == 'low':
             part['needsReview'] = True
         if part['needsReview']:
-            part['reviewReasons'].append('needsReview：交付前必须人工确认（禁止声称已通过自检/可制造）')
+            part['reviewReasons'].append('需人工确认：交付前必须人工复核，不能据此声称已通过自检，也不能直接作为可制造结论')
         parts.append(part)
 
     if not parts:
-        raise RuntimeError('没有可处理的零件：' + (('按 part/parts 过滤后为空：' + json.dumps(parts_requested, ensure_ascii=False)) if parts_requested else '输入中没有可解析的图纸'))
+        raise RuntimeError('没有可处理的零件：' + ('按筛选条件没有匹配到零件' if parts_requested else '输入中没有可解析的图纸'))
     ok_parts = [part for part in parts if part.get('ok')]
     summary = {
         'parts': len(parts),
@@ -1088,7 +1130,7 @@ def reconstruct(request):
     }
     recon_path = os.path.join(out_dir, 'recon.json')
     write_json(recon_path, set_payload)
-    report_path = os.path.join(out_dir, 'recon-report.md')
+    report_path = os.path.join(out_dir, '重建报告.md')
     with open(report_path, 'w', encoding='utf-8') as handle:
         handle.write(build_report(set_payload, request))
     result = {
@@ -1121,17 +1163,17 @@ def reconstruct(request):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
-        print(MARKER + json.dumps({'ok': False, 'error': 'usage: drawing_reconstruct.py <json-request>'}, ensure_ascii=False))
+        print(MARKER + json.dumps({'ok': False, 'error': '缺少图纸重建请求'}, ensure_ascii=False))
         return 2
     try:
         request = json.loads(argv[0])
     except json.JSONDecodeError as error:
-        print(MARKER + json.dumps({'ok': False, 'error': '请求 JSON 解析失败：' + str(error)}, ensure_ascii=False))
+        print(MARKER + json.dumps({'ok': False, 'error': '图纸重建请求无法读取'}, ensure_ascii=False))
         return 2
     path = clean_text(request.get('path'))
     output_dir = clean_text(request.get('outputDir'))
     if not path or not output_dir:
-        print(MARKER + json.dumps({'ok': False, 'error': '请求缺少 path 或 outputDir'}, ensure_ascii=False))
+        print(MARKER + json.dumps({'ok': False, 'error': '缺少图纸路径或输出位置'}, ensure_ascii=False))
         return 2
     if not os.path.exists(path):
         print(MARKER + json.dumps({'ok': False, 'error': '输入路径不存在：' + path,
@@ -1145,11 +1187,10 @@ def main(argv=None):
         return 0 if result.get('ok') else 1
     except Exception as exc:  # noqa: BLE001 - 顶层失败要给出结构化错误与建议
         message = '图纸重建失败：' + str(exc)
-        suggestion = '先确认输入是矢量图纸（DXF/DWG/PDF）且 Python 环境含 ezdxf / cadquery / OCP；'
+        suggestion = '请先确认输入是矢量图纸（DXF/DWG/PDF）且建模环境可用；'
         if '校准' in message or '单位' in message:
-            suggestion += '扫描件/图片请改走 image_cad_ocr + image_cad_to_3d。'
-        print(MARKER + json.dumps({'ok': False, 'error': message, 'suggestion': suggestion,
-                                   'trace': traceback.format_exc(limit=4)}, ensure_ascii=False))
+            suggestion += '扫描件或图片请改用图片转模型流程。'
+        print(MARKER + json.dumps({'ok': False, 'error': human_text(message), 'suggestion': suggestion}, ensure_ascii=False))
         return 1
 
 

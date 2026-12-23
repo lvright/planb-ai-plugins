@@ -99,7 +99,7 @@ export function BomTable({ rows }) {
   }, [visible])
 
   if (source.length === 0) {
-    return <TableEmpty title="BOM 为空" desc="方案 JSON 的 bom 与 design.plates/punches/standardParts 都没有明细；请重新生成方案，或用 hardware_scheme_generate 输出完整方案。" />
+    return <TableEmpty title="物料清单为空" desc="方案中还没有物料明细；请重新生成完整方案后再查看。" />
   }
 
   return (
@@ -203,7 +203,7 @@ export function ProcessTable({ route, leadTimeDays, fallbackPlan }) {
   }, [rows])
 
   if (rows.length === 0) {
-    return <TableEmpty title="工艺路线为空" desc="方案 JSON 的 process 与 design.processPlan 都没有工序；请重新生成方案后查看模具加工工艺。" />
+    return <TableEmpty title="工艺路线为空" desc="方案中还没有工序安排；请重新生成方案后查看模具加工工艺。" />
   }
 
   return (
@@ -374,7 +374,7 @@ export function QuotePanel({ cost }) {
   const sensitivityMatrix = Array.isArray(data.sensitivityMatrix) ? data.sensitivityMatrix : []
 
   if (lines.length === 0 && groups.length === 0 && totalCny === 0 && !estimate) {
-    return <TableEmpty title="报价数据为空" desc="方案 JSON 的 cost 字段没有明细；请重新生成方案，或用 hardware_quote 重算报价后查看。" />
+    return <TableEmpty title="报价数据为空" desc="方案中还没有报价明细；请重新生成方案或重算报价后查看。" />
   }
 
   const groupTotal = groups.reduce((sum, group) => sum + (Number(group.amountCny) || 0), 0)

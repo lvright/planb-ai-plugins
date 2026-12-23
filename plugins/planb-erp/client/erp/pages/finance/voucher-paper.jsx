@@ -7,6 +7,7 @@
 import React from 'react'
 import { Badge, StatusBadge } from '../../ui.jsx'
 import { date, money, periodLabel, rmbUpper, statusLabel } from '../../format.js'
+import { usePrintBrand, PrintBrandHeader, PrintFooterNote, brandHasContent } from '../../print-brand.jsx'
 
 const TITLES = { '记': '记账凭证', '收': '收款凭证', '付': '付款凭证', '转': '转账凭证' }
 
@@ -19,6 +20,7 @@ function auxText(entry) {
 
 export default function VoucherPaper(props) {
   const { voucher, company, className } = props || {}
+  const brand = usePrintBrand({ company: company && typeof company === 'object' ? company : undefined })
   if (!voucher) return null
   const entries = Array.isArray(voucher.entries) ? voucher.entries : []
   let debitTotal = 0
@@ -34,7 +36,11 @@ export default function VoucherPaper(props) {
   return (
     <div className={'erp-voucher-paper is-readonly ' + (className || '')}>
       <div className="erp-voucher-paper-head">
-        <div className="erp-voucher-company">{company && (company.name || company.short_name) ? (company.name || company.short_name) : '—'}</div>
+        {brandHasContent(brand) ? (
+          <div className="erp-voucher-brand">
+            <PrintBrandHeader brand={brand} variant="voucher" />
+          </div>
+        ) : null}
         <div className="erp-voucher-title">{title}</div>
         <div className="erp-voucher-paper-status">
           {voucher.period ? <Badge tone="neutral">{periodLabel(voucher.period)}</Badge> : null}
@@ -97,6 +103,7 @@ export default function VoucherPaper(props) {
         <span>出纳：______________</span>
         <span>附件：{voucher.attachment_count || 0} 张</span>
       </div>
+      <PrintFooterNote brand={brand} className="erp-voucher-footer-note" />
     </div>
   )
 }

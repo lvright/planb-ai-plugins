@@ -3,7 +3,7 @@
  *
  * 流水取 /cash/bank-statements，导入走 POST /cash/bank-statements（宿主校验期间
  * 是否已结账），对账标记走 POST /cash/bank-statements/:id/reconcile。余额缺省时
- * 由宿主按上一条余额滚动计算。
+ * 由宿主按上一条余额滚动计算。新增、导入与对账/取消对账按期间结账与出纳权限直接隐藏。
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -15,6 +15,7 @@ import {
   Textarea, Toolbar,
 } from '../../ui.jsx'
 import { date, money, today } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 function periodOfRow(row) {
   if (!row) return ''
@@ -104,6 +105,8 @@ const SAMPLE_TEXT = [
 
 export default function BankStatementsPage() {
   const { bootstrap, currentPeriod, toast, confirm } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.cash })
+  const canCash = canPermission(ACTION_PERMISSIONS.cash)
   const periods = useMemo(() => {
     const list = (bootstrap && Array.isArray(bootstrap.periods)) ? bootstrap.periods : []
     return list.map((row) => ({ ...row, period: periodOfRow(row), status: row.status || 'open' }))
@@ -142,14 +145,12 @@ export default function BankStatementsPage() {
   const summary = data && data.summary ? data.summary : { income: 0, expense: 0, unreconciled: 0 }
   const periodRow = periods.find((item) => item.period === period) || null
   const closed = Boolean(periodRow && periodRow.status === 'closed')
+  const canOperate = canCash && !closed
 
   const parsed = useMemo(() => parseRows(pasteText), [pasteText])
 
   const openModal = (mode) => {
-    if (closed) {
-      toast(periodLabelOf(period) + ' 已结账，不能导入银行流水。', 'warning')
-      return
-    }
+    if (!canOperate) return
     if (!bankAccountId) {
       toast('请先选择银行账户。', 'warning')
       return
@@ -244,10 +245,7 @@ export default function BankStatementsPage() {
   }
 
   const toggleReconcile = async (row) => {
-    if (closed) {
-      toast(periodLabelOf(period) + ' 已结账，不能修改对账标记。', 'warning')
-      return
-    }
+    if (!canOperate) return
     if (row.reconciled) {
       const ok = await confirm({
         title: '取消对账标记',
@@ -298,7 +296,7 @@ export default function BankStatementsPage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
-    if (closed) return []
+    if (!canOperate) return []
     const list = Array.isArray(selectedRows) ? selectedRows : []
     const pending = list.filter((row) => !row.reconciled)
     const done = list.filter((row) => row.reconciled)
@@ -352,8 +350,8 @@ export default function BankStatementsPage() {
         actions={(
           <>
             <Button icon="refresh" onClick={refreshAll}>刷新</Button>
-            <Button icon="plus" variant="outline" disabled={closed} onClick={() => openModal('manual')}>手工新增</Button>
-            <Button icon="upload" variant="primary" disabled={closed} onClick={() => openModal('paste')}>粘贴导入</Button>
+            {canOperate ? <Button icon="plus" variant="outline" onClick={() => openModal('manual')}>手工新增</Button> : null}
+            {canOperate ? <Button icon="upload" variant="primary" onClick={() => openModal('paste')}>粘贴导入</Button> : null}
           </>
         )}
       />
@@ -361,7 +359,13 @@ export default function BankStatementsPage() {
       {closed ? (
         <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
           <Icon name="lock" size={14} />
-          <span>{periodLabelOf(period)} 已结账，银行流水导入与对账标记已禁用；请切换到进行中期间。</span>
+          <span>{periodLabelOf(period)} 已结账，银行流水导入与对账标记已隐藏；请切换到进行中期间。</span>
+        </div>
+      ) : null}
+      {!canCash ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无出纳权限，新增、导入与对账操作已隐藏，仅可查看与导出。</span>
         </div>
       ) : null}
 
@@ -413,15 +417,18 @@ export default function BankStatementsPage() {
           },
           {
             key: 'actions', title: '操作', width: 48, align: 'center',
-            render: (row) => (
-              <RowActions items={[{
-                key: 'reconcile',
-                icon: row.reconciled ? 'rotate-ccw' : 'check',
-                label: row.reconciled ? '取消对账' : '标记已对账',
-                disabled: closed || busyId === row.id,
-                onClick: () => toggleReconcile(row),
-              }]} />
-            ),
+            render: (row) => {
+              if (!canOperate) return <RowActions items={[]} />
+              return (
+                <RowActions items={[{
+                  key: 'reconcile',
+                  icon: row.reconciled ? 'rotate-ccw' : 'check',
+                  label: row.reconciled ? '取消对账' : '标记已对账',
+                  disabled: busyId === row.id,
+                  onClick: () => toggleReconcile(row),
+                }]} />
+              )
+            },
           },
         ]}
         rows={rows}
@@ -447,7 +454,7 @@ export default function BankStatementsPage() {
         emptyDescription={closed
           ? '该期间已结账，银行流水以结账时数据为准。'
           : '可通过「手工新增」录入单笔流水，或把银行导出的文本粘贴到「粘贴导入」。'}
-        emptyAction={!closed ? <Button size="sm" variant="primary" icon="upload" onClick={() => openModal('paste')}>粘贴导入流水</Button> : null}
+        emptyAction={canOperate ? <Button size="sm" variant="primary" icon="upload" onClick={() => openModal('paste')}>粘贴导入流水</Button> : undefined}
       />
 
       <Modal
@@ -458,7 +465,7 @@ export default function BankStatementsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeModal} disabled={saving}>取消</Button>
-            {modalMode === 'manual'
+            {!canOperate ? null : modalMode === 'manual'
               ? <Button variant="primary" onClick={saveManual} busy={saving}>保存流水</Button>
               : (
                 <Button variant="primary" onClick={savePaste} busy={saving} disabled={!parsed.rows.length || parsed.errors.length > 0}>

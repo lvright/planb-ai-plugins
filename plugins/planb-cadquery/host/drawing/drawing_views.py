@@ -6,7 +6,7 @@ iuniva 阶段 B 的逐视图提取（图纸集 → 3D）。
 * 按零件轮廓线宽识别视图区域；
 * 把每个视图裁成 PNG，便于 Agent 查看；
 * 用图纸自身比例（标题栏比例，局部比例标注优先）把轮廓线段/圆/尺寸文本换算成毫米；
-* 写出 <out>/views/<stem>.json 与 <out>/views/<stem>-vN.png。
+* 写出 <out>/views/<stem>.json 与 <out>/views/<stem>-视图N.png。
 
 对图纸目录只读。依赖 PDF 解析库（若调用方复用 drawing_set 的标题栏辅助还需要 pdfplumber；
 fitz 为必需）
@@ -591,7 +591,7 @@ def extract_file(path, out_dir, max_views=8):
     for index, box in enumerate(boxes):
         view = collect_view(page, box, sheet_factor, width)
         view["index"] = index + 1
-        view["png"] = stem + "-v" + str(index + 1) + ".png"
+        view["png"] = stem + "-视图" + str(index + 1) + ".png"
         # 按 2 倍裁切，便于检查。
         try:
             clip = fitz.Rect(box)

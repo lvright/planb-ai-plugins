@@ -1,7 +1,7 @@
 import json
 import os
 import sys
-import traceback
+import tempfile
 
 request = json.load(open(sys.argv[1], 'r', encoding='utf-8'))
 outdir = request['outDir']
@@ -12,8 +12,7 @@ import cadquery as cq
 from cadquery import exporters
 
 
-def tail_message(text):
-    return ' | '.join(str(text).strip().splitlines()[-3:])[:300]
+FORMAT_LABELS = {'step': '三维模型', 'stl': '三维网格', 'dxf': '二维图纸', 'svg': '二维轮廓图', 'png': '预览图'}
 
 
 namespace = {'cq': cq, 'cadquery': cq, 'exporters': exporters, '__name__': 'planb_cadquery_model'}
@@ -22,7 +21,7 @@ try:
 except Exception:
     print('PLANB_CADQUERY_RESULT ' + json.dumps({
         'ok': False,
-        'error': 'CADQuery 模型脚本执行失败：\n' + traceback.format_exc(limit=8),
+        'error': '模型构建未通过：请核对尺寸、孔位与特征关系后重试。',
         'files': [],
         'errors': [],
         'meta': {},
@@ -33,7 +32,7 @@ result = namespace.get('result')
 if result is None:
     print('PLANB_CADQUERY_RESULT ' + json.dumps({
         'ok': False,
-        'error': '模型脚本执行完成但没有找到 result 变量。请把最终 Workplane / Shape / Assembly 赋给 result。',
+        'error': '建模没有生成最终模型，请确认建模步骤完整后重试。',
         'files': [],
         'errors': [],
         'meta': {},
@@ -41,169 +40,86 @@ if result is None:
     sys.exit(0)
 
 
-def as_shape(value):
-    try:
-        if isinstance(value, cq.Workplane):
-            return value.val()
-        if isinstance(value, cq.Assembly):
-            try:
-                return value.toCompound()
-            except Exception:
-                return None
-        return value
-    except Exception:
-        return None
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'drawing')))
+from solid_check import bounds, check_step, shape_of, solid_facts
 
 
-checks = {'kind': 'unknown', 'valid': None, 'volume': None, 'solids': 0}
-if isinstance(result, cq.Assembly):
-    checks['kind'] = 'assembly'
-elif isinstance(result, cq.Workplane):
-    checks['kind'] = 'workplane'
-elif isinstance(result, cq.Shape):
-    checks['kind'] = 'shape'
-else:
+checks = {'kind': 'assembly' if isinstance(result, cq.Assembly) else
+          'workplane' if isinstance(result, cq.Workplane) else 'shape',
+          'valid': False, 'volume': None, 'solids': 0}
+meta = {'checks': checks, 'unit': 'mm'}
+needs_solid = any(str(fmt).lower() not in ('dxf', 'svg') for fmt in formats)
+try:
+    shape = shape_of(result)
+    if not shape.isValid() and not isinstance(result, cq.Assembly):
+        shape = shape.fix()
+        checks['fixed'] = True
+    if not shape.isValid():
+        raise ValueError('生成的几何体未通过有效性检查，请检查布尔运算与退化面后重试')
+    box = bounds(shape)
+    meta['bbox'] = {axis: round(box[i + 3] - box[i], 6) for i, axis in enumerate('xyz')}
+    if needs_solid or shape.Solids():
+        facts = solid_facts(shape)
+        checks['solids'] = facts['solids']
+        checks['volume'] = meta['volume'] = round(facts['volume'], 6)
+    checks['valid'] = True
+except Exception as error:
     print('PLANB_CADQUERY_RESULT ' + json.dumps({
-        'ok': False,
-        'error': 'result 类型不支持：' + type(result).__name__
-                 + '。请把 Workplane / Shape / Assembly 赋给 result（不要赋字符串或列表）。',
-        'files': [],
-        'errors': [],
-        'meta': {'checks': checks},
+        'ok': False, 'error': '模型未能通过几何检查，请核对尺寸、孔位与特征关系后重试。', 'files': [], 'errors': [], 'meta': meta,
     }, ensure_ascii=False))
     sys.exit(0)
 
-shape = as_shape(result)
-meta = {'checks': checks}
-try:
-    if shape is not None:
-        box = shape.BoundingBox()
-        meta['bbox'] = {'x': round(box.xlen, 3), 'y': round(box.ylen, 3), 'z': round(box.zlen, 3)}
-        try:
-            meta['volume'] = round(shape.Volume(), 3)
-            checks['volume'] = meta['volume']
-        except Exception:
-            pass
-        try:
-            checks['valid'] = bool(shape.isValid())
-        except Exception:
-            checks['valid'] = None
-        try:
-            checks['solids'] = len(shape.Solids())
-        except Exception:
-            checks['solids'] = 1
-except Exception:
-    pass
 
-needs_solid = any(str(fmt).lower() not in ('dxf', 'svg') for fmt in formats)
-if shape is not None and needs_solid and checks['valid'] is False:
-    # 失败前先做一次 几何内核 修复；修复后仍无体积的，由下面的检查拒绝。
-    try:
-        repaired = shape.fix()
-        if repaired is not None:
-            shape = repaired
-            checks['valid'] = bool(shape.isValid())
-            try:
-                checks['volume'] = round(float(shape.Volume()), 3)
-                meta['volume'] = checks['volume']
-            except Exception:
-                pass
-            try:
-                box = shape.BoundingBox()
-                meta['bbox'] = {'x': round(box.xlen, 3), 'y': round(box.ylen, 3), 'z': round(box.zlen, 3)}
-            except Exception:
-                pass
-            checks['fixed'] = True
-    except Exception:
-        pass
+def project_top(value):
+    from OCP.HLRAlgo import HLRAlgo_Projector
+    from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 
-if shape is not None and needs_solid:
-    if checks['valid'] is False:
-        print('PLANB_CADQUERY_RESULT ' + json.dumps({
-            'ok': False,
-            'error': '生成的实体未通过 BRepCheck 校验（可能是自交布尔、零厚度或退化面）。'
-                     '请检查建模步骤后重试。',
-            'files': [],
-            'errors': [],
-            'meta': meta,
-        }, ensure_ascii=False))
-        sys.exit(0)
-    if checks['volume'] is not None and checks['volume'] <= 0:
-        print('PLANB_CADQUERY_RESULT ' + json.dumps({
-            'ok': False,
-            'error': '生成的实体体积为 0（可能自交、零厚度或错误布尔）。请修正模型后重试。',
-            'files': [],
-            'errors': [],
-            'meta': meta,
-        }, ensure_ascii=False))
-        sys.exit(0)
+    algo = HLRBRep_Algo()
+    algo.Add(value.wrapped)
+    algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0))))
+    algo.Update()
+    algo.Hide()
+    hlr = HLRBRep_HLRToShape(algo)
+    pieces = [cq.Shape.cast(part) for part in (hlr.VCompound(), hlr.OutLineVCompound())
+              if part is not None and not part.IsNull()]
+    if not pieces:
+        raise ValueError('俯视投影没有可见边')
+    edges = [edge for piece in pieces for edge in piece.Edges()]
+    if not edges:
+        raise ValueError('俯视投影没有可导出的边')
+    return cq.Workplane('XY').newObject(cq.Wire.combine(edges, tol=1e-6))
 
 
 def export_result(value, extension, target):
-    """
-    装配体需要单独的 STEP writer；STL/DXF/SVG 导出摊平后的 compound
-    """
-    if isinstance(value, cq.Assembly):
-        if extension in ('step', 'stp'):
+    if extension in ('step', 'stp'):
+        if isinstance(value, cq.Assembly):
             value.save(target)
-            return
-        value = value.toCompound()
-    exporters.export(value, target)
+        else:
+            exporters.export(shape, target, 'STEP')
+        checks['stepReadback'] = check_step(target, facts)
+    elif extension == 'stl':
+        # 使用绝对弦高，避免零件跨度放大后圆柱面的网格过粗。
+        if not shape.exportStl(target, tolerance=0.02, angularTolerance=0.08, relative=False):
+            raise RuntimeError('STL 网格导出失败')
+    elif extension == 'dxf':
+        import ezdxf
+        model = project_top(shape) if checks['solids'] else (
+            value if isinstance(value, cq.Workplane) and not checks.get('fixed') else shape)
+        exporters.exportDXF(model, target, doc_units=4)
+        doc = ezdxf.readfile(target)
+        if doc.units != 4 or not len(doc.modelspace()) or doc.audit().has_errors:
+            raise ValueError('DXF 回读异常，单位代码 %d，图元 %d' % (doc.units, len(doc.modelspace())))
+        checks['dxf'] = {'entities': len(doc.modelspace()), 'scale': '1:1',
+                         'view': 'top' if checks['solids'] else 'sketch'}
+    elif extension == 'svg':
+        exporters.export(shape, target, 'SVG', opt={'showAxes': False, 'showHidden': False,
+                                                   'projectionDir': (0, 0, 1)})
+    else:
+        raise ValueError('不支持的输出格式 ' + extension)
 
 
-def render_png(value, target, size=1024):
-    """
-    等轴测着色预览。
-
-    用 PIL + numpy 的小型画家算法光栅器，而不是 matplotlib 3D：matplotlib 按多边形排序会
-    遮住通孔与圆角，这个渲染器能产出准确、确定性的缩略图
-    """
-    if shape is None:
-        raise RuntimeError('无法从 result 推导 3D 形状，无法渲染预览图')
-    import numpy as np
-    from PIL import Image, ImageDraw
-    vertices, triangles = shape.tessellate(0.2)
-    if not triangles:
-        raise RuntimeError('result 不是 3D 实体，无法渲染预览图')
-    points = np.array([[v.x, v.y, v.z] for v in vertices], dtype=float)
-    faces = np.array(triangles, dtype=int)
-    center = (points.min(axis=0) + points.max(axis=0)) / 2.0
-    points = points - center
-    span = float((points.max(axis=0) - points.min(axis=0)).max())
-    if span <= 0:
-        raise RuntimeError('result 没有可渲染的尺寸')
-    scale = (size * 0.72) / span
-    elevation = np.radians(30.0)
-    azimuth = np.radians(-52.0)
-    eye = np.array([np.cos(elevation) * np.cos(azimuth), np.cos(elevation) * np.sin(azimuth), np.sin(elevation)])
-    forward = -eye / np.linalg.norm(eye)
-    up_world = np.array([0.0, 0.0, 1.0])
-    right = np.cross(forward, up_world)
-    right = right / np.linalg.norm(right)
-    up = np.cross(right, forward)
-    depth = points @ forward
-    screen_x = points @ right
-    screen_y = points @ up
-    light = np.array([0.38, -0.5, 0.78])
-    light = light / np.linalg.norm(light)
-    triangles3d = points[faces]
-    normals = np.cross(triangles3d[:, 1] - triangles3d[:, 0], triangles3d[:, 2] - triangles3d[:, 0])
-    lengths = np.linalg.norm(normals, axis=1)
-    lengths[lengths == 0] = 1.0
-    normals = normals / lengths[:, None]
-    shade = 0.55 + 0.45 * np.abs(normals @ light)
-    base = np.array([79.0, 131.0, 241.0])
-    colors = np.clip(base[None, :] * shade[:, None] + 38.0 * (1.0 - shade[:, None]), 0, 255).astype(np.uint8)
-    face_depth = depth[faces].mean(axis=1)
-    order = np.argsort(face_depth)
-    image = Image.new('RGB', (size, size), (255, 255, 255))
-    draw = ImageDraw.Draw(image)
-    center_px = size / 2.0
-    for index in order:
-        face = faces[index]
-        polygon = [(center_px + screen_x[vertex] * scale, center_px - screen_y[vertex] * scale) for vertex in face]
-        draw.polygon(polygon, fill=tuple(int(channel) for channel in colors[index]))
-    image.save(target, format='PNG')
+from solid_preview import render_solid
 
 
 files = []
@@ -212,21 +128,24 @@ for fmt in formats:
     extension = str(fmt).lower().strip('.')
     target = os.path.join(outdir, name + '.' + extension)
     try:
-        if extension == 'png':
-            render_png(result, target)
-        else:
-            export_result(result, extension, target)
-        if os.path.isfile(target) and os.path.getsize(target) > 0:
-            files.append({'format': extension, 'path': target, 'bytes': os.path.getsize(target)})
-        else:
-            errors.append(extension + ': 导出命令执行了但没有生成文件')
+        with tempfile.TemporaryDirectory(dir=outdir) as temporary:
+            candidate = os.path.join(temporary, os.path.basename(target))
+            if extension == 'png':
+                render_solid(shape, candidate)
+            else:
+                export_result(result, extension, candidate)
+            if not os.path.isfile(candidate) or os.path.getsize(candidate) == 0:
+                raise RuntimeError('导出结果为空')
+            os.replace(candidate, target)
+        files.append({'format': extension, 'path': target, 'bytes': os.path.getsize(target)})
     except Exception:
-        errors.append(extension + ': ' + tail_message(traceback.format_exc(limit=3)))
+        errors.append(FORMAT_LABELS.get(extension, '文件') + '未能生成，请检查几何是否完整后重试')
 
 bbox = meta.get('bbox') if isinstance(meta, dict) else None
 is_flat = isinstance(bbox, dict) and abs(float(bbox.get('z', 1))) < 0.01
 print('PLANB_CADQUERY_RESULT ' + json.dumps({
-    'ok': len(files) > 0,
+    'ok': bool(files) and (not needs_solid or any(f['format'] in ('step', 'stp', 'stl') for f in files)),
+    'error': '；'.join(errors),
     'files': files,
     'errors': errors,
     'meta': meta,

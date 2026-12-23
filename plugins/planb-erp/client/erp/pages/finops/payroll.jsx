@@ -3,7 +3,8 @@
  *
  * 工资口径由宿主按在职员工固定公式计算（基本工资 + 12% 奖金 + 800 津贴、
  * 社保 10.5%、公积金 7%、简化累进个税）；过账会生成计提、代扣、单位社保
- * 与发放凭证，已结账或已过账期间不能再重算。
+ * 与发放凭证，已结账或已过账期间不能再重算。重算与计提过账按期间结账、权限与
+ * 工资期间状态直接隐藏，只保留查看与导出。
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -17,6 +18,7 @@ import { money } from '../../format.js'
 import {
   ClosedPeriodNotice, isPeriodClosed, printReport, ReportPaper, ReportSignature, todayText, yearOptionsOf,
 } from '../reports/report-common.jsx'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const COST_ACCOUNT_LABELS = {
   '5001': '5001 生产成本',
@@ -39,6 +41,8 @@ function payrollStatusTone(status) {
 
 export default function PayrollPage() {
   const { bootstrap, currentPeriod, toast, confirm } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.business })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
   const company = (bootstrap && bootstrap.company) || {}
   const [year, setYear] = useState(() => Number(String(currentPeriod || '').slice(0, 4)) || new Date().getFullYear())
   const [selectedPeriod, setSelectedPeriod] = useState(currentPeriod || '')
@@ -64,8 +68,13 @@ export default function PayrollPage() {
   const closed = isPeriodClosed(bootstrap, selectedPeriod)
   const posted = Boolean(periodRow && periodRow.status === 'posted')
   const noDataError = detailQuery.error && String(detailQuery.error.message || '').includes('还没有工资数据')
+  // 重算要求期间未结账、未过账且有写权限；计提过账还要求已有工资明细且应发合计大于 0
+  const totalGross = Number(summary.total_gross) || 0
+  const canRecalc = canWrite && !closed && !posted
+  const canPost = canWrite && !closed && !posted && detailRows.length > 0 && totalGross > 0.004
 
   const recalculate = async () => {
+    if (!canRecalc) return
     const ok = await confirm({
       title: '重算 ' + selectedPeriod + ' 工资',
       description: '将按在职员工重新计算工资明细（基本工资 + 12% 奖金 + 800 津贴，个人社保 10.5%、公积金 7%、简化累进个税），覆盖当前草稿数据。已过账的工资不能重算。',
@@ -86,6 +95,7 @@ export default function PayrollPage() {
   }
 
   const post = async () => {
+    if (!canPost) return
     const ok = await confirm({
       title: '过账 ' + selectedPeriod + ' 工资',
       description: '将生成 4 张凭证：计提职工薪酬、代扣个人款项、计提单位社保、发放工资，并把工资期间标记为已过账。过账后不能重算，如需修改请先反过账。',
@@ -114,10 +124,8 @@ export default function PayrollPage() {
         <>
           <FinanceReportActions title="工资表" period={selectedPeriod} orientation="landscape" disabled={!detailRows.length} filename={'工资表-' + selectedPeriod} />
           <Button icon="refresh" onClick={() => { periodsQuery.reload(); detailQuery.reload() }}>刷新</Button>
-          <Button icon="calculator" onClick={recalculate} busy={busy === 'calculate'} disabled={closed || posted}
-            title={closed ? '期间已结账，不能重算' : posted ? '工资已过账，不能重算' : '按在职员工重算工资'}>重算工资</Button>
-          <Button icon="check-circle" variant="primary" onClick={post} busy={busy === 'post'} disabled={closed || posted || !detailRows.length}
-            title={closed ? '期间已结账，不能过账' : posted ? '工资已过账' : '生成计提、代扣、社保与发放凭证'}>计提过账</Button>
+          {canRecalc ? <Button icon="calculator" onClick={recalculate} busy={busy === 'calculate'}>重算工资</Button> : null}
+          {canPost ? <Button icon="check-circle" variant="primary" onClick={post} busy={busy === 'post'}>计提过账</Button> : null}
         </>
       )}
     />
@@ -178,7 +186,7 @@ export default function PayrollPage() {
             <EmptyState
               title="该年度还没有工资数据"
               description="选择当前年度后可重算工资；计算会读取在职员工并按固定口径生成明细。"
-              action={<Button size="sm" variant="primary" icon="calculator" onClick={recalculate} disabled={closed}>重算当前年度工资</Button>}
+              action={canRecalc ? <Button size="sm" variant="primary" icon="calculator" onClick={recalculate}>重算当前年度工资</Button> : undefined}
             />
           </div>
         )}
@@ -221,6 +229,12 @@ export default function PayrollPage() {
         )}
       />
       <ClosedPeriodNotice period={selectedPeriod} closed={closed} />
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginTop: 8 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，重算工资与计提过账操作已隐藏，仅可查看与导出。</span>
+        </div>
+      ) : null}
     </div>
   )
 
@@ -244,7 +258,7 @@ export default function PayrollPage() {
                 icon="users"
                 title={selectedPeriod + ' 还没有工资数据'}
                 description="点击「重算工资」按在职员工生成该期间工资明细，再执行计提过账。"
-                action={<Button size="sm" variant="primary" icon="calculator" onClick={recalculate} disabled={closed}>重算工资</Button>}
+                action={canRecalc ? <Button size="sm" variant="primary" icon="calculator" onClick={recalculate}>重算工资</Button> : undefined}
               />
             </Section>
           ) : (
@@ -288,7 +302,7 @@ export default function PayrollPage() {
                 ]}
                 emptyTitle="该期间没有工资明细"
                 emptyDescription="重算工资后会按在职员工生成明细。"
-                emptyAction={<Button size="sm" variant="primary" icon="calculator" onClick={recalculate} disabled={closed}>重算工资</Button>}
+                emptyAction={canRecalc ? <Button size="sm" variant="primary" icon="calculator" onClick={recalculate}>重算工资</Button> : undefined}
               />
               <ReportSignature items={['制表：财务部', '复核：', '打印：' + todayText()]} />
             </ReportPaper>

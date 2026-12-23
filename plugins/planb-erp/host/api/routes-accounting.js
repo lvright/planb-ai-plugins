@@ -18,7 +18,7 @@ import {
   balanceSheet, cashFlow, cashFlowItems, financialAnalysis, incomeStatement,
 } from '../services/statements.js'
 import {
-  closePeriod, closingPreview, executeClosing, periodView, reopenPeriod,
+  closePeriod, closingPreview, executeClosing, periodEligibility, periodView, reopenPeriod,
 } from '../services/closing.js'
 import { queryText, requireId } from './helpers.js'
 
@@ -119,7 +119,11 @@ function batchOf(api, action) {
 
 export const routes = [
   ['GET', '/accounting/periods', (api) => {
-    const rows = listPeriods(api.db).map(periodView)
+    // 逐行附带结账 / 反结账资格，页面据此直接隐藏不可执行的动作，不依赖点击后报错
+    const rows = listPeriods(api.db).map((row) => ({
+      ...periodView(row),
+      ...periodEligibility(api.db, row),
+    }))
     const company = get(api.db, 'SELECT current_period FROM company WHERE id = 1')
     return { rows, total: rows.length, currentPeriod: company ? company.current_period : '' }
   }],

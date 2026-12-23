@@ -243,7 +243,7 @@ function punchSpec(punch) {
   if (kind === 'profile') {
     const size = finite(punch.widthMm, 0) + ' × ' + finite(punch.heightMm, 0) + ' mm'
     const perimeter = finite(punch.perimeterMm, 0) > 0 ? '，轮廓周长 ' + round2(punch.perimeterMm) + ' mm' : ''
-    return 'profile 异形冲头（' + punchShapeName(punch.shape) + '）· ' + size + perimeter + (material ? ' · ' + material : '')
+    return '异形冲头（' + punchShapeName(punch.shape) + '）· ' + size + perimeter + (material ? ' · ' + material : '')
   }
   if (finite(punch.diameterMm, 0) > 0) return 'Φ' + finite(punch.diameterMm, 0) + ' × ' + finite(punch.lengthMm, 0) + ' mm · ' + material
   return [finite(punch.lengthMm, 0) > 0 ? finite(punch.lengthMm, 0) + ' mm' : '', material].filter(Boolean).join(' · ')
@@ -584,18 +584,18 @@ function buildCostAssumptions({ design, process, options, rates, precision, esti
   list.push('区域费率：' + text(rates.name || rates.id || options.region) + '；工时按 8 小时/班折算，报价按订单量 ' + options.quantity + ' 件批量档调整利润与风险金')
   list.push('BOM 口径：板件与冲头按料费估算，标准件（含标准模架）按目录参考价；精加工、装配、热处理与试模工时在对应费用组单列，不重复计价')
   if (text(part.processType) === 'deep-draw') {
-    list.push('成形模（拉深）：设计含落料/拉深/修边/冲孔两工位，拉深力/压边力/压力机均为解析式估算；未做拉深仿真、回弹补偿与成形极限校核，成形件非均匀壁厚风险见 design.assumptions 与 report 风险章节')
+    list.push('成形模（拉深）：设计含落料/拉深/修边/冲孔两工位，拉深力/压边力/压力机均为解析式估算；未做拉深仿真、回弹补偿与成形极限校核，成形件非均匀壁厚风险见方案假设与风险章节')
   }
   const profilePunches = (Array.isArray(design.punches) ? design.punches : []).filter((punch) => text(punch.kind) === 'profile')
-  if (profilePunches.length > 0) list.push('材料费含 ' + profilePunches.length + ' 项 profile 异形冲头（矩形/长槽/异形开口，按轮廓周长与面积计价），与 BOM 冲头分组一致；异形凹模镶块加工工时在加工费中')
+  if (profilePunches.length > 0) list.push('材料费含 ' + profilePunches.length + ' 项异形冲头（矩形/长槽/异形开口，按轮廓周长与面积计价），与 BOM 冲头分组一致；异形凹模镶块加工工时在加工费中')
   if (memoPlateDetected) list.push('上/下模座随标准模架成套采购，BOM 中以 0 元结构行记录，费用已计入标准件「标准模架」行')
   list.push('精度等级 ' + (PRECISION_LABELS[precision] || precision) + '；高精度需三次元检测、慢走丝与恒温条件，价差已在区间中体现')
   list.push('试模材料按每轮 200 件、单件重量 ' + finite(part.weightG, 0) + ' g 估算；实际试模用料以试模记录为准')
-  list.push('估算区间 -' + estimateRange.lowPct + '%% / +' + estimateRange.highPct + '%%（典型值 ' + estimateRange.typicalCny + ' 元，置信度 ' + estimateRange.confidenceLabel + '）由固定规则确定性推导，不是厂商报价')
+  list.push('估算区间 -' + estimateRange.lowPct + '% / +' + estimateRange.highPct + '%（典型值 ' + estimateRange.typicalCny + ' 元，置信度 ' + estimateRange.confidenceLabel + '）由固定规则确定性推导，不是厂商报价')
   list.push('敏感性为单因素估算：其余条件不变时仅按系数缩放，用于判断价格弹性，不作为报价依据')
   list.push('未计入：模具运输与包装（超重件另计）、客户图纸变更、试模差旅、产品后处理与量产调试、模具保险与税费以外的杂费')
   list.push('模具设计寿命 ' + text(design.dieLife && design.dieLife.label, '标准寿命') + '；超出寿命后的修模、备件与保养费用另计')
-  list.push('报价单号由产品分析、设计与选项内容哈希派生，同一输入可复现；换数量/地区/精度会用 hardware_quote 重新核价')
+  list.push('报价单号按产品分析、设计与报价条件生成，同一输入可复现；调整数量、地区或精度可重新核价')
   if (process && finite(process.leadTimeDays, 0) > 0) list.push('交期 ' + process.leadTimeDays + ' 个工作日为排产估算，不含客户确认、节假日与模具运输时间')
   if (warnings.length) list.push('存在 ' + warnings.length + ' 条报价警告，按警告内容补齐数据后报价可能变化')
   return list
@@ -611,9 +611,9 @@ function buildRfq({ analysis, design, process, options, rates, lines, groups, es
   const productName = text(part.name) || text(analysis && analysis.product && analysis.product.name) || '板件'
   const linesOut = []
   const push = (line) => linesOut.push(line)
-  push('# 五金冲压模具询价包（RFQ）')
+  push('# 五金冲压模具询价包')
   push('')
-  push('> 询价包由五金模具工程插件按参数化规则生成，价格与交期为估算，供供应商核价参考；正式合同以双方确认的图纸、BOM 与报价单为准。')
+  push('> 询价包按参数化规则生成，价格与交期为估算，供供应商核价参考；正式合同以双方确认的图纸、BOM 与报价单为准。')
   push('')
   push('## 1. 项目与产品')
   push('')
@@ -753,9 +753,9 @@ export function buildCost({ analysis, design, process, options, catalog } = {}) 
   for (const group of GROUP_DEFS) groupAmounts[group.id] = recompute(group.id)
   const directCostCny = round2(DIRECT_GROUP_IDS.reduce((sum, id) => sum + groupAmounts[id], 0))
   const detailSum = round2(lines.reduce((sum, line) => sum + finite(line.amountCny, 0), 0))
-  if (Math.abs(detailSum - directCostCny) > 0.01) warnings.push('明细求和 ' + detailSum + ' 元与直接成本 ' + directCostCny + ' 元不一致，请检查费用组映射')
+  if (Math.abs(detailSum - directCostCny) > 0.01) warnings.push('明细求和 ' + detailSum + ' 元与直接成本 ' + directCostCny + ' 元不一致，请检查费用分组')
   const bomTotalCny = round2(groupAmounts.material + groupAmounts['standard-parts'])
-  if (Math.abs(bomTotalCny - finite(design.bomTotalCny, 0)) > 0.01) warnings.push('BOM 合计 ' + round2(finite(design.bomTotalCny, 0)) + ' 元与报价材料+标准件 ' + bomTotalCny + ' 元不一致，请检查 design.plates/punches/standardParts 计价')
+  if (Math.abs(bomTotalCny - finite(design.bomTotalCny, 0)) > 0.01) warnings.push('BOM 合计 ' + round2(finite(design.bomTotalCny, 0)) + ' 元与报价材料+标准件 ' + bomTotalCny + ' 元不一致，请检查板件、冲头与标准件计价')
 
   const markup = markups(directCostCny, rates, tier)
   groupAmounts.overhead = markup.overhead
@@ -827,13 +827,13 @@ export function buildCost({ analysis, design, process, options, catalog } = {}) 
       '价格为参考估算，不构成报价；含增值税 ' + finite(rates.taxPct, 0) + '%，报价单号 ' + quoteNo,
       '口径：直接成本（设计/材料/标准件/加工/热处理/试模）+ 管理费与风险金 + 利润 + 税金 = 含税总价；管理费与风险金合计 ' + markup.overhead + ' 元（管理费 ' + markup.management + ' + 风险金 ' + markup.riskReserve + '）',
       '费率区域：' + text(rates.name) + '（管理费 ' + finite(rates.overheadPct, 0) + '%、风险金 ' + finite(markup.rates.riskPct, 0) + '%、利润 ' + finite(markup.rates.profitPct, 0) + '%、税率 ' + finite(rates.taxPct, 0) + '%）',
-      '批量档：' + tier.label + '，利润与风险金已按批量档调整；hardware_quote 换数量/地区/精度会重算',
-      'BOM 口径与 design.bomTotalCny 一致：材料费（板件+冲头料费）' + groupAmounts.material + ' 元 + 标准件费 ' + groupAmounts['standard-parts'] + ' 元 = BOM 合计 ' + bomTotalCny + ' 元；模架为成套外购件',
+      '批量档：' + tier.label + '，利润与风险金已按批量档调整；调整数量、地区或精度可重新核价',
+      'BOM 口径与方案物料合计一致：材料费（板件+冲头料费）' + groupAmounts.material + ' 元 + 标准件费 ' + groupAmounts['standard-parts'] + ' 元 = BOM 合计 ' + bomTotalCny + ' 元；模架为成套外购件',
       '热处理费 = 外协按重量计费 + 装炉/校直工时；试模费 = 试模上机工时 + 试模材料',
       '单件摊销 ' + perPartCny + ' 元 = 含税总价 / ' + quantity + ' 件，仅用于比价，不含材料与冲压生产成本',
       '敏感性为单因素估算，用于判断价格弹性，不作为报价依据',
       '估算区间 ' + estimateRange.lowCny + ' – ' + estimateRange.highCny + ' 元（典型值 ' + estimateRange.typicalCny + '，置信度 ' + estimateRange.confidenceLabel + '）由固定规则确定性推导，不是厂商报价',
-      '供应商询价包（BOM 摘要、技术要求、交期与报价填写表）在 cost.rfq，可导出 rfq.md 发送供应商',
+      '供应商询价包（BOM 摘要、技术要求、交期与报价填写表）已随方案生成，可直接发送供应商',
     ],
     estimateRange,
     drivers,

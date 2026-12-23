@@ -38,7 +38,7 @@ export function resolveStructure(spec, catalog) {
       available: false,
       id: styleId,
       standard: '未登记',
-      source: 'builtin-fallback',
+      source: '内置通用结构',
       dimensionBasis: 'outside',
       params: {},
       warnings: ['结构库未登记盒型 ' + styleId + '，使用内置兜底参数；刀模厂复核前不要用于生产。'],
@@ -68,14 +68,14 @@ export function resolveStructure(spec, catalog) {
     params.lipWidthMm = round(lipWidth, 2)
     params.lipWidthRatio = round(lipWidth / Math.max(1, L), 3)
     params.lipCornerMm = round(number(tuck.lipCornerMm, 2), 2)
-    params.lipFoldDeg = number(tuck.foldDeg, 180)
+    params.lipFoldDeg = number(tuck.foldDeg, 90)
     params.tuckClearanceMm = round(number(tuck.clearanceMm, 1.5), 2)
   }
   if (f.dust) {
     const dust = f.dust
     const depth = clamp(W * number(dust.depthRatio, 0.9), number(dust.minMm, 12), Math.max(12, W - 2 * t - number(dust.clearanceMm, 1)))
     const inset = clamp(L * number(dust.insetRatio, 0.06), 3, L * 0.12)
-    params.dustDepthMm = round(depth, 2)
+    params.dustDepthMm = round(Math.min(depth, (L - 2 * t - 1) / 2), 2)
     params.dustInsetMm = round(inset, 2)
     params.dustChamferMm = round(number(dust.chamferMm, 3), 2)
     params.dustClearanceMm = round(number(dust.clearanceMm, 1), 2)
@@ -83,8 +83,8 @@ export function resolveStructure(spec, catalog) {
   if (f.major) {
     params.majorChamferMm = round(number(f.major.chamferMm, 3), 2)
     params.majorShoulderInsetMm = round(number(f.major.shoulderInsetMm, 0), 2)
-    if (structure.id === 'rsc') {
-      params.majorDepthMm = round(Math.max(20, W / 2 - number(f.major.gapMm, 2)), 2)
+    if (structure.family === 'corrugated') {
+      params.majorDepthMm = round(Math.max(20, W * f.major.depthRatio - number(f.major.gapMm, 2)), 2)
       params.minorDepthMm = round(Math.max(20, W / 2 - number(f.minor && f.minor.gapMm, 2)), 2)
       params.minorInsetMm = round(Math.max(0, L * number(f.minor && f.minor.insetRatio, 0.04)), 2)
       params.flapGapMm = round(number(f.major.gapMm, 2), 2)
@@ -108,7 +108,7 @@ export function resolveStructure(spec, catalog) {
     family: structure.family,
     closure: structure.closure,
     dimensionBasis: structure.dimensionBasis || 'outside',
-    source: 'data/structures.json',
+    source: '结构数据模型库',
     version: (catalog && catalog.STRUCTURES_DATA && catalog.STRUCTURES_DATA.updated) || '2026-12-10',
     panelSequence: Array.isArray(structure.panelSequence) ? structure.panelSequence.slice() : [],
     features: structure.features || {},

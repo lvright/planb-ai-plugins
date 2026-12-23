@@ -77,6 +77,8 @@ def build_counterbore():
         'holeCount': 2,
         'holeDiameters': [10.0, 16.0],
         'features': ['counterbore_depth_hidden'],
+        'expectedDepthSource': 'hidden-line',
+        'expectedDepthMm': 6.0,
         'views': ['front', 'top', 'right'],
         'hiddenLines': True,
     }
@@ -175,8 +177,24 @@ def build_counterbore_nohidden():
         'holeCount': 2,
         'holeDiameters': [10.0, 16.0],
         'features': ['counterbore_without_depth_info'],
+        'expectedDepthSource': 'unverified',
         'views': ['front', 'top', 'right'],
         'expectNeedsReview': True,
+    }
+
+
+def build_counterbore_note():
+    depth = 3.75
+    body = (cq.Workplane('XY').box(60, 40, 12, centered=(False, False, False))
+            .faces('>Z').workplane(origin=(30, 20, 12)).cboreHole(10.0, 16.0, depth))
+    return to_drawing_frame(body, 12.0), {
+        'bboxMm': [60.0, 12.0, 40.0],
+        'holeCount': 2,
+        'holeDiameters': [10.0, 16.0],
+        'features': ['counterbore_depth_note'],
+        'expectedDepthMm': depth,
+        'expectedDepthSource': 'annotation',
+        'views': ['front', 'top', 'right'],
     }
 
 
@@ -232,6 +250,7 @@ CASES = {
     'noisy': build_noisy,
     'bracket': build_bracket,
     'counterbore-nohidden': build_counterbore_nohidden,
+    'counterbore-note': build_counterbore_note,
     'ellipse': build_ellipse,
     'spline': build_spline,
 }
@@ -505,7 +524,10 @@ def dimension_texts(placed, meta):
             texts.append(('%.0f' % depth, top[0] + depth * 0.5, top[1] - 8.0))
     offset = 8.0
     for diameter in sorted(set(meta['holeDiameters'])):
-        texts.append(('Ø%.0f' % diameter, front[2] + 9.0, front[3] + offset))
+        text = 'Ø%g' % diameter
+        if meta.get('expectedDepthSource') == 'annotation' and diameter == max(meta['holeDiameters']):
+            text = '沉孔 %s 深 %g' % (text, meta['expectedDepthMm'])
+        texts.append((text, front[2] + 9.0, front[3] + offset))
         offset += 9.0
     return texts
 

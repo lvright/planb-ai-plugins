@@ -2,7 +2,8 @@
  * 付款单：付款登记、按供应商选择未付应付单核销、过账与反审核。
  *
  * 核销明细在客户端先做金额校验（单笔不超余额、合计不超付款金额），
- * 保存草稿后由宿主再次校验并过账；已结账期间禁止过账与反审核。
+ * 保存草稿后由宿主再次校验并过账；过账与反审核按行期间结账、单据状态与出纳权限
+ * 直接隐藏，新增付款单同样按权限与当前期间开放状态隐藏；查看、打印与导出保留。
  */
 import { useState } from 'react'
 import { useFocusDetail } from '../../focus.js'
@@ -17,6 +18,7 @@ import { FinanceReportActions, listModelOf } from '../../finance-report.jsx'
 import { Icon } from '../../icons.jsx'
 import { DocumentPrintModal } from '../../doc-print.jsx'
 import { date, money, periodLabel, rmbUpper, statusLabel, today } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 const STATUS_OPTIONS = ['draft', 'posted', 'void'].map((value) => ({ value, label: statusLabel(value) }))
 
@@ -52,10 +54,13 @@ function periodOfDate(value) {
 
 export default function PaymentsPage() {
   const { bootstrap, currentPeriod, toast, confirm, refreshBootstrap } = useErp()
+  const { canPermission } = useActionGate({ permission: ACTION_PERMISSIONS.cash })
+  const canCash = canPermission(ACTION_PERMISSIONS.cash)
   const company = (bootstrap && bootstrap.company) || {}
   const periodStatus = periodMapOf(bootstrap && bootstrap.periods)
   const currentClosed = (periodStatus.get(currentPeriod) || 'open') === 'closed'
   const periodOpenOf = (period) => (periodStatus.get(period) || 'open') !== 'closed'
+  const canCreate = canCash && !currentClosed
 
   const [keyword, setKeyword] = useState('')
   const search = useDebounced(keyword)
@@ -126,6 +131,7 @@ export default function PaymentsPage() {
   const formPeriodClosed = Boolean(formPeriod) && !periodOpenOf(formPeriod)
 
   const openCreate = () => {
+    if (!canCreate) return
     const inCurrent = today().slice(0, 7) === currentPeriod
     setForm({
       supplier_id: '', date: inCurrent ? today() : (currentPeriod ? currentPeriod + '-01' : today()),
@@ -315,6 +321,7 @@ export default function PaymentsPage() {
   }
 
   const batchActions = (selectedRows, helpers) => {
+    if (!canCash) return []
     const list = Array.isArray(selectedRows) ? selectedRows : []
     const openRows = list.filter((row) => periodOpenOf(row.period))
     const drafts = openRows.filter((row) => row.status === 'draft')
@@ -370,19 +377,19 @@ export default function PaymentsPage() {
         const periodOpen = periodOpenOf(row.period)
         const busy = actionBusy === row.id
         const items = []
-        if (row.status === 'draft') {
+        if (canCash && row.status === 'draft' && periodOpen) {
           items.push({
             key: 'post', icon: 'check',
-            label: periodOpen ? '过账并生成凭证' : row.period + ' 期间已结账，不能过账',
-            disabled: !periodOpen || busy,
+            label: '过账并生成凭证',
+            disabled: busy,
             onClick: () => postOne(row),
           })
         }
-        if (row.status === 'posted') {
+        if (canCash && row.status === 'posted' && periodOpen) {
           items.push({
             key: 'void', icon: 'rotate-ccw', danger: true,
-            label: periodOpen ? '反审核并作废' : row.period + ' 期间已结账，不能反审核',
-            disabled: !periodOpen || busy,
+            label: '反审核并作废',
+            disabled: busy,
             onClick: () => voidOne(row),
           })
         }
@@ -408,20 +415,22 @@ export default function PaymentsPage() {
         actions={(
           <>
           <FinanceReportActions title="付款单列表" period={currentPeriod} orientation="landscape" hidePrint disabled={!rows.length} filename={'付款单列表-' + currentPeriod}  fetchModel={fetchReportModel} />
-          <Button
-            icon="plus"
-            variant="primary"
-            onClick={openCreate}
-            disabled={currentClosed}
-            title={currentClosed ? '当前期间 ' + currentPeriod + ' 已结账，不能登记付款' : '登记付款单'}
-          >新增付款单</Button>
+          {canCreate ? (
+            <Button icon="plus" variant="primary" onClick={openCreate}>新增付款单</Button>
+          ) : null}
           </>
         )}
       />
       {currentClosed ? (
         <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}>
           <Icon name="lock" size={14} />
-          <span>当前期间 {currentPeriod} 已结账，新增、过账与反审核等写操作已禁用；请在顶部期间菜单切换到开放期间。</span>
+          <span>当前期间 {currentPeriod} 已结账，新增付款单已隐藏；请在顶部期间菜单切换到开放期间。</span>
+        </div>
+      ) : null}
+      {!canCash ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 10 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无出纳权限，新增付款单、过账与反审核已隐藏，仅可查看、打印与导出。</span>
         </div>
       ) : null}
 
@@ -468,7 +477,7 @@ export default function PaymentsPage() {
           footer={total > 0 ? <Pagination page={page} pageSize={pageSize} total={total} onChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} /> : undefined}
           emptyTitle="没有匹配的付款单"
           emptyDescription="登记一笔供应商付款并核销未结清的应付单，或调整筛选条件。"
-          emptyAction={currentClosed ? undefined : <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增付款单</Button>}
+          emptyAction={canCreate ? <Button size="sm" variant="primary" icon="plus" onClick={openCreate}>新增付款单</Button> : undefined}
         />
       )}
 
@@ -481,7 +490,7 @@ export default function PaymentsPage() {
         footer={(
           <>
             <Button variant="ghost" onClick={closeCreate} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={save} busy={busy} disabled={formPeriodClosed}>保存草稿</Button>
+            {canCash && !formPeriodClosed ? <Button variant="primary" onClick={save} busy={busy}>保存草稿</Button> : null}
           </>
         )}
       >
@@ -593,15 +602,11 @@ export default function PaymentsPage() {
           <>
             <Button variant="ghost" onClick={() => setDetailId(0)}>关闭</Button>
             {detailRow ? <Button icon="printer" onClick={() => setPrintId(detailRow.id)}>打印</Button> : null}
-            {detailRow && detailRow.status === 'draft' ? (
-              <Button variant="primary" onClick={() => postOne(detailRow)} busy={actionBusy === detailRow.id}
-                disabled={!periodOpenOf(detailRow.period)}
-                title={periodOpenOf(detailRow.period) ? '过账并生成付款凭证' : detailRow.period + ' 期间已结账，不能过账'}>过账</Button>
+            {detailRow && canCash && detailRow.status === 'draft' && periodOpenOf(detailRow.period) ? (
+              <Button variant="primary" onClick={() => postOne(detailRow)} busy={actionBusy === detailRow.id}>过账</Button>
             ) : null}
-            {detailRow && detailRow.status === 'posted' ? (
-              <Button onClick={() => voidOne(detailRow)} busy={actionBusy === detailRow.id}
-                disabled={!periodOpenOf(detailRow.period)}
-                title={periodOpenOf(detailRow.period) ? '反审核并作废' : detailRow.period + ' 期间已结账，不能反审核'}>反审核</Button>
+            {detailRow && canCash && detailRow.status === 'posted' && periodOpenOf(detailRow.period) ? (
+              <Button onClick={() => voidOne(detailRow)} busy={actionBusy === detailRow.id}>反审核</Button>
             ) : null}
           </>
         )}

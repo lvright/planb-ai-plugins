@@ -11,9 +11,17 @@ import { buildFoldModel } from './fold.js'
 export const SCENE_SCHEMA = 'planb-pack/scene/v1'
 export const SEVERITY_ORDER = ['high', 'medium', 'low']
 export const SEVERITY_LABELS = { high: '高', medium: '中', low: '低' }
-export const KIND_LABELS = { cut: '刀线', crease: '压痕', perf: '齿线', bleed: '出血', glue: '粘口' }
-export const METHOD_LABELS = { offset: '胶印', digital: '数字印刷', flexo: '柔性版印刷' }
-export const FAMILY_LABELS = { 'folding-carton': '折叠纸盒', corrugated: '瓦楞纸箱' }
+export const KIND_LABELS = {
+  cut: '刀线', crease: '压痕', perf: '齿线', bleed: '出血', glue: '粘口', safe: '安全区',
+  seal: '热封', zipper: '拉链', notch: '易撕口', kiss: '半穿刀线', other: '未归类',
+}
+export const METHOD_LABELS = {
+  offset: '胶印', digital: '数字印刷', flexo: '柔性版印刷',
+  gravure: '凹版印刷', 'web-flexo': '卷筒柔印', 'web-digital': '卷筒数字印刷',
+}
+export const FAMILY_LABELS = {
+  'folding-carton': '折叠纸盒', corrugated: '瓦楞纸箱', flexible: '软包装', label: '标签', commercial: '商业印刷',
+}
 
 /** 方案级错误：message 给用户，hint 给下一步动作，code 决定错误卡片文案。 */
 export class PackSceneError extends Error {
@@ -104,7 +112,16 @@ export function formatMm(value, digits = 1) {
 
 export function formatDimensions(lengthMm, widthMm, depthMm) {
   if (![lengthMm, widthMm, depthMm].every((item) => Number.isFinite(Number(item)) && Number(item) > 0)) return '—'
-  return formatNumber(lengthMm, 0) + ' × ' + formatNumber(widthMm, 0) + ' × ' + formatNumber(depthMm, 0) + ' mm'
+  return [lengthMm, widthMm, depthMm].map((n) => round(n)).join(' × ') + ' mm'
+}
+
+export function productDimensions({ family, dimensions }) {
+  const { lengthMm, widthMm, depthMm } = dimensions
+  if (family === 'flexible') {
+    return [lengthMm, depthMm].join(' × ') + ' mm' + (widthMm ? ' · 展深 ' + widthMm + ' mm' : '')
+  }
+  if (family === 'label' || family === 'commercial') return lengthMm + ' × ' + widthMm + ' mm'
+  return formatDimensions(lengthMm, widthMm, depthMm)
 }
 
 export function formatCny(value, digits = 2) {
@@ -193,7 +210,8 @@ function normalizeFlat(rawFlat) {
       if (route.length < 2) return null
       return {
         points: route,
-        kind: KIND_LABELS[text(path.kind)] ? text(path.kind) : 'cut',
+        kind: Object.hasOwn(KIND_LABELS, text(path.kind)) ? text(path.kind) : 'other',
+        closed: bool(path.closed),
         label: text(path.label),
       }
     })
@@ -326,7 +344,7 @@ function normalizeFold(rawFold) {
   return {
     nodes,
     stages,
-    foldedBBox: bboxMin && bboxMax ? { min: bboxMin, max: bboxMax } : null,
+    foldedBBox: bboxMin && bboxMax ? { min: bboxMin, max: bboxMax, size: bboxMax.map((n, i) => round(n - bboxMin[i])) } : null,
     notes: textList(fold.notes),
   }
 }
@@ -423,6 +441,7 @@ function normalizePlacements(rawPlacements) {
 
 function normalizeImposition(rawImposition) {
   const plan = object(rawImposition)
+  const roll = object(plan.roll)
   const parent = object(plan.parent)
   const printSheet = object(plan.printSheet)
   const margins = object(plan.margins)
@@ -453,6 +472,12 @@ function normalizeImposition(rawImposition) {
       }
     })
   return {
+    roll: plan.layout === 'roll' && roll.webWidthMm > 0 ? {
+      webWidthMm: number(roll.webWidthMm), repeatMm: number(roll.repeatMm), pitchMm: number(roll.pitchMm),
+      laneWidthMm: number(roll.laneWidthMm), lanes: number(roll.lanes), rows: number(roll.rows),
+      netLengthM: number(roll.netLengthM), grossLengthM: number(roll.grossLengthM), setupLengthM: number(roll.setupLengthM),
+      trimEachMm: number(roll.trimEachMm), slitPositionsMm: array(roll.slitPositionsMm).map(Number).filter(Number.isFinite),
+    } : null,
     parent: {
       id: text(parent.id),
       name: text(parent.name),
@@ -493,7 +518,7 @@ function normalizeImposition(rawImposition) {
     layoutValidation: (() => {
       const validation = object(plan.layoutValidation)
       return {
-        ok: bool(validation.ok, true),
+        ok: bool(validation.ok),
         checked: number(validation.checked),
         overlaps: array(validation.overlaps).map((item) => ({ a: number(object(item).a), b: number(object(item).b) })),
         outOfBounds: array(validation.outOfBounds).map((item) => ({ index: number(object(item).index) })),
@@ -593,6 +618,7 @@ function normalizePrinting(rawPrinting) {
     passes: number(plan.passes, 1),
     press: {
       name: text(press.name),
+      speedMPerMinute: number(press.speedMPerMinute),
       speedSheetsPerHour: number(press.speedSheetsPerHour),
       hourRateCny: number(press.hourRateCny),
       maxSheetMm: object(press.maxSheetMm),
@@ -778,6 +804,15 @@ function specSummary(rawSpec) {
     boardName: text(spec.boardName),
     boardGsm: number(spec.boardGsm),
     boardThicknessMm: number(spec.boardThicknessMm),
+    lengthMm: number(spec.lengthMm),
+    widthMm: number(spec.widthMm),
+    depthMm: number(spec.depthMm),
+    sealMm: number(spec.sealMm),
+    endSealMm: number(spec.endSealMm),
+    zipperOffsetMm: number(spec.zipperOffsetMm),
+    tearNotchMm: number(spec.tearNotchMm),
+    printSurface: text(spec.printSurface),
+    gapMm: number(spec.gapMm),
     quantity: number(spec.quantity),
     processColors: number(spec.processColors),
     spotColors: textList(spec.spotColors),
@@ -858,37 +893,37 @@ function computeStats(scene) {
  */
 export function decodeScene(content) {
   if (typeof content !== 'string' || content.trim() === '') {
-    throw new PackSceneError('方案内容为空', '宿主没有返回 .pack 文本；文件可能被移动、超出预览大小上限（2 MB），或路径不可读。', 'empty')
+    throw new PackSceneError('方案内容为空', '未读取到方案内容；文件可能已被移动、超出预览容量上限，或无法访问。请重新生成方案。', 'empty')
   }
   let parsed = null
   try {
     parsed = JSON.parse(content)
-  } catch (error) {
+  } catch {
     throw new PackSceneError(
-      'JSON 解析失败：' + (error instanceof Error ? error.message : String(error)),
-      '请重新生成 .pack 方案文件；如果文件被手工修改过，先确认 JSON 语法完整。',
+      '方案文件无法读取',
+      '请重新生成方案文件；如果文件被手动修改过，请用新生成的方案替换。',
       'parse',
     )
   }
   const raw = object(parsed)
   if (Array.isArray(parsed) || Object.keys(raw).length === 0) {
-    throw new PackSceneError('方案不是合法对象', '文件内容应为 planb-pack/scene/v1 的 JSON 对象。', 'schema')
+    throw new PackSceneError('方案文件内容不完整', '请重新生成方案文件。', 'schema')
   }
   const schema = text(raw.schema)
   if (schema !== SCENE_SCHEMA) {
     throw new PackSceneError(
-      schema ? '方案 schema 不匹配：' + schema : '方案缺少 schema 字段',
-      '这是 .pack 预览，只接受 ' + SCENE_SCHEMA + '；请用 planb-pack-print 重新生成方案。',
+      '方案版本与当前预览不匹配',
+      '请重新生成方案文件后再打开预览。',
       'schema',
     )
   }
   const rawBox = object(raw.box)
   if (Object.keys(rawBox).length === 0) {
-    throw new PackSceneError('方案缺少盒型结构', 'box 字段为空；请重新生成 .pack 方案。', 'schema')
+    throw new PackSceneError('方案缺少盒型结构', '请重新生成方案文件。', 'schema')
   }
   const box = normalizeBox(rawBox)
   if (!box.flat.paths.length && !box.fold.nodes.length && !box.mesh.vertices.length) {
-    throw new PackSceneError('方案缺少可渲染的几何数据', 'box 里没有 flat 刀模路径、fold 折叠树或 mesh 网格；请用 pack_3d_export / pack_2d_export 重新生成。', 'schema')
+    throw new PackSceneError('方案缺少可展示的图纸或模型数据', '请重新生成方案中的二维图纸与三维模型。', 'schema')
   }
   const imposition = normalizeImposition(raw.imposition)
   const printing = normalizePrinting(raw.printing)
@@ -896,6 +931,16 @@ export function decodeScene(content) {
   const spec = specSummary(raw.spec)
   const summary = summaryFrom(raw.summary, spec, box, imposition, printing, cost)
   const scene = {
+    preflight: (() => {
+      const gate = object(raw.preflight)
+      if (!gate.status) return null
+      const checks = array(gate.checks).map((item) => {
+        const check = object(item)
+        return { code: text(check.code), level: text(check.level, 'review'), title: text(check.title), detail: text(check.detail) }
+      })
+      const blocked = gate.status === 'blocked' || checks.some((check) => check.level === 'block')
+      return { blocked, status: blocked ? 'blocked' : 'review', label: blocked ? '预检阻断' : '待签样', checks }
+    })(),
     svgAnalysis: (() => {
       const analysis = object(raw.svgAnalysis)
       if (!analysis.schema) return null

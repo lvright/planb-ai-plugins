@@ -45,12 +45,15 @@ function pathPoints(points) {
     .map((point) => [number(point[0]), number(point[1])])
 }
 
+const layers = ['cut', 'kiss', 'crease', 'bleed', 'perf', 'glue', 'seal', 'zipper', 'notch', 'safe', 'slit', 'reference']
+const layerFor = path => layers.includes(path.kind) ? path.kind : 'reference'
+
 function styleFor(path) {
-  if (path.kind === 'crease') return 'class="crease"'
-  if (path.kind === 'bleed') return 'class="bleed"'
-  if (path.kind === 'perf') return 'class="perf"'
-  if (path.kind === 'glue') return 'class="glue"'
-  return 'class="cut"'
+  return 'class="' + layerFor(path) + '" data-layer="' + layerFor(path) + '"'
+}
+
+function closedPath(path, points) {
+  return points.length > 2 && (path.closed || path.kind === 'bleed' || points[0].every((n, i) => n === points.at(-1)[i]))
 }
 
 function svgStyles() {
@@ -60,6 +63,9 @@ function svgStyles() {
     '.bleed{fill:none;stroke:' + COLORS.bleed + ';stroke-width:.25;stroke-dasharray:1.5 1.5 5 1.5}',
     '.perf{fill:none;stroke:' + COLORS.perf + ';stroke-width:.3;stroke-dasharray:1 1.2}',
     '.glue{fill:none;stroke:' + COLORS.glue + ';stroke-width:.3;stroke-dasharray:4 1.5}',
+    '.kiss,.seal,.zipper,.safe,.notch,.slit,.reference{fill:none;stroke-width:.32;stroke:#657080}',
+    '.kiss{stroke:#ae1974}.seal{stroke:#ce720f;stroke-dasharray:5 1}.zipper{stroke:#633bb6;stroke-width:.55}',
+    '.safe{stroke:#038369;stroke-dasharray:1 1}.notch{stroke:#992c1b}.slit{stroke:#037680;stroke-dasharray:6 2}',
     '.dim{stroke:' + COLORS.dim + ';stroke-width:.22;fill:none}',
     '.dimtext,.label,.title,.sub{fill:' + COLORS.text + ';font-family:Helvetica,Arial,sans-serif}',
     '.dimtext{font-size:3.2px}',
@@ -67,7 +73,7 @@ function svgStyles() {
     '.title{font-size:5px;font-weight:700}',
     '.sub{font-size:2.6px;fill:#5f6f82}',
     '.frame{fill:none;stroke:' + COLORS.frame + ';stroke-width:.4}',
-    '.hair{stroke:#c8d2de;stroke-width:.18}',
+    '.hair{fill:none;stroke:#c8d2de;stroke-width:.18}',
     '.mark{stroke:#0b1526;stroke-width:.25;fill:none}',
   ].join('\n')
 }
@@ -93,11 +99,11 @@ function pointList(points, flatHeight, paperHeight, offsetX, offsetY) {
 /** 刀模展开图。 */
 export function buildDielineFiles(box, spec) {
   const flat = box.flat
-  const margin = 14
+  const margin = 24
   const titleHeight = 32
-  const paperWidth = round(flat.widthMm + margin * 2 + 40, 2)
+  const paperWidth = round(Math.max(220, flat.widthMm + margin * 2 + 40), 2)
   const paperHeight = round(flat.heightMm + margin * 2 + titleHeight, 2)
-  const originX = margin + 20
+  const originX = (paperWidth - flat.widthMm) / 2
   // 展开几何底边要让开底部标题栏带（标题/副标题/底注/信息块），否则展开线会穿到文字上
   const originY = margin + titleHeight
   const svg = [svgOpen(paperWidth, paperHeight)]
@@ -107,31 +113,20 @@ export function buildDielineFiles(box, spec) {
   // 外框、标题栏与放样区
   svg.push('<rect class="frame" x="6" y="6" width="' + (paperWidth - 12) + '" height="' + (paperHeight - 12) + '"/>')
   // 标题/副标题按共享字宽表裁到可用宽度；标题还要让开底部面板标签，避免长名称压标签
-  const bandLabelX = (flat.labels || [])
-    .map((item) => {
-      const center = fx(item.x)
-      const width = textWidth(String(item.text || ''), 3.1)
-      const anchor = item.anchor || 'middle'
-      const left = anchor === 'middle' ? center - width / 2 : (anchor === 'end' ? center - width : center)
-      return left
-    })
-    .filter((value) => Number.isFinite(value) && value > 12)
-  const titleLimit = bandLabelX.length
-    ? Math.max(40, Math.min(paperWidth - 110, Math.min.apply(null, bandLabelX) - 18))
-    : Math.max(40, paperWidth - 110)
+  const titleLimit = paperWidth - 110
   const titleText = clipText(spec.styleName + ' · 刀模展开图', titleLimit, 5)
   svg.push('<text class="title" x="12" y="' + (paperHeight - 22) + '">' + escapeXml(titleText) + '</text>')
   // 副标题只占标题栏左侧，不能伸到右侧项目/材料表格下方。
-  const subtitleText = clipText('L×W×D ' + spec.lengthMm + '×' + spec.widthMm + '×' + spec.depthMm + ' mm · ' + spec.boardName + ' · 1:1 · 单位 mm', Math.max(60, paperWidth - 108), 2.6)
+  const subtitleText = clipText('展开 ' + flat.widthMm + ' × ' + flat.heightMm + ' mm · ' + spec.boardName + ' · 1:1 · 单位 mm', Math.max(60, paperWidth - 108), 2.6)
   svg.push('<text class="sub" x="12" y="' + (paperHeight - 14) + '">' + escapeXml(subtitleText) + '</text>')
   const titleX = paperWidth - 80
   const titleLines = [
-    ['项目 / 盒型', spec.styleName + ' ' + spec.styleCode],
-    ['尺寸', spec.lengthMm + ' × ' + spec.widthMm + ' × ' + spec.depthMm + ' mm'],
-    ['材料', spec.boardName + ' / ' + spec.boardThicknessMm + ' mm'],
+    ['项目 / 结构', clipText(spec.styleName + ' ' + spec.styleCode, 55, 2.6)],
+    ['尺寸', [spec.lengthMm, spec.widthMm, spec.depthMm].filter(Boolean).join(' × ') + ' mm'],
+    ['材料', clipText(spec.boardName + ' / ' + spec.boardThicknessMm + ' mm', 55, 2.6)],
     ['数量', String(spec.quantity) + ' 件'],
     ['比例 / 单位', '1:1 / mm'],
-    ['日期 / 版本', new Date().toISOString().slice(0, 10) + ' / v' + (spec.schema || '1')],
+    ['日期 / 版本', new Date().toISOString().slice(0, 10) + ' / v1'],
   ]
   // 标题栏信息块交给共享容器：行线、列线、文字裁切由内核统一计算
   const infoBlock = LAYOUT.infoBlockLayout({
@@ -162,7 +157,7 @@ export function buildDielineFiles(box, spec) {
       const y = fy(point[1])
       return round(x, 3) + ',' + round(y, 3)
     }).join(' ')
-    const closed = points.length > 2 && Math.hypot(points[0][0] - points[points.length - 1][0], points[0][1] - points[points.length - 1][1]) < 0.05
+    const closed = closedPath(path, points)
     svg.push(closed ? '<polygon ' + styleFor(path) + ' points="' + poly + '"/>' : '<polyline ' + styleFor(path) + ' points="' + poly + '"/>')
   }
   // 尺寸线：简化为延伸线 + 箭头短线 + 文本
@@ -176,7 +171,7 @@ export function buildDielineFiles(box, spec) {
     if (dim.orientation === 'h') {
       // 水平尺寸线与延伸线不得进入底部标题栏带，避免尺寸线与标题文字互压
       const yLimit = paperHeight - titleHeight - 3
-      const y = Math.min(y1 + offset, yLimit)
+      const y = Math.min(y1 - offset, yLimit)
       const yA = Math.min(y1, yLimit)
       const yB = Math.min(y2, yLimit)
       svg.push('<line class="dim" x1="' + x1 + '" y1="' + y + '" x2="' + x2 + '" y2="' + y + '"/>')
@@ -196,7 +191,7 @@ export function buildDielineFiles(box, spec) {
       svg.push('<line class="dim" x1="' + x2 + '" y1="' + yb + '" x2="' + x + '" y2="' + yb + '"/>')
       dimSegments.push([x, ya, x, yb], [x1, ya, x, ya], [x2, yb, x, yb])
       const labelText = clipText(dim.text, Math.max(8, Math.abs(yb - ya) + 6), 3.2)
-      svg.push('<text class="dimtext" x="' + round(x + 3.4, 2) + '" y="' + round((ya + yb) / 2, 2) + '" transform="rotate(-90 ' + round(x + 3.4, 2) + ' ' + round((ya + yb) / 2, 2) + ')">' + escapeXml(labelText) + '</text>')
+      svg.push('<text class="dimtext" x="' + round(x + 3.4, 2) + '" y="' + round((ya + yb) / 2, 2) + '" transform="rotate(-90 ' + round(x + 3.4, 2) + ' ' + round((ya + yb) / 2, 2) + ')" text-anchor="middle">' + escapeXml(labelText) + '</text>')
     }
   }
   // 面板标签：交给共享占用索引与标注求解器，避开尺寸线、标题栏和其他标签
@@ -227,8 +222,10 @@ export function buildDielineFiles(box, spec) {
     svg.push('<text class="label" x="' + round(entry.x, 2) + '" y="' + round(entry.baseline, 2) + '" text-anchor="' + escapeXml(entry.anchor) + '">' + escapeXml(entry.text) + '</text>')
   }
   // 底注：共享内核换行，最多两行，仍保持在图框内
-  const noteText = clipText('参数化工程示意：刀线/压痕/出血分图层；刀模桥位、弹片、清废与糊盒机参数未设计，下发前需结构工程师复核。', Math.max(80, paperWidth - 24), 2.6)
-  const noteLines = LAYOUT.wrapText(noteText, Math.max(80, paperWidth - 24), 2.6)
+  const note = spec.family === 'flexible' ? '橙色热封 · 绿色安全区 · 紫色拉链 · 易撕口独立定位。先试封确认。'
+    : spec.family === 'label' ? '紫红线半穿面材，保留底纸。排废与剥离力需试切。'
+      : '刀线、折线与出血分层。模切与后道加工需首件复核。'
+  const noteLines = LAYOUT.wrapText(note, paperWidth - 110, 2.6)
   noteLines.slice(0, 2).forEach((line, index) => {
     const baseline = paperHeight - 9.5 - index * 3.2
     if (baseline < 10) return
@@ -269,30 +266,35 @@ export function buildImpositionFiles(box, spec, imposition) {
   const paperWidth = round(Math.max(sheet.widthMm, 420) + margin * 2, 2)
   const paperHeight = round(Math.max(sheet.heightMm, 300) + margin * 2 + titleHeight, 2)
   const originX = margin
-  const originY = margin + gripOf(imposition)
+  const originY = margin + titleHeight
   const svg = [svgOpen(paperWidth, paperHeight)]
   const titleY = paperHeight - titleHeight
   const px = (x) => round(originX + x, 2)
   const py = (y) => round(paperHeight - originY - y, 2)
   svg.push('<rect class="frame" x="6" y="6" width="' + (paperWidth - 12) + '" height="' + (paperHeight - 12) + '"/>')
   svg.push('<rect class="frame" x="' + px(0) + '" y="' + py(sheet.heightMm) + '" width="' + sheet.widthMm + '" height="' + sheet.heightMm + '"/>')
-  svg.push('<rect class="hair" x="' + px(0) + '" y="' + py(sheet.heightMm - imposition.margins.gripMm) + '" width="' + sheet.widthMm + '" height="' + imposition.margins.gripMm + '"/>')
-  svg.push('<text class="sub" x="' + px(2) + '" y="' + py(sheet.heightMm - imposition.margins.gripMm / 2) + '">咬口区</text>')
+  const roll = imposition.roll
+  if (roll) {
+    for (const x of roll.slitPositionsMm) svg.push('<path class="slit" d="M' + px(x) + ' ' + py(0) + 'v-' + sheet.heightMm + '"/>')
+    svg.push('<text class="sub" x="' + px(0) + '" y="' + (py(sheet.heightMm) - 8) + '">↑ 走料 Y · 分切线 SLIT · ' + roll.lanes + ' 列 · 步距 ' + roll.pitchMm + ' mm</text>')
+  } else {
+    svg.push('<rect class="hair" x="' + px(0) + '" y="' + py(imposition.margins.gripMm) + '" width="' + sheet.widthMm + '" height="' + imposition.margins.gripMm + '"/>')
+    svg.push('<text class="sub" x="' + px(2) + '" y="' + py(imposition.margins.gripMm / 2) + '">咬口区</text>')
+  }
   const flat = box.flat
   for (const placement of imposition.placements) {
     const cellX = px(placement.xMm)
     const cellY = py(placement.yMm + imposition.pieceHeightMm)
-    svg.push('<rect class="hair" x="' + cellX + '" y="' + cellY + '" width="' + imposition.pieceWidthMm + '" height="' + imposition.pieceHeightMm + '"/>')
     for (const path of flat.paths) {
       if (path.kind === 'bleed') continue
       const pts = pathPoints(path.points)
       if (pts.length < 2) continue
       const screen = pts.map((point) => {
         const [x, y] = transformPlacement(point, placement, box)
-        return round(originX + x - flat.minX, 3) + ',' + round(paperHeight - (originY + y - flat.minY), 3)
+        return round(originX + x, 3) + ',' + round(paperHeight - (originY + y), 3)
       }).join(' ')
-      const closed = pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.05
-      const cls = path.kind === 'crease' ? 'crease' : 'cut'
+      const closed = closedPath(path, pts)
+      const cls = layerFor(path)
       svg.push(closed ? '<polygon class="' + cls + '" points="' + screen + '"/>' : '<polyline class="' + cls + '" points="' + screen + '"/>')
     }
     svg.push('<text class="sub" x="' + (cellX + 2) + '" y="' + (cellY + 4) + '">#' + (placement.index + 1) + '</text>')
@@ -304,14 +306,14 @@ export function buildImpositionFiles(box, spec, imposition) {
     svg.push('<path class="mark" d="M' + (px0 - 6) + ' ' + py0 + 'h12M' + px0 + ' ' + (py0 - 6) + 'v12"/>')
   }
   // 色标条
-  const barY = py(4)
+  const barY = py(-8)
   for (let index = 0; index < 8; index += 1) {
     const colors = ['#00a0df', '#e5007d', '#ffe600', '#111111', '#00a651', '#f28c00', '#7b2d8e', '#8dc63f']
     svg.push('<rect x="' + px(sheet.widthMm - 70 + index * 6) + '" y="' + (barY - 4) + '" width="6" height="4" fill="' + colors[index] + '"/>')
   }
   svg.push('<text class="title" x="12" y="' + (paperHeight - 24) + '">' + escapeXml('拼版图 · ' + sheet.name + ' · ' + imposition.ups + ' ups') + '</text>')
-  svg.push('<text class="sub" x="12" y="' + (paperHeight - 16) + '">' + escapeXml('全张 ' + parent.name + ' ' + parent.widthMm + '×' + parent.heightMm + ' mm → ' + sheet.name + ' · 利用率 ' + imposition.utilizationPct + '% · 纹向 ' + (imposition.grainOk ? '满足' : '不满足')) + '</text>')
-  svg.push('<text class="sub" x="12" y="' + (paperHeight - 8) + '">' + escapeXml('咬口 ' + imposition.margins.gripMm + ' mm；净 ' + imposition.sheetsRequired + ' 张 / 含放数 ' + imposition.grossSheets + ' 张；印刷标记为示意。') + '</text>')
+  svg.push('<text class="sub" x="12" y="' + (paperHeight - 16) + '">' + escapeXml(roll ? '卷宽 ' + roll.webWidthMm + ' mm · 版周 ' + roll.repeatMm + ' mm · 利用率 ' + imposition.utilizationPct + '%' : '全张 ' + parent.name + ' ' + parent.widthMm + '×' + parent.heightMm + ' mm → ' + sheet.name + ' · 利用率 ' + imposition.utilizationPct + '% · 纹向 ' + (imposition.grainOk ? '满足' : '不满足')) + '</text>')
+  svg.push('<text class="sub" x="12" y="' + (paperHeight - 8) + '">' + escapeXml(roll ? '净长 ' + roll.netLengthM + ' m · 含损耗 ' + roll.grossLengthM + ' m · 印刷标记仅供定位。' : '咬口 ' + imposition.margins.gripMm + ' mm；净 ' + imposition.sheetsRequired + ' 张 / 含放数 ' + imposition.grossSheets + ' 张；印刷标记为示意。') + '</text>')
   svg.push('</svg>')
   const dxf = buildDxf(flat, spec, { paperWidth, paperHeight, originX, originY, titleHeight, mode: 'imposition', imposition, box })
   const cuttingSvg = buildCuttingPlanSvg(box, spec, imposition)
@@ -324,12 +326,22 @@ export function buildImpositionFiles(box, spec, imposition) {
   }
 }
 
-function gripOf(imposition) {
-  return number(imposition && imposition.margins && imposition.margins.gripMm, 10) + 10
-}
-
-/** 开纸图：全张切成印刷纸的示意。 */
 export function buildCuttingPlanSvg(box, spec, imposition) {
+  if (imposition.roll) {
+    const roll = imposition.roll
+    const width = roll.webWidthMm
+    const height = roll.repeatMm
+    const svg = [svgOpen(Math.max(width, 180) + 40, height + 60)]
+    svg.push('<text class="title" x="20" y="12">分切定位 · 卷宽 ' + width + ' mm · 走料 ↑</text>')
+    svg.push('<rect class="frame" x="20" y="20" width="' + width + '" height="' + height + '"/>')
+    for (const x of roll.slitPositionsMm) {
+      svg.push('<path class="slit" d="M' + (20 + x) + ' 20v' + height + '"/>')
+      svg.push('<text class="sub" x="' + (20 + x) + '" y="' + (height + 26) + '" text-anchor="middle">' + x + '</text>')
+    }
+    svg.push('<text class="sub" x="20" y="' + (height + 37) + '">左边为零位 · 分切 ' + roll.lanes + ' 列 · 版周 ' + height + ' mm · 步距 ' + roll.pitchMm + ' mm</text>')
+    svg.push('<text class="sub" x="20" y="' + (height + 46) + '">含损耗 ' + roll.grossLengthM + ' m · 开机前核对放卷方向与边料。</text></svg>')
+    return svg.join('\n')
+  }
   const parent = imposition.parent
   const sheet = imposition.printSheet
   const margin = 18
@@ -360,9 +372,9 @@ export function buildCuttingPlanSvg(box, spec, imposition) {
 }
 
 function dxfHeader() {
-  const layers = ['CUT', 'CREASE', 'BLEED', 'PERF', 'GLUE', 'DIM', 'TEXT', 'FRAME', 'SHEET']
-  const table = ['0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LAYER', '70', String(layers.length)]
-  for (const layer of layers) {
+  const names = [...layers.map(name => name.toUpperCase()), 'DIM', 'TEXT', 'FRAME', 'SHEET']
+  const table = ['0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LAYER', '70', String(names.length)]
+  for (const layer of names) {
     table.push('0', 'LAYER', '2', layer, '70', '0', '62', '7', '6', 'CONTINUOUS')
   }
   table.push('0', 'ENDTAB', '0', 'ENDSEC')
@@ -388,6 +400,7 @@ function buildDxf(flat, spec, options) {
   const drawPath = (path, layer, mapPoint) => {
     const pts = pathPoints(path.points)
     if (pts.length < 2) return
+    if (closedPath(path, pts) && pts[0].some((v, i) => v !== pts.at(-1)[i])) pts.push(pts[0])
     let previous = mapPoint(pts[0])
     for (let index = 1; index < pts.length; index += 1) {
       const current = mapPoint(pts[index])
@@ -397,9 +410,9 @@ function buildDxf(flat, spec, options) {
     }
   }
   if (mode === 'dieline') {
-    const map = (point) => [originX + point[0] - flat.minX, paperHeight - originY - (point[1] - flat.minY)]
+    const map = (point) => [originX + point[0] - flat.minX, originY + point[1] - flat.minY]
     for (const path of flat.paths) {
-      const layer = path.kind === 'crease' ? 'CREASE' : path.kind === 'bleed' ? 'BLEED' : path.kind === 'perf' ? 'PERF' : path.kind === 'glue' ? 'GLUE' : 'CUT'
+      const layer = layerFor(path).toUpperCase()
       drawPath(path, layer, map)
     }
     for (const label of flat.labels || []) dxfText(lines, 'TEXT', map([label.x, label.y])[0], map([label.x, label.y])[1], 3, label.text)
@@ -419,26 +432,18 @@ function buildDxf(flat, spec, options) {
     dxfText(lines, 'TEXT', 10, 5, 2.6, '1:1 mm · ' + spec.boardName + ' · 需结构复核')
   } else {
     const sheet = imposition.printSheet
-    const map = (point) => {
-      const local = transformPlacement(point, { xMm: 0, yMm: 0, rotated: false }, box)
-      return [originX + local[0] - flat.minX, paperHeight - originY - local[1] + flat.minY]
+    drawPath({ points: [[0, 0], [sheet.widthMm, 0], [sheet.widthMm, sheet.heightMm], [0, sheet.heightMm]], closed: true }, 'SHEET', ([x, y]) => [originX + x, originY + y])
+    for (const x of imposition.roll?.slitPositionsMm || []) {
+      dxfLine(lines, 'SLIT', originX + x, originY, originX + x, originY + sheet.heightMm)
+      entityCount++
     }
-    dxfLine(lines, 'SHEET', originX, paperHeight - originY - sheet.heightMm, originX + sheet.widthMm, paperHeight - originY - sheet.heightMm); entityCount += 1
     for (const placement of imposition.placements) {
-      const ox = originX + placement.xMm - flat.minX
-      const oy = paperHeight - originY - placement.yMm + flat.minY
-      dxfLine(lines, 'SHEET', ox, oy - imposition.pieceHeightMm, ox + imposition.pieceWidthMm, oy - imposition.pieceHeightMm); entityCount += 1
       for (const path of flat.paths) {
         if (path.kind === 'bleed') continue
-        const pts = pathPoints(path.points)
-        if (pts.length < 2) continue
-        let previous = null
-        for (const point of pts) {
-          const [wx, wy] = transformPlacement(point, placement, box)
-          const screen = [originX + wx - flat.minX, paperHeight - originY - wy + flat.minY]
-          if (previous) { dxfLine(lines, path.kind === 'crease' ? 'CREASE' : 'CUT', previous[0], previous[1], screen[0], screen[1]); entityCount += 1 }
-          previous = screen
-        }
+        drawPath(path, layerFor(path).toUpperCase(), point => {
+          const [x, y] = transformPlacement(point, placement, box)
+          return [originX + x, originY + y]
+        })
       }
     }
     dxfText(lines, 'TEXT', 10, 10, 4, '拼版图 ' + sheet.name + ' ' + imposition.ups + ' ups')
@@ -448,8 +453,8 @@ function buildDxf(flat, spec, options) {
   dxfLine(lines, 'FRAME', options.paperWidth - 6, 6, options.paperWidth - 6, options.paperHeight - 6); entityCount += 1
   dxfLine(lines, 'FRAME', options.paperWidth - 6, options.paperHeight - 6, 6, options.paperHeight - 6); entityCount += 1
   dxfLine(lines, 'FRAME', 6, options.paperHeight - 6, 6, 6); entityCount += 1
-  dxfText(lines, 'TEXT', options.paperWidth - 84, options.paperHeight - titleHeight + 4, 3.5, spec.styleName + ' / ' + spec.styleCode)
-  dxfText(lines, 'TEXT', options.paperWidth - 84, options.paperHeight - titleHeight - 1, 2.4, '参数化工程示意 · 需复核')
+  dxfText(lines, 'TEXT', options.paperWidth - 84, titleHeight - 4, 3.5, spec.styleName + ' / ' + spec.styleCode)
+  dxfText(lines, 'TEXT', options.paperWidth - 84, titleHeight - 9, 2.4, '参数化工程示意 · 需复核')
   return { text: lines.concat(dxfFooter()).join('\n') + '\n', entityCount }
 }
 

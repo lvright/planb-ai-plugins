@@ -365,7 +365,7 @@ export default function QualitySpcPage() {
       toast('当前统计范围没有可导出的 SPC 数据。', 'warning')
       return
     }
-    downloadCsv('SPC分析-' + rangeLabel.replace(/\s+/g, '') + '.csv', csv.headers, csv.rows)
+    downloadCsv('过程能力分析-' + rangeLabel.replace(/\s+/g, '') + '.csv', csv.headers, csv.rows)
     toast('已导出 ' + csv.rows.length + ' 行 SPC 数据', 'success')
   }
 

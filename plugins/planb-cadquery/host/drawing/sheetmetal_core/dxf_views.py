@@ -29,18 +29,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import geom2d  # noqa: E402
 
-INSUNITS_TO_MM = {
-    0: 1.0,    # unitless：按 mm 处理（工程图默认）
-    1: 25.4,   # inch
-    2: 304.8,  # foot
-    4: 1.0,    # mm
-    5: 10.0,   # cm
-    6: 1000.0,  # m
-    8: 0.0254,  # microinch -> mm (0.0000254 in)
-    9: 0.001,  # mil
-    10: 914.4,  # yard
-    14: 100.0,  # decimeter
-}
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from drawing_curves import curve_points
+from drawing_units import UNIT_TO_MM, dimension_ratio, drawing_scale, unit_factor
 
 
 def emit(payload):
@@ -185,16 +176,17 @@ def scan_entities(doc, unit_to_mm, warnings):
                 primitives.append({'kind': 'LINE', 'layer': layer, 'points': points, 'closed': False,
                                    'box': bbox_of_points(points)})
             elif kind == 'ARC':
-                center, radius = entity.dxf.center, float(entity.dxf.radius)
+                center, radius = entity.ocs().to_wcs(entity.dxf.center), float(entity.dxf.radius)
                 a0, a1 = float(entity.dxf.start_angle), float(entity.dxf.end_angle)
-                points = geom2d.sample_arc(center.x * unit_to_mm, center.y * unit_to_mm,
-                                           radius * unit_to_mm, a0, a1)
+                if entity.dxf.extrusion.z < 0:
+                    a0, a1 = (180 - a1) % 360, (180 - a0) % 360
+                points = [(p.x * unit_to_mm, p.y * unit_to_mm) for p in curve_points(entity, unit_to_mm)[0]]
                 primitives.append({'kind': 'ARC', 'layer': layer, 'points': points, 'closed': False,
                                    'box': bbox_of_points(points),
                                    'arc': {'cx': center.x * unit_to_mm, 'cy': center.y * unit_to_mm,
                                            'r': radius * unit_to_mm, 'a0': a0, 'a1': a1}})
             elif kind == 'CIRCLE':
-                center, radius = entity.dxf.center, float(entity.dxf.radius)
+                center, radius = entity.ocs().to_wcs(entity.dxf.center), float(entity.dxf.radius)
                 circle = {'cx': center.x * unit_to_mm, 'cy': center.y * unit_to_mm,
                           'r': radius * unit_to_mm, 'layer': layer, 'source': 'native'}
                 circles.append(circle)
@@ -204,43 +196,20 @@ def scan_entities(doc, unit_to_mm, warnings):
                                        (circle['cx'] - circle['r'], circle['cy'] - circle['r']),
                                        (circle['cx'] + circle['r'], circle['cy'] + circle['r'])]),
                                    'circle': circle})
-            elif kind in ('LWPOLYLINE', 'POLYLINE'):
-                if kind == 'LWPOLYLINE':
-                    raw = [(p[0] * unit_to_mm, p[1] * unit_to_mm) for p in entity.get_points('xyb')]
-                else:
-                    raw = [(v.dxf.location.x * unit_to_mm, v.dxf.location.y * unit_to_mm) for v in entity.vertices]
-                if not raw:
+            elif kind in ('LWPOLYLINE', 'POLYLINE', 'ELLIPSE', 'SPLINE'):
+                vertices, closed = curve_points(entity, unit_to_mm)
+                points = [(p.x * unit_to_mm, p.y * unit_to_mm) for p in vertices]
+                if len(points) < 2:
+                    skipped[kind] = skipped.get(kind, 0) + 1
                     continue
-                closed = bool(entity.closed)
-                points = list(raw)
-                if any(abs(p[2]) > 0 for p in raw) if kind == 'LWPOLYLINE' else False:
-                    # 含 bulge 的多段线：用 DXF 解析库 展平
-                    try:
-                        path_points = [(p.x, p.y) for p in entity.flattening(0.05)]
-                        points = [(p[0] * unit_to_mm, p[1] * unit_to_mm) for p in path_points]
-                    except Exception:  # noqa: BLE001
-                        points = list(raw)
+                if kind == 'SPLINE':
+                    splines.append({'points': points, 'box': bbox_of_points(points)})
+                    if not closed:
+                        continue
                 if closed and points[0] != points[-1]:
                     points.append(points[0])
                 primitives.append({'kind': kind, 'layer': layer, 'points': points, 'closed': closed,
                                    'box': bbox_of_points(points)})
-            elif kind == 'ELLIPSE':
-                try:
-                    points = [(p.x * unit_to_mm, p.y * unit_to_mm) for p in entity.flattening(0.05)]
-                except Exception:  # noqa: BLE001
-                    points = []
-                if len(points) >= 2:
-                    primitives.append({'kind': 'ELLIPSE', 'layer': layer, 'points': points, 'closed': False,
-                                       'box': bbox_of_points(points)})
-            elif kind == 'SPLINE':
-                try:
-                    points = [(p.x * unit_to_mm, p.y * unit_to_mm) for p in entity.flattening(0.2)]
-                except Exception:  # noqa: BLE001
-                    points = []
-                if len(points) >= 2:
-                    splines.append({'points': points, 'box': bbox_of_points(points)})
-                else:
-                    skipped['SPLINE-empty'] = skipped.get('SPLINE-empty', 0) + 1
             elif kind in ('TEXT', 'MTEXT'):
                 try:
                     text = entity.plain_text() if kind == 'MTEXT' else entity.dxf.text
@@ -654,8 +623,13 @@ def extract_views(path, out_dir=None, gap=None, min_hole_area=20.0, verbose=True
     dxf_path, source_kind, converted = load_dxf(path, out_dir or os.path.dirname(os.path.abspath(path)))
     doc, dxf_path = read_dxf_robust(dxf_path, out_dir or os.path.dirname(os.path.abspath(path)), warnings)
     insunits = int(doc.header.get('$INSUNITS', 0) or 0)
-    unit_to_mm = INSUNITS_TO_MM.get(insunits, 1.0)
-    scan = scan_entities(doc, unit_to_mm, warnings)
+    unit_to_mm = unit_factor(insunits, warnings)
+    dimensions = [{"ratio": dimension_ratio(entity, unit_to_mm)} for entity in doc.modelspace().query("DIMENSION")]
+    annotations = [{"text": entity.plain_text()} for entity in doc.modelspace().query("TEXT MTEXT")]
+    ratio, scale_source, samples, title = drawing_scale(dimensions, annotations, warnings)
+    if scale_source == "mixed":
+        raise ValueError("图纸混用多个标注比例，请分视图导出后再展开。")
+    scan = scan_entities(doc, unit_to_mm * ratio, warnings)
     entities = sum(scan['counts'].values())
     # 自适应聚类间距
     primitives = scan['primitives']
@@ -682,9 +656,13 @@ def extract_views(path, out_dir=None, gap=None, min_hole_area=20.0, verbose=True
             round(global_box[2] - global_box[0], 4), round(global_box[3] - global_box[1], 4)]
     payload = {
         'schema': 'sheetmetal-views/v1',
+        'calibration': {'mmPerUnit': unit_to_mm * ratio, 'source': scale_source,
+                        'samples': len(samples), 'drawingScale': title,
+                        'requiresReview': insunits not in UNIT_TO_MM or scale_source == "title"},
         'source': {'file': os.path.abspath(path), 'dxf': os.path.abspath(dxf_path),
                    'sourceKind': source_kind, 'sha256': sha256_file(path),
                    'insunits': insunits, 'unitToMm': unit_to_mm,
+                   'scaleRatio': ratio, 'realPerUnit': unit_to_mm * ratio,
                    'entityCount': entities, 'entityCounts': scan['counts']},
         'gapMm': round(gap, 4),
         'pageBoxMm': page,

@@ -61,7 +61,7 @@ export default function MesPayrollPage() {
 
   const exportCsv = () => {
     if (!details.length) { toast('当前期间没有可导出的计件明细', 'warning'); return }
-    downloadCsv('MES计件工资-' + period + '.csv',
+    downloadCsv('计件工资-' + period + '.csv',
       ['报工单号', '日期', '工单号', '工序', '操作工', '良品数量', '工序工价', '计件工资'],
       details.map((row) => [
         row.number || '', row.date || '', row.work_order_number || '', row.operation_name || '',

@@ -1,6 +1,6 @@
 {
   "name": "planb-erp",
-  "version": "1.23.0",
+  "version": "1.28.0",
   "private": true,
   "type": "module",
   "description": "AI MOM 制造运营管理：业财一体勾稽、流程向导、财务、供应链、制造执行、订单全流程、条码追溯与 AI 助手；SQLite 本地存储、备份恢复。",
@@ -39,6 +39,11 @@
     "verify:mom": "node benchmark/verify/verify-mom-v2.mjs",
     "verify:e2e": "node benchmark/verify/verify-erp-e2e.mjs",
     "verify:actions": "node benchmark/verify/verify-status-actions.mjs",
-    "verify:finance-output": "node benchmark/verify/verify-finance-output.mjs"
+    "verify:finance-output": "node benchmark/verify/verify-finance-output.mjs",
+    "verify:print-brand": "node benchmark/verify/verify-print-brand.mjs",
+    "verify:date-input": "node benchmark/verify/verify-date-input.mjs",
+    "verify:row-menu": "node benchmark/verify/verify-row-menu.mjs",
+    "verify:document-links": "node benchmark/verify/verify-document-links.mjs",
+    "verify:action-visibility": "node benchmark/verify/verify-action-visibility.mjs"
   }
 }

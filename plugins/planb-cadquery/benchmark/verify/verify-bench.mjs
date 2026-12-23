@@ -16,6 +16,7 @@
  *   node plugins/planb/planb-cadquery/benchmark/verify/verify-bench.mjs --case=text-mounting-plate
  */
 import fs from 'node:fs'
+import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -103,7 +104,7 @@ function runDatasetCase(item) {
       durationMs: noDuration(startedAt),
     }
   }
-  const scriptPath = path.resolve(ROOT, String(item.runner || 'plugins/planb/planb-cadquery/benchmark/dataset_metrics.py'))
+  const scriptPath = path.resolve(ROOT, String(item.runner || 'plugins/planb/planb-cadquery/benchmark/scripts/dataset_metrics.py'))
   if (!fs.existsSync(scriptPath)) return { status: 'BLOCKED', note: '缺少数据集适配器：' + path.relative(ROOT, scriptPath), durationMs: noDuration(startedAt) }
   const python = process.env.PLANB_CADQUERY_PYTHON || (fs.existsSync('/opt/anaconda3/bin/python3') ? '/opt/anaconda3/bin/python3' : 'python3')
   const running = spawnSync(python, [scriptPath, manifestPath], {
@@ -203,6 +204,55 @@ for (const item of cases) {
     ]
     console.log(row.join('  '))
   }
+}
+
+function checkExports() {
+  const python = process.env.PLANB_CADQUERY_PYTHON || (fs.existsSync('/opt/anaconda3/bin/python3') ? '/opt/anaconda3/bin/python3' : 'python3')
+  const outDir = path.join(OUT_DIR, 'export')
+  fs.mkdirSync(outDir, { recursive: true })
+  function generate(name, script, formats) {
+    const file = path.join(outDir, name + '.json')
+    fs.writeFileSync(file, JSON.stringify({ name, script, formats, outDir }))
+    const run = spawnSync(python, [path.join(PLUGIN, 'host/cadquery/runner.py'), file], { encoding: 'utf8', timeout: 180000 })
+    assert.equal(run.status, 0, run.stderr)
+    const prefix = 'PLANB_CADQUERY_RESULT '
+    return JSON.parse(run.stdout.split('\n').find((row) => row.startsWith(prefix)).slice(prefix.length))
+  }
+  const multi = generate('pair', [
+    'plate = cq.Workplane("XY").box(42,28,8).edges("|Z").fillet(2).faces(">Z").workplane().hole(8).val()',
+    'result = cq.Workplane("XY").newObject([plate, plate.translate((60,0,0))])',
+  ].join('\n'), ['step', 'stl', 'dxf', 'svg', 'png'])
+  assert.equal(multi.errors.length, 0, JSON.stringify(multi.errors))
+  assert.equal(multi.files.length, 5)
+  assert.equal(multi.meta.checks.stepReadback.solids, 2)
+  assert.equal(multi.meta.bbox.x, 102)
+  const read = spawnSync(python, ['-c', [
+    'import ezdxf, numpy as np',
+    'from PIL import Image',
+    'doc = ezdxf.readfile("pair.dxf")',
+    'circles = doc.modelspace().query("CIRCLE")',
+    'assert doc.units == 4 and len(circles) == 2',
+    'assert sorted(round(e.dxf.center.x,5) for e in circles) == [0,60]',
+    'image = np.asarray(Image.open("pair.png"))',
+    'assert np.mean(image < 250) > 0.05 and image[0].min() == 255',
+  ].join('\n')], { cwd: outDir, encoding: 'utf8', timeout: 90000 })
+  assert.equal(read.status, 0, read.stderr)
+  const wire = 'result = cq.Workplane("XY").rect(50,25)'
+  const flat = generate('flat', wire, ['dxf', 'svg'])
+  assert.equal(flat.files.length, 2, JSON.stringify(flat))
+  assert.equal(generate('no-solid', wire, ['step']).ok, false)
+}
+
+if (!ONLY_CASE && !CATEGORY && !UPDATE_BASELINE) {
+  const item = { id: 'cadquery-export', category: 'export', status: 'PASS' }
+  try {
+    checkExports()
+  } catch (error) {
+    item.status = 'FAIL'
+    item.note = String(error.stack || error).slice(0, 1200)
+  }
+  results.push(item)
+  if (!JSON_ONLY) console.log(item.id, item.status, item.note || '')
 }
 
 const summary = results.reduce((acc, item) => {

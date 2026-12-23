@@ -138,7 +138,7 @@ export function Drawing2D({ drawings }) {
   const safeSvg = useMemo(() => (active ? sanitizeSvg(active.svg) : ''), [active])
 
   if (sheets.length === 0) {
-    return <EmptyState title="方案未包含 2D 图纸" desc="方案 JSON 的 drawings 字段为空；生成方案时打开 build2d 选项后可查看总装图与镶件图。" />
+    return <EmptyState title="方案未包含二维图纸" desc="方案中还没有二维图纸；请在生成方案时开启二维图纸后查看总装图与镶件图。" />
   }
 
   const setZoomClamped = (next) => setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next)))

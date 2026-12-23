@@ -4,6 +4,7 @@
  * 本模块只消费传入数据，不读文件、不查目录，因此同一输入必然得到同一份文本；
  * HTML 自包含（内联样式、无脚本、无外链），可直接在预览里打开或打印。
  */
+import { businessText, thicknessSourceLabel, flatPatternModeLabel, flatPatternSourceLabel } from './wording.js'
 
 const REPORT_TITLE = '五金模具方案说明书'
 const DISCLAIMER = '本报告中的价格、工时、交期与选型均为参考估算，不构成报价或交期承诺；正式报价需工厂核价与排产确认，图纸需经审签。'
@@ -15,9 +16,29 @@ const FALLBACK_BOUNDARIES = [
   '设计/工艺/报价是参数化工程估算，不是经审签的模具图或厂商报价单',
   '没有冲压仿真（材料流动、回弹补偿、成形极限、模具应力/疲劳），没有真实试模数据，没有 CAM 刀路与 GD&T 公差分配',
   '折弯回弹只给经验补偿建议，不做回弹仿真；连续模排样为规则排样，不替代工艺工程师评审',
-  '2D 图纸的 DIMENSION 是参考尺寸，不是经审签正式图',
-  '深拉深/复杂成形等应由拉深模/专业厂完成，本插件只覆盖冷冲压（冲裁/冲孔/折弯）',
+  '二维图纸的尺寸标注为参考尺寸，不是经审签正式图',
+  '深拉深/复杂成形等应由拉深模/专业厂完成，本方案只覆盖冷冲压（冲裁/冲孔/折弯）',
 ]
+const DETAIL_LABELS = { machining: '加工级', schematic: '示意级' }
+const STATUS_LABELS = { pass: '通过', warn: '注意', fail: '未通过' }
+const ARTIFACT_FORMAT_LABELS = {
+  hmold: '交互方案', md: '文档', html: '报告', csv: '表格', pdf: '打印版', png: '图片',
+  dxf: '二维图纸', svg: '矢量图', step: '三维模型', stl: '三维模型',
+}
+
+function detailLabel(value) {
+  return DETAIL_LABELS[String(value || '').toLowerCase()] || '示意级'
+}
+
+function artifactFormatLabel(value) {
+  return ARTIFACT_FORMAT_LABELS[String(value || '').toLowerCase()] || '文件'
+}
+
+function blankMethodLabel(value) {
+  const text = String(value || '').trim()
+  if (!text || text === 'surface-area/neutral-layer') return '表面积/中性层法'
+  return text
+}
 
 function finite(value, fallback) {
   const parsed = Number(value)
@@ -135,7 +156,7 @@ function openingSizeText(opening) {
 
 function punchShapeText(punch) {
   const kind = textOf(punch && punch.kind)
-  if (kind === 'profile') return '异形 profile（' + openingShapeLabel(punch && punch.shape) + '）'
+  if (kind === 'profile') return '异形冲头（' + openingShapeLabel(punch && punch.shape) + '）'
   if (finite(punch && punch.diameterMm) > 0) return '圆孔冲头'
   if (kind === 'blank') return '落料凸模'
   if (kind === 'cut-off') return '切断凸模'
@@ -202,7 +223,7 @@ function sectionTitle(index, title) {
 
 function sourceWarnings(analysis) {
   const source = objectOf(objectOf(analysis).source)
-  return arrayOf(source.warnings).map((item) => String(item))
+  return arrayOf(source.warnings).map((item) => businessText(item))
 }
 
 function overviewSection(data) {
@@ -246,9 +267,9 @@ function productSection(data) {
   blocks.push(kv([
     ['材料', textOf(part.materialName || design.material && design.material.displayName, part.materialId)],
     ['材料类别', textOf(part.materialClassLabel, textOf(design.material && design.material.materialClass))],
-    ['板厚', dim(part.thicknessMm) + ' mm（来源：' + textOf(part.thicknessSource) + '）'],
+    ['板厚', dim(part.thicknessMm) + ' mm（来源：' + thicknessSourceLabel(part.thicknessSource) + '）'],
     ['展开尺寸', dim(part.blankLengthMm) + ' × ' + dim(part.blankWidthMm) + ' mm'],
-    ['展开模式', textOf(part.flatPattern && part.flatPattern.mode, part.developed ? 'bent-flat-pattern' : 'flat-view')],
+    ['展开模式', flatPatternModeLabel(part.flatPattern && part.flatPattern.mode, part.developed ? 'bent-flat-pattern' : 'flat-view')],
     ['展开面积', num(part.flatAreaMm2, 1) + ' mm²'],
     ['展开周长', num(part.flatPerimeterMm, 1) + ' mm'],
     ['单件重量', num(part.weightG, 1) + ' g'],
@@ -260,14 +281,14 @@ function productSection(data) {
   if (textOf(part.processType) === 'deep-draw') {
     const wall = objectOf(part.wallThicknessRangeMm)
     blocks.push(note('成形件：目标组件 ' + textOf(part.componentName, '—') + '，拉深深度 ' + dim(part.drawDepthMm) + ' mm；板厚 '
-      + dim(part.thicknessMm) + ' mm（来源 ' + textOf(part.thicknessSource) + '），壁厚采样 ' + dim(wall.min) + '–' + dim(wall.max) + ' mm'
+      + dim(part.thicknessMm) + ' mm（来源 ' + thicknessSourceLabel(part.thicknessSource) + '），壁厚采样 ' + dim(wall.min) + '–' + dim(wall.max) + ' mm'
       + (part.uniform === false ? '，非等料厚' : '') + '。成形方案按深拉深假设，展开毛坯为面积/中性层估算，正式开模前需工艺复核。'))
   }
   const holes = arrayOf(product.holes)
   if (holes.length) {
     blocks.push(subhead('孔位清单'))
     blocks.push(table(['编号', '直径（mm）', 'X（mm）', 'Y（mm）', '贯通', '方向'], holes.map((hole) => [
-      textOf(hole.id), num(hole.diameterMm, 2), num(hole.xMm, 1), num(hole.yMm, 1), hole.through === false ? '否' : '是', textOf(hole.mode, '—'),
+      textOf(hole.id), num(hole.diameterMm, 2), num(hole.xMm, 1), num(hole.yMm, 1), hole.through === false ? '否' : '是', hole.mode === 'side' ? '侧向' : '轴向',
     ])))
   }
   const bends = arrayOf(design.bends)
@@ -298,8 +319,8 @@ function flatPatternSection(data) {
   const profileCount = openings.length ? openingCount - circleCount : finite(part.profileCount, 0)
   const blocks = []
   blocks.push(kv([
-    ['展开模式', textOf(flat.mode, part.developed ? 'bent-flat-pattern' : 'flat-view')],
-    ['展开来源', textOf(flat.source, '图纸解析')],
+    ['展开模式', flatPatternModeLabel(flat.mode, part.developed ? 'bent-flat-pattern' : 'flat-view')],
+    ['展开来源', flatPatternSourceLabel(flat.source, '图纸解析')],
     ['展开毛坯（长 × 宽 × 厚）', dim(flat.lengthMm || part.blankLengthMm) + ' × ' + dim(flat.widthMm || part.blankWidthMm) + ' × ' + dim(part.thicknessMm) + ' mm'],
     ['展开面积 / 周长', num(part.flatAreaMm2, 1) + ' mm² / ' + num(part.flatPerimeterMm, 1) + ' mm'],
     ['开口总数', integer(openingCount) + '（圆孔 ' + integer(circleCount) + ' / 异形 ' + integer(profileCount) + '）'],
@@ -348,15 +369,15 @@ function flatPatternSection(data) {
   }
   const profilePunches = punches.filter((punch) => textOf(punch.kind) === 'profile')
   if (profilePunches.length) {
-    blocks.push(subhead('异形 profile 冲头'))
+    blocks.push(subhead('异形冲头'))
     blocks.push(table(['编号', '名称', '开口类型', '轮廓（宽 × 高 × 长，mm）', '数量', '材料', '单价（元）', '金额（元）'], profilePunches.map((punch) => [
       textOf(punch.id), textOf(punch.name), openingShapeLabel(punch.shape),
       dim(punch.widthMm) + ' × ' + dim(punch.heightMm) + ' × ' + dim(punch.lengthMm),
       integer(punch.quantity), textOf(punch.materialName), amount(punch.unitPriceCny), amount(punch.priceCny),
     ])))
-    blocks.push(note('异形开口由 profile 冲头与凹模镶块线割/电火花加工，BOM 与报价已计 profile 冲头料费；刃口强度、废料排出与防跳屑需工艺评审。'))
+    blocks.push(note('异形开口由异形冲头与凹模镶块线割/电火花加工，BOM 与报价已计异形冲头料费；刃口强度、废料排出与防跳屑需工艺评审。'))
   } else if (openingCount > 0) {
-    blocks.push(note('本方案未生成 profile 冲头：当前模具类型只覆盖部分工序，异形开口需在其余模具中补足（见工序章节与 warnings）。'))
+    blocks.push(note('本方案未生成异形冲头：当前模具类型只覆盖部分工序，异形开口需在其余模具中补足（见工序章节与风险与假设）。'))
   }
   blocks.push(note('展开毛坯不替代工艺展开图：弯曲件按中面规则化展开，翼缘孔按法兰带中心映射，端部缺口与折弯让位未逐段还原；矩形近似轮廓仅用于落料/模架估算。'))
   return { id: 'flat-pattern', title: '展开毛坯与开口', blocks }
@@ -374,14 +395,14 @@ function formingSection(data) {
   const risks = arrayOf(data.risks).filter((risk) => ['non-uniform-wall', 'blank-estimate-low', 'formed-shell-assumption', 'forming-no-holes'].includes(textOf(risk.code)))
   const blocks = []
   blocks.push(kv([
-    ['成形类型', '深拉深（deep-draw）· 落料 + 拉深 + 修边/冲孔'],
+    ['成形类型', '深拉深成形 · 落料 + 拉深 + 修边/冲孔'],
     ['目标组件', textOf(part.componentName, '—') + (forming.selectedSolidIndex !== undefined && forming.selectedSolidIndex !== null ? '（外壳实体 #' + integer(forming.selectedSolidIndex) + '）' : '')],
-    ['外壳包围盒', num(shell.bboxMm && shell.bboxMm[0], 2) + ' × ' + num(shell.bboxMm && shell.bboxMm[1], 2) + ' × ' + num(shell.bboxMm && shell.bboxMm[2], 2) + ' mm'],
+    ['外壳外形尺寸', num(shell.bboxMm && shell.bboxMm[0], 2) + ' × ' + num(shell.bboxMm && shell.bboxMm[1], 2) + ' × ' + num(shell.bboxMm && shell.bboxMm[2], 2) + ' mm'],
     ['拉深深度', num(part.drawDepthMm, 3) + ' mm'],
     ['拉深比 / 极限 / 次数', num(force.drawRatio, 3) + ' / ' + num(force.limitingDrawRatio, 2) + ' / ' + integer(force.drawCount) + ' 次'],
     ['毛坯（长 × 宽 × 厚）', num(part.blankLengthMm, 2) + ' × ' + num(part.blankWidthMm, 2) + ' × ' + num(part.thicknessMm, 4) + ' mm'],
-    ['毛坯估算', textOf(part.blankEstimate && part.blankEstimate.method, 'surface-area/neutral-layer') + '，置信度 ' + textOf(part.blankEstimate && part.blankEstimate.confidence, 'low') + '，修边余量 ' + dim(part.blankEstimate && part.blankEstimate.allowanceMm) + ' mm'],
-    ['板厚 / 壁厚采样', num(part.thicknessMm, 4) + ' mm（' + textOf(part.thicknessSource) + '，2V/A 有效料厚）· ' + num(wall.min, 2) + '–' + num(wall.max, 2) + ' mm ' + (part.uniform === false ? '非等料厚' : '')],
+    ['毛坯估算', blankMethodLabel(part.blankEstimate && part.blankEstimate.method) + '，置信度 ' + confidenceLabel(part.blankEstimate && part.blankEstimate.confidence) + '，修边余量 ' + dim(part.blankEstimate && part.blankEstimate.allowanceMm) + ' mm'],
+    ['板厚 / 壁厚采样', num(part.thicknessMm, 4) + ' mm（' + thicknessSourceLabel(part.thicknessSource) + '，按体积与表面积折算有效料厚）· ' + num(wall.min, 2) + '–' + num(wall.max, 2) + ' mm ' + (part.uniform === false ? '非等料厚' : '')],
     ['拉深间隙 / 圆角', dim(clearance.drawClearanceFactor) + '×t（' + dim(clearance.drawingMm) + ' mm）· 凹模 R' + dim(clearance.dieRadiusMm) + ' / 凸模 R' + dim(clearance.punchRadiusMm) + ' mm'],
   ]))
   blocks.push(table(['力 / 校核项', '计算值', '说明'], [
@@ -399,7 +420,7 @@ function formingSection(data) {
     blocks.push(subhead('成形风险'))
     blocks.push(table(['等级', '风险', '说明'], risks.map((risk) => [severityLabel(risk.severity), textOf(risk.title), textOf(risk.detail)])))
   }
-  blocks.push(note('以上为解析式工艺校核，不是 FEA：没有材料流动/回弹/起皱/拉裂仿真与真实试模数据；成形件非等料厚时按名义板厚估算，正式开模前必须由工艺工程师复核。'))
+  blocks.push(note('以上为解析式工艺校核，不是有限元仿真：没有材料流动/回弹/起皱/拉裂仿真与真实试模数据；成形件非等料厚时按名义板厚估算，正式开模前必须由工艺工程师复核。'))
   return { id: 'forming', title: '成形（深拉深）工艺', blocks }
 }
 
@@ -407,7 +428,7 @@ function feasibilitySection(data) {
   const fit = objectOf(data.processFit)
   const blocks = []
   if (!Object.keys(fit).length) {
-    blocks.push(para('未获得工艺可行性判定（processFit），本方案按常规冷冲压件估算；请在生成前先运行输入分析。'))
+    blocks.push(para('未获得工艺可行性判定，本方案按常规冷冲压件估算；请在生成前先完成板件分析。'))
     return { id: 'feasibility', title: '工艺可行性', blocks }
   }
   blocks.push(kv([
@@ -479,7 +500,7 @@ function stripSection(data) {
       ['毛坯尺寸', dim(part.blankLengthMm) + ' × ' + dim(part.blankWidthMm) + ' × ' + dim(part.thicknessMm) + ' mm'],
       ['毛坯面积', num(part.blankAreaMm2, 1) + ' mm²'],
       ['修边余量', dim(part.blankEstimate && part.blankEstimate.allowanceMm) + ' mm'],
-      ['估算置信度', textOf(part.blankEstimate && part.blankEstimate.confidence, 'low')],
+      ['估算置信度', confidenceLabel(part.blankEstimate && part.blankEstimate.confidence)],
     ]))
     return { id: 'strip', title: '下料与毛坯', blocks }
   }
@@ -567,7 +588,7 @@ function punchSection(data) {
     integer(punch.quantity), textOf(punch.materialName), textOf(punch.hardnessHRC, '—'), integer(punch.station),
     amount(punch.unitPriceCny), amount(punch.priceCny), textOf(punch.note, ''),
   ])))
-  blocks.push(note('凹模板（die-plate）为刃口工作板，圆孔与异形开口的刃口均按展开轮廓配作；profile 冲头数量与金额已计入 BOM 和报价材料费。'))
+  blocks.push(note('凹模板为刃口工作板，圆孔与异形开口的刃口均按展开轮廓配作；异形冲头数量与金额已计入物料清单和报价材料费。'))
   return { id: 'punches', title: '冲头与凹模', blocks }
 }
 
@@ -602,7 +623,7 @@ function forceSection(data) {
       ['垫板需求', finite(press.padMm) > 0 ? '需加垫板约 ' + dim(press.padMm) + ' mm' : '无需垫板'],
       ['校核说明', textOf(press.checkNote)],
     ]))
-    blocks.push(note('成形力为解析式估算（拉深力取圆筒/周长公式较大值，压边力按比压，总力按落料+拉深两工位保守叠加），不是 FEA；回弹、起皱与拉裂需试模验证。'))
+    blocks.push(note('成形力为解析式估算（拉深力取圆筒/周长公式较大值，压边力按比压，总力按落料+拉深两工位保守叠加），不是有限元仿真；回弹、起皱与拉裂需试模验证。'))
     return { id: 'force', title: '成形力与压力机', blocks }
   }
   blocks.push(kv([
@@ -649,7 +670,7 @@ function bomSection(data) {
     ['标准件（外购，含标准模架）', integer(parts.length), amount(bom.standardPartsCny)],
     ['BOM 合计', integer(plates.length + punches.length + parts.length), amount(bom.totalCny)],
   ]))
-  blocks.push(note('BOM 合计与报价材料费 + 标准件费同口径（design.bomTotalCny = ' + amount(design.bomTotalCny) + ' 元）；详细清单见 bom.csv 与 standard-parts.csv。'))
+  blocks.push(note('BOM 合计与报价材料费 + 标准件费同口径（物料合计 ' + amount(design.bomTotalCny) + ' 元）；详细清单见物料清单与标准件清单。'))
   const punchKindMap = new Map()
   for (const punch of punches) {
     const kind = punchShapeText(punch)
@@ -662,7 +683,7 @@ function bomSection(data) {
     }
   }
   if (punches.length) {
-    blocks.push(subhead('冲头分组（含 profile 异形冲头）'))
+    blocks.push(subhead('冲头分组（含异形冲头）'))
     blocks.push(table(['冲头类型', '项目数', '金额（元）'], Array.from(punchKindMap.values()).map((group) => [group.kind, integer(group.count), amount(group.amountCny)])))
   }
   const groups = Array.from(new Set(parts.map((part) => textOf(part.category))))
@@ -777,7 +798,7 @@ function costSection(data) {
     '交货期：' + integer(terms.leadTimeDays) + ' 个工作日',
     '备注：' + textOf(terms.note),
   ]))
-  blocks.push(note('报价为估算，不是厂商报价单；供应商询价包见 cost.rfq（可导出 rfq.md）。'))
+  blocks.push(note('报价为估算，不是厂商报价单；供应商询价包已随方案一并生成。'))
   return { id: 'cost', title: '报价摘要', blocks }
 }
 
@@ -788,8 +809,8 @@ function riskSection(data) {
   const process = objectOf(data.process)
   const blocks = []
   if (risks.length) {
-    blocks.push(table(['等级', '代码', '风险', '说明', '建议'], risks.map((risk) => [
-      severityLabel(risk.severity), textOf(risk.code), textOf(risk.title), textOf(risk.detail), textOf(risk.suggestion, '—'),
+    blocks.push(table(['等级', '风险', '说明', '建议'], risks.map((risk) => [
+      severityLabel(risk.severity), textOf(risk.title), textOf(risk.detail), textOf(risk.suggestion, '—'),
     ])))
   } else {
     blocks.push(para('未发现高置信度风险（不代表可以直接开模，仍需工艺评审与图纸审签）。'))
@@ -800,7 +821,7 @@ function riskSection(data) {
     blocks.push(subhead('估算假设'))
     blocks.push(list(uniqueAssumptions))
   }
-  const warnings = Array.from(new Set([...arrayOf(data.warnings), ...sourceWarnings(data.analysis), ...arrayOf(design.warnings), ...arrayOf(cost.notes)].filter(Boolean)))
+  const warnings = Array.from(new Set([...arrayOf(data.warnings), ...sourceWarnings(data.analysis), ...arrayOf(design.warnings), ...arrayOf(cost.notes)].filter(Boolean))).map((item) => businessText(item))
   if (warnings.length) {
     blocks.push(subhead('生成警告'))
     blocks.push(list(warnings.slice(0, 30)))
@@ -815,11 +836,11 @@ function boundarySection(data) {
   blocks.push(list(boundaries.length ? boundaries : FALLBACK_BOUNDARIES))
   const detail = textOf(data.detail, 'schematic')
   blocks.push(kv([
-    ['几何精细度', detail === 'machining' ? '加工级（真实板件开孔、HLR 加工图、装配与干涉报告）' : '示意级（快速装配与示意图纸）'],
-    ['2D 图纸', integer(arrayOf(data.drawingsMeta).length) + ' 张'],
+    ['几何精细度', detail === 'machining' ? '加工级（真实板件开孔、加工图纸、装配与干涉检查）' : '示意级（快速装配与示意图纸）'],
+    ['二维图纸', integer(arrayOf(data.drawingsMeta).length) + ' 张'],
     ['交付物', integer(arrayOf(data.artifacts).length) + ' 项'],
   ]))
-  if (detail !== 'machining') blocks.push(note('当前为示意级几何；需要加工级图纸与装配时用 hardware_2d_drawings / hardware_3d_build 以 detail=machining 重建。'))
+  if (detail !== 'machining') blocks.push(note('当前为示意级几何；需要加工级图纸与装配时，请重新生成加工级方案。'))
   return { id: 'boundaries', title: '能力边界', blocks }
 }
 
@@ -828,13 +849,13 @@ function artifactSection(data) {
   const drawings = arrayOf(data.drawingsMeta)
   const blocks = []
   if (drawings.length) {
-    blocks.push(table(['图纸', '图幅', 'DXF', 'SVG', 'PDF'], drawings.map((sheet) => [
+    blocks.push(table(['图纸', '图幅', '二维图纸', '矢量图', '打印版'], drawings.map((sheet) => [
       textOf(sheet.title || sheet.id), textOf(sheet.sheetSize, '—'), textOf(sheet.dxf, '—'), textOf(sheet.svg, '—'), textOf(sheet.pdf, '—'),
     ])))
   }
   if (artifacts.length) {
     blocks.push(subhead('交付物清单'))
-    blocks.push(table(['名称', '格式', '路径'], artifacts.slice(0, 60).map((item) => [textOf(item.label || item.id), textOf(item.format), textOf(item.path)])))
+    blocks.push(table(['名称', '类型', '路径'], artifacts.slice(0, 60).map((item) => [textOf(item.label || item.id), artifactFormatLabel(item.format), textOf(item.path)])))
   }
   if (!drawings.length && !artifacts.length) blocks.push(para('本次未生成图纸与附加交付物。'))
   return { id: 'artifacts', title: '交付物', blocks }
@@ -855,7 +876,7 @@ function detailSection(data) {
         + ' / 含标准号 ' + integer(objectOf(detailCheck.standardsCoverage).withStandard)],
     ]))
     blocks.push(table(['校核项', '状态', '说明'], arrayOf(detailCheck.checks).map((check) => [
-      textOf(check.label), textOf(check.status), textOf(check.detail),
+      textOf(check.label), STATUS_LABELS[String(check.status || '')] || textOf(check.status), textOf(check.detail),
     ])))
   } else {
     blocks.push(note('本次没有细节校核数据（未生成加工级装配计划）。'))
@@ -921,7 +942,7 @@ function renderMarkdown(data, sections) {
     + ' · 报价单号：' + textOf(cost.quoteNo)
     + ' · 模具总价：' + amount(cost.totalCny) + ' 元'
     + ' · 交期：' + integer(process.leadTimeDays) + ' 个工作日'
-    + ' · 生成口径：' + textOf(data.detail, 'schematic'))
+    + ' · 生成口径：' + detailLabel(data.detail))
   lines.push('')
   for (const section of sections) {
     lines.push('## ' + sectionTitle(section.index, section.title))
@@ -1021,7 +1042,7 @@ function detailCsvCells(item = {}) {
 
 function buildBomCsv(data) {
   const design = objectOf(data.design)
-  const rows = ['no,category,name,spec,material,qty,unit,unitPriceCny,amountCny,note,fit,tolerance,standardCode,dataQuality']
+  const rows = ['序号,类别,名称,规格,材料,数量,单位,单价（元）,金额（元）,备注,配合,公差,标准号,数据质量']
   let index = 0
   for (const plate of arrayOf(design.plates)) {
     index += 1
@@ -1041,7 +1062,7 @@ function buildBomCsv(data) {
 }
 
 function buildStandardPartsCsv(data) {
-  const rows = ['no,category,name,spec,standard,material,qty,unit,unitPriceCny,amountCny,fit,tolerance,standardCode,dataQuality']
+  const rows = ['序号,类别,名称,规格,标准,材料,数量,单位,单价（元）,金额（元）,配合,公差,标准号,数据质量']
   for (const part of arrayOf(objectOf(data.design).standardParts)) {
     rows.push([integer(part.no), escapeCsv(textOf(part.category)), escapeCsv(textOf(part.name)), escapeCsv(textOf(part.spec)), escapeCsv(textOf(part.standard)), escapeCsv(textOf(part.material)), integer(part.quantity), escapeCsv(textOf(part.unit, '件')), amount(part.unitPriceCny), amount(part.priceCny), ...detailCsvCells(part)].join(','))
   }
@@ -1049,7 +1070,7 @@ function buildStandardPartsCsv(data) {
 }
 
 function buildProcessCsv(data) {
-  const rows = ['seq,stage,name,workshop,equipment,hours,rateCnyPerHour,amountCny,days,note']
+  const rows = ['序号,阶段,工序,车间,设备,工时,费率（元/小时）,金额（元）,天数,备注']
   for (const item of arrayOf(objectOf(data.process).route)) {
     rows.push([integer(item.seq), escapeCsv(textOf(item.stage)), escapeCsv(textOf(item.name)), escapeCsv(textOf(item.workshop)), escapeCsv(textOf(item.equipment)), num(item.hours, 2), num(item.rateCnyPerHour, 2), amount(item.amountCny), integer(item.days), escapeCsv(textOf(item.note, ''))].join(','))
   }
@@ -1057,7 +1078,7 @@ function buildProcessCsv(data) {
 }
 
 function buildQuoteCsv(data) {
-  const rows = ['no,group,item,spec,qty,unit,unitPriceCny,amountCny,note']
+  const rows = ['序号,费用组,项目,规格,数量,单位,单价（元）,金额（元）,备注']
   for (const line of arrayOf(objectOf(data.cost).lines)) {
     rows.push([integer(line.no), escapeCsv(textOf(line.group)), escapeCsv(textOf(line.name, textOf(line.item))), escapeCsv(textOf(line.spec)), num(line.qty, 2), escapeCsv(textOf(line.unit)), amount(line.unitPriceCny), amount(line.amountCny), escapeCsv(textOf(line.note, ''))].join(','))
   }
@@ -1142,8 +1163,8 @@ function buildQuoteMarkdown(data) {
   if (rfq.schema) {
     lines.push('## 供应商询价包')
     lines.push('')
-    lines.push('- 询价包：report.json → cost.rfq（schema ' + textOf(rfq.schema) + '，标题 ' + textOf(rfq.title) + '）')
-    lines.push('- 询价包包含 BOM 摘要、技术要求、交期与供应商填写表，可导出 rfq.md 发送供应商')
+    lines.push('- 询价包：' + textOf(rfq.title, '五金冲压模具询价包'))
+    lines.push('- 询价包包含 BOM 摘要、技术要求、交期与供应商填写表，可直接发送供应商')
     lines.push('')
   }
   const notes = arrayOf(cost.notes)

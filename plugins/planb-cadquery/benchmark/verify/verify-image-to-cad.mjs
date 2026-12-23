@@ -414,6 +414,9 @@ async function main() {
       }
       const cannyFile = view.canny ? path.join(topAnalysisDir, view.canny) : ''
       api.file('Canny 边缘图（供圆周边缘支撑校验）已写出', cannyFile)
+      api.file('中文线框轮廓 SVG 已写出', path.join(topAnalysisDir, '视图1-线框轮廓.svg'))
+      api.file('中文线框轮廓 DXF 已写出', path.join(topAnalysisDir, '视图1-线框轮廓.dxf'))
+      api.file('中文边缘叠加图已写出', path.join(topAnalysisDir, '视图1-边缘叠加.png'))
       const match = String(result.output || '').match(/线段：(\d+)，圆：(\d+)，闭合轮廓：(\d+)/)
       api.check('工具输出报告线段/圆/轮廓数量', Boolean(match), match ? match[0] : tail(result.output, 300))
       api.note('像素坐标不是毫米；毫米校准在下一步 widthMm=80 显式给出。')
@@ -521,11 +524,29 @@ async function main() {
       api.percent('bbox.y ≈ 50 mm', bbox[1], TRUTH.plateMm.y, BBOX_PERCENT)
       api.close('bbox.z = 3 mm（板厚）', bbox[2], TRUTH.plateMm.z, 0.01)
       api.check('孔数 = 3', geometry.holeCount === TRUTH.holes.length, '实际 ' + geometry.holeCount)
+      api.check('重复直径孔按真实数量汇总', Object.values(geometry.holeDiameters || {}).includes(2))
       api.percent('体积 ≈ 解析值 ' + fmt(TRUTH_VOLUME_MM3, 1) + ' mm³（±2%，孔半径来自描边像素）',
         geometry.volumeMm3, TRUTH_VOLUME_MM3, VOLUME_PERCENT)
       const files = recon.files || {}
       api.file('STEP 产物存在且非空', files.step)
       api.file('STL 产物存在且非空', files.stl)
+      api.file('DXF 毫米轮廓已导出', files.dxf)
+      const sheets = recon.drawings || {}
+      api.check('从 STEP 投影六视图，三格式齐全', sheets.status === 'ready' && sheets.files?.length === 3 &&
+        sheets.meta?.page_layouts?.[0]?.views?.length === 6, JSON.stringify(sheets.warnings))
+      api.check('默认第一角法并保留全部孔位', sheets.meta?.projection?.startsWith('FIRST') &&
+        sheets.meta?.hole_count === 3 && sheets.meta?.page_layouts?.[0]?.holeTable?.drawn === true)
+      const groups = sheets.meta?.page_layouts?.[0]?.holeGroups || []
+      const offsets = groups.flatMap((group) => group.features.map((hole) => hole.offsetMm)).sort((a, b) => a[0] - b[0])
+      api.check('孔心按墨迹外框左下角换算，保留原始拟合坐标', offsets.length === 3 &&
+        offsets.every(([x, y], index) => close(x, ([180, 260, 340][index] - 99) * 0.25, 0.01) &&
+          close(y, (299 - 200) * 0.25, 0.01)), JSON.stringify(offsets))
+      for (const file of sheets.files || []) api.file('工程图 ' + path.basename(file), file)
+      const svg = sheets.files?.find((file) => file.endsWith('.svg'))
+      api.check('图片来源与贯通假设进入图纸', Boolean(svg && fs.readFileSync(svg, 'utf8').includes('图片拟合参考图')))
+      api.check('图面注明原始分辨率，孔径和坐标只显示到十分位', Boolean(svg &&
+        fs.readFileSync(svg, 'utf8').includes('0.25 mm/像素') && groups.some((g) => g.label === '2×Ø6 通孔') &&
+        fs.readFileSync(svg, 'utf8').includes('>20.2</text>')))
       api.file('PNG 叠图产物存在且非空', files.png)
       api.file('features.json（to_3d）已写出', files.features)
       if (files.step && fs.existsSync(files.step)) {
@@ -545,13 +566,91 @@ async function main() {
       api.check('中心 Ø18 圆心 ≈ (40, 25) mm',
         Boolean(centerHole) && close(centerHole.cx, 40, CENTER_TOL) && close(centerHole.cy, 25, CENTER_TOL),
         centerHole ? '(' + fmt(centerHole.cx) + ',' + fmt(centerHole.cy) + ')' : '未找到 r≈9 孔')
-      api.check('工具输出含 bbox 与 needsReview：否',
-        /bbox：80 × 50 × 3 mm/.test(String(result.output || '')) && /needsReview：否/.test(String(result.output || '')), tail(result.output, 400))
+      api.check('工具输出含外形尺寸与需人工确认：否',
+        /外形尺寸：80 × 50 × 3 mm/.test(String(result.output || '')) && /需人工确认：否/.test(String(result.output || '')), tail(result.output, 400))
       // 负例：无校准必须被拒绝，不生成毫米几何。
       const noCalibration = await callTool('image_cad_to_3d', { image: MAIN_IMAGE, thickness: TRUTH.plateMm.z, name: 'drawing-plate-no-calibration' })
       api.check('无校准调用被显式拒绝（ok=false 且说明缺校准）',
         Boolean(noCalibration) && noCalibration.ok === false && /校准/.test(String(noCalibration.error || '')), String((noCalibration && noCalibration.error) || '').slice(0, 240))
       api.check('无校准不产出 STEP', !fs.existsSync(path.join(WORKSPACE, 'image-cad/drawing-plate-no-calibration')), '')
+      const invalidFormat = await callTool('image_cad_to_3d', {
+        image: MAIN_IMAGE, name: 'invalid-format', calibration: { mmPerPixel: 0.25 }, thickness: 3, formats2d: ['svg', null],
+      })
+      api.check('无效出图格式在写入前拒绝', !invalidFormat.ok && /工程图格式/.test(invalidFormat.error) &&
+        !fs.existsSync(path.join(WORKSPACE, 'image-cad/invalid-format')))
+      const ocrUnbound = await callTool('image_cad_to_3d', {
+        image: MAIN_IMAGE, thickness: 3, name: 'ocr-unbound', calibration: { mode: 'ocr', dimensionText: '18' },
+      })
+      api.check('OCR 尺寸未绑定像素线段时禁止用外框长边代替', ocrUnbound.ok === false)
+      const sample = path.join(WORKSPACE, 'window-slot.png')
+      const fixture = spawnSync(python, ['-c', [
+        'import cv2, sys, numpy as np',
+        'img = np.zeros((350,600),np.uint8)',
+        'cv2.rectangle(img,(70,40),(530,300),255,2)',
+        'cv2.circle(img,(150,95),20,255,2)',
+        'cv2.rectangle(img,(350,80),(470,160),255,2)',
+        'cv2.line(img,(165,220),(295,220),255,40)',
+        'cv2.line(img,(165,220),(295,220),0,36)',
+        'assert cv2.imwrite(sys.argv[1],img)',
+      ].join('\n'), sample], { encoding: 'utf8', timeout: 30000 })
+      api.check('深色底图夹具生成', fixture.status === 0, fixture.stderr)
+      const mixed = await callTool('image_cad_to_3d', {
+        image: sample, name: 'mixed', thickness: 4, calibration: { mode: 'explicit', mmPerPixel: 0.2 },
+        formats2d: ['dxf', 'svg'], projection: 'third',
+      })
+      api.check('圆孔、矩形窗和长圆槽同时重建', mixed.ok, mixed.error)
+      if (!mixed.ok) return
+      const model = readJson(path.join(WORKSPACE, 'image-cad/mixed/recon.json'))
+      api.check('混合开口可选第三角和两种格式', model.drawings?.status === 'ready' &&
+        model.drawings?.meta?.projection?.startsWith('THIRD') && model.drawings?.files?.length === 2)
+      api.check('仅提取 1 圆孔、1 矩形窗和 1 长槽', model.geometry.holeCount === 1 &&
+        model.geometry.openingsMm.map((o) => o.kind).sort().join(',') === 'rectangle,slot', JSON.stringify(model.geometry))
+      const area = 462 * 262 - 120 * 80 - 400 * Math.PI - 130 * 38 - 19 * 19 * Math.PI
+      api.percent('贯通开口净体积 ±1%', model.geometry.volumeMm3, area * 0.2 ** 2 * 4, 0.01)
+      const inspected = spawnSync(python, ['-c', [
+        'import sys, ezdxf, cv2',
+        'doc = ezdxf.readfile(sys.argv[1])',
+        'msp = doc.modelspace()',
+        'assert doc.units == 4 and len(msp.query("CIRCLE")) == 1 and len(msp.query("ARC")) == 2',
+        'assert len(msp.query("LINE")) == 10',
+        'img = cv2.imread(sys.argv[2])',
+        'assert any(b > 200 and r < 50 for b,g,r in img[92:99,167:174].reshape(-1,3))',
+      ].join('\n'), model.files.dxf, model.files.png], { encoding: 'utf8', timeout: 60000 })
+      api.check('原生圆／圆弧／直线和叠图逆变换', inspected.status === 0, inspected.stderr)
+      const rounded = path.join(WORKSPACE, 'rounded.png')
+      const generated = spawnSync(python, ['-c', [
+        'from PIL import Image, ImageDraw',
+        'import sys',
+        'image = Image.new("L", (600,400), 255)',
+        'draw = ImageDraw.Draw(image)',
+        'draw.rounded_rectangle((50,50,550,350), radius=35, fill=0)',
+        'draw.rounded_rectangle((100,110,310,280), radius=22, fill=255)',
+        'draw.ellipse((380,150,460,230), fill=255)',
+        'draw.ellipse((400,170,440,210), fill=0)',
+        'image.save(sys.argv[1])',
+      ].join('\n'), rounded], { encoding: 'utf8', timeout: 30000 })
+      api.check('圆角板与同心轮廓夹具生成', generated.status === 0, generated.stderr)
+      const curved = await callTool('image_cad_to_3d', {
+        image: rounded, name: 'rounded', thickness: 5, calibration: { mode: 'explicit', mmPerPixel: 0.1 },
+        includeDrawings: false,
+      })
+      api.check('圆角板解析重建', curved.ok, curved.error)
+      if (!curved.ok) return
+      const curvedModel = readJson(path.join(WORKSPACE, 'image-cad/rounded/recon.json'))
+      api.check('可关闭六视图且保留毫米轮廓', curvedModel.drawings?.status === 'disabled' &&
+        curvedModel.drawings?.files.length === 0 && fs.existsSync(curvedModel.files.dxf))
+      const features = readJson(curvedModel.files.features)
+      api.check('内外轮廓识别为圆角矩形', features.outerFeature?.kind === 'rounded-rectangle' &&
+        features.openingsMm[0]?.kind === 'rounded-rectangle', JSON.stringify(features.outerFeature))
+      api.check('同心嵌套轮廓强制复核，不能生成假通孔', curvedModel.needsReview &&
+        curvedModel.reviewReasons.some((item) => item.includes('嵌套')) && !curvedModel.geometry.holeCount)
+      const arcs = spawnSync(python, ['-c', [
+        'import sys, ezdxf',
+        'arcs = ezdxf.readfile(sys.argv[1]).modelspace().query("ARC")',
+        'assert len(arcs) == 8, len(arcs)',
+        'assert abs(max(a.dxf.radius for a in arcs) - 3.5) < 0.2',
+      ].join('\n'), curvedModel.files.dxf], { encoding: 'utf8', timeout: 60000 })
+      api.check('DXF 圆角外形与窗口保留 8 条圆弧', arcs.status === 0, arcs.stderr)
     })
 
     await runStep(5, '多视图厚度：俯视图 + 前视图（80×3 @0.5 mm/px）→ 侧视图推断厚度 ≈ 3 mm', async (api) => {
@@ -614,13 +713,104 @@ async function main() {
       api.percent('多视图 bbox.x ≈ 80 mm', sideBbox[0], TRUTH.plateMm.x, BBOX_PERCENT)
       api.percent('多视图 bbox.y ≈ 50 mm', sideBbox[1], TRUTH.plateMm.y, BBOX_PERCENT)
       api.close('多视图 bbox.z ≈ 3 mm（侧视图推断厚度）', sideBbox[2], TRUTH.front.truthThicknessMm, 0.1)
-      const thicknessLine = String(sideResult.output || '').match(/板厚：([\d.]+) mm（来源 ([\w-]+)）/)
-      api.check('to_3d 板厚来源 = side-view 且数值 ≈ 3 mm',
-        Boolean(thicknessLine) && thicknessLine[2] === 'side-view' && close(Number(thicknessLine[1]), 3, 0.1),
+      const thicknessLine = String(sideResult.output || '').match(/板厚：([\d.]+) mm（来源 ([^）]+)）/)
+      api.check('to_3d 板厚来源 = 侧视图推断 且数值 ≈ 3 mm',
+        Boolean(thicknessLine) && thicknessLine[2] === '侧视图推断' && close(Number(thicknessLine[1]), 3, 0.1),
         thicknessLine ? thicknessLine[1] + ' mm（' + thicknessLine[2] + '）' : tail(sideResult.output, 300))
       api.check('侧视图厚度置信度 medium → needsReview=true（保守标注，需人工确认）',
         sideRecon.needsReview === true && /置信度/.test(JSON.stringify(sideRecon.reviewReasons || [])),
         'needsReview=' + sideRecon.needsReview + ' reasons=' + JSON.stringify(sideRecon.reviewReasons || []))
+      const sideChecks = spawnSync(python, ['-c', [
+        'import cv2, sys, numpy as np',
+        'sys.path.insert(0, sys.argv[1])',
+        'from image_to_3d import detect_contours, resolve_thickness',
+        'main = detect_contours(sys.argv[2])',
+        'p = sys.argv[3]',
+        'img = np.full((400,240), 255, np.uint8)',
+        'cv2.rectangle(img, (55,60), (61,220), 0, -1)',
+        'assert cv2.imwrite(p, img)',
+        'args = {"sideImage": p, "sideMmPerPixel": 0.5}',
+        'assert resolve_thickness(args, 0.25, main)[0] == 3',
+        'assert resolve_thickness(dict(args, sideMmPerPixel=0.8), 0.25, main)[0] is None',
+        'cv2.rectangle(img, (120,60), (126,220), 0, -1)',
+        'assert cv2.imwrite(p, img)',
+        'assert resolve_thickness(args, 0.25, main)[0] is None',
+      ].join('\n'), path.join(IMAGE_PLUGIN_DIR, 'host'), MAIN_IMAGE,
+      path.join(WORKSPACE, 'side-rotation.png')], { encoding: 'utf8', timeout: 30000 })
+      api.check('旋转侧视短边可测，比例不符与多重候选拒绝推断', sideChecks.status === 0, sideChecks.stderr)
+    })
+
+    await runStep(6, '参数化草图与直接建模的开口、STEP 体积和工程图', async (api) => {
+      const image = path.join(WORKSPACE, 'window-slot.png')
+      const project = 'image-cad/mixed-profile'
+      const analyzed = await callTool('image_cad_analyze', { image, name: 'mixed-profile', removeText: true })
+      api.check('识别板件与开口', analyzed.ok, analyzed.error)
+      const sketch = await callTool('image_cad_sketch_features', { project, partName: 'plate', mmPerPixel: 0.2, thickness: 4 })
+      api.check('特征图生成', sketch.ok, sketch.error)
+      if (!sketch.ok) return
+      const part = sketch.payload.part
+      api.check('保留外形和三个不同开口', part.features[0].outline?.kind === 'rectangle' &&
+        part.features.map((f) => f.op).sort().join(',') === 'extrude,hole,slot,window', JSON.stringify(part.features))
+      const spec = { product: { family: 'plate', confidence: 'high' }, dimensions: part.dimensions, part_specs: [part] }
+      const previous = path.join(WORKSPACE, 'image-cad/profile-built/2d/previous-sheet.pdf')
+      await fsp.mkdir(path.dirname(previous), { recursive: true })
+      await fsp.writeFile(previous, '上轮图纸')
+      const generated = await callTool('image_cad_generate', { image, name: 'profile-built', spec, formats2d: ['dxf', 'svg'] })
+      api.check('生成三维与二维并回读', generated.ok, generated.error || tail(generated.output, 400))
+      if (generated.ok) {
+        api.file('装配模型使用中文文件名', path.join(WORKSPACE, 'image-cad/profile-built/3d/装配体.step'))
+        const model = readJson(path.join(WORKSPACE, 'image-cad/mixed/recon.json'))
+        const { checks, parts, drawingMeta, verification } = generated.payload
+        api.check('旧文件保留且不计入本轮验收', fs.existsSync(previous) && verification.drawingStatus === 'ready' &&
+          !verification.drawingFiles.includes(previous) && verification.drawingFiles.length === generated.payload.drawings.files.length)
+        api.check('零件与装配 STEP 各为一个有效实体', parts.length === 1 && parts[0].checks.valid && checks.valid && checks.solids === 1)
+        api.percent('两条路径实体体积偏差 ≤ 0.01%', checks.volume, model.geometry.volumeMm3, 1e-4)
+        api.check('DXF 与 SVG 输出且总图包含六个投影视图', verification.drawingFiles.some((p) => p.endsWith('.dxf')) &&
+          verification.drawingFiles.some((p) => p.endsWith('.svg')) && drawingMeta.page_layouts[0].views.length === 6 &&
+          new Set(drawingMeta.page_layouts[0].views.map((v) => v.name)).size === 6,
+        JSON.stringify(drawingMeta.page_layouts[0]))
+      }
+      for (const args of [{ thickness: 4 }, { widthMm: 92.4 }]) {
+        const preview = await callTool('image_cad_sketch_features', { project, ...args })
+        const validated = await callTool('image_cad_validate', { spec: { ...spec, part_specs: [preview.payload.part] } })
+        api.check('未校准或预览厚度不能用于装配 ' + JSON.stringify(args), !validated.ok && /毫米校准|默认板厚/.test(validated.error))
+      }
+      const inconsistent = await callTool('image_cad_sketch_features', { project, widthMm: 92.4, heightMm: 40 })
+      api.check('拒绝冲突标定', !inconsistent.ok && /不一致/.test(inconsistent.error), inconsistent.error)
+      const partial = await callTool('image_cad_generate', { image, name: 'missing-part',
+        spec: { ...spec, part_specs: [], assembly: { parts: ['plate', 'pin'] } }, parts: [
+          { name: 'plate', script: 'result = cq.Workplane("XY").box(12,10,4)' },
+          { name: 'pin', script: 'result = cq.Workplane("XY").circle(5)' },
+        ] })
+      api.check('装配缺件时停止，未导出不完整装配', !partial.ok && /不完整装配/.test(partial.error) &&
+        !fs.existsSync(path.join(WORKSPACE, 'image-cad/missing-part/3d/装配体.step')), partial.error)
+    })
+
+    await runStep(7, '厚板、偏置旋转槽、圆角窗和盲孔的精确体积', async (api) => {
+      const { featureScript } = await import(pathToFileURL(path.join(IMAGE_PLUGIN_DIR, 'host/features.js')).href)
+      const base = { op: 'box', size: [120, 80, 240], center: [10, 0, 300] }
+      const script = featureScript({ features: [base,
+        { op: 'slot', length: 30, diameter: 8, angle: 45, center: [-25, -12] },
+        { op: 'window', width: 20, height: 18, radius: 3, angle: 15, center: [35, 10] },
+        { op: 'hole', diameter: 10, depth: 12, center: [0, 20] },
+      ] })
+      const inspect = spawnSync(python, ['-c', [
+        'import cadquery as cq, math, sys', script,
+        'p = sys.argv[1]',
+        'cq.exporters.export(result, p)',
+        's = cq.importers.importStep(p).solids().val()',
+        'expected = (120*80 - (22*8+16*math.pi) - (20*18 - (4-math.pi)*9))*240 - 12*25*math.pi',
+        'assert s.isValid() and abs(s.Volume() - expected) < 1e-4, (s.Volume(), expected)',
+        'assert s.isInside((0,20,407)) and not s.isInside((0,20,409))',
+        'assert not s.isInside((-32,-19,181)) and not s.isInside((-25,-12,419))',
+        'assert s.isInside((-32,-5,181)) and not s.isInside((35,10,200))',
+      ].join('\n'), path.join(WORKSPACE, 'profile-thick.step')], { encoding: 'utf8', timeout: 90000 })
+      api.check('回读 STEP 体积、旋转方向、贯通与盲孔底面', inspect.status === 0, inspect.stderr)
+      for (const features of [[], [base, base], [base, { op: 'hole', diameter: -5 }]]) {
+        let rejected = false
+        try { featureScript({ dimensions: { x: 1, y: 2, z: 3 }, features }) } catch { rejected = true }
+        api.check('拒绝空基体、重复基体或负尺寸 ' + features.length, rejected)
+      }
     })
   } finally {
     try { dispose() } catch { /* 释放失败不影响验收结论 */ }

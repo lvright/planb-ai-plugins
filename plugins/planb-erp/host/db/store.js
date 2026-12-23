@@ -91,6 +91,8 @@ const ROUTE_PERMISSIONS = [
   // 消息中心：读取与标记本人消息已读都是个人消息状态，不涉及业务数据写入，所有启用账号可用
   { pattern: /^\/notifications(\/|$)/, permission: null },
   { pattern: /^\/company(\/|$)/, permission: 'system.manage' },
+  // 打印品牌（Logo / 公司抬头 / 页脚）属于账套级设置，仅系统管理员可修改
+  { pattern: /^\/print-settings(\/|$)/, permission: 'system.manage' },
   { pattern: /^\/organizations(\/|$)/, permission: 'system.manage' },
   { pattern: /^\/storage(\/|$)/, permission: 'system.manage' },
   { pattern: /^\/demo(\/|$)/, permission: 'system.manage' },

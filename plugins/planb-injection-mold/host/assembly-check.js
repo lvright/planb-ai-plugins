@@ -293,7 +293,7 @@ export function validateAssembly(input = {}) {
   const source = text(library.source)
   const quality = text(library.dataQuality)
   checks.push(check('library-source', '模架数据来源', source !== '' ? 'pass' : 'warn',
-    source !== '' ? text(library.brand) + ' ' + text(library.series) + ' / ' + source + '（' + (quality || 'reference') + '）' : '缺少模架数据来源字段',
+    source !== '' ? text(library.brand) + ' ' + text(library.series) + ' / ' + source + '（' + (quality === 'vendor' ? '供应商数据' : '参考数据') + '）' : '缺少模架数据来源',
     null, null))
 
   // 干涉
@@ -322,6 +322,6 @@ export function validateAssembly(input = {}) {
     generatedAt: new Date().toISOString(),
     checks,
     summary,
-    note: '结构校核为规则级工程检查，不替代模具厂审图；warn/fail 项需要人工复核。',
+    note: '结构校核为规则级工程检查，不替代模具厂审图；警告与失败项需人工复核。',
   }
 }

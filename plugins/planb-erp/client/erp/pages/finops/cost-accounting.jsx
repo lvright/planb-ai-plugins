@@ -2,7 +2,8 @@
  * 成本核算：材料、人工与制造费用归集，完工成本与在产品计算。
  *
  * 归集数都来自宿主对已过账凭证与工资表的汇总；成本计算是显式的写操作，
- * 会把结果 upsert 到 cost_allocations，已结账期间禁止重算。
+ * 会把结果 upsert 到 cost_allocations，已结账期间禁止重算。成本计算按钮按期间结账、
+ * 权限与成本状态直接隐藏，只保留查看与跳转。
  */
 import React, { useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -17,6 +18,7 @@ import { money, qty } from '../../format.js'
 import {
   ClosedPeriodNotice, isPeriodClosed, periodOptionsOf,
 } from '../reports/report-common.jsx'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 function costStatusOf(status) {
   if (status === 'calculated') return { label: '已计算', tone: 'success' }
@@ -32,6 +34,11 @@ function completionRate(row) {
 
 export default function CostAccountingPage() {
   const { bootstrap, currentPeriod, toast, confirm, navigate } = useErp()
+  const { allow, canPermission } = useActionGate({
+    permission: ACTION_PERMISSIONS.business,
+    closedOf: () => closed,
+  })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
   const company = (bootstrap && bootstrap.company) || {}
   const [period, setPeriod] = useState(currentPeriod || '')
   const [busy, setBusy] = useState(false)
@@ -50,6 +57,8 @@ export default function CostAccountingPage() {
   const collectionTotal = collectionQuery.data ? Number(collectionQuery.data.total) || 0 : 0
   const workOrders = Array.isArray(summary.work_orders) ? summary.work_orders : []
   const statusInfo = costStatusOf(summary.status)
+  // 已结转（posted）后不能再重算；已结账与无权限由 allow 一并拦截
+  const canCalculate = allow({ when: () => summary.status !== 'posted' }, {})
   const totalCost = Number(summary.total_cost) || 0
   const structure = [
     { label: '材料成本', value: Number(summary.material_cost) || 0, color: 'var(--accent)' },
@@ -58,6 +67,7 @@ export default function CostAccountingPage() {
   ]
 
   const calculate = async () => {
+    if (!canCalculate) return
     const ok = await confirm({
       title: '计算 ' + targetPeriod + ' 成本',
       description: '将按本期已过账凭证与工资表重新归集材料、人工与制造费用，并覆盖保存该期间的成本计算结果。已结账期间不能计算。',
@@ -84,8 +94,7 @@ export default function CostAccountingPage() {
       actions={(
         <>
           <Button icon="refresh" onClick={() => { summaryQuery.reload(); collectionQuery.reload() }}>刷新</Button>
-          <Button icon="calculator" variant="primary" onClick={calculate} busy={busy} disabled={closed}
-            title={closed ? '期间已结账，不能重新计算成本' : '按本期凭证与工资表重算成本'}>计算成本</Button>
+          {canCalculate ? <Button icon="calculator" variant="primary" onClick={calculate} busy={busy}>计算成本</Button> : null}
         </>
       )}
     />
@@ -115,6 +124,12 @@ export default function CostAccountingPage() {
       />
 
       <ClosedPeriodNotice period={targetPeriod} closed={closed} />
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginTop: 8 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，成本计算操作已隐藏，仅可查看。</span>
+        </div>
+      ) : null}
 
       <div className="erp-kpi-grid" style={{ marginBottom: 12 }}>
         <div className="erp-kpi is-accent">

@@ -2,7 +2,8 @@
  * 折旧计提：按会计期间预览各资产的本期折旧额，确认后一次性生成折旧凭证。
  *
  * 预览数据取 /assets/depreciation/preview，执行走 /assets/depreciation/run；
- * 已计提资产由宿主标记 posted，执行结果带回凭证号。已结账期间只读。
+ * 已计提资产由宿主标记 posted，执行结果带回凭证号。计提按钮仅在期间开放、有写权限且
+ * 存在待计提行时显示，已结账或无权限时只保留查看与导出。
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api.js'
@@ -12,6 +13,7 @@ import {
   Badge, Button, DataTable, ErrorBlock, Kpi, PageHeader, Section, Select, StatusBadge, Toolbar,
 } from '../../ui.jsx'
 import { money, periodLabel } from '../../format.js'
+import { ACTION_PERMISSIONS, useActionGate } from '../../action-visibility.js'
 
 function periodOfRow(row) {
   if (!row) return ''
@@ -27,6 +29,8 @@ function periodLabelOf(period) {
 
 export default function DepreciationPage() {
   const { toast, confirm, bootstrap, currentPeriod, navigate } = useErp()
+  const { canPermission, allow } = useActionGate({ permission: ACTION_PERMISSIONS.business })
+  const canWrite = canPermission(ACTION_PERMISSIONS.business)
   const periods = useMemo(() => {
     const list = (bootstrap && Array.isArray(bootstrap.periods)) ? bootstrap.periods : []
     return list.map((row) => ({ ...row, period: periodOfRow(row), status: row.status || 'open' }))
@@ -47,6 +51,8 @@ export default function DepreciationPage() {
   const postedRows = rows.filter((row) => row.posted)
   const pendingRows = rows.filter((row) => !row.posted)
   const pendingTotal = pendingRows.reduce((sum, row) => sum + Number(row.amount || 0), 0)
+  // 计提本期折旧：期间开放 + 有写权限 + 存在待计提行，由 allow 统一口径判定
+  const canRun = allow({ period: false, when: () => !closed && pendingRows.length > 0 }, {}, { closed })
 
   const history = useMemo(() => {
     const list = (historyQuery.data && Array.isArray(historyQuery.data.rows)) ? historyQuery.data.rows : []
@@ -68,10 +74,7 @@ export default function DepreciationPage() {
   }))
 
   const run = async () => {
-    if (!pendingRows.length) {
-      toast('本期没有待计提的折旧：资产可能已全部计提或尚未启用。', 'warning')
-      return
-    }
+    if (!canRun) return
     const ok = await confirm({
       title: '计提 ' + periodLabel(period) + ' 折旧',
       description: '将为 ' + pendingRows.length + ' 项资产计提折旧 ' + money(pendingTotal) +
@@ -112,10 +115,9 @@ export default function DepreciationPage() {
         actions={(
           <>
             <Button icon="refresh" onClick={() => { previewQuery.reload(); historyQuery.reload() }}>刷新</Button>
-            <Button icon="play" variant="primary" onClick={run} busy={running}
-              disabled={closed || previewQuery.loading || !pendingRows.length}>
-              计提本期折旧
-            </Button>
+            {canRun ? (
+              <Button icon="play" variant="primary" onClick={run} busy={running}>计提本期折旧</Button>
+            ) : null}
           </>
         )}
       />
@@ -135,7 +137,13 @@ export default function DepreciationPage() {
       {closed ? (
         <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
           <Icon name="lock" size={14} />
-          <span>{periodLabel(period)} 已结账，折旧计提按钮已禁用；如需补提，请先在期末结账页反结账或切换到进行中期间。</span>
+          <span>{periodLabel(period)} 已结账，折旧计提按钮已隐藏；如需补提，请先在期末结账页反结账或切换到进行中期间。</span>
+        </div>
+      ) : null}
+      {!canWrite ? (
+        <div className="erp-warning-box is-warn" style={{ marginBottom: 12 }}>
+          <Icon name="lock" size={14} />
+          <span>当前账号无业务写权限，折旧计提操作已隐藏，仅可查看与导出。</span>
         </div>
       ) : null}
 
@@ -196,7 +204,7 @@ export default function DepreciationPage() {
             emptyDescription={closed
               ? '该期间已结账；折旧明细以结账时数据为准。'
               : '只有启用日期早于本期期初且状态为使用中的资产才会计提；可先新增固定资产或切换到其他期间查看。'}
-            emptyAction={!closed ? <Button size="sm" variant="primary" icon="building" onClick={() => navigate('assets')}>查看固定资产卡片</Button> : null}
+            emptyAction={<Button size="sm" variant="primary" icon="building" onClick={() => navigate('assets')}>查看固定资产卡片</Button>}
           />
         )}
       </Section>

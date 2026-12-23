@@ -94,7 +94,7 @@ def standard_component(cq, category, spec, component_id, name, role, color, x_mm
     try:
         if category == "guide-post":
             resolved["lengthMm"] = span
-            resolved["fixedLengthMm"] = min(finite(resolved.get("fixedLengthMm"), 40.0), span * 0.55)
+            resolved["fixedLengthMm"] = finite(resolved.get("fixedLengthMm"), min(40.0, span * 0.55))
             resolved["fixedDiaMm"] = finite(resolved.get("fixedDiaMm"), resolved.get("guideDiaMm", 25.0))
         elif category == "guide-bushing":
             flange_height = finite(resolved.get("flangeHeightMm"), 7.0)
@@ -216,12 +216,14 @@ def plate_feature_list(plate):
         if not isinstance(hole, dict):
             continue
         kind = clean(hole.get("kind")) or "through"
-        mapped = "guide" if "guide" in kind else ("dowel" if "dowel" in kind else ("ejector" if "eject" in kind else "through"))
+        mapped = "guide" if "guide" in kind or "bushing" in kind else ("dowel" if "dowel" in kind else ("ejector" if "eject" in kind else "through"))
+        fit = hole.get("fit") or {"guide-press": "H7/r6", "bushing-press": "H7/r6",
+                                  "dowel-press": "H7/m6"}.get(kind, "")
         features.append(feature(mapped, hole.get("xMm"), hole.get("yMm"),
                                 diameter=hole.get("diameterMm"), depth=hole.get("depthMm"),
-                                tolerance=hole.get("tolerance"), fit=hole.get("fit"),
+                                tolerance=hole.get("tolerance") or ("H7" if fit else ""), fit=fit,
                                 purpose=hole.get("purpose") or kind,
-                                standard=hole.get("standard") or "GB/T 1804-m",
+                                standard=hole.get("standard") or ("GB/T 1800.2 / ISO 286-2" if fit else "GB/T 1804-m"),
                                 through=hole.get("through", True), extra={"sourceKind": kind, "plateId": plate_id}))
     for bore in plate.get("counterbores") or []:
         if not isinstance(bore, dict):
@@ -238,7 +240,7 @@ def plate_feature_list(plate):
                                 diameter=thread.get("diameterMm"), depth=thread.get("depthMm"),
                                 tolerance="6H", fit="螺纹",
                                 purpose=thread.get("kind") or "螺纹孔",
-                                standard=thread.get("standard") or "GB/T 70.1",
+                                standard=thread.get("standard") or "GB/T 197 / ISO 965-1",
                                 side=thread.get("side"), extra={"plateId": plate_id}))
     for pocket in plate.get("pockets") or []:
         if not isinstance(pocket, dict):

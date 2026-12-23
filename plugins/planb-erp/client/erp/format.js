@@ -209,5 +209,5 @@ export function initials(name) {
 }
 
 export function fileSafeName(name) {
-  return String(name || 'export').replace(/[\\/:*?"<>|]+/g, '-')
+  return String(name || '导出文件').replace(/[\\/:*?"<>|]+/g, '-')
 }

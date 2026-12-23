@@ -1,11 +1,11 @@
 {
   "schema": "planb-hardware-mold/standard-table/v1",
-  "standard": "公开资料整理（GB/T 2862 等参考）",
+  "standard": "结构参考，按供应商图纸复核",
   "revision": "2026-12（参考）",
   "title": "卸料螺钉 / 限位块 / 挡料块 / 导正销等常用结构件参数",
   "source": "公开标准资料与常见结构尺寸整理，不构成采购规格；采购前核对最新标准或供应商图纸",
   "stripperBolts": {
-    "standard": "GB/T 2862.1（参考）",
+    "standard": "卸料螺钉参考规格，按供应商图纸复核",
     "material": "45",
     "sizes": [
       { "size": "M6", "threadDiaMm": 6, "headDiaMm": 12, "headHeightMm": 5, "shoulderDiaMm": 8, "shoulderLengthMm": 16, "hexAcrossFlatsMm": 4, "lengthsMm": [40, 50, 60, 70] },

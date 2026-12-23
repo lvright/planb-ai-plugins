@@ -6,7 +6,7 @@
     "热流道、滑块、斜顶为成套供应参考价，进口品牌约为国产的 2–3 倍",
     "findParts 支持按直径/长度就近匹配，无对应尺寸的条目 diameterMm/lengthMm 为 null",
     "geometry 字段为公称尺寸规则推导值（dataQuality=reference），用于参数化建模与加工计划；不是厂商 CAD 数据",
-    "配合与标准号按 GB/T 4169 系列、GB/T 70.1、GB/T 119.1、GB/T 2089 等公开标准整理，采购前需与供应商复核标准版本与现货规格",
+    "配合与标准号按 GB/T 4169 系列、GB/T 70.1、GB/T 119.2-2000、GB/T 2089 等公开标准整理，采购前需与供应商复核标准版本与现货规格",
     "P1 新增滑块斜顶零件、热流道附件与冷却附件类别；机构件尺寸为公称尺寸参考，配合与标准号采购前需复核"
   ],
   "categories": [
@@ -19,7 +19,7 @@
           "id": "DP-6-20",
           "name": "圆柱销",
           "spec": "Φ6×20",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -32,14 +32,14 @@
             "chamferMm": 0.5,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-8-25",
           "name": "圆柱销",
           "spec": "Φ8×25",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -52,14 +52,14 @@
             "chamferMm": 0.5,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-8-40",
           "name": "圆柱销",
           "spec": "Φ8×40",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -72,14 +72,14 @@
             "chamferMm": 0.5,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-10-30",
           "name": "圆柱销",
           "spec": "Φ10×30",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -92,14 +92,14 @@
             "chamferMm": 1,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-10-40",
           "name": "圆柱销",
           "spec": "Φ10×40",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -112,14 +112,14 @@
             "chamferMm": 1,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-12-35",
           "name": "圆柱销",
           "spec": "Φ12×35",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -132,14 +132,14 @@
             "chamferMm": 1,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-12-45",
           "name": "圆柱销",
           "spec": "Φ12×45",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -152,14 +152,14 @@
             "chamferMm": 1,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-16-40",
           "name": "圆柱销",
           "spec": "Φ16×40",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -172,14 +172,14 @@
             "chamferMm": 1,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         },
         {
           "id": "DP-16-50",
           "name": "圆柱销",
           "spec": "Φ16×50",
-          "standard": "GB/T 119.1-2000",
+          "standard": "GB/T 119.2-2000",
           "material": "45#",
           "hardnessHRC": "淬硬",
           "unit": "件",
@@ -192,7 +192,7 @@
             "chamferMm": 1,
             "tolerance": "m6"
           },
-          "source": "GB/T 119.1-2000 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 119.2-2000 公称尺寸规则（参考，需复核）",
           "dataQuality": "reference"
         }
       ]
@@ -279,7 +279,7 @@
           "id": "EP-2.5-100",
           "name": "顶针",
           "spec": "Φ2.5×100",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -292,14 +292,14 @@
             "headDiaMm": 8.5,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-2.5-200",
           "name": "顶针",
           "spec": "Φ2.5×200",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -312,14 +312,14 @@
             "headDiaMm": 8.5,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-3-120",
           "name": "顶针",
           "spec": "Φ3×120",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -332,14 +332,14 @@
             "headDiaMm": 9,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-3-150",
           "name": "顶针",
           "spec": "Φ3×150",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -352,14 +352,14 @@
             "headDiaMm": 9,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-3-200",
           "name": "顶针",
           "spec": "Φ3×200",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -372,14 +372,14 @@
             "headDiaMm": 9,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-4-150",
           "name": "顶针",
           "spec": "Φ4×150",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -392,14 +392,14 @@
             "headDiaMm": 10,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-4-200",
           "name": "顶针",
           "spec": "Φ4×200",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -412,14 +412,14 @@
             "headDiaMm": 10,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-4-250",
           "name": "顶针",
           "spec": "Φ4×250",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -432,14 +432,14 @@
             "headDiaMm": 10,
             "headThicknessMm": 4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-5-150",
           "name": "顶针",
           "spec": "Φ5×150",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -452,14 +452,14 @@
             "headDiaMm": 11,
             "headThicknessMm": 4.5
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-5-200",
           "name": "顶针",
           "spec": "Φ5×200",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -472,14 +472,14 @@
             "headDiaMm": 11,
             "headThicknessMm": 4.5
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-5-250",
           "name": "顶针",
           "spec": "Φ5×250",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -492,14 +492,14 @@
             "headDiaMm": 11,
             "headThicknessMm": 4.5
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-6-160",
           "name": "顶针",
           "spec": "Φ6×160",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -512,14 +512,14 @@
             "headDiaMm": 12,
             "headThicknessMm": 5.4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-6-200",
           "name": "顶针",
           "spec": "Φ6×200",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -532,14 +532,14 @@
             "headDiaMm": 12,
             "headThicknessMm": 5.4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-6-250",
           "name": "顶针",
           "spec": "Φ6×250",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -552,14 +552,14 @@
             "headDiaMm": 12,
             "headThicknessMm": 5.4
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-8-200",
           "name": "顶针",
           "spec": "Φ8×200",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -572,14 +572,14 @@
             "headDiaMm": 14,
             "headThicknessMm": 7.2
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-8-250",
           "name": "顶针",
           "spec": "Φ8×250",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -592,14 +592,14 @@
             "headDiaMm": 14,
             "headThicknessMm": 7.2
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-10-250",
           "name": "顶针",
           "spec": "Φ10×250",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -612,14 +612,14 @@
             "headDiaMm": 16,
             "headThicknessMm": 8
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-10-300",
           "name": "顶针",
           "spec": "Φ10×300",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -632,14 +632,14 @@
             "headDiaMm": 16,
             "headThicknessMm": 8
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-12-300",
           "name": "顶针",
           "spec": "Φ12×300",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -652,14 +652,14 @@
             "headDiaMm": 18,
             "headThicknessMm": 8
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "EP-12-350",
           "name": "顶针",
           "spec": "Φ12×350",
-          "standard": "GB/T 4169.1-2011",
+          "standard": "GB/T 4169.1-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -672,7 +672,7 @@
             "headDiaMm": 18,
             "headThicknessMm": 8
           },
-          "source": "GB/T 4169.1-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.1-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         }
       ]
@@ -686,7 +686,7 @@
           "id": "ES-4-100",
           "name": "顶管",
           "spec": "Φ4×100",
-          "standard": "GB/T 4169.2-2011",
+          "standard": "GB/T 4169.17-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -699,14 +699,14 @@
             "lengthMm": 100,
             "wallThicknessMm": 0.9
           },
-          "source": "GB/T 4169.2-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.17-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "ES-6-120",
           "name": "顶管",
           "spec": "Φ6×120",
-          "standard": "GB/T 4169.2-2011",
+          "standard": "GB/T 4169.17-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -719,14 +719,14 @@
             "lengthMm": 120,
             "wallThicknessMm": 1.3
           },
-          "source": "GB/T 4169.2-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.17-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "ES-8-150",
           "name": "顶管",
           "spec": "Φ8×150",
-          "standard": "GB/T 4169.2-2011",
+          "standard": "GB/T 4169.17-2006",
           "material": "SKD61",
           "hardnessHRC": "50-55",
           "unit": "件",
@@ -739,7 +739,7 @@
             "lengthMm": 150,
             "wallThicknessMm": 1.8
           },
-          "source": "GB/T 4169.2-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.17-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         }
       ]
@@ -823,7 +823,7 @@
           "id": "GB-16",
           "name": "导套",
           "spec": "Φ16×60",
-          "standard": "GB/T 4169.5-2011",
+          "standard": "GB/T 4169.3-2006",
           "material": "GCr15",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -838,14 +838,14 @@
             "lengthMm": 60,
             "pressFit": "H7/r6"
           },
-          "source": "GB/T 4169.5-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.3-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GB-20",
           "name": "导套",
           "spec": "Φ20×70",
-          "standard": "GB/T 4169.5-2011",
+          "standard": "GB/T 4169.3-2006",
           "material": "GCr15",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -860,14 +860,14 @@
             "lengthMm": 70,
             "pressFit": "H7/r6"
           },
-          "source": "GB/T 4169.5-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.3-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GB-25",
           "name": "导套",
           "spec": "Φ25×80",
-          "standard": "GB/T 4169.5-2011",
+          "standard": "GB/T 4169.3-2006",
           "material": "GCr15",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -882,14 +882,14 @@
             "lengthMm": 80,
             "pressFit": "H7/r6"
           },
-          "source": "GB/T 4169.5-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.3-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GB-30",
           "name": "导套",
           "spec": "Φ30×90",
-          "standard": "GB/T 4169.5-2011",
+          "standard": "GB/T 4169.3-2006",
           "material": "GCr15",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -904,14 +904,14 @@
             "lengthMm": 90,
             "pressFit": "H7/r6"
           },
-          "source": "GB/T 4169.5-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.3-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GB-35",
           "name": "导套",
           "spec": "Φ35×100",
-          "standard": "GB/T 4169.5-2011",
+          "standard": "GB/T 4169.3-2006",
           "material": "GCr15",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -926,14 +926,14 @@
             "lengthMm": 100,
             "pressFit": "H7/r6"
           },
-          "source": "GB/T 4169.5-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.3-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GB-40",
           "name": "导套",
           "spec": "Φ40×110",
-          "standard": "GB/T 4169.5-2011",
+          "standard": "GB/T 4169.3-2006",
           "material": "GCr15",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -948,14 +948,14 @@
             "lengthMm": 110,
             "pressFit": "H7/r6"
           },
-          "source": "GB/T 4169.5-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.3-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GB-50",
           "name": "导套",
           "spec": "Φ50×130",
-          "standard": "GB/T 4169.5-2011",
+          "standard": "GB/T 4169.3-2006",
           "material": "GCr15",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -970,7 +970,7 @@
             "lengthMm": 130,
             "pressFit": "H7/r6"
           },
-          "source": "GB/T 4169.5-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.3-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         }
       ]
@@ -984,7 +984,7 @@
           "id": "GP-16-80",
           "name": "导柱",
           "spec": "Φ16×80",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1000,14 +1000,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-16-130",
           "name": "导柱",
           "spec": "Φ16×130",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1023,14 +1023,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-20-100",
           "name": "导柱",
           "spec": "Φ20×100",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1046,14 +1046,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-20-120",
           "name": "导柱",
           "spec": "Φ20×120",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1069,14 +1069,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-20-150",
           "name": "导柱",
           "spec": "Φ20×150",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1092,14 +1092,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-20-180",
           "name": "导柱",
           "spec": "Φ20×180",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1115,14 +1115,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-25-120",
           "name": "导柱",
           "spec": "Φ25×120",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1138,14 +1138,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-25-150",
           "name": "导柱",
           "spec": "Φ25×150",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1161,14 +1161,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-25-180",
           "name": "导柱",
           "spec": "Φ25×180",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1184,14 +1184,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-25-200",
           "name": "导柱",
           "spec": "Φ25×200",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1207,14 +1207,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-30-140",
           "name": "导柱",
           "spec": "Φ30×140",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1230,14 +1230,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-30-180",
           "name": "导柱",
           "spec": "Φ30×180",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1253,14 +1253,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-30-200",
           "name": "导柱",
           "spec": "Φ30×200",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1276,14 +1276,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-30-220",
           "name": "导柱",
           "spec": "Φ30×220",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1299,14 +1299,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-35-160",
           "name": "导柱",
           "spec": "Φ35×160",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1322,14 +1322,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-35-220",
           "name": "导柱",
           "spec": "Φ35×220",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1345,14 +1345,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-40-200",
           "name": "导柱",
           "spec": "Φ40×200",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1368,14 +1368,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-40-260",
           "name": "导柱",
           "spec": "Φ40×260",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1391,14 +1391,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-50-250",
           "name": "导柱",
           "spec": "Φ50×250",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1414,14 +1414,14 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "GP-50-300",
           "name": "导柱",
           "spec": "Φ50×300",
-          "standard": "GB/T 4169.4-2011",
+          "standard": "GB/T 4169.4-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1437,7 +1437,7 @@
             "neckLengthMm": 8,
             "chamferMm": 1.5
           },
-          "source": "GB/T 4169.4-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.4-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         }
       ]
@@ -1766,7 +1766,7 @@
           "id": "RP-12-80",
           "name": "回针",
           "spec": "Φ12×80",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1779,14 +1779,14 @@
             "headDiaMm": 18,
             "headThicknessMm": 5
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-16-100",
           "name": "回针",
           "spec": "Φ16×100",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1799,14 +1799,14 @@
             "headDiaMm": 22,
             "headThicknessMm": 6.4
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-16-120",
           "name": "回针",
           "spec": "Φ16×120",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1819,14 +1819,14 @@
             "headDiaMm": 22,
             "headThicknessMm": 6.4
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-16-150",
           "name": "回针",
           "spec": "Φ16×150",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1839,14 +1839,14 @@
             "headDiaMm": 22,
             "headThicknessMm": 6.4
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-20-140",
           "name": "回针",
           "spec": "Φ20×140",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1859,14 +1859,14 @@
             "headDiaMm": 26,
             "headThicknessMm": 8
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-20-160",
           "name": "回针",
           "spec": "Φ20×160",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1879,14 +1879,14 @@
             "headDiaMm": 26,
             "headThicknessMm": 8
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-20-180",
           "name": "回针",
           "spec": "Φ20×180",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1899,14 +1899,14 @@
             "headDiaMm": 26,
             "headThicknessMm": 8
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-25-160",
           "name": "回针",
           "spec": "Φ25×160",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1919,14 +1919,14 @@
             "headDiaMm": 31,
             "headThicknessMm": 10
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         },
         {
           "id": "RP-25-200",
           "name": "回针",
           "spec": "Φ25×200",
-          "standard": "GB/T 4169.3-2011",
+          "standard": "GB/T 4169.13-2006",
           "material": "SUJ2",
           "hardnessHRC": "58-62",
           "unit": "件",
@@ -1939,7 +1939,7 @@
             "headDiaMm": 31,
             "headThicknessMm": 10
           },
-          "source": "GB/T 4169.3-2011 公称尺寸规则（参考，需复核）",
+          "source": "GB/T 4169.13-2006 类型参考，公称尺寸需按供应商目录复核",
           "dataQuality": "reference"
         }
       ]
