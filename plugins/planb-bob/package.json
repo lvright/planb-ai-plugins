@@ -1,8 +1,8 @@
 {
-  "name": "planb-sculta",
+  "name": "planb-bob",
   "version": "0.1.0",
   "private": true,
-  "description": "Sculta 示意建模：管道语言生成示意级网格，导出 STL/GLB/STEP/PNG，外部进程调用不打包上游二进制。",
+  "description": "Bob 示意建模与渲染：管道脚本生成示意级网格，导出 GLB/STL/OBJ 并渲染 PNG/GIF，外部进程调用不打包上游二进制。",
   "type": "module",
   "main": "host/index.js",
   "files": [
@@ -15,19 +15,19 @@
   ],
   "keywords": [
     "planb",
-    "sculta",
-    "forma",
+    "bob",
+    "pipe",
     "mesh",
-    "polyhedral",
+    "render",
     "cad",
     "agent",
-    "pipe-language"
+    "path-tracing"
   ],
   "license": "MIT",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "verify": "node benchmark/verify/verify-sculta.mjs"
+    "verify": "node benchmark/verify/verify-bob.mjs"
   }
 }

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-bob",
+  "name": "Bob 建模与渲染",
+  "version": "0.1.0",
+  "description": "接入 Bob（面向 AI 代理的单文件 3D 建模与路径追踪引擎，MIT）：用 .pipe 管道脚本快速生成示意级网格模型，导出 GLB/STL/OBJ 并渲染 PNG/GIF，返回水密、体积、包围盒与警告。只做示意/探索级几何，不用于制造交付；二进制由用户自行安装（Linux 原生，macOS/Windows 经 Docker/WSL），插件以子进程调用、不打包。",
+  "author": "iuniva",
+  "icon": "box",
+  "accent": "amber",
+  "category": "CAD",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "configFields": [
+    {
+      "key": "bobPath",
+      "label": "Bob 可执行文件",
+      "type": "text",
+      "default": "",
+      "description": "留空则依次尝试环境变量 PLANB_BOB_BIN 与 PATH（含 ~/.local/bin）中的 bob。二进制需用户自行安装：https://github.com/bndrwe/bob 的安装脚本或 Release；macOS / Windows 经 Docker / WSL 运行。"
+    },
+    {
+      "key": "timeoutSec",
+      "label": "单次执行超时",
+      "type": "number",
+      "default": 180,
+      "min": 5,
+      "max": 1200,
+      "unit": "秒",
+      "description": "CPU 路径追踪渲染较慢时可调高；只导出模型通常不到 1 秒。"
+    }
+  ],
+  "scopes": [
+    "global"
+  ],
+  "market": {
+    "categories": [
+      "CAD",
+      "几何"
+    ],
+    "minHostVersion": "0.2.0"
+  },
+  "homepage": "https://github.com/lvright/planb-ai-plugins/tree/main/plugins/planb-bob"
+}
