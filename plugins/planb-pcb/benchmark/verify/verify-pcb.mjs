@@ -17,6 +17,7 @@ import { apply, settingsOf } from '../../host/index.js'
 import { buildSpiceNetlist, ngspiceInfo, runSimulation, parseSubckts, importModelFile } from '../../host/simulation.js'
 import { buildDsn, parseSes } from '../../host/freerouting.js'
 import { parseKicadPcb } from '../../host/kicad-pcb.js'
+import { checkPcb } from '../../host/pcb-checks.js'
 import { inspectLayer } from '../../client/render/layer-inspector.js'
 import { buildPcb3DScene } from '../../client/render/pcb3d-scene.js'
 import { verifyCopper } from './copper-cases.mjs'
@@ -117,6 +118,10 @@ async function main() {
   assert.ok(model.pcb.items.length >= 30, 'PCB 图元应 >= 30，实际 ' + model.pcb.items.length)
   const layers = new Set(model.pcb.items.map((item) => item.layer))
   for (const layer of ['F.Cu', 'B.Cu', 'Edge.Cuts']) assert.ok(layers.has(layer), '图元应包含层 ' + layer)
+  {
+    const drawingModel = { ...model, pcb: { ...model.pcb, items: [...model.pcb.items, { t: 'line', layer: 'Dwgs.User', x1: -100, y1: 0, x2: -50, y2: 0, width: 0.1 }] } }
+    assert.equal(checkPcb(drawingModel, {}).items.some((item) => item.id === 'copper-outside-board'), false, 'Dwgs.User 图纸线不应被当作铜越出板框')
+  }
   const pads = model.pcb.items.filter((item) => item.t === 'pad')
   assert.equal(pads.length, 12, '焊盘应为 12 个，实际 ' + pads.length)
   assert.ok(pads.every((pad) => typeof pad.ref === 'string' && pad.ref), '焊盘应带封装位号，供 3D 器件与焊盘关联')

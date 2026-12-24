@@ -205,6 +205,7 @@ export function checkPcb(model, options = {}) {
     for (const item of pcbItems) {
       if (!item) continue
       if (item.keepout || !['line', 'arc', 'pad', 'via', 'zone'].includes(item.t)) continue
+      if (item.layer && !copperSet.has(item.layer) && item.layer !== '*.Cu') continue
       const points = []
       if (typeof item.x === 'number' && typeof item.y === 'number') points.push([item.x, item.y])
       if (typeof item.x1 === 'number' && typeof item.y1 === 'number') points.push([item.x1, item.y1], [item.x2, item.y2])
