@@ -20,6 +20,8 @@ import { mergeKiCadDrc } from './drc-report.js'
 import { upgradeKiCadFormats } from './format-upgrade.js'
 import { synthesizePlanes } from './plane-synthesis.js'
 import { findKicadCli } from './fab-kicad.js'
+import { alignGeneratedProjectRules } from './project-rules.js'
+import { checksMarkdown } from './report.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -334,6 +336,7 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
   }
   fs.mkdirSync(dir, { recursive: true })
   const proPath = writeFile(dir, name + '.kicad_pro', result.kicad.pro)
+  alignGeneratedProjectRules(proPath, settings)
   const pcbPath = writeFile(dir, name + '.kicad_pcb', result.kicad.pcb)
   const schPath = writeFile(dir, name + '.kicad_sch', result.kicad.sch)
   const circuitPath = writeFile(dir, 'circuit.json', JSON.stringify(result.circuitJson, null, 2))
@@ -415,6 +418,10 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
       writeFile(dir, '原生DRC.json', nativeDrc.reportText)
       try { mergeKiCadDrc(model, nativeDrc.report) } catch (error) { nativeDrc.mergeError = error && error.message ? error.message : String(error) }
     }
+  }
+  if (model && model.checks) {
+    writeFile(dir, 'checks.json', JSON.stringify(model.checks, null, 2) + '\n')
+    writeFile(dir, '检查报告.md', checksMarkdown(model))
   }
   let fab = null
   let fabError = ''

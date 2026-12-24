@@ -215,6 +215,68 @@ function connectionWidths(connections) {
   })
 }
 
+// 给每条连接一个稳定、可读的网络名，并让原理图标签与 PCB 网络同名；
+// 否则 circuit-json-to-kicad 的原理图会自动命名 U1_GND1，而 PCB 用连接端点串，DRC 图板一致性会全报 net_conflict。
+function autoNetNames(connections) {
+  const parent = new Map()
+  const find = (value) => {
+    if (!parent.has(value)) parent.set(value, value)
+    let root = value
+    while (parent.get(root) !== root) root = parent.get(root)
+    let cursor = value
+    while (parent.get(cursor) !== cursor) { const next = parent.get(cursor); parent.set(cursor, root); cursor = next }
+    return root
+  }
+  const union = (a, b) => {
+    const ra = find(a); const rb = find(b)
+    if (ra !== rb) parent.set(rb, ra)
+  }
+  for (const connection of connections) union(connection.from, connection.to)
+  const groups = new Map()
+  for (const connection of connections) {
+    const root = find(connection.from)
+    if (!groups.has(root)) groups.set(root, { endpoints: [], labels: [] })
+    const group = groups.get(root)
+    for (const endpoint of [connection.from, connection.to]) {
+      if (group.endpoints.includes(endpoint)) continue
+      group.endpoints.push(endpoint)
+      group.labels.push(endpoint.slice(endpoint.lastIndexOf('.') + 1))
+    }
+  }
+  const used = new Set()
+  const names = new Map()
+  const clean = (value) => String(value || '').replace(/[^A-Za-z0-9_+.-]+/g, '_').replace(/^_+|_+$/g, '') || 'NET'
+  for (const [root, group] of groups) {
+    const labels = group.labels
+    let name = ''
+    if (labels.some((label) => /^(?:GND|AGND|DGND|VSS)\d*$/i.test(label))) name = 'GND'
+    else {
+      const power = labels.find((label) => /^(?:VBUS\d*|VCC\d*|VDD\d*|VIN|VOUT|3V3|3\.3V|5V|\+?3V3|\+?5V)$/i.test(label))
+      if (power) {
+        name = /^VBUS/i.test(power) ? 'VBUS' : /^3[\.]?3V/i.test(power) ? '3V3' : /^5V$/i.test(power) ? '5V' : power.toUpperCase()
+      }
+    }
+    if (!name) {
+      const semantic = group.endpoints.find((endpoint) => {
+        const label = endpoint.slice(endpoint.lastIndexOf('.') + 1)
+        return !/^(?:pin|p)?\d+$/i.test(label)
+      })
+      if (semantic) name = clean(semantic.replace('.', '_'))
+    }
+    if (!name) {
+      const first = group.endpoints[0] || 'NET'
+      name = clean(first.replace('.', '_'))
+    }
+    const base = clean(name)
+    let unique = base
+    let suffix = 2
+    while (used.has(unique)) unique = base + '_' + suffix++
+    used.add(unique)
+    names.set(root, unique)
+  }
+  return connections.map((connection) => names.get(find(connection.from)))
+}
+
 /** 粗略估计器件占板尺寸（mm），用于布局留边，避免大器件压出板边。 */
 function estimateSizeMm(component) {
   const type = String(component.type || '').toLowerCase()
@@ -601,10 +663,11 @@ export function specToTscircuitCode(spec, rules = {}) {
     }
   }
   const widths = connectionWidths(connections)
+  const netNames = autoNetNames(connections)
   connections.forEach(({ from, to }, index) => {
     const width = widths[index] || 0
     const thickness = width > widthMm ? ' thickness={' + width + '}' : ''
-    lines.push('    <trace from=' + JSON.stringify('.' + from.replace('.', ' > .')) + ' to=' + JSON.stringify('.' + to.replace('.', ' > .')) + thickness + ' />')
+    lines.push('    <trace name=' + JSON.stringify(netNames[index]) + ' from=' + JSON.stringify('.' + from.replace('.', ' > .')) + ' to=' + JSON.stringify('.' + to.replace('.', ' > .')) + thickness + ' />')
   })
   lines.push('  </board>', ')', '')
   return lines.join('\n')
@@ -628,6 +691,16 @@ export async function buildCircuit(input) {
   const engine = await loadEngine()
   const started = Date.now()
   const circuitJson = await engine.runTscircuitCode(code)
+  const netLabels = new Map()
+  for (const element of circuitJson) {
+    if (element && element.type === 'schematic_net_label' && element.source_net_id) netLabels.set(element.source_net_id, String(element.text || ''))
+  }
+  for (const element of circuitJson) {
+    if (element && element.type === 'source_trace' && element.name) {
+      const label = netLabels.get(element.subcircuit_connectivity_map_key)
+      element.display_name = label ? String(label) : '/' + String(element.name)
+    }
+  }
   if (!Array.isArray(circuitJson) || !circuitJson.length) throw new Error('电路生成没有产出结果，请检查器件与连接描述后重试。')
   const counts = countTypes(circuitJson)
   const sch = new engine.CircuitJsonToKicadSchConverter(circuitJson)

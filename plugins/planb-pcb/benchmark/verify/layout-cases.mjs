@@ -67,9 +67,9 @@ export function verifyLayout() {
       { from: 'J1.2', to: 'U1.GND' },
     ],
   })
-  assert.match(aliasCode, /<trace from="\.J1 > \.pin1" to="\.U1 > \.VCC"(?: thickness=\{[\d.]+\})? \/>/)
-  assert.match(aliasCode, /<trace from="\.J1 > \.pin3" to="\.U1 > \.SDA"(?: thickness=\{[\d.]+\})? \/>/)
-  assert.match(aliasCode, /<trace from="\.J1 > \.pin2" to="\.U1 > \.GND"(?: thickness=\{[\d.]+\})? \/>/)
+  assert.match(aliasCode, /<trace name="[^"]+" from="\.J1 > \.pin1" to="\.U1 > \.VCC"(?: thickness=\{[\d.]+\})? \/>/)
+  assert.match(aliasCode, /<trace name="[^"]+" from="\.J1 > \.pin3" to="\.U1 > \.SDA"(?: thickness=\{[\d.]+\})? \/>/)
+  assert.match(aliasCode, /<trace name="[^"]+" from="\.J1 > \.pin2" to="\.U1 > \.GND"(?: thickness=\{[\d.]+\})? \/>/)
   const powerCode = specToTscircuitCode({
     board: { width: 70, height: 50, layers: 2 },
     components: [

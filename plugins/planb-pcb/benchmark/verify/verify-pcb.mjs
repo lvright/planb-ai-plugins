@@ -483,6 +483,13 @@ async function main() {
   const pcbTraces = circuitJson.filter((element) => element.type === 'pcb_trace').length
   assert.ok(pcbTraces > 0, 'circuit-json 应包含自动布线 pcb_trace')
   const circuitModel = loadProjectModel(resolveProjectTarget(circuitDir, path.join(circuitDir, 'tscircuit-demo.kicad_pro')), {})
+  {
+    const drc = JSON.parse(fs.readFileSync(path.join(circuitDir, '原生DRC.json'), 'utf8'))
+    assert.equal(drc.schematic_parity.length, 0, '生成板原理图标签与 PCB 网络名应一致，不再出现 net_conflict')
+    assert.equal(drc.violations.filter((item) => item.severity === 'error').length, 0, '生成板原生 DRC 不应有错误')
+    const generatedPro = JSON.parse(fs.readFileSync(path.join(circuitDir, 'tscircuit-demo.kicad_pro'), 'utf8'))
+    assert.equal(Number(generatedPro.net_settings.classes[0].clearance), 0.15, '生成工程 netclass 应对齐插件 0.15 间距')
+  }
   assert.ok(circuitModel.board.stats.segments > 0, '生成的 PCB 应有真实走线')
   assert.equal(circuitModel.checks.summary.error, 0)
   assert.equal(circuitModel.checks.summary.warn, 0)
@@ -492,7 +499,8 @@ async function main() {
   assert.deepEqual(parity.pins, [])
   assert.equal(parity.checked, 6)
   assert.equal(circuitModel.schematic.items.filter((i) => i.t === 'label').length, 3)
-  assert.ok(circuitModel.pcb.nets.filter((n) => n.padCount).every((net) => net.name.startsWith('/N_')))
+  const generatedNets = circuitModel.pcb.nets.filter((n) => n.padCount)
+  assert.ok(generatedNets.length >= 2 && generatedNets.every((net) => net.name && net.name.startsWith('/')), '生成板网络名应与原理图全局标签一致（本地标签带 / 前缀）')
   for (const row of circuitModel.bom.rows) {
     assert.ok(row.footprint)
     for (const ref of row.refs) {

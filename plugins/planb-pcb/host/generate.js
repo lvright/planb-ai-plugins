@@ -11,6 +11,7 @@ import { normalizeDesign } from './design.js'
 import { serializePcb, serializeSch, serializePro } from './kicad-write.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { upgradeKiCadFormats } from './format-upgrade.js'
+import { alignGeneratedProjectRules } from './project-rules.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -170,6 +171,7 @@ export async function runGenerate(args, runCtx, settings = {}) {
   const pcbPath = path.join(dir, name + '.kicad_pcb')
   const schPath = path.join(dir, name + '.kicad_sch')
   fs.writeFileSync(proPath, serializePro(design), 'utf8')
+  alignGeneratedProjectRules(proPath, settings)
   fs.writeFileSync(pcbPath, serializePcb(design), 'utf8')
   fs.writeFileSync(schPath, serializeSch(design), 'utf8')
   const readmePath = path.join(dir, '工程说明.md')
