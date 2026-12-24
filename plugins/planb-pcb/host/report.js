@@ -158,6 +158,10 @@ export function checksMarkdown(model) {
     lines.push('最小值（mm） · 线宽 ' + r.minTraceWidthMm + ' · 孔径 ' + r.minDrillMm + ' · 异网间距 ' + r.minClearanceMm + ' · 孔环 ' + r.minAnnularRingMm + ' · 板边间距 ' + r.minEdgeClearanceMm, '')
     lines.push('装配建议（mm） · 过孔到焊盘 ' + r.minViaPadClearanceMm + ' · 走线到焊盘 ' + r.minTracePadClearanceMm + ' · 连接器返修 ' + r.connectorReworkClearanceMm, '')
   }
+  if (checks.stackup && Array.isArray(checks.stackup.layers) && checks.stackup.layers.length >= 2) {
+    const s = checks.stackup
+    lines.push('叠层角色：' + s.layers.map((layer) => layer.name + ' ' + layer.role).join(' / ') + '；盲孔 ' + (s.blind || 0) + ' / 埋孔 ' + (s.buried || 0) + ' / 微孔 ' + (s.micro || 0) + ' / 通孔 ' + (s.through || 0) + '。', '')
+  }
   if (checks.coverage) {
     const c = checks.coverage
     lines.push('铜图元已检查 ' + (c.checked || 0) + ' 个，跳过 ' + (c.skipped || 0) + ' 个，飞线 ' + (checks.airwires?.length || 0) + ' 条。' + (c.complete ? '' : '部分检查未完成，需在原生工程中复核。'), '')

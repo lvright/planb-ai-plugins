@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-pcb",
   "name": "PCB 工程",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "KiCad 与立创 EDA 多层板检查、装配/DFM 检查、交互布线、差分等长和 3D 预览，支持 KiCad 单页原理图编辑。原生铺铜重填及制造检查支持 KiCad 便携运行时或系统 CLI。",
   "author": "iuniva",
   "icon": "circuit-board",

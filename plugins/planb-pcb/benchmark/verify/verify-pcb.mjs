@@ -39,6 +39,7 @@ import { parsePath } from '../../host/eprj3/records.js'
 import { mergeKiCadDrc, parseKiCadDrcReport } from '../../host/drc-report.js'
 import { ASSEMBLY_PROFILES, assemblyProfileOf } from '../../host/assembly-profile.js'
 import { synthesizePlanes } from '../../host/plane-synthesis.js'
+import { stackupChecks } from '../../host/stackup-checks.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -75,6 +76,32 @@ const fixtureRoot = path.join(pluginRoot, 'benchmark', 'fixtures', 'demo-buck')
     assert.equal(result.added[0].layer, 'In1.Cu', '4 层板 GND 应放在 In1.Cu')
     assert.ok(result.text.includes('(zone') && result.text.includes('(net 1)'), '应追加 GND zone 记录')
     assert.equal(synthesizePlanes(result.text, fake).added.length, 0, '已有铜区时不应重复叠加内电层')
+  }
+  {
+    const baseBoard = {
+      copperLayerCount: 4,
+      bbox: { x: 0, y: 0, w: 20, h: 20 },
+      layers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'].map((name) => ({ name, kind: 'copper' })),
+      stackup: [
+        { name: 'F.Cu', thicknessMm: 0.035, source: 'file' }, { name: 'D1', thicknessMm: 1, source: 'file' },
+        { name: 'In1.Cu', thicknessMm: 0.035, source: 'file' }, { name: 'D2', thicknessMm: 1, source: 'file' },
+        { name: 'In2.Cu', thicknessMm: 0.035, source: 'file' }, { name: 'D3', thicknessMm: 1, source: 'file' },
+        { name: 'B.Cu', thicknessMm: 0.035, source: 'file' },
+      ],
+    }
+    const bare = stackupChecks({ board: baseBoard, pcb: { items: [{ t: 'line', layer: 'F.Cu', x1: 0, y1: 0, x2: 1, y2: 1, width: 0.2 }] } })
+    assert.ok(bare.items.some((item) => item.id === 'reference-plane-missing'), '无内层平面的 4 层板应提示参考平面缺失')
+    const planar = stackupChecks({ board: baseBoard, pcb: { items: [
+      { t: 'line', layer: 'F.Cu', x1: 0, y1: 0, x2: 1, y2: 1, width: 0.2 },
+      { t: 'zone', layer: 'In1.Cu', net: 'GND', fill: true },
+      { t: 'zone', layer: 'In2.Cu', net: '+3V3', fill: true },
+    ] } })
+    assert.equal(planar.items.some((item) => item.id === 'reference-plane-missing'), false, 'GND/PWR 内层应被识别为参考平面')
+    const blind = stackupChecks({ board: baseBoard, pcb: { items: [
+      { t: 'line', layer: 'F.Cu', x1: 0, y1: 0, x2: 1, y2: 1, width: 0.2 },
+      { t: 'via', viaType: 'blind', layers: ['F.Cu', 'In1.Cu'], drill: 0.1, x: 1, y: 1 },
+    ] } })
+    assert.ok(blind.items.some((item) => item.id === 'blind-via-aspect-ratio-1-1'), '盲孔深径比超过 10:1 应提示')
   }
 }
 

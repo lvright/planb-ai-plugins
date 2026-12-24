@@ -467,6 +467,10 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
   if (model) {
     const stats = model.board ? model.board.stats : {}
     lines.push('- 解析结果：走线 ' + (stats.segments || 0) + ' 段 / 网络 ' + (stats.nets || 0) + ' 个 / 器件 ' + (stats.footprints || 0) + ' 个；原理图导线 ' + model.schematic.items.filter((item) => item.layer === 'sch-wire').length + ' 段；检查错误 ' + ((model.checks && model.checks.summary && model.checks.summary.error) || 0) + ' 项')
+    if (model.checks && model.checks.stackup && Array.isArray(model.checks.stackup.layers) && model.checks.stackup.layers.length >= 2) {
+      const s = model.checks.stackup
+      lines.push('- 叠层角色：' + s.layers.map((layer) => layer.name + ' ' + layer.role).join(' / ') + '；盲孔 ' + (s.blind || 0) + ' / 埋孔 ' + (s.buried || 0) + ' / 微孔 ' + (s.micro || 0) + ' / 通孔 ' + (s.through || 0))
+    }
   }
   if (overflowRefs.length) lines.push('- 警告：' + overflowRefs.join('、') + ' 的封装超出板框，请调大板框或挪动器件位置。')
   if (lcscParts.size) lines.push('- 立创元件：' + lcscParts.size + ' 个（已导入本地器件库，立创物料清单见 ' + relative(lcscBomPath) + '）')
