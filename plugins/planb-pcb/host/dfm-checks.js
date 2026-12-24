@@ -12,6 +12,13 @@ const MAX_FINDINGS = 24
 const MAX_CLEARANCE_PAIRS = 2000000
 
 const MODULE_RE = /(?:ESP32(?:-[A-Z0-9]+)?[-_ ]?(?:MINI|WROOM|WROVER|SOLO|WROOM-32|S3-MINI)|ESP8266|ESP32-S3|ESP32-C3|WROOM|WROVER|RAK\d{4}|nRF52|NRF52|SIM7600|SIM800|A7670|EC20|无线模组|WiFi模组|Wi-Fi模组|通信模组)/i
+const MODULE_BODY_SPECS = [
+  { name: 'ESP32-S3-MINI-1', re: /ESP32-S3-MINI-1/i, w: 15.4, h: 20.5, pins: 65 },
+  { name: 'ESP32-S3-WROOM', re: /ESP32-S3-WROOM/i, w: 18, h: 25.5, pins: 41 },
+  { name: 'ESP32-WROOM', re: /ESP32(?:-S2)?-WROOM/i, w: 18, h: 25.5, pins: 38 },
+  { name: 'ESP32-WROVER', re: /ESP32(?:-S2)?-WROVER/i, w: 18, h: 25.5, pins: 38 },
+  { name: 'ESP32-C3-MINI-1', re: /ESP32-C3-MINI/i, w: 13.2, h: 16.6, pins: 53 },
+]
 const CONNECTOR_RE = /(?:USB|TYPE-?C|MICRO-?USB|MINI-?USB|JST|HEADER|PINROW|CONN|TERMINAL|SMA|RJ45|排针|排母|端子|连接器)/i
 const PASSIVE_REF_RE = /^(?:R|C|L|D|FB|F|RV|RT|NTC|PTC)\d/i
 const IC_RE = /(?:qfn|dfn|qfp|soic|sop|tssop|bga|lqfp|sot-?223|to-?252)/i
@@ -225,6 +232,20 @@ function moduleChecks(items, footprints, board) {
   for (const module of modules) {
     const body = bodyBoxOf(module)
     if (!body || body.w < 4 || body.h < 4) continue
+    const spec = MODULE_BODY_SPECS.find((item) => item.re.test([module.value, module.libId, module.ref].filter(Boolean).join(' ')))
+    if (spec) {
+      const padCount = items.filter((item) => item && item.t === 'pad' && item.ref === module.ref).length
+      if (body.w < spec.w * 0.65 && body.h < spec.h * 0.65) {
+        findings.push(finding(
+          'module-footprint-mismatch',
+          'error',
+          '射频模组封装尺寸异常',
+          (module.ref || '模组') + ' 的封装外框只有 ' + round(body.w) + '×' + round(body.h) + ' mm（' + padCount + ' 个焊盘），而 ' + spec.name + ' 应为 ' + spec.w + '×' + spec.h + ' mm（' + spec.pins + ' 脚）。这通常是专用封装缺失后按引脚数生成了通用芯片封装；请换用官方/专用封装后再布局布线。',
+          [module.ref],
+          { ...bboxCenter(body), layer: module.layer, net: '' },
+        ))
+      }
+    }
     const inset = Math.min(0.5, Math.min(body.w, body.h) / 4)
     const crossing = []
     const underVias = []

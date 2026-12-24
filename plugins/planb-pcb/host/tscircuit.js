@@ -152,8 +152,9 @@ function isConnectorComponent(component) {
 
 function moduleBodySize(component) {
   const text = [component?.value, component?.manufacturerPartNumber, component?.footprint].filter(Boolean).join(' ')
-  if (/ESP32-S3-MINI-1|ESP32-S3-MINI/i.test(text)) return { w: 16, h: 26 }
-  if (/ESP32-S3-WROOM|ESP32-WROOM|ESP32-WROVER/i.test(text)) return { w: 18, h: 26 }
+  // Espressif 官方尺寸：ESP32-S3-MINI-1 = 15.4×20.5 mm；WROOM/WROVER = 18×25.5 mm。
+  if (/ESP32-S3-MINI-1|ESP32-S3-MINI/i.test(text)) return { w: 15.4, h: 20.5 }
+  if (/ESP32-S3-WROOM|ESP32-WROOM|ESP32-WROVER/i.test(text)) return { w: 18, h: 25.5 }
   if (/ESP32-C3-MINI|ESP32-C6-MINI/i.test(text)) return { w: 14, h: 20 }
   if (/ESP8266|ESP-12/i.test(text)) return { w: 16, h: 24 }
   const size = Math.max(10, estimateSizeMm(component))

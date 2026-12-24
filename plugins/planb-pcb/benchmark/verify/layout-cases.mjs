@@ -105,7 +105,7 @@ export function verifyLayout() {
   const rfPoints = new Map()
   for (const [, name, x, y] of rfCode.matchAll(/name="(\w+)".*?pcbX=\{([\d.-]+)\} pcbY=\{([\d.-]+)\}/g)) rfPoints.set(name, { x: Number(x), y: Number(y) })
   const rfU1 = rfPoints.get('U1'), rfC5 = rfPoints.get('C5')
-  assert.ok(Math.abs(rfU1.y) + 13 <= 20 && 20 - 13 - Math.abs(rfU1.y) <= 4.1, '射频模组应按真实 16×26 mm 本体靠板边摆放')
+  assert.ok(Math.abs(rfU1.y) + 10.25 <= 20 && 20 - 10.25 - Math.abs(rfU1.y) <= 4.1, '射频模组应按真实 15.4×20.5 mm 本体靠板边摆放')
   assert.ok(Math.hypot(rfC5.x - rfU1.x, rfC5.y - rfU1.y) < 20, '地网络不应把 EN 去耦电容拉到远端')
   const layer12Code = specToTscircuitCode({
     board: { width: 60, height: 40, layers: 12 },
