@@ -484,7 +484,10 @@ export function specToTscircuitCode(spec, rules = {}) {
   const width = Number(board.width)
   const height = Number(board.height)
   if (!(width > 0) || !(height > 0)) throw new Error('电路描述需要提供板框宽度与高度（mm）。')
-  const layers = Number(board.layers)
+  const layers = board.layers === undefined || board.layers === null || board.layers === '' ? 2 : Number(board.layers)
+  if (!Number.isInteger(layers) || layers < 2 || layers > 32) throw new Error('铜层数必须是 2 到 32 的整数。')
+  // tscircuit 当前只接受 1/2/4/6/8/10 层；超过 10 层先按 10 层生成，随后在 KiCad 层表上扩展。
+  const tscLayers = layers > 10 ? 10 : layers
   const components = Array.isArray(spec.components) ? spec.components.map((c) => ({ ...c })) : []
   if (!components.length) throw new Error('电路描述至少需要一个器件。')
   const connections = normalizeConnections(components, Array.isArray(spec.connections) ? spec.connections : [])
@@ -511,7 +514,7 @@ export function specToTscircuitCode(spec, rules = {}) {
     minBoardEdgeClearance: Math.max(0.3, mm(rules.minEdgeClearanceMm, 0.3)),
   }
   const attrs = Object.entries(limits).map(([key, value]) => key + '={' + value + '}').join(' ')
-  const lines = ['export default () => (', '  <board width="' + width + 'mm" height="' + height + 'mm"' + ([2, 4, 6, 8, 10].includes(layers) ? ' layers={' + layers + '}' : '') + ' ' + attrs + ' defaultViaTenting="both_sides" isViaInPadAllowed={false} defaultTraceWidth={' + widthMm + '}>']
+  const lines = ['export default () => (', '  <board width="' + width + 'mm" height="' + height + 'mm"' + ([1, 2, 4, 6, 8, 10].includes(tscLayers) ? ' layers={' + tscLayers + '}' : '') + ' ' + attrs + ' defaultViaTenting="both_sides" isViaInPadAllowed={false} defaultTraceWidth={' + widthMm + '}>']
   // 未给坐标的器件：按网表构建关系图，用谱排序（Fiedler 向量）让相连器件尽量相邻，再一行/多行摆放。
   const unplaced = components.filter((component) => coordinate(component.pcbX) === undefined || coordinate(component.pcbY) === undefined)
   let layout = new Map()

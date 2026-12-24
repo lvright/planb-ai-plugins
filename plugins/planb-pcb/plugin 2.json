@@ -1,0 +1,164 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-pcb",
+  "name": "PCB 工程",
+  "version": "0.7.3",
+  "description": "KiCad 与立创 EDA 多层板检查、装配/DFM 检查、交互布线、差分等长和 3D 预览，支持 KiCad 单页原理图编辑。原生铺铜重填及制造检查支持 KiCad 便携运行时或系统 CLI。",
+  "author": "iuniva",
+  "icon": "circuit-board",
+  "accent": "sky",
+  "category": "制造",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": true,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "configFields": [
+    {
+      "key": "currency",
+      "label": "报价币种",
+      "description": "规则化报价使用的币种；正式报价以厂商询价为准。",
+      "type": "select",
+      "options": [
+        {
+          "label": "人民币（CNY）",
+          "value": "CNY"
+        },
+        {
+          "label": "美元（USD）",
+          "value": "USD"
+        }
+      ],
+      "default": "CNY"
+    },
+    {
+      "key": "defaultQuantity",
+      "label": "默认数量（片）",
+      "description": "报价与检查未指定数量时使用。",
+      "type": "number",
+      "default": 10,
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "key": "defaultLayers",
+      "label": "默认层数",
+      "description": "工程没有层叠信息时用于报价的层数。",
+      "type": "number",
+      "default": 2,
+      "min": 1,
+      "max": 32
+    },
+    {
+      "key": "minTraceWidthMm",
+      "label": "最小线宽（mm）",
+      "description": "检查低于该线宽的走线并给出警告。",
+      "type": "number",
+      "default": 0.15,
+      "min": 0.05,
+      "max": 2
+    },
+    {
+      "key": "minDrillMm",
+      "label": "最小孔径（mm）",
+      "description": "检查低于该孔径的钻孔并给出警告。",
+      "type": "number",
+      "default": 0.2,
+      "min": 0.1,
+      "max": 6
+    },
+    {
+      "key": "minClearanceMm",
+      "label": "最小异网间距（mm）",
+      "type": "number",
+      "default": 0.15,
+      "min": 0.025,
+      "max": 5
+    },
+    {
+      "key": "minViaPadClearanceMm",
+      "label": "过孔到焊盘最小间距（mm）",
+      "description": "过孔孔环边缘到焊盘边缘的建议间距，默认 0.25 mm；低于该值会提示焊锡沿孔壁流走的风险。",
+      "type": "number",
+      "default": 0.25,
+      "min": 0.05,
+      "max": 2
+    },
+    {
+      "key": "minTracePadClearanceMm",
+      "label": "走线到焊盘建议间距（mm）",
+      "description": "不同网络走线到焊盘边缘的装配间距，默认 0.2 mm；比电气最小间距更保守。",
+      "type": "number",
+      "default": 0.2,
+      "min": 0.05,
+      "max": 2
+    },
+    {
+      "key": "connectorReworkClearanceMm",
+      "label": "连接器旁返修间距（mm）",
+      "description": "连接器丝印外框到附近阻容的建议间距，默认 2 mm；低于该值提示插拔或返修干涉。",
+      "type": "number",
+      "default": 2,
+      "min": 0.2,
+      "max": 10
+    },
+    {
+      "key": "minAnnularRingMm",
+      "label": "最小孔环（mm）",
+      "type": "number",
+      "default": 0.1,
+      "min": 0.025,
+      "max": 2
+    },
+    {
+      "key": "minEdgeClearanceMm",
+      "label": "铜到板边最小间距（mm）",
+      "type": "number",
+      "default": 0.3,
+      "min": 0.025,
+      "max": 10
+    },
+    {
+      "key": "maxBoardMm",
+      "label": "单板最大边长（mm）",
+      "description": "超过该边长的板在检查中提示尺寸风险。",
+      "type": "number",
+      "default": 600,
+      "min": 50,
+      "max": 2000
+    }
+  ],
+  "features": [
+    "preview",
+    "3d-preview",
+    "circuit-generate",
+    "fab-export",
+    "eprj3",
+    "project-generate",
+    "schematic-preview",
+    "pcb-preview",
+    "layer-stackup",
+    "bom",
+    "netlist",
+    "design-check",
+    "copper-clearance",
+    "manual-routing",
+    "kicad-fab",
+    "quote",
+    "report",
+    "3d-multilayer",
+    "3d-net-highlight"
+  ]
+}

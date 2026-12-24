@@ -14,6 +14,7 @@ import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { exportFabrication, fabDeliverables } from './fab-export.js'
 import { routeProject } from './freerouting.js'
 import { getPart, importParts, footprintFromPackage } from './parts.js'
+import { ensureCopperLayers } from './layer-stackup.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -28,7 +29,7 @@ export const CIRCUIT_DEFINITION = {
       board: {
         type: 'object',
         description: '板框尺寸（mm）与层数（2/4/6/8/10）。',
-        properties: { width: { type: 'number' }, height: { type: 'number' }, layers: { type: 'number', description: '铜层数：2/4/6/8/10，默认 2。' } },
+        properties: { width: { type: 'number' }, height: { type: 'number' }, layers: { type: 'number', description: '铜层数：2–32 的整数，默认 2。10 层以上会按 10 层生成后扩展铜层表，建议配合 router=freerouting 使用内层。' } },
         required: ['width', 'height'],
         additionalProperties: false,
       },
@@ -319,6 +320,10 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
     Object.assign(result.kicad, alignGeneratedProject(aligned, result.kicad.pcb))
   }
   assertGeneratedParity(result.kicad.sch, result.kicad.pcb)
+  const requestedLayers = Number(spec.board.layers) || 2
+  if (requestedLayers > 10 && requestedLayers <= 32) {
+    result.kicad.pcb = ensureCopperLayers(result.kicad.pcb, requestedLayers).text
+  }
   fs.mkdirSync(dir, { recursive: true })
   const proPath = writeFile(dir, name + '.kicad_pro', result.kicad.pro)
   const pcbPath = writeFile(dir, name + '.kicad_pcb', result.kicad.pcb)

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { specToTscircuitCode } from '../../host/tscircuit.js'
+import { ensureCopperLayers, stackupFor } from '../../host/layer-stackup.js'
 
 function placement(spec) {
   const code = specToTscircuitCode(spec)
@@ -86,5 +87,18 @@ export function verifyLayout() {
   assert.match(powerCode, /thickness=\{0\.8\}/, 'VBUS 应按 0.8 mm 布线')
   assert.match(powerCode, /minViaEdgeToPadEdgeClearance=\{0\.3\}/, '过孔到焊盘应使用 0.3 mm 约束')
   assert.match(powerCode, /defaultViaTenting="both_sides"/, '生成时应默认过孔盖油')
+  const layer12Code = specToTscircuitCode({
+    board: { width: 60, height: 40, layers: 12 },
+    components: [
+      { name: 'R1', type: 'resistor', value: '10k', footprint: '0603' },
+      { name: 'R2', type: 'resistor', value: '10k', footprint: '0603' },
+    ],
+    connections: [{ from: 'R1.pin1', to: 'R2.pin1' }],
+  })
+  assert.match(layer12Code, /layers=\{10\}/, '超过 10 层先按 tscircuit 支持的 10 层生成，随后扩展层表')
+  assert.equal(stackupFor(12).length, 12, '12 层堆叠应含 12 个铜层')
+  const expanded = ensureCopperLayers('(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal)))', 12)
+  assert.equal((expanded.text.match(/In\d+\.Cu/g) || []).length, 10, '扩展层表应加入 10 个内层')
+  assert.ok(expanded.added.includes('In10.Cu'))
   return Math.round(distance * 100) / 100
 }
