@@ -1,6 +1,6 @@
 {
   "name": "planb-pcb",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "private": true,
   "description": "KiCad 与立创 EDA 工程预览，铜层检查、交互补线、BOM 与制造导出。",
   "type": "module",
@@ -87,6 +87,7 @@
     "host/native-drc.js",
     "host/parts-tool.js",
     "host/parts.js",
+    "host/pcb-snapshot.js",
     "host/plane-synthesis.js",
     "host/pcb-checks.js",
     "host/quote.js",

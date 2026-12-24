@@ -42,6 +42,7 @@ import { synthesizePlanes } from '../../host/plane-synthesis.js'
 import { stackupChecks } from '../../host/stackup-checks.js'
 import { parseKicadSchematic } from '../../host/kicad-schematic.js'
 import { netColor } from '../../client/render/layer-style.js'
+import { runPcbSnapshot } from '../../host/pcb-snapshot.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -271,6 +272,19 @@ async function main() {
   assert.ok(!model.checks.items.some((item) => item.id === 'copper-outside-board'), '夹具不应有铜越出板框')
   pass('故障样板检出 9 处异网接触和 7 条飞线，报价 ' + model.quote.currency + ' ' + model.quote.total)
 
+  {
+    const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), 'planb-pcb-snapshot-'))
+    await runPcbSnapshot({ workspace: snapDir, dir: snapDir, model, args: { label: '改前', width: 600 } })
+    const compared = await runPcbSnapshot({ workspace: snapDir, dir: snapDir, model, args: { label: '改后', compare: '改前', width: 600 } })
+    assert.ok(fs.existsSync(path.join(snapDir, 'snapshots', '改前.svg')), '快照应写出 SVG')
+    assert.ok(fs.existsSync(path.join(snapDir, 'snapshots', '改后.json')), '快照应写出指标 JSON')
+    const reportFile = path.join(snapDir, 'snapshots', '自检对比-改前-改后.md')
+    assert.ok(fs.existsSync(reportFile), '对比应写自检报告')
+    assert.ok(fs.readFileSync(reportFile, 'utf8').includes('自检结论'), '对比报告应包含自检结论')
+    assert.ok(String(compared.output).includes('自检对比') || String(compared.output).includes('快照对比'), '快照工具输出应说明对比结果')
+    if (fs.existsSync(path.join(snapDir, 'snapshots', '改前.png'))) assert.ok(fs.existsSync(path.join(snapDir, 'snapshots', '差异-改前-改后.png')), '有 PNG 时应生成像素差异图')
+  }
+
   // 4.1 布线 DSN/SES 单位：DSN 规则用 0.1 µm 单位，过孔铜环必须是真实 0.8 mm
   {
     const dsn = buildDsn(model)
@@ -293,9 +307,9 @@ async function main() {
   }
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
-  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate'])
+  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_snapshot'])
   assert.equal(routes.length, 16, '应注册 16 条页面接口')
-  pass('宿主注册：17 个工具 + 16 条 /pcb/api 路由')
+  pass('宿主注册：18 个工具 + 16 条 /pcb/api 路由')
   await verifyErc()
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)

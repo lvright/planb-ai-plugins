@@ -30,6 +30,7 @@ import { kicadRuntimeInfo } from './kicad-runtime.js'
 import { runNativeDrc } from './native-drc.js'
 import { mergeKiCadDrc, readKiCadDrcReport } from './drc-report.js'
 import { ASSEMBLY_PROFILES, assemblyProfileOf } from './assembly-profile.js'
+import { SNAPSHOT_DEFINITION, runPcbSnapshot } from './pcb-snapshot.js'
 
 const PLUGIN_ID = 'planb-pcb'
 const OUTPUT_ROOT = 'pcb'
@@ -250,7 +251,7 @@ function createApi(settings) {
   return async (req, res, kind) => {
     try {
       const query = queryOf(req)
-      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.8.3' })
+      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.8.4' })
       if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: kicadRuntimeInfo(query.get('workspace') || '') })
       if (kind === 'pingjs') {
         // 渲染层只对注入过脚本的宿主插件重写回环路径；这段脚本负责让 /pcb/api 前缀进入映射表。
@@ -665,6 +666,17 @@ function toolDefinitions(settings) {
             deliverable(csvFile, '报价明细表'),
           ])
           return { ok: true, output: quoteMarkdown(quote), durationMs: Date.now() - started, deliverables: files, deliverable: files[0] }
+        }
+      },
+    },
+    {
+      definition: SNAPSHOT_DEFINITION,
+      run: async () => {
+        return async (args, runCtx) => {
+          const { workspace, settings: local } = toolContext(runCtx, settings)
+          const model = modelFor(workspace, projectArgOf(args, workspace, local), local)
+          const dir = outputDir(workspace, model, outputNameOf(args))
+          return runPcbSnapshot({ workspace, dir, model, args })
         }
       },
     },
