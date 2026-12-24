@@ -445,7 +445,8 @@ function stackupChecks(items, board, footprints) {
     const text = [footprint.ref, footprint.value, footprint.libId].filter(Boolean).join(' ')
     return IC_RE.test(text) || CRYSTAL_RE.test(text) || EXTERNAL_CONNECTOR_RE.test(text)
   })
-  if (sensitive && copperLayers > 0 && copperLayers <= 2 && (!zones.length || !groundZones.length)) {
+  const complex = footprints.length >= 8
+  if ((sensitive || complex) && copperLayers > 0 && copperLayers <= 2 && (!zones.length || !groundZones.length)) {
     findings.push(finding(
       'ground-plane-missing',
       'warn',
