@@ -10,6 +10,7 @@ import path from 'node:path'
 import { normalizeDesign } from './design.js'
 import { serializePcb, serializeSch, serializePro } from './kicad-write.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
+import { upgradeKiCadFormats } from './format-upgrade.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -73,6 +74,7 @@ export const GENERATE_DEFINITION = {
         },
       },
       notes: { type: 'string', description: '设计说明，会写进生成目录的工程说明。' },
+      formatUpgrade: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，把生成文件升级为当前 KiCad 最新格式。' },
     },
     required: ['width', 'height'],
     additionalProperties: false,
@@ -145,7 +147,7 @@ function generatedReadme(design, input) {
  * @param {{ workspacePath?: string }} [runCtx]
  * @param {Record<string, unknown>} [settings] 插件配置
  */
-export function runGenerate(args, runCtx, settings = {}) {
+export async function runGenerate(args, runCtx, settings = {}) {
   const started = Date.now()
   const workspace = runCtx && typeof runCtx.workspacePath === 'string' ? path.resolve(runCtx.workspacePath) : ''
   if (!workspace) throw new Error('缺少会话工作区，无法写入生成的工程。')
@@ -172,6 +174,9 @@ export function runGenerate(args, runCtx, settings = {}) {
   fs.writeFileSync(schPath, serializeSch(design), 'utf8')
   const readmePath = path.join(dir, '工程说明.md')
   fs.writeFileSync(readmePath, generatedReadme(design, input), 'utf8')
+
+  let formatUpgrade = null
+  if (input.formatUpgrade !== false) formatUpgrade = await upgradeKiCadFormats({ workspace, boardFile: pcbPath, schematicFile: schPath })
 
   let roundTrip = null
   let roundTripError = ''
@@ -213,6 +218,8 @@ export function runGenerate(args, runCtx, settings = {}) {
   } else if (roundTripError) {
     lines.push('自检警告：生成后的工程回读未通过，请在预览中确认文件是否完整。')
   }
+  if (formatUpgrade && formatUpgrade.upgraded && formatUpgrade.upgraded.length) lines.push('KiCad 文件格式：已升级到本机最新格式，打开时不再提示旧版本。')
+  else if (formatUpgrade && formatUpgrade.errors && formatUpgrade.errors.length) lines.push('KiCad 文件格式升级未完成：' + formatUpgrade.errors.join('；'))
   return {
     ok: true,
     output: lines.join('\n'),

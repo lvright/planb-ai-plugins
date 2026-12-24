@@ -17,6 +17,7 @@ import { getPart, importParts, footprintFromPackage } from './parts.js'
 import { ensureCopperLayers } from './layer-stackup.js'
 import { runNativeDrc } from './native-drc.js'
 import { mergeKiCadDrc } from './drc-report.js'
+import { upgradeKiCadFormats } from './format-upgrade.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -77,6 +78,7 @@ export const CIRCUIT_DEFINITION = {
       router: { type: 'string', description: '布线方式：内置自动布线（默认）或优化布线（走线更规整；首次使用需联网下载约 23MB 组件）。' },
       exportStep: { type: 'boolean', description: '可选：额外导出板级 STEP（CAD/结构用，简化几何，和预览 3D 页签不同）；默认不导出。' },
       nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，生成后自动跑一次原生 DRC 并与内置检查合并；设为 false 可跳过。' },
+      formatUpgrade: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，把生成的 KiCad 9 格式升级为当前 KiCad 最新格式，避免打开时提示旧版本文件。' },
     },
     required: ['board'],
     additionalProperties: false,
@@ -346,6 +348,10 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
 
   let model = null
   let parseError = ''
+  let formatUpgrade = null
+  if (input.formatUpgrade !== false) {
+    formatUpgrade = await upgradeKiCadFormats({ workspace, boardFile: pcbPath, schematicFile: schPath })
+  }
   try {
     model = loadProjectModel(resolveProjectTarget(dir, proPath), settings)
   } catch (error) {
@@ -374,7 +380,10 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
   let fabError = ''
   if (input.fabrication !== false) {
     try {
-      fab = await exportFabrication({ workspace, boardFile: pcbPath, projectDir: dir, circuitJson: result.circuitJson, name, includeStep: input.exportStep === true })
+      fab = await exportFabrication({
+        workspace, boardFile: pcbPath, projectDir: dir, circuitJson: result.circuitJson, name, includeStep: input.exportStep === true,
+        ...(formatUpgrade && formatUpgrade.upgraded && formatUpgrade.upgraded.length ? { engine: 'kicad' } : {}),
+      })
     } catch (error) {
       fabError = error && error.message ? error.message : String(error)
     }
@@ -438,7 +447,8 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
     }
   }
   if (fab) {
-    lines.push('- 原型制造文件（未通过原生 DRC）含 Gerber 与钻孔文件 ' + (fab.counts.gerberFiles || 0) + ' 个、物料清单 ' + (fab.counts.bomRows || 0) + ' 行、贴装坐标 ' + (fab.counts.pnpRows || 0) + ' 行' + (fab.files.step ? '、板级模型（结构核对用简化几何）' : '（未导出板级模型）'))
+    const fabLabel = fab.engine === 'kicad' ? '原生制造文件（KiCad DRC 已通过）' : '原型制造文件（未通过原生 DRC）'
+    lines.push('- ' + fabLabel + '含 Gerber 与钻孔文件 ' + (fab.counts.gerberFiles || 0) + ' 个、物料清单 ' + (fab.counts.bomRows || 0) + ' 行、贴装坐标 ' + (fab.counts.pnpRows || 0) + ' 行' + (fab.files.step ? '、板级模型（结构核对用简化几何）' : '（未导出板级模型）'))
   } else if (fabError) {
     lines.push('- 制造文件未导出。请确认工程文件完整后重试导出。')
   }
@@ -446,6 +456,11 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
     lines.push('', '生成提示：共有 ' + result.warnings.length + ' 条器件或布线提示，建议在 EDA 工具中核对器件引脚与网络连接后再投板。')
   }
   if (parseError) lines.push('- 自检警告：生成后的工程回读未通过，请在预览中确认文件是否完整。')
+  if (formatUpgrade && formatUpgrade.upgraded && formatUpgrade.upgraded.length) {
+    lines.push('- KiCad 文件格式：已升级到本机最新格式（' + formatUpgrade.upgraded.join(' / ') + '），打开时不再提示旧版本。')
+  } else if (formatUpgrade && formatUpgrade.errors && formatUpgrade.errors.length) {
+    lines.push('- KiCad 文件格式升级未完成：' + formatUpgrade.errors.join('；'))
+  }
   lines.push('', '目录：' + relative(dir) + '/', '  - ' + relative(pcbPath) + ' — PCB，点击右侧预览', '  - ' + relative(schPath) + ' — 原理图，点击右侧预览', '', '边界：自动布线结果需在 EDA 工具里做 DRC/ERC 与工程评审后才能投板；这不是 OpenPE，也不是厂商级 DFM 认证。')
   return { ok: true, output: lines.join('\n'), durationMs: Date.now() - started, deliverables: files, deliverable: files[0] }
 }
