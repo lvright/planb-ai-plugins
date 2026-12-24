@@ -40,6 +40,7 @@ import { mergeKiCadDrc, parseKiCadDrcReport } from '../../host/drc-report.js'
 import { ASSEMBLY_PROFILES, assemblyProfileOf } from '../../host/assembly-profile.js'
 import { synthesizePlanes } from '../../host/plane-synthesis.js'
 import { stackupChecks } from '../../host/stackup-checks.js'
+import { parseKicadSchematic } from '../../host/kicad-schematic.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -57,6 +58,18 @@ const fixtureRoot = path.join(pluginRoot, 'benchmark', 'fixtures', 'demo-buck')
   assert.equal(model.checks.drc.violations, 1, '应保留 KiCad DRC 汇总')
   assert.equal(model.checks.items[0].source, 'kicad-drc', '检查项应带 KiCad 来源')
   pass('KiCad DRC JSON：违规合并、来源与汇总字段正确')
+  {
+    const sample = '(kicad_sch (version 20250114) (generator eeschema) (paper "A4") (title_block (title "Demo") (date "2026-01-01") (rev "B") (company "iUniva") (comment 1 "north")) (sheet (at 10 20) (size 30 20) (property "Sheetname" "USB") (property "Sheetfile" "USB.kicad_sch") (pin "VBUS" input (at 40 30 0)) (pin "GND" input (at 10 25 180))) (bus (pts (xy 1 1) (xy 5 1))) (bus_entry (at 5 1) (size 2.54 2.54)))'
+    const parsed = parseKicadSchematic(sample)
+    assert.equal(parsed.schematic.titleBlock.title, 'Demo', '应解析原理图标题栏')
+    assert.equal(parsed.schematic.titleBlock.rev, 'B', '应解析原理图版本')
+    assert.equal(parsed.schematic.paper.name, 'A4', '应解析 A4 图纸')
+    assert.equal(parsed.schematic.sheets[0].pins.length, 2, '应解析层次 sheet 的端口')
+    assert.equal(parsed.schematic.sheets[0].pins[0].name, 'VBUS', 'sheet 端口名应保留')
+    assert.equal(parsed.schematic.items.filter((item) => item.layer === 'sch-bus').length, 1, '应渲染总线')
+    assert.equal(parsed.schematic.items.filter((item) => item.layer === 'sch-bus-entry').length, 1, '应渲染总线入口')
+    assert.equal(parsed.warnings.some((warning) => warning.includes('总线') && warning.includes('不支持')), false, '总线不应再被提示为不支持')
+  }
   assert.equal(assemblyProfileOf('machine').thresholds.minAnnularRingMm, 0.075, '机器装配 profile 应允许 0.075 mm 孔环')
   assert.ok(ASSEMBLY_PROFILES.machine.thresholds.minViaPadClearanceMm < ASSEMBLY_PROFILES.hand.thresholds.minViaPadClearanceMm, '机器装配应比手焊允许更近的过孔到焊盘')
   assert.equal(assemblyProfileOf('unknown').key, 'hand', '未知装配 profile 应回退手焊')

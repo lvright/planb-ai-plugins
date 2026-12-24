@@ -20,7 +20,11 @@ export const SCH_COLORS = {
   label: '#2f6fed',
   junction: '#2f8f4e',
   text: '#d8d2c0',
-  sheet: '#8a1f1f'
+  sheet: '#8a1f1f',
+  bus: '#2f6fed',
+  sheetPin: '#2f6fed',
+  frame: '#8d8a80',
+  titleBlock: '#d8d2c0'
 }
 
 export function schItemColor(item) {
@@ -32,6 +36,8 @@ export function schItemColor(item) {
   if (item.t === 'text') return SCH_COLORS.text
   const layer = String(item.layer || '')
   if (layer === 'sch-wire') return SCH_COLORS.wire
+  if (layer === 'sch-bus') return SCH_COLORS.bus
+  if (layer === 'sch-bus-entry') return SCH_COLORS.bus
   if (layer === 'sch-pin') return SCH_COLORS.pin
   if (layer === 'sch-fill') return SCH_COLORS.outline
   return SCH_COLORS.outline
@@ -42,7 +48,7 @@ function itemPriority(item) {
   if (item.t === 'sheet') return 5
   if (item.layer === 'sch-fill' || item.fill === true) return 10
   if (item.t === 'line' || item.t === 'rect' || item.t === 'circle' || item.t === 'arc' || item.t === 'poly') {
-    return item.layer === 'sch-wire' ? 30 : 20
+    return item.layer === 'sch-wire' || item.layer === 'sch-bus' || item.layer === 'sch-bus-entry' ? 30 : 20
   }
   if (item.t === 'pin') return 40
   if (item.t === 'junction') return 50
@@ -114,6 +120,35 @@ function renderPin(item, index, scale) {
           {name}
         </text>
       ) : null}
+    </g>
+  )
+}
+
+function renderSheetPin(pin, index, scale) {
+  const x = Number(pin && pin.x)
+  const y = Number(pin && pin.y)
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  const angle = ((Number(pin.angle) || 0) % 360 + 360) % 360
+  let anchor = 'middle'
+  let tx = x
+  let ty = y - 0.85
+  if (angle === 0) { anchor = 'end'; tx = x - 0.7; ty = y }
+  else if (angle === 180) { anchor = 'start'; tx = x + 0.7; ty = y }
+  else if (angle === 90) { ty = y + 1.25 }
+  return (
+    <g key={'sheetpin' + index}>
+      <rect x={x - 0.4} y={y - 0.4} width={0.8} height={0.8} fill={SCH_COLORS.sheetPin} fillOpacity="0.85" rx="0.12" />
+      <text
+        x={tx}
+        y={ty}
+        fill={SCH_COLORS.sheetPin}
+        fontSize={fontSizeFor(0.95, scale, 5, 11)}
+        textAnchor={anchor}
+        dominantBaseline="central"
+        style={{ fontFamily: 'var(--font-sans)' }}
+      >
+        {String(pin.name || '')}
+      </text>
     </g>
   )
 }
@@ -205,6 +240,7 @@ export function renderSchItem(item, index, context) {
             {String(item.name)}
           </text>
         ) : null}
+        {(Array.isArray(item.pins) ? item.pins : EMPTY).map((pin, pinIndex) => renderSheetPin(pin, pinIndex, scale))}
       </g>
     )
   }
@@ -304,6 +340,85 @@ function categoryLegend() {
   ]
 }
 
+function clipText(value, max) {
+  const text = String(value || '')
+  return text.length > max ? text.slice(0, max - 1) + '…' : text
+}
+
+function renderSchematicFrame(schematic, scale) {
+  if (!schematic || !schematic.pageFrame || !schematic.paper || !schematic.titleBlock) return null
+  const pageW = Number(schematic.paper.widthMm) || 0
+  const pageH = Number(schematic.paper.heightMm) || 0
+  if (!(pageW > 0) || !(pageH > 0)) return null
+  const outer = 5
+  const inner = 7
+  const columns = 8
+  const rows = 4
+  const border = (
+    <g>
+      <rect x={outer} y={outer} width={pageW - outer * 2} height={pageH - outer * 2} fill="none" stroke={SCH_COLORS.frame} strokeWidth={strokeWidthFor(0.25, scale, 0.5, 2)} />
+      <rect x={inner} y={inner} width={pageW - inner * 2} height={pageH - inner * 2} fill="none" stroke={SCH_COLORS.frame} strokeWidth={strokeWidthFor(0.15, scale, 0.5, 1.5)} />
+    </g>
+  )
+  const grid = []
+  const labelSize = fontSizeFor(0.9, scale, 5, 10)
+  for (let index = 1; index < columns; index++) {
+    const x = outer + ((pageW - outer * 2) * index) / columns
+    grid.push(<line key={'coltop' + index} x1={x} y1={outer} x2={x} y2={inner} stroke={SCH_COLORS.frame} strokeWidth={strokeWidthFor(0.15, scale, 0.4, 1.2)} />)
+    grid.push(<line key={'colbot' + index} x1={x} y1={pageH - inner} x2={x} y2={pageH - outer} stroke={SCH_COLORS.frame} strokeWidth={strokeWidthFor(0.15, scale, 0.4, 1.2)} />)
+  }
+  for (let index = 1; index < rows; index++) {
+    const y = outer + ((pageH - outer * 2) * index) / rows
+    grid.push(<line key={'rowleft' + index} x1={outer} y1={y} x2={inner} y2={y} stroke={SCH_COLORS.frame} strokeWidth={strokeWidthFor(0.15, scale, 0.4, 1.2)} />)
+    grid.push(<line key={'rowright' + index} x1={pageW - inner} y1={y} x2={pageW - outer} y2={y} stroke={SCH_COLORS.frame} strokeWidth={strokeWidthFor(0.15, scale, 0.4, 1.2)} />)
+  }
+  for (let index = 1; index <= columns; index++) {
+    const x = outer + ((pageW - outer * 2) * (index - 0.5)) / columns
+    grid.push(<text key={'numtop' + index} x={x} y={(outer + inner) / 2} fill={SCH_COLORS.frame} fontSize={labelSize} textAnchor="middle" dominantBaseline="central">{index}</text>)
+    grid.push(<text key={'numbot' + index} x={x} y={pageH - (outer + inner) / 2} fill={SCH_COLORS.frame} fontSize={labelSize} textAnchor="middle" dominantBaseline="central">{index}</text>)
+  }
+  for (let index = 1; index <= rows; index++) {
+    const y = outer + ((pageH - outer * 2) * (index - 0.5)) / rows
+    const letter = String.fromCharCode(64 + index)
+    grid.push(<text key={'letterleft' + index} x={(outer + inner) / 2} y={y} fill={SCH_COLORS.frame} fontSize={labelSize} textAnchor="middle" dominantBaseline="central">{letter}</text>)
+    grid.push(<text key={'letterright' + index} x={pageW - (outer + inner) / 2} y={y} fill={SCH_COLORS.frame} fontSize={labelSize} textAnchor="middle" dominantBaseline="central">{letter}</text>)
+  }
+
+  const tb = schematic.titleBlock
+  const tbW = Math.min(112, pageW * 0.42)
+  const tbH = 30
+  const tbX = pageW - inner - tbW
+  const tbY = pageH - inner - tbH
+  const label = fontSizeFor(0.78, scale, 4.5, 8)
+  const value = fontSizeFor(1.4, scale, 5.5, 12)
+  const titleSize = fontSizeFor(2.4, scale, 7, 16)
+  const line = strokeWidthFor(0.16, scale, 0.5, 1.4)
+  const topRow = tbY + 13
+  const midRow = tbY + 22
+  const split = tbX + tbW * 0.66
+  return (
+    <g aria-label="原理图图框与标题栏">
+      {border}
+      {grid}
+      <g>
+        <rect x={tbX} y={tbY} width={tbW} height={tbH} fill="var(--surface)" fillOpacity="0.94" stroke={SCH_COLORS.frame} strokeWidth={line} />
+        <line x1={tbX} y1={topRow} x2={tbX + tbW} y2={topRow} stroke={SCH_COLORS.frame} strokeWidth={line} />
+        <line x1={tbX} y1={midRow} x2={tbX + tbW} y2={midRow} stroke={SCH_COLORS.frame} strokeWidth={line} />
+        <line x1={split} y1={topRow} x2={split} y2={tbY + tbH} stroke={SCH_COLORS.frame} strokeWidth={line} />
+        <text x={tbX + 1.5} y={tbY + 2.2} fill={SCH_COLORS.frame} fontSize={label} dominantBaseline="central">TITLE</text>
+        <text x={tbX + 1.5} y={tbY + 7.2} fill={SCH_COLORS.titleBlock} fontSize={titleSize} fontWeight="600" dominantBaseline="central">{clipText(tb.title || '未命名原理图', 30)}</text>
+        <text x={tbX + 1.5} y={topRow + 2.2} fill={SCH_COLORS.frame} fontSize={label} dominantBaseline="central">DATE</text>
+        <text x={tbX + 1.5} y={topRow + 6.4} fill={SCH_COLORS.titleBlock} fontSize={value} dominantBaseline="central">{clipText(tb.date || '-', 24)}</text>
+        <text x={split + 1.5} y={topRow + 2.2} fill={SCH_COLORS.frame} fontSize={label} dominantBaseline="central">REV</text>
+        <text x={split + 1.5} y={topRow + 6.4} fill={SCH_COLORS.titleBlock} fontSize={value} dominantBaseline="central">{clipText(tb.rev || '-', 16)}</text>
+        <text x={tbX + 1.5} y={midRow + 2.2} fill={SCH_COLORS.frame} fontSize={label} dominantBaseline="central">COMPANY</text>
+        <text x={tbX + 1.5} y={midRow + 6.2} fill={SCH_COLORS.titleBlock} fontSize={value} dominantBaseline="central">{clipText(tb.company || '-', 30)}</text>
+        <text x={split + 1.5} y={midRow + 4.2} fill={SCH_COLORS.frame} fontSize={label} dominantBaseline="central">{clipText((tb.comments && tb.comments[0]) || 'KiCad', 20)}</text>
+      </g>
+    </g>
+  )
+}
+
 export function SchCanvas(props) {
   const model = props && props.model ? props.model : null
   const schematic = model && model.schematic ? model.schematic : {}
@@ -333,6 +448,7 @@ export function SchCanvas(props) {
     }
     return out
   }, [items, renderScale])
+  const schematicFrame = useMemo(() => renderSchematicFrame(schematic, renderScale), [schematic, renderScale])
 
   const cursorMm = pointer ? mmAt(canvas.view, pointer.px, pointer.py) : null
   const bar = niceScaleBar(canvas.view.scale)
@@ -357,6 +473,7 @@ export function SchCanvas(props) {
         aria-label="原理图预览"
       >
         <g transform={'translate(' + canvas.view.tx + ' ' + canvas.view.ty + ') scale(' + canvas.view.scale + ')'}>
+          {schematicFrame}
           {elements}
         </g>
       </svg>

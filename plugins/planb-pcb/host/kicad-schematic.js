@@ -492,11 +492,51 @@ function readSheets(root, items, pushWarning) {
     const fileProperty = properties.get('Sheetfile') || properties.get('Sheet file');
     const name = nameProperty ? nameProperty.value : '';
     const file = fileProperty ? fileProperty.value : '';
-    items.push({ t: 'sheet', x: round(x), y: round(y), w: round(w), h: round(h), name });
-    sheets.push({ name, file, x: round(x), y: round(y), w: round(w), h: round(h) });
+    const pins = [];
+    for (const pinNode of children(sheetNode, 'pin')) {
+      const atNode = child(pinNode, 'at');
+      pins.push({
+        name: String(atom(pinNode, 0) ?? ''),
+        type: String(atom(pinNode, 1) ?? ''),
+        x: round(finiteOr(num(atNode, 0), 0)),
+        y: round(finiteOr(num(atNode, 1), 0)),
+        angle: round(finiteOr(num(atNode, 2), 0), 3),
+      });
+    }
+    items.push({ t: 'sheet', x: round(x), y: round(y), w: round(w), h: round(h), name, pins });
+    sheets.push({ name, file, x: round(x), y: round(y), w: round(w), h: round(h), pins });
     if (name) pushWarning('层次图 ' + name + ' 仅记录图框，不递归展开子图。');
   }
   return sheets;
+}
+
+function readTitleBlock(root) {
+  const node = child(root, 'title_block');
+  if (!node) return null;
+  const field = (name) => String(atom(child(node, name), 0) ?? '').trim();
+  const titleBlock = {
+    title: field('title'),
+    date: field('date'),
+    rev: field('rev'),
+    company: field('company'),
+    comments: children(node, 'comment').map((comment) => String(atom(comment, 1) ?? '')).filter(Boolean),
+  };
+  return Object.values(titleBlock).some((value) => Array.isArray(value) ? value.length : value) ? titleBlock : null;
+}
+
+const PAPER_SIZES = {
+  A0: [841, 1189], A1: [594, 841], A2: [420, 594], A3: [297, 420], A4: [210, 297], A5: [148, 210], A6: [105, 148],
+  LETTER: [215.9, 279.4], LEGAL: [215.9, 355.6], TABLOID: [279.4, 431.8], USLETTER: [215.9, 279.4], USLEGAL: [215.9, 355.6],
+};
+
+function readPaper(root) {
+  const node = child(root, 'paper');
+  if (!node) return null;
+  const name = String(atom(node, 0) ?? 'A4').toUpperCase();
+  const size = PAPER_SIZES[name];
+  if (!size) return { name, portrait: false, widthMm: 0, heightMm: 0 };
+  const portrait = node.items.includes('portrait');
+  return { name, portrait, widthMm: portrait ? size[0] : size[1], heightMm: portrait ? size[1] : size[0] };
 }
 
 function accumulateText(bounds, item) {
@@ -680,13 +720,40 @@ export function parseKicadSchematic(text, options = {}) {
 
   const sheets = readSheets(root, items, warnings.push);
 
-  const busCount = children(root, 'bus').length + children(root, 'bus_entry').length;
-  if (busCount > 0) warnings.push('原理图含 ' + busCount + ' 条总线记录，本版不支持总线渲染，已跳过。');
+  const buses = children(root, 'bus');
+  for (const busNode of buses) {
+    const points = readPoints(child(busNode, 'pts'));
+    const busWidth = Math.max(0.25, finiteOr(readStrokeWidth(busNode), 0.25));
+    for (let index = 1; index < points.length; index += 1) {
+      items.push({ t: 'line', layer: 'sch-bus', x1: round(points[index - 1].x, 6), y1: round(points[index - 1].y, 6), x2: round(points[index].x, 6), y2: round(points[index].y, 6), width: round(busWidth), cap: 'round' });
+    }
+  }
+  const BusEntries = children(root, 'bus_entry');
+  for (const entryNode of BusEntries) {
+    const at = child(entryNode, 'at');
+    const size = child(entryNode, 'size');
+    const x = finiteOr(num(at, 0), 0);
+    const y = finiteOr(num(at, 1), 0);
+    const dx = finiteOr(num(size, 0), 0);
+    const dy = finiteOr(num(size, 1), 0);
+    items.push({ t: 'line', layer: 'sch-bus-entry', x1: round(x, 6), y1: round(y, 6), x2: round(x + dx, 6), y2: round(y + dy, 6), width: 0.15, cap: 'round' });
+  }
+  const busCount = buses.length + BusEntries.length;
   if (stats.bezier > 0) warnings.push('原理图含 ' + stats.bezier + ' 段贝塞尔曲线，已跳过该图形。');
   if (stats.arcFill > 0) warnings.push('原理图含 ' + stats.arcFill + ' 个带填充的圆弧，填充部分未渲染。');
 
-  const bbox = computeBbox(items);
+  let bbox = computeBbox(items);
+  const titleBlock = readTitleBlock(root);
+  const paper = readPaper(root);
+  let pageFrame = false;
+  if (titleBlock && paper && paper.widthMm > 0 && paper.heightMm > 0) {
+    const contentArea = bbox.w * bbox.h;
+    if (contentArea / (paper.widthMm * paper.heightMm) >= 0.45) {
+      bbox = { x: 0, y: 0, w: paper.widthMm, h: paper.heightMm };
+      pageFrame = true;
+    }
+  }
   if (items.length === 0) warnings.push('未找到可渲染的图元，画幅按 A4 页面估算。');
 
-  return { schematic: { bbox, items, sheets, symbols, noConnects, hasBus: busCount > 0 }, warnings: warnings.list };
+  return { schematic: { bbox, items, sheets, symbols, noConnects, hasBus: busCount > 0, busCount, titleBlock, paper, pageFrame }, warnings: warnings.list };
 }

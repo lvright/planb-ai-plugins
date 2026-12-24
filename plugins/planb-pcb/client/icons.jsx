@@ -1,10 +1,10 @@
 import {
-  ArrowLeftRight, AudioWaveform, Box, Calculator, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert,
+  ArrowLeftRight, AudioWaveform, Package as Box, Calculator, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert,
   CircleCheck, CircleDot, CircuitBoard, Clock, Cpu, Crosshair, Download, Eye, EyeOff, File, Folder, Info,
-  Layers, Layers3, Maximize, Minus, MousePointer2, Plus, Redo2, RefreshCw, RotateCw, Route,
+  Layers, Layers as Layers3, Maximize, Minus, MousePointerClick as MousePointer2, Plus, Redo2, RotateCw, RotateCw as RefreshCw, Route,
   Ruler, Save, Search, ShieldCheck, Table, Tag, TriangleAlert, Undo2, Waypoints, Workflow, X,
   ZoomIn, ZoomOut
-} from 'lucide-react'
+} from 'kubai-icons-react/line'
 
 const icons = {
   'circuit-board': CircuitBoard, refresh: RefreshCw, reload: RotateCw,
