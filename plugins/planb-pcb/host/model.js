@@ -197,7 +197,7 @@ function buildNets(pcb) {
 
 // 原理图符号经常只填了值、没有封装字段，但板上的同一位号已经有真实封装。
 // BOM、装配检查和项目同步都应优先采用板上封装，避免把“原理图缺字段”误报成“无法核对焊盘”。
-function fillFootprintsFromBoard(symbols, footprints) {
+export function fillFootprintsFromBoard(symbols, footprints) {
   const byRef = new Map()
   for (const footprint of footprints || []) {
     if (footprint && footprint.ref && footprint.libId) byRef.set(String(footprint.ref), String(footprint.libId))

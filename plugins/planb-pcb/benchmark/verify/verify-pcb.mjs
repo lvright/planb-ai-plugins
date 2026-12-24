@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { scanWorkspace, loadProjectModel, resolveProjectTarget } from '../../host/model.js'
+import { scanWorkspace, loadProjectModel, resolveProjectTarget, fillFootprintsFromBoard } from '../../host/model.js'
 import { buildQuote, quoteInputsFromModel } from '../../host/quote.js'
 import { apply } from '../../host/index.js'
 import { buildSpiceNetlist, ngspiceInfo, runSimulation, parseSubckts, importModelFile } from '../../host/simulation.js'
@@ -159,6 +159,11 @@ async function main() {
   assert.equal(symbols.length, 2, '原理图应识别 R1/C1 两个器件，实际 ' + symbols.length)
   assert.equal(model.bom.rows.length, 2, 'BOM 应为 2 行，实际 ' + model.bom.rows.length)
   assert.equal(model.bom.totals.components, 2, 'BOM 件数应为 2')
+  {
+    const symbols = [{ ref: 'R1', value: '10k', footprint: '' }]
+    fillFootprintsFromBoard(symbols, [{ ref: 'R1', libId: 'test:R0603' }])
+    assert.equal(symbols[0].footprint, 'test:R0603', '原理图缺封装时应回退到板上同位号封装')
+  }
   const refs = model.bom.rows.flatMap((row) => row.refs).sort()
   assert.deepEqual(refs, ['C1', 'R1'], 'BOM 位号应为 C1/R1')
   pass('原理图与 BOM：' + model.schematic.items.length + ' 图元，2 行 BOM')

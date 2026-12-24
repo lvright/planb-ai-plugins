@@ -1,6 +1,7 @@
 // 装配与可制造性检查：在电气 DRC 之外，检查模组下方铜、过孔与焊盘、功率线宽、
 // 连接器返修空间和位号丝印位置。判定只使用已解析的板级几何，不推断原理图意图。
 import { copperDistance, copperGeometry } from './copper-geometry.js'
+import { INDUSTRY_PROFILE } from './design-profile.js'
 
 const EPS = 1e-6
 const DEFAULT_MIN_VIA_PAD_CLEARANCE = 0.25
@@ -192,6 +193,17 @@ function nearestEdgeDistance(box, boardBox) {
     box.y - boardBox.y,
     boardBox.y + boardBox.h - (box.y + box.h),
   )
+}
+
+function polygonArea(points) {
+  if (!Array.isArray(points) || points.length < 3) return 0
+  let area = 0
+  for (let index = 0; index < points.length; index++) {
+    const [x1, y1] = points[index]
+    const [x2, y2] = points[(index + 1) % points.length]
+    area += x1 * y2 - x2 * y1
+  }
+  return Math.abs(area) / 2
 }
 
 function finding(rule, level, title, detail, refs, location, count = 1) {
@@ -438,9 +450,23 @@ function stackupChecks(items, board, footprints) {
       'ground-plane-missing',
       'warn',
       '缺少完整地平面',
-      '当前是 ' + copperLayers + ' 层板，但没有识别到 GND 铺铜。QFN、USB、RJ45、晶振和开关电源都依赖连续地回流；建议至少保证 B.Cu 为完整 GND，或改 4 层板（顶层信号、第二层 GND、第三层电源、底层少量信号）。',
+      '当前是 ' + copperLayers + ' 层板，但没有识别到 GND 铺铜。QFN、USB、RJ45、晶振和开关电源都依赖连续地回流；参考的 ' + INDUSTRY_PROFILE.sampleCount + ' 块专业样板中有 ' + INDUSTRY_PROFILE.boardsWithGroundZones + ' 块使用 GND 铺铜。建议至少保证 B.Cu 为完整 GND，或改 4 层板（顶层信号、第二层 GND、第三层电源、底层少量信号）。',
       [], { x: board?.bbox?.x || 0, y: board?.bbox?.y || 0, layer: 'B.Cu', net: 'GND' },
     ))
+  }
+  if (groundZones.length && board?.bbox?.w > 0 && board?.bbox?.h > 0) {
+    const covered = groundZones.reduce((sum, zone) => sum + polygonArea(zone.points), 0)
+    const ratio = covered / (board.bbox.w * board.bbox.h)
+    if (ratio < 0.1) {
+      const center = centerOfBox(board.bbox)
+      findings.push(finding(
+        'ground-zone-coverage-low',
+        'warn',
+        'GND 铺铜覆盖不足',
+        'GND 铺铜面积约占板面 ' + Math.round(ratio * 100) + '%，低于专业样板常见的连续地平面。请检查地平面是否被信号线切碎、是否存在孤岛，并在连接器和 QFN 附近补地过孔。',
+        [], { x: center.x, y: center.y, layer: 'B.Cu', net: 'GND' },
+      ))
+    }
   }
   return findings
 }
@@ -629,5 +655,17 @@ export function checkDfm(model, options = {}) {
 
   const levelOrder = { error: 0, warn: 1, info: 2 }
   findings.sort((first, second) => (levelOrder[first.level] || 3) - (levelOrder[second.level] || 3))
-  return { items: findings.slice(0, MAX_FINDINGS), coverage: { checked: items.length, footprints: footprints.length } }
+  return {
+    items: findings.slice(0, MAX_FINDINGS),
+    coverage: {
+      checked: items.length,
+      footprints: footprints.length,
+      profile: {
+        sampleCount: INDUSTRY_PROFILE.sampleCount,
+        boardsWithGroundZones: INDUSTRY_PROFILE.boardsWithGroundZones,
+        medianTraceWidthMm: INDUSTRY_PROFILE.copperTraceWidthMm.medianMedian,
+        medianViaDiameterMm: INDUSTRY_PROFILE.viaDiameterMm.median,
+      },
+    },
+  }
 }
