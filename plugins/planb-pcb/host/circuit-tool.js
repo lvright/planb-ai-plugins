@@ -18,6 +18,8 @@ import { ensureCopperLayers } from './layer-stackup.js'
 import { runNativeDrc } from './native-drc.js'
 import { mergeKiCadDrc } from './drc-report.js'
 import { upgradeKiCadFormats } from './format-upgrade.js'
+import { synthesizePlanes } from './plane-synthesis.js'
+import { findKicadCli } from './fab-kicad.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -79,6 +81,7 @@ export const CIRCUIT_DEFINITION = {
       exportStep: { type: 'boolean', description: '可选：额外导出板级 STEP（CAD/结构用，简化几何，和预览 3D 页签不同）；默认不导出。' },
       nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，生成后自动跑一次原生 DRC 并与内置检查合并；设为 false 可跳过。' },
       formatUpgrade: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，把生成的 KiCad 9 格式升级为当前 KiCad 最新格式，避免打开时提示旧版本文件。' },
+      autoPlanes: { type: 'boolean', description: '默认 true：4 层以上且存在 GND 网络时，自动在 In1/内层铺 GND/PWR 平面并补 GND 缝合过孔，再用 KiCad 重新填铜。' },
     },
     required: ['board'],
     additionalProperties: false,
@@ -368,9 +371,46 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
       routingError = error && error.message ? error.message : String(error)
     }
   }
+  let planeSynthesis = null
+  let beforePlaneText = null
+  let baselineDrc = null
+  const canSynthesizePlanes = model && model.board && model.board.copperLayerCount >= 4 && input.autoPlanes !== false && input.nativeDrc !== false && findKicadCli(workspace)
+  if (canSynthesizePlanes) {
+    baselineDrc = await runNativeDrc({ workspace, boardFile: pcbPath })
+    if (baselineDrc.available && baselineDrc.summary) {
+      try {
+        beforePlaneText = fs.readFileSync(pcbPath, 'utf8')
+        const plan = synthesizePlanes(beforePlaneText, model, { stitching: false })
+        planeSynthesis = plan
+        if (plan.added.length) fs.writeFileSync(pcbPath, plan.text)
+      } catch (error) {
+        planeSynthesis = { added: [], stitching: [], error: error && error.message ? error.message : String(error) }
+      }
+    }
+  }
   let nativeDrc = null
   if (input.nativeDrc !== false && model && model.project && model.project.boardFile) {
-    nativeDrc = await runNativeDrc({ workspace, boardFile: pcbPath })
+    nativeDrc = await runNativeDrc({ workspace, boardFile: pcbPath, refillBoard: Boolean(planeSynthesis && planeSynthesis.added && planeSynthesis.added.length) })
+    if (planeSynthesis && planeSynthesis.added && planeSynthesis.added.length) {
+      const before = baselineDrc && baselineDrc.summary ? baselineDrc.summary : null
+      const after = nativeDrc && nativeDrc.summary ? nativeDrc.summary : null
+      const worse = !before || !after || !nativeDrc.refilled || (after.errors + after.unconnected) > (before.errors + before.unconnected)
+      if (worse) {
+        if (beforePlaneText) fs.writeFileSync(pcbPath, beforePlaneText)
+        planeSynthesis = {
+          ...planeSynthesis,
+          applied: false,
+          rejected: '原生 DRC 未改善（' + (before ? before.errors + ' 错误 / ' + before.unconnected + ' 未连接' : '无基线') + ' → ' + (after ? after.errors + ' 错误 / ' + after.unconnected + ' 未连接' : '未完成') + '）',
+        }
+        if (baselineDrc) nativeDrc = baselineDrc
+        try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
+      } else {
+        planeSynthesis.applied = true
+        try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
+      }
+    } else if (nativeDrc.refilled) {
+      try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
+    }
     if (nativeDrc.available && nativeDrc.report) {
       writeFile(dir, '原生DRC.json', nativeDrc.reportText)
       try { mergeKiCadDrc(model, nativeDrc.report) } catch (error) { nativeDrc.mergeError = error && error.message ? error.message : String(error) }
@@ -444,6 +484,17 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
       lines.push('- 未找到 KiCad 命令行工具，本次未执行原生 DRC；内置检查不能替代原生 DRC。')
     } else if (nativeDrc.error) {
       lines.push('- 原生 DRC 未完成：' + nativeDrc.error)
+    }
+  }
+  if (planeSynthesis) {
+    if (planeSynthesis.rejected) {
+      lines.push('- 内电层未采用：' + planeSynthesis.rejected + '，已恢复原板；不会把铺铜弄坏后交付。')
+    } else if (planeSynthesis.added && planeSynthesis.added.length) {
+      lines.push('- 内电层：' + planeSynthesis.added.map((zone) => zone.layer + ' ' + zone.role + ' · ' + zone.net).join('、') + '；GND 缝合过孔 ' + (planeSynthesis.stitching?.length || 0) + ' 个' + (nativeDrc && nativeDrc.refilled ? '；已由 KiCad 重新铺铜。' : '；尚未填铜，请在 KiCad 中重填。'))
+    } else if (planeSynthesis.error) {
+      lines.push('- 内电层未生成：' + planeSynthesis.error)
+    } else if (planeSynthesis.reason) {
+      lines.push('- 内电层未生成：' + planeSynthesis.reason)
     }
   }
   if (fab) {

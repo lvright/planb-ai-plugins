@@ -5,11 +5,12 @@ import path from 'node:path'
 import { findKicadCli, invoke, schematicSources } from './fab-kicad.js'
 import { drcCheckItems, drcSummary, parseKiCadDrcReport } from './drc-report.js'
 
-export async function runNativeDrc({ workspace, boardFile }) {
+export async function runNativeDrc({ workspace, boardFile, refillBoard = false }) {
   const cli = findKicadCli(workspace)
   if (!cli) return { available: false, reason: '未找到 KiCad 命令行工具，本次只运行插件内置检查。' }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'planb-native-drc-'))
   try {
+    const originalBoard = fs.readFileSync(boardFile)
     const base = path.dirname(boardFile)
     const files = [boardFile, boardFile.replace(/\.kicad_pcb$/i, '.kicad_pro'), boardFile.replace(/\.kicad_pcb$/i, '.kicad_dru')]
     try { files.push(...schematicSources(boardFile)) } catch { /* 没有原理图也可以跑板级 DRC */ }
@@ -34,6 +35,15 @@ export async function runNativeDrc({ workspace, boardFile }) {
     args.push('--output', reportFile, copiedBoard)
     await invoke(cli, args, root)
     const report = parseKiCadDrcReport(fs.readFileSync(reportFile, 'utf8'))
+    let refilled = false
+    if (refillBoard && major >= 10) {
+      const filled = fs.readFileSync(copiedBoard)
+      if (!filled.equals(originalBoard)) {
+        if (!fs.readFileSync(boardFile).equals(originalBoard)) throw new Error('原生 DRC 期间板文件发生变化，未回写铺铜结果。')
+        fs.writeFileSync(boardFile, filled)
+        refilled = true
+      }
+    }
     return {
       available: true,
       cli,
@@ -42,6 +52,7 @@ export async function runNativeDrc({ workspace, boardFile }) {
       summary: drcSummary(report),
       items: drcCheckItems(report, { boardFile }),
       reportText: fs.readFileSync(reportFile, 'utf8'),
+      refilled,
     }
   } catch (error) {
     return { available: true, error: error && error.message ? error.message : String(error) }

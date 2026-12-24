@@ -38,6 +38,7 @@ import { schematicCopy } from '../../host/schematic-copy.js'
 import { parsePath } from '../../host/eprj3/records.js'
 import { mergeKiCadDrc, parseKiCadDrcReport } from '../../host/drc-report.js'
 import { ASSEMBLY_PROFILES, assemblyProfileOf } from '../../host/assembly-profile.js'
+import { synthesizePlanes } from '../../host/plane-synthesis.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -66,6 +67,14 @@ const fixtureRoot = path.join(pluginRoot, 'benchmark', 'fixtures', 'demo-buck')
     assert.equal(machine.minViaPadClearanceMm, 0.1, '机器 profile 应替换仍为手焊默认值的过孔到焊盘')
     const custom = settingsOf({ assemblyProfile: 'machine', ...handDefaults, minViaPadClearanceMm: 0.22 })
     assert.equal(custom.minViaPadClearanceMm, 0.22, '手动覆盖的阈值应优先于 profile')
+  }
+  {
+    const fake = { board: { copperLayerCount: 4, bbox: { x: 0, y: 0, w: 20, h: 20 }, stats: { zones: 0 } }, pcb: { nets: [{ id: 1, name: 'GND', padCount: 10 }], items: [] } }
+    const result = synthesizePlanes('(kicad_pcb\n  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n)', fake, { stitching: false })
+    assert.equal(result.added.length, 1, '4 层板应自动生成一个 GND 内电层')
+    assert.equal(result.added[0].layer, 'In1.Cu', '4 层板 GND 应放在 In1.Cu')
+    assert.ok(result.text.includes('(zone') && result.text.includes('(net 1)'), '应追加 GND zone 记录')
+    assert.equal(synthesizePlanes(result.text, fake).added.length, 0, '已有铜区时不应重复叠加内电层')
   }
 }
 

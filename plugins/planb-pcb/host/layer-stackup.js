@@ -12,8 +12,9 @@ export function stackupFor(layerCount) {
   const layers = [{ name: 'F.Cu', role: 'signal' }]
   for (let index = 1; index <= inner; index++) {
     let role = 'signal'
-    if (index === 1 || index === inner) role = 'GND'
-    else if (index === Math.ceil(inner / 2)) role = 'PWR'
+    if (inner === 2) role = index === 1 ? 'GND' : 'PWR'
+    else if (index === 1 || index === inner) role = 'GND'
+    else if (inner > 2 && index === Math.ceil(inner / 2)) role = 'PWR'
     layers.push({ name: 'In' + index + '.Cu', role })
   }
   layers.push({ name: 'B.Cu', role: 'signal' })
