@@ -272,9 +272,9 @@ export function buildDsn(model, options = {}) {
     const component = 'C' + (imageByRef.size + 1)
     imageByRef.set(ref, { imageKey, component })
     for (const [index, pin] of own.entries()) {
-      const net = String(pin.net || '')
-      // 单脚哑网络会被布线器裁掉，起不到 keepout 作用；无网络焊盘保持现状，由 eprj3 导出报告标注。
-      if (!net) continue
+      // 无网络焊盘不能从 network 段消失，否则布线器会把它当成空地。
+      // 给它一个单脚哑网络，让布线器至少把它作为障碍物保留下来。
+      const net = String(pin.net || '') || ('__KEEPOUT__' + ref + '_' + pin.pin)
       if (!netPads.has(net)) netPads.set(net, [])
       netPads.get(net).push(component + '-' + (index + 1))
     }
@@ -306,6 +306,16 @@ export function buildDsn(model, options = {}) {
   out.push('    (boundary')
   out.push('      (path pcb 0  ' + x0 + ' ' + y0 + '  ' + x1 + ' ' + y0 + '  ' + x1 + ' ' + y1 + '  ' + x0 + ' ' + y1 + '  ' + x0 + ' ' + y0 + ')')
   out.push('    )')
+  // 无网络焊盘和 NPTH 孔也是真实障碍。布线器不会从 network 段推断它们，
+  // 必须在 structure 里显式 keepout，否则会沿连接器焊盘/安装孔穿线并造成短路。
+  for (const pad of pads) {
+    if (pad.plated !== false && pad.net && !pad.drillSlot) continue
+    const radius = Math.max(Number(pad.w) || 0, Number(pad.h) || 0, Number(pad.drill) || 0) / 2 + 0.25
+    if (!(radius > 0)) continue
+    for (const layer of resolvedLayers) {
+      out.push('    (keepout "" (circle ' + layer + ' ' + (Number(pad.x) * SCALE).toFixed(3) + ' ' + (-Number(pad.y) * SCALE).toFixed(3) + ' ' + (radius * SCALE).toFixed(3) + '))')
+    }
+  }
   out.push('    (via "Via[0-1]_800:400_um")')
   out.push('    (rule')
   out.push('      (width 250)')
@@ -557,6 +567,11 @@ export async function routeProject(input) {
   if (!input.model.checks.coverage.complete || input.model.project.warnings.some((w) => /^PCB .*跳过|^PCB net：网络记录重复/.test(w))) {
     throw new Error('源板检查不完整，无法安全替换走线。')
   }
+  const unassigned = (input.model.pcb.items || []).filter((item) => item && item.t === 'pad' && item.plated !== false && !String(item.net || '').trim())
+  if (unassigned.length) {
+    const refs = [...new Set(unassigned.map((pad) => String(pad.ref || '')).filter(Boolean))]
+    throw new Error('板上有 ' + unassigned.length + ' 个铜焊盘没有网络（' + (refs.slice(0, 8).join('、') || '未知位号') + '）。请先在原理图中连接、标记 no-connect 或改为非镀孔，再自动布线；否则布线器会把这些焊盘当空地穿线，产生短路。')
+  }
   const before = connectivity(input.model)
   const baseline = verifyBoardModel(input.model, before)
   const name = path.basename(boardPath, '.kicad_pcb')
@@ -585,6 +600,10 @@ export async function routeProject(input) {
     }
     try {
       const parsed = parseSes(fs.readFileSync(sesPath, 'utf8'))
+      // 单脚哑网络只用于让布线器识别无网络焊盘，不能回灌成真实铜线。
+      const dummyNet = (name) => String(dsn.netMap[name] || name).startsWith('__KEEPOUT__')
+      parsed.wires = parsed.wires.filter((wire) => !dummyNet(wire.netName))
+      parsed.vias = parsed.vias.filter((via) => !dummyNet(via.netName))
       const clip = clipRoutingToBoard(parsed, input.model.board.bbox)
       const routing = clip.routing
       const applied = applyRouting(pcbText, routing, { map: dsn.netMap }, source)

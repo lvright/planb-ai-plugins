@@ -245,7 +245,8 @@ export function checkCopper(model, options = {}, onPad) {
       coverage.skipped++
       uncertain.add(net || '*')
       if (item.customStack) skipped.add('自定义焊盘叠层')
-      else if (item.drillSlot || item.drillOffset) skipped.add('槽孔或偏心孔')
+      else if (item.drillSlot) skipped.add('槽孔')
+      else if (item.drillOffset) skipped.add('偏心孔')
       else if (item.keepout) skipped.add('无效的禁布区')
       else if (item.t === 'zone') skipped.add('未填充或无效的铺铜')
       else if (item.t === 'pad') skipped.add('异形或无效焊盘')

@@ -1,6 +1,6 @@
 {
   "name": "planb-pcb",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "KiCad 与立创 EDA 工程预览，铜层检查、交互补线、BOM 与制造导出。",
   "type": "module",

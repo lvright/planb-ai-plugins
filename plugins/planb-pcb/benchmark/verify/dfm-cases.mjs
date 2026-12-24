@@ -52,7 +52,7 @@ export function verifyDfm() {
   ]
   const result = checkDfm({ board, pcb: { items, footprints: [module, passive, connector, nearby, crowded] } })
   const rules = issueRules(result)
-  for (const rule of ['module-copper-under-body', 'via-pad-solder-wicking', 'trace-pad-solder-clearance', 'power-trace-width', 'connector-rework-clearance', 'reference-inside-body']) {
+  for (const rule of ['module-copper-under-body', 'via-pad-solder-wicking', 'trace-pad-solder-clearance', 'power-trace-width', 'connector-rework-clearance', 'reference-inside-body', 'ground-plane-missing']) {
     assert.ok(rules.has(rule), '应检出 ' + rule + '，实际 ' + [...rules].join(','))
   }
   assert.ok(result.items.some((item) => item.rule === 'via-pad-solder-wicking' && item.refs.includes('R1')))

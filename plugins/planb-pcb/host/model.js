@@ -195,6 +195,20 @@ function buildNets(pcb) {
   return nets.sort((a, b) => (b.pinCount || 0) - (a.pinCount || 0))
 }
 
+// 原理图符号经常只填了值、没有封装字段，但板上的同一位号已经有真实封装。
+// BOM、装配检查和项目同步都应优先采用板上封装，避免把“原理图缺字段”误报成“无法核对焊盘”。
+function fillFootprintsFromBoard(symbols, footprints) {
+  const byRef = new Map()
+  for (const footprint of footprints || []) {
+    if (footprint && footprint.ref && footprint.libId) byRef.set(String(footprint.ref), String(footprint.libId))
+  }
+  for (const symbol of symbols || []) {
+    if (!symbol || !symbol.ref || symbol.footprint) continue
+    const footprint = byRef.get(String(symbol.ref))
+    if (footprint) symbol.footprint = footprint
+  }
+}
+
 /** eprj3 工程的模型装配：解析结果与 KiCad 路径共用 BOM、检查与报价。 */
 function loadEprj3Model(target, options = {}) {
   const warnings = []
@@ -221,6 +235,8 @@ function loadEprj3Model(target, options = {}) {
   }
   if (!symbols.length) pushWarnings(warnings, '原理图里没有可识别的器件位号，BOM 与位号检查跳过。')
   if (!parsed.board) pushWarnings(warnings, '工程里没有可解析的 PCB 文件，板框与网络检查跳过。')
+  fillFootprintsFromBoard(schematic.symbols, pcb.footprints)
+  fillFootprintsFromBoard(symbols, pcb.footprints)
   const model = {
     schema: SCHEMA,
     generatedAt: Date.now(),
@@ -387,6 +403,9 @@ export function loadProjectModel(target, options = {}) {
       schematicTitle = ''
     }
   }
+  fillFootprintsFromBoard(schematic.symbols, pcb.footprints)
+  for (const page of pages) fillFootprintsFromBoard(page.schematic.symbols, pcb.footprints)
+  fillFootprintsFromBoard(symbols, pcb.footprints)
   const bom = buildBom(symbols, {})
   const model = {
     schema: SCHEMA,

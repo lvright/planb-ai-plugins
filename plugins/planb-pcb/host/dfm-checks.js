@@ -13,6 +13,9 @@ const MAX_CLEARANCE_PAIRS = 2000000
 const MODULE_RE = /(?:ESP32(?:-[A-Z0-9]+)?[-_ ]?(?:MINI|WROOM|WROVER|SOLO|WROOM-32|S3-MINI)|ESP8266|ESP32-S3|ESP32-C3|WROOM|WROVER|RAK\d{4}|nRF52|NRF52|SIM7600|SIM800|A7670|EC20|无线模组|WiFi模组|Wi-Fi模组|通信模组)/i
 const CONNECTOR_RE = /(?:USB|TYPE-?C|MICRO-?USB|MINI-?USB|JST|HEADER|PINROW|CONN|TERMINAL|SMA|RJ45|排针|排母|端子|连接器)/i
 const PASSIVE_REF_RE = /^(?:R|C|L|D|FB|F|RV|RT|NTC|PTC)\d/i
+const IC_RE = /(?:qfn|dfn|qfp|soic|sop|tssop|bga|lqfp|sot-?223|to-?252)/i
+const CRYSTAL_RE = /(?:crystal|resonator|hc-?49|3225|2520|2016)/i
+const EXTERNAL_CONNECTOR_RE = /(?:rj45|usb|type-?c|jst|terminal|sma|barrel|dc-?jack)/i
 const POWER_NET_RE = /(?:^|[^A-Z0-9])(?:VBUS|VUSB|VIN|VCC|VDD|VDD3P3|VBAT|PWR|V\+|V-|5V|3V3|3\.3V|12V|24V|1V8|1\.8V)(?:$|[^A-Z0-9])/i
 const USB_POWER_RE = /(?:VBUS|VUSB|USB.?5V|(?:^|[^0-9])5V(?:$|[^0-9]))/i
 const LOW_VOLTAGE_RE = /(?:3V3|3\.3V|VDD3P3|1V8|1\.8V)/i
@@ -175,6 +178,20 @@ function powerWidthFor(net) {
   if (USB_POWER_RE.test(name)) return 0.8
   if (LOW_VOLTAGE_RE.test(name)) return 0.6
   return 0.5
+}
+
+function centerOfBox(box) {
+  return { x: box.x + box.w / 2, y: box.y + box.h / 2 }
+}
+
+function nearestEdgeDistance(box, boardBox) {
+  if (!boardBox || !(Number(boardBox.w) > 0)) return Infinity
+  return Math.min(
+    box.x - boardBox.x,
+    boardBox.x + boardBox.w - (box.x + box.w),
+    box.y - boardBox.y,
+    boardBox.y + boardBox.h - (box.y + box.h),
+  )
 }
 
 function finding(rule, level, title, detail, refs, location, count = 1) {
@@ -407,6 +424,119 @@ function oppositeLayerChecks(items, pads) {
   ))
 }
 
+function stackupChecks(items, board, footprints) {
+  const findings = []
+  const copperLayers = Number(board?.copperLayerCount) || (board?.layers || []).filter((layer) => layer && (layer.kind === 'copper' || String(layer.name).endsWith('.Cu'))).length
+  const zones = items.filter((item) => item && item.t === 'zone' && !item.keepout)
+  const groundZones = zones.filter((item) => GROUND_RE.test(String(item.net || '')))
+  const sensitive = footprints.some((footprint) => {
+    const text = [footprint.ref, footprint.value, footprint.libId].filter(Boolean).join(' ')
+    return IC_RE.test(text) || CRYSTAL_RE.test(text) || EXTERNAL_CONNECTOR_RE.test(text)
+  })
+  if (sensitive && copperLayers > 0 && copperLayers <= 2 && (!zones.length || !groundZones.length)) {
+    findings.push(finding(
+      'ground-plane-missing',
+      'warn',
+      '缺少完整地平面',
+      '当前是 ' + copperLayers + ' 层板，但没有识别到 GND 铺铜。QFN、USB、RJ45、晶振和开关电源都依赖连续地回流；建议至少保证 B.Cu 为完整 GND，或改 4 层板（顶层信号、第二层 GND、第三层电源、底层少量信号）。',
+      [], { x: board?.bbox?.x || 0, y: board?.bbox?.y || 0, layer: 'B.Cu', net: 'GND' },
+    ))
+  }
+  return findings
+}
+
+function qfnThermalChecks(items, footprints) {
+  const findings = []
+  const vias = items.filter((item) => item && item.t === 'via')
+  for (const footprint of footprints) {
+    const text = [footprint.ref, footprint.value, footprint.libId].filter(Boolean).join(' ')
+    if (!IC_RE.test(text) && !/(?:qfn|dfn|thermalpad|exposed)/i.test(String(footprint.libId || ''))) continue
+    const pads = items.filter((item) => item && item.t === 'pad' && item.ref === footprint.ref)
+    const thermal = pads.filter((pad) => Math.max(Number(pad.w) || 0, Number(pad.h) || 0) >= 2 && !String(pad.net || '').trim())
+    for (const pad of thermal) {
+      const box = boxOfItem(pad)
+      if (!box) continue
+      const count = vias.filter((via) => via.x > box.x && via.x < box.x + box.w && via.y > box.y && via.y < box.y + box.h).length
+      if (count > 0) continue
+      const center = centerOfBox(box)
+      findings.push(finding(
+        'qfn-thermal-vias-missing',
+        'warn',
+        'QFN 散热焊盘缺少地过孔',
+        footprint.ref + ' 的 ' + round(Math.max(Number(pad.w) || 0, Number(pad.h) || 0)) + ' mm 散热焊盘内没有过孔。QFN/DFN 的 EPAD 应打 3×3 或 4×4 地过孔并连到完整 GND；否则散热、地回流和焊接强度都不足。',
+        [footprint.ref], { x: center.x, y: center.y, layer: pad.layer || 'F.Cu', net: 'GND' },
+      ))
+    }
+  }
+  return findings
+}
+
+function crystalChecks(items, footprints, board) {
+  const findings = []
+  const ics = footprints.filter((fp) => IC_RE.test([fp.ref, fp.value, fp.libId].filter(Boolean).join(' ')) && bodyBoxOf(fp))
+  for (const crystal of footprints) {
+    const text = [crystal.ref, crystal.value, crystal.libId].filter(Boolean).join(' ')
+    if (!/^(?:X|Y)\d/i.test(String(crystal.ref || '')) && !CRYSTAL_RE.test(text)) continue
+    const body = bodyBoxOf(crystal)
+    if (!body) continue
+    let nearest = null
+    let distance = Infinity
+    for (const ic of ics) {
+      const icBox = bodyBoxOf(ic)
+      if (!icBox) continue
+      const gap = boxDistance(body, icBox)
+      if (gap < distance) { distance = gap; nearest = ic }
+    }
+    const center = centerOfBox(body)
+    if (nearest && distance > 10) {
+      findings.push(finding(
+        'crystal-too-far',
+        'warn',
+        '晶振离主芯片过远',
+        crystal.ref + ' 距 ' + nearest.ref + ' 约 ' + round(distance) + ' mm。晶振应尽量贴近主芯片时钟脚，走线短且两侧有地 guard；长走线会增加寄生电容、串扰和起振风险。',
+        [crystal.ref, nearest.ref], { x: center.x, y: center.y, layer: crystal.layer, net: '' },
+      ))
+    }
+    const under = items.filter((item) => item && (item.t === 'line' || item.t === 'arc') && item.layer === crystal.layer && item.net && !GROUND_RE.test(String(item.net)) && (item.t === 'line'
+      ? segmentHitsBox({ x: item.x1, y: item.y1 }, { x: item.x2, y: item.y2 }, body)
+      : pointInBox({ x: item.mx, y: item.my }, body)))
+    if (under.length) {
+      findings.push(finding(
+        'crystal-traces-under-body',
+        'warn',
+        '晶振下方有信号走线',
+        crystal.ref + ' 本体投影下有 ' + under.length + ' 段信号走线。晶振区域应保持干净地平面，不应走高速或开关信号，也不应让时钟线从下方穿过。',
+        [crystal.ref], { x: center.x, y: center.y, layer: crystal.layer, net: under[0].net || '' },
+        under.length,
+      ))
+    }
+  }
+  return findings
+}
+
+function connectorEdgeChecks(footprints, board) {
+  const findings = []
+  const boardBox = board?.bbox
+  if (!boardBox) return findings
+  for (const footprint of footprints) {
+    const text = [footprint.ref, footprint.value, footprint.libId].filter(Boolean).join(' ')
+    if (!EXTERNAL_CONNECTOR_RE.test(text)) continue
+    const body = bodyBoxOf(footprint)
+    if (!body) continue
+    const distance = nearestEdgeDistance(body, boardBox)
+    if (!(distance > 2.5)) continue
+    const center = centerOfBox(body)
+    findings.push(finding(
+      'connector-not-at-edge',
+      'warn',
+      '外部连接器未靠板边',
+      footprint.ref + ' 距最近板边约 ' + round(distance) + ' mm。USB、RJ45、JST 等对外连接器应让开口伸出板边或与板边齐平，否则插头/外壳无法接入；请同时核对连接器朝向和外壳开孔。',
+      [footprint.ref], { x: center.x, y: center.y, layer: footprint.layer, net: '' },
+    ))
+  }
+  return findings
+}
+
 function referenceChecks(items, footprints, maximum) {
   const findings = []
   const texts = items.filter((item) => item && item.t === 'text' && item.role === 'reference')
@@ -492,6 +622,10 @@ export function checkDfm(model, options = {}) {
   findings.push(...connectorChecks(footprints, connectorRework))
   findings.push(...oppositeLayerChecks(items, pads))
   findings.push(...referenceChecks(items, footprints, referenceMax))
+  findings.push(...stackupChecks(items, model?.board, footprints))
+  findings.push(...qfnThermalChecks(items, footprints))
+  findings.push(...crystalChecks(items, footprints, model?.board))
+  findings.push(...connectorEdgeChecks(footprints, model?.board))
 
   const levelOrder = { error: 0, warn: 1, info: 2 }
   findings.sort((first, second) => (levelOrder[first.level] || 3) - (levelOrder[second.level] || 3))

@@ -96,7 +96,7 @@ function zoneGeometry(item) {
 
 /** 线宽允许为零，供板框边界复用。未填充的铺铜轮廓不能用于电气连通判定。 */
 export function copperGeometry(item) {
-  if (item.customStack || item.drillSlot || item.drillOffset) return null
+  if (item.customStack || item.drillOffset) return null
   if (item.t === 'pad') return padGeometry(item)
   if (item.t === 'via' && valid(item.x) && valid(item.y) && positive(item.size)) {
     return shapeOf([[item.x, item.y]], item.size / 2)

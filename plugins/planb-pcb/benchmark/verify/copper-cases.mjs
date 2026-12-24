@@ -191,7 +191,7 @@ export function verifyCopper() {
   assert.equal(unsupported.coverage.skipped, 3)
   assert.deepEqual(rules(unsupported), ['copper-incomplete'])
   const holes = inspect([{ ...square, customStack: true }, { ...square, drillSlot: true }, { ...square, drillOffset: true }])
-  assert.equal(holes.coverage.skipped, 3)
+  assert.equal(holes.coverage.skipped, 2)
   assert.match(holes.items[0].detail, /自定义焊盘叠层/)
   const dense = inspect(Array.from({ length: 40 }, (_, i) => pad('N' + i, 1, 1)))
   assert.equal(dense.coverage.complete, false)
