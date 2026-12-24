@@ -314,19 +314,23 @@ function packComponents(components, connections, order, width, height, margin, g
     const ref = String(component.name || '').trim()
     const x = coordinate(component.pcbX), y = coordinate(component.pcbY)
     const size = estimateSizeMm(component)
+    const rfBody = isRfModule(component) ? moduleBodySize(component) : null
     const passive = /^(?:01005|0201|0402|0603|0805|1206|1210|2010|2512)$/.test(component.footprint || DEFAULT_FOOTPRINT[component.type])
     const pinrow = /^pinrow\d+\b/i.test(component.footprint || '') || component.type === 'pinheader'
     const h = pinrow ? 3 : passive ? Math.max(1.6, size * 0.7) : size
     parts.set(ref, {
-      component, ref, x, y, w: size, h, rank: rank.get(ref), links: new Map(),
+      component, ref, x, y, w: rfBody ? rfBody.w : size, h: rfBody ? rfBody.h : h, rank: rank.get(ref), links: new Map(),
       clearance: placementClearance(component), edge: edgePreferred(component),
     })
   }
   for (const { from, to } of connections) {
     const a = parts.get(String(from).split('.')[0].trim()), b = parts.get(String(to).split('.')[0].trim())
     if (!a || !b || a === b) continue
-    a.links.set(b, (a.links.get(b) || 0) + 1)
-    b.links.set(a, (b.links.get(a) || 0) + 1)
+    // 地网络几乎连到所有器件，若和信号线同权会把去耦电容拉向连接器；地连接降权，让电容靠近所连 IC 的信号/电源脚。
+    const endpointLabel = (endpoint) => String(endpoint).slice(String(endpoint).lastIndexOf('.') + 1)
+    const weight = GROUND_LABEL_RE.test(endpointLabel(from)) || GROUND_LABEL_RE.test(endpointLabel(to)) ? 0.35 : 1
+    a.links.set(b, (a.links.get(b) || 0) + weight)
+    b.links.set(a, (b.links.get(a) || 0) + weight)
   }
   const all = [...parts.values()]
   const fixed = all.filter((p) => p.x !== undefined && p.y !== undefined)

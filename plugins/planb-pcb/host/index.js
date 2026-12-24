@@ -251,7 +251,7 @@ function createApi(settings) {
   return async (req, res, kind) => {
     try {
       const query = queryOf(req)
-      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.8.5' })
+      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.8.6' })
       if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: kicadRuntimeInfo(query.get('workspace') || '') })
       if (kind === 'pingjs') {
         // 渲染层只对注入过脚本的宿主插件重写回环路径；这段脚本负责让 /pcb/api 前缀进入映射表。

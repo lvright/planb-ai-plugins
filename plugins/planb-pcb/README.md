@@ -1,4 +1,4 @@
-# planb-pcb · PCB 工程 0.8.5（本地开发版）
+# planb-pcb · PCB 工程 0.8.6（本地开发版）
 
 把 KiCad 原生工程（`.kicad_pro` / `.kicad_sch` / `.kicad_pcb`）与立创EDA 专业版 `.eprj3` 工程接进 iuniva：工作区里点击这些文件，右侧预览面板
 打开 PCB 工作台，可浏览布局、原理图、3D、层叠、BOM 和网络，还可进行图板核对、检查、报价和仿真。
@@ -176,7 +176,7 @@ KiCad CLI 可通过便携运行时使用，不需要在系统中安装 KiCad。�
 
 ## 检查与手工补线
 
-### 装配与可制造性检查（0.8.5）
+### 装配与可制造性检查（0.8.6）
 
 `pcb_check` 在电气铜检查之外新增一组装配/DFM 规则，发现问题会直接出现在「检查」页和 `检查报告.md`：
 
@@ -209,6 +209,8 @@ PCB 2D 预览：工具栏新增 `网络着色`（走线/焊盘/过孔/铺铜按�
 快照自检：新增 `pcb_snapshot` 工具，写 SVG/PNG 快照与指标 JSON，并按 `compare` 生成 `自检对比-*.md`、并排图与像素差异图；用于改前/改后的闭环对比。
 
 生成规则对齐：生成后把 `.kicad_pro` netclass 与设计规则对齐插件阈值（0.15 mm 间距等），给连接生成稳定网络名并让原理图标签与 PCB net 同名；生成完成后回写合并原生 DRC 的 `checks.json`/`检查报告.md`。
+
+布局质量：自动布局使用射频模组真实本体尺寸（16×26 mm），并降低地网络布局引力权重，让去耦/RC 电容靠近所连 IC；新增 `layout-sparse`、`layout-routing-complexity`、`decoupling-far-*` 告警，分别检测板面过空、走线碎段过多、电容离 IC 过远。
 
 原生 DRC：`pcb_circuit_generate` 默认在本机找到 KiCad CLI 时，生成后自动运行一次 KiCad 原生 DRC（含 `--schematic-parity`、铺铜重填）并把结果合并进检查摘要；`pcb_check` 也接受 `nativeDrc` 和 `drcReport`（导入已有 KiCad DRC JSON）。原生 DRC 与内置检查是两层独立检查，不能互相替代。
 

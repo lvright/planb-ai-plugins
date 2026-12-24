@@ -21,6 +21,7 @@ import { schematicSources } from './fab-kicad.js'
 import { nativeRevision } from './native-erc.js'
 import { mergeKiCadDrc, readKiCadDrcReport } from './drc-report.js'
 import { stackupChecks } from './stackup-checks.js'
+import { layoutQualityChecks } from './layout-quality.js'
 
 export const SCHEMA = 'planb-pcb/project@1'
 const MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -145,6 +146,8 @@ export function aggregateChecks(model, options = {}) {
   items.push(...edge.items)
   const stackup = stackupChecks(model)
   items.push(...stackup.items)
+  const layout = layoutQualityChecks(model)
+  items.push(...layout.items)
   const coverage = { ...pcbResult.coverage, edgeComplete: edge.complete }
   if (!edge.complete || !model.board || model.pcb?.truncated) coverage.complete = false
   if (model.project?.sourceFormat === 'eprj3' && model.board && !model.project.boardRevision) {
@@ -179,7 +182,7 @@ export function aggregateChecks(model, options = {}) {
   const order = { error: 0, warn: 1, info: 2 }
   items.sort((a, b) => (order[a.level] ?? 3) - (order[b.level] ?? 3))
   for (const item of items) summary[item.level] = (summary[item.level] || 0) + 1
-  return { items, summary, rules, coverage, airwires: pcbResult.airwires || [], dfm: pcbResult.dfm || null, stackup: stackup.meta }
+  return { items, summary, rules, coverage, airwires: pcbResult.airwires || [], dfm: pcbResult.dfm || null, stackup: stackup.meta, layout: layout.meta }
 }
 
 function buildNets(pcb) {

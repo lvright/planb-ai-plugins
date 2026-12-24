@@ -87,6 +87,26 @@ export function verifyLayout() {
   assert.match(powerCode, /thickness=\{0\.8\}/, 'VBUS 应按 0.8 mm 布线')
   assert.match(powerCode, /minViaEdgeToPadEdgeClearance=\{0\.3\}/, '过孔到焊盘应使用 0.3 mm 约束')
   assert.match(powerCode, /defaultViaTenting="both_sides"/, '生成时应默认过孔盖油')
+  const rfCode = specToTscircuitCode({
+    board: { width: 60, height: 40, layers: 4 },
+    components: [
+      { name: 'U1', type: 'chip', manufacturerPartNumber: 'ESP32-S3-MINI-1-N8', footprint: 'ESP32-S3-MINI-1-N8', pins: ['EN', '3V3', 'GND'] },
+      { name: 'J1', type: 'connector', standard: 'usb_c', pins: ['VBUS', 'GND'] },
+      { name: 'R1', type: 'resistor', value: '10k', footprint: '0402' },
+      { name: 'C5', type: 'capacitor', value: '1uF', footprint: '0402' },
+      { name: 'U2', type: 'chip', value: 'AMS1117-3.3', footprint: 'SOT-223', pins: ['VIN', 'VOUT', 'GND'] },
+    ],
+    connections: [
+      { from: 'U1.EN', to: 'R1.pin1' }, { from: 'R1.pin2', to: 'U1.GND' },
+      { from: 'C5.pin1', to: 'U1.EN' }, { from: 'C5.pin2', to: 'U1.GND' },
+      { from: 'J1.VBUS', to: 'U2.VIN' }, { from: 'U2.VOUT', to: 'U1.3V3' },
+    ],
+  })
+  const rfPoints = new Map()
+  for (const [, name, x, y] of rfCode.matchAll(/name="(\w+)".*?pcbX=\{([\d.-]+)\} pcbY=\{([\d.-]+)\}/g)) rfPoints.set(name, { x: Number(x), y: Number(y) })
+  const rfU1 = rfPoints.get('U1'), rfC5 = rfPoints.get('C5')
+  assert.ok(Math.abs(rfU1.y) + 13 <= 20 && 20 - 13 - Math.abs(rfU1.y) <= 4.1, '射频模组应按真实 16×26 mm 本体靠板边摆放')
+  assert.ok(Math.hypot(rfC5.x - rfU1.x, rfC5.y - rfU1.y) < 20, '地网络不应把 EN 去耦电容拉到远端')
   const layer12Code = specToTscircuitCode({
     board: { width: 60, height: 40, layers: 12 },
     components: [

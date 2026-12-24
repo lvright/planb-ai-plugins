@@ -40,6 +40,7 @@ import { mergeKiCadDrc, parseKiCadDrcReport } from '../../host/drc-report.js'
 import { ASSEMBLY_PROFILES, assemblyProfileOf } from '../../host/assembly-profile.js'
 import { synthesizePlanes } from '../../host/plane-synthesis.js'
 import { stackupChecks } from '../../host/stackup-checks.js'
+import { layoutQualityChecks } from '../../host/layout-quality.js'
 import { parseKicadSchematic } from '../../host/kicad-schematic.js'
 import { netColor } from '../../client/render/layer-style.js'
 import { runPcbSnapshot } from '../../host/pcb-snapshot.js'
@@ -314,6 +315,15 @@ async function main() {
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
   pass('不合并缺值器件，固定位置与封装避让通过，测试板中心曼哈顿距离合计 ' + verifyLayout() + ' mm')
+  {
+    const fake = { board: { bbox: { x: 0, y: 0, w: 50, h: 40 } }, pcb: {
+      footprints: Array.from({ length: 8 }, (_, i) => ({ ref: 'R' + (i + 1), bbox: { x: 4 + i * 1.2, y: 4, w: 1, h: 1 } })),
+      items: [],
+    } }
+    const lq = layoutQualityChecks(fake)
+    assert.ok(lq.items.some((item) => item.id === 'layout-sparse'), '板面过空应给出布局质量告警')
+    assert.equal(lq.meta.boxes, 8)
+  }
   pass('装配与可制造性检查：模组下方铜、过孔焊盘、走线焊盘、电源线宽、连接器返修与位号位置，共 ' + verifyDfm() + ' 项')
   pass('主图和层次子图联合编辑、独立副本、复用子图保护及工程版本核对')
   await verifyNetworks()
