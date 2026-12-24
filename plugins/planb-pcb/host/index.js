@@ -29,6 +29,7 @@ import { SIMULATE_DEFINITION, MODEL_IMPORT_DEFINITION, runSimulate, runSimulatio
 import { kicadRuntimeInfo } from './kicad-runtime.js'
 import { runNativeDrc } from './native-drc.js'
 import { mergeKiCadDrc, readKiCadDrcReport } from './drc-report.js'
+import { ASSEMBLY_PROFILES, assemblyProfileOf } from './assembly-profile.js'
 
 const PLUGIN_ID = 'planb-pcb'
 const OUTPUT_ROOT = 'pcb'
@@ -75,24 +76,32 @@ function workspaceOf(runCtx) {
   return path.resolve(workspace)
 }
 
-function settingsOf(config) {
+export function settingsOf(config) {
   const source = config && typeof config === 'object' ? config : {}
   const number = (key, fallback) => {
     const value = Number(source[key])
     return Number.isFinite(value) && value > 0 ? value : fallback
   }
+  const profile = assemblyProfileOf(source.assemblyProfile)
+  const threshold = (key) => {
+    const value = Number(source[key])
+    if (!Number.isFinite(value) || value <= 0) return profile.thresholds[key]
+    if (profile.key === 'machine' && Math.abs(value - ASSEMBLY_PROFILES.hand.thresholds[key]) < 1e-9) return profile.thresholds[key]
+    return value
+  }
   return {
     currency: typeof source.currency === 'string' ? source.currency.toUpperCase() : 'CNY',
     defaultQuantity: Math.round(number('defaultQuantity', 10)),
     defaultLayers: Math.round(number('defaultLayers', 2)),
-    minTraceWidthMm: number('minTraceWidthMm', 0.15),
+    assemblyProfile: profile.key,
+    minTraceWidthMm: threshold('minTraceWidthMm'),
     minDrillMm: number('minDrillMm', 0.2),
-    minClearanceMm: number('minClearanceMm', 0.15),
-    minViaPadClearanceMm: number('minViaPadClearanceMm', 0.25),
-    minTracePadClearanceMm: number('minTracePadClearanceMm', 0.2),
-    connectorReworkClearanceMm: number('connectorReworkClearanceMm', 2),
-    minAnnularRingMm: number('minAnnularRingMm', 0.1),
-    minEdgeClearanceMm: number('minEdgeClearanceMm', 0.3),
+    minClearanceMm: threshold('minClearanceMm'),
+    minViaPadClearanceMm: threshold('minViaPadClearanceMm'),
+    minTracePadClearanceMm: threshold('minTracePadClearanceMm'),
+    connectorReworkClearanceMm: threshold('connectorReworkClearanceMm'),
+    minAnnularRingMm: threshold('minAnnularRingMm'),
+    minEdgeClearanceMm: threshold('minEdgeClearanceMm'),
     maxBoardMm: number('maxBoardMm', 600),
   }
 }
@@ -111,6 +120,7 @@ function parseOptions(settings) {
     minAnnularRingMm: settings.minAnnularRingMm,
     minEdgeClearanceMm: settings.minEdgeClearanceMm,
     maxBoardMm: settings.maxBoardMm,
+    assemblyProfile: settings.assemblyProfile,
   }
 }
 
@@ -240,7 +250,7 @@ function createApi(settings) {
   return async (req, res, kind) => {
     try {
       const query = queryOf(req)
-      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.7.7' })
+      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.7.8' })
       if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: kicadRuntimeInfo(query.get('workspace') || '') })
       if (kind === 'pingjs') {
         // 渲染层只对注入过脚本的宿主插件重写回环路径；这段脚本负责让 /pcb/api 前缀进入映射表。

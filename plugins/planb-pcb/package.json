@@ -1,6 +1,6 @@
 {
   "name": "planb-pcb",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "private": true,
   "description": "KiCad 与立创 EDA 工程预览，铜层检查、交互补线、BOM 与制造导出。",
   "type": "module",
@@ -50,6 +50,7 @@
     "client/util.js",
     "host/bom-tool.js",
     "host/bom.js",
+    "host/assembly-profile.js",
     "host/circuit-tool.js",
     "host/copper-checks.js",
     "host/copper-geometry.js",

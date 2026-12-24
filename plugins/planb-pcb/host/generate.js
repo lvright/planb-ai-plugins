@@ -187,6 +187,13 @@ export async function runGenerate(args, runCtx, settings = {}) {
       layers: settings.defaultLayers,
       minTraceWidthMm: settings.minTraceWidthMm,
       minDrillMm: settings.minDrillMm,
+      minClearanceMm: settings.minClearanceMm,
+      minViaPadClearanceMm: settings.minViaPadClearanceMm,
+      minTracePadClearanceMm: settings.minTracePadClearanceMm,
+      connectorReworkClearanceMm: settings.connectorReworkClearanceMm,
+      minAnnularRingMm: settings.minAnnularRingMm,
+      minEdgeClearanceMm: settings.minEdgeClearanceMm,
+      assemblyProfile: settings.assemblyProfile,
       maxBoardMm: settings.maxBoardMm,
     })
   } catch (error) {

@@ -154,6 +154,7 @@ export function checksMarkdown(model) {
   const lines = ['# ' + (project.title || project.name || 'PCB 工程') + ' · 设计检查报告', '', '错误 ' + ((checks.summary && checks.summary.error) || 0) + ' 项 · 警告 ' + ((checks.summary && checks.summary.warn) || 0) + ' 项 · 提示 ' + ((checks.summary && checks.summary.info) || 0) + ' 项', '']
   if (checks.rules) {
     const r = checks.rules
+    lines.push('装配 profile：' + (r.assemblyProfile === 'machine' ? '机器贴装 / 高密度' : '手焊 / 返修'), '')
     lines.push('最小值（mm） · 线宽 ' + r.minTraceWidthMm + ' · 孔径 ' + r.minDrillMm + ' · 异网间距 ' + r.minClearanceMm + ' · 孔环 ' + r.minAnnularRingMm + ' · 板边间距 ' + r.minEdgeClearanceMm, '')
     lines.push('装配建议（mm） · 过孔到焊盘 ' + r.minViaPadClearanceMm + ' · 走线到焊盘 ' + r.minTracePadClearanceMm + ' · 连接器返修 ' + r.connectorReworkClearanceMm, '')
   }

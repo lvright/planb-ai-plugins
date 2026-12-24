@@ -126,6 +126,7 @@ function refsFromSymbols(symbols) {
 export function aggregateChecks(model, options = {}) {
   const positive = (n, fallback) => Number.isFinite(n) && n > 0 ? n : fallback
   const rules = {
+    assemblyProfile: options.assemblyProfile === 'machine' ? 'machine' : 'hand',
     minTraceWidthMm: positive(options.minTraceWidthMm, 0.15),
     minDrillMm: positive(options.minDrillMm, 0.2),
     minClearanceMm: positive(options.minClearanceMm, 0.15),

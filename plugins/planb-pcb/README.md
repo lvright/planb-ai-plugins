@@ -1,4 +1,4 @@
-# planb-pcb · PCB 工程 0.7.7（本地开发版）
+# planb-pcb · PCB 工程 0.7.8（本地开发版）
 
 把 KiCad 原生工程（`.kicad_pro` / `.kicad_sch` / `.kicad_pcb`）与立创EDA 专业版 `.eprj3` 工程接进 iuniva：工作区里点击这些文件，右侧预览面板
 打开 PCB 工作台，可浏览布局、原理图、3D、层叠、BOM 和网络，还可进行图板核对、检查、报价和仿真。
@@ -176,7 +176,7 @@ KiCad CLI 可通过便携运行时使用，不需要在系统中安装 KiCad。�
 
 ## 检查与手工补线
 
-### 装配与可制造性检查（0.7.7）
+### 装配与可制造性检查（0.7.8）
 
 `pcb_check` 在电气铜检查之外新增一组装配/DFM 规则，发现问题会直接出现在「检查」页和 `检查报告.md`：
 
@@ -203,6 +203,8 @@ KiCad CLI 可通过便携运行时使用，不需要在系统中安装 KiCad。�
 原生 DRC：`pcb_circuit_generate` 默认在本机找到 KiCad CLI 时，生成后自动运行一次 KiCad 原生 DRC（含 `--schematic-parity`、铺铜重填）并把结果合并进检查摘要；`pcb_check` 也接受 `nativeDrc` 和 `drcReport`（导入已有 KiCad DRC JSON）。原生 DRC 与内置检查是两层独立检查，不能互相替代。
 
 文件格式：生成后默认调用 `kicad-cli pcb upgrade --force` 和 `kicad-cli sch upgrade --force` 把 KiCad 9 格式升级到本机当前版本（KiCad 10.0.9 实测为 PCB 20260206 / 原理图 20260306），避免打开时出现“此文件由较旧版本的 KiCad 创建”的提示；升级后可导出原生制造文件。
+
+装配 profile：插件配置 `assemblyProfile` 支持 `hand`（手焊/返修，默认）和 `machine`（机器贴装/高密度）。机器 profile 采用 0.075 mm 孔环、0.10 mm 过孔到焊盘、0.10 mm 走线到焊盘等口径；切换时只替换仍保持手焊默认值的字段，手动覆盖的阈值优先。
 
 这些阈值可在插件配置里调整；检查仍不是厂商 DFM 认证。设计时优先按以下公开准则处理：
 

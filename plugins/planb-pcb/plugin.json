@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-pcb",
   "name": "PCB 工程",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "description": "KiCad 与立创 EDA 多层板检查、装配/DFM 检查、交互布线、差分等长和 3D 预览，支持 KiCad 单页原理图编辑。原生铺铜重填及制造检查支持 KiCad 便携运行时或系统 CLI。",
   "author": "iuniva",
   "icon": "circuit-board",
@@ -26,6 +26,23 @@
     "entry": "./client/index.js"
   },
   "configFields": [
+    {
+      "key": "assemblyProfile",
+      "label": "装配 profile",
+      "description": "手焊/返修或机器贴装/高密度。切换 profile 会用对应默认阈值替换仍保持默认值的间距/孔环字段；手动改过的阈值保持优先。",
+      "type": "select",
+      "options": [
+        {
+          "label": "手焊 / 返修（保守）",
+          "value": "hand"
+        },
+        {
+          "label": "机器贴装 / 高密度（0.075 mm 孔环）",
+          "value": "machine"
+        }
+      ],
+      "default": "hand"
+    },
     {
       "key": "currency",
       "label": "报价币种",

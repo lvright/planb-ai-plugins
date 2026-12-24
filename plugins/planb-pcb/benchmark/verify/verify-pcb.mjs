@@ -13,7 +13,7 @@ import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { scanWorkspace, loadProjectModel, resolveProjectTarget, fillFootprintsFromBoard } from '../../host/model.js'
 import { buildQuote, quoteInputsFromModel } from '../../host/quote.js'
-import { apply } from '../../host/index.js'
+import { apply, settingsOf } from '../../host/index.js'
 import { buildSpiceNetlist, ngspiceInfo, runSimulation, parseSubckts, importModelFile } from '../../host/simulation.js'
 import { buildDsn, parseSes } from '../../host/freerouting.js'
 import { parseKicadPcb } from '../../host/kicad-pcb.js'
@@ -36,6 +36,7 @@ import { projectSync } from '../../host/project-sync.js'
 import { schematicCopy } from '../../host/schematic-copy.js'
 import { parsePath } from '../../host/eprj3/records.js'
 import { mergeKiCadDrc, parseKiCadDrcReport } from '../../host/drc-report.js'
+import { ASSEMBLY_PROFILES, assemblyProfileOf } from '../../host/assembly-profile.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -53,6 +54,18 @@ const fixtureRoot = path.join(pluginRoot, 'benchmark', 'fixtures', 'demo-buck')
   assert.equal(model.checks.drc.violations, 1, '应保留 KiCad DRC 汇总')
   assert.equal(model.checks.items[0].source, 'kicad-drc', '检查项应带 KiCad 来源')
   pass('KiCad DRC JSON：违规合并、来源与汇总字段正确')
+  assert.equal(assemblyProfileOf('machine').thresholds.minAnnularRingMm, 0.075, '机器装配 profile 应允许 0.075 mm 孔环')
+  assert.ok(ASSEMBLY_PROFILES.machine.thresholds.minViaPadClearanceMm < ASSEMBLY_PROFILES.hand.thresholds.minViaPadClearanceMm, '机器装配应比手焊允许更近的过孔到焊盘')
+  assert.equal(assemblyProfileOf('unknown').key, 'hand', '未知装配 profile 应回退手焊')
+  pass('装配 profile：机器贴装/高密度与手焊/返修阈值分离')
+  {
+    const handDefaults = { minTraceWidthMm: 0.15, minClearanceMm: 0.15, minViaPadClearanceMm: 0.25, minTracePadClearanceMm: 0.2, connectorReworkClearanceMm: 2, minAnnularRingMm: 0.1, minEdgeClearanceMm: 0.3 }
+    const machine = settingsOf({ assemblyProfile: 'machine', ...handDefaults })
+    assert.equal(machine.minAnnularRingMm, 0.075, '机器 profile 应替换仍为手焊默认值的孔环')
+    assert.equal(machine.minViaPadClearanceMm, 0.1, '机器 profile 应替换仍为手焊默认值的过孔到焊盘')
+    const custom = settingsOf({ assemblyProfile: 'machine', ...handDefaults, minViaPadClearanceMm: 0.22 })
+    assert.equal(custom.minViaPadClearanceMm, 0.22, '手动覆盖的阈值应优先于 profile')
+  }
 }
 
 function fail(message) {
