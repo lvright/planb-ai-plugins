@@ -15,12 +15,14 @@ import { exportFabrication, fabDeliverables } from './fab-export.js'
 import { routeProject } from './freerouting.js'
 import { getPart, importParts, footprintFromPackage } from './parts.js'
 import { ensureCopperLayers } from './layer-stackup.js'
+import { runNativeDrc } from './native-drc.js'
+import { mergeKiCadDrc } from './drc-report.js'
 
 const OUTPUT_ROOT = 'pcb'
 
 export const CIRCUIT_DEFINITION = {
   name: 'pcb_circuit_generate',
-  description: '从电路描述生成真正连通的 PCB 工程：给器件与连接关系，自动完成器件布局、原理图与 PCB 连线，并写出 KiCad 工程文件（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。器件没给坐标时会按网表关系自动布局（相连器件相邻），用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接提交电路描述代码做更复杂的设计。',
+  description: '从电路描述生成真正连通的 PCB 工程：给器件与连接关系，自动完成器件布局、原理图与 PCB 连线，并写出 KiCad 工程文件（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。生成后先跑内置检查，本机有 KiCad CLI 时再自动跑一次原生 DRC（含原理图一致性）；结果未通过会明确提示。器件没给坐标时会按网表关系自动布局（相连器件相邻），用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接提交电路描述代码做更复杂的设计。',
   parameters: {
     type: 'object',
     properties: {
@@ -74,6 +76,7 @@ export const CIRCUIT_DEFINITION = {
       compactLayout: { type: 'boolean', description: '减小自动布局的器件间距，按封装和连接就近排列。保留所有已指定的坐标。' },
       router: { type: 'string', description: '布线方式：内置自动布线（默认）或优化布线（走线更规整；首次使用需联网下载约 23MB 组件）。' },
       exportStep: { type: 'boolean', description: '可选：额外导出板级 STEP（CAD/结构用，简化几何，和预览 3D 页签不同）；默认不导出。' },
+      nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，生成后自动跑一次原生 DRC 并与内置检查合并；设为 false 可跳过。' },
     },
     required: ['board'],
     additionalProperties: false,
@@ -359,6 +362,14 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
       routingError = error && error.message ? error.message : String(error)
     }
   }
+  let nativeDrc = null
+  if (input.nativeDrc !== false && model && model.project && model.project.boardFile) {
+    nativeDrc = await runNativeDrc({ workspace, boardFile: pcbPath })
+    if (nativeDrc.available && nativeDrc.report) {
+      writeFile(dir, '原生DRC.json', nativeDrc.reportText)
+      try { mergeKiCadDrc(model, nativeDrc.report) } catch (error) { nativeDrc.mergeError = error && error.message ? error.message : String(error) }
+    }
+  }
   let fab = null
   let fabError = ''
   if (input.fabrication !== false) {
@@ -414,6 +425,17 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
     lines.push('- 优化布线：走线 ' + routing.segments + ' 段、过孔 ' + routing.vias + ' 个，耗时 ' + (routing.durationMs / 1000).toFixed(1) + ' 秒；报告 ' + relative(routing.reportPath))
   } else if (routingError) {
     lines.push('- 优化布线未完成（已保留当前走线）。请稍后重试，或在 EDA 工具中手工优化走线。')
+  }
+  if (nativeDrc) {
+    if (nativeDrc.summary) {
+      const drc = nativeDrc.summary
+      lines.push('- KiCad 原生 DRC（第二层检查）：' + drc.violations + ' 个违规（错误 ' + (drc.errors || 0) + ' / 警告 ' + (drc.warnings || 0) + '）、' + drc.unconnected + ' 个未连接、' + drc.parity + ' 个原理图一致性差异；报告 pcb/' + safeName(name) + '/原生DRC.json')
+      if (drc.errors || drc.unconnected || drc.parity) lines.push('- **原生 DRC 未通过**：请先按原生 DRC 报告处理，再投板；不要只看上面的内置检查错误数。')
+    } else if (nativeDrc.available === false) {
+      lines.push('- 未找到 KiCad 命令行工具，本次未执行原生 DRC；内置检查不能替代原生 DRC。')
+    } else if (nativeDrc.error) {
+      lines.push('- 原生 DRC 未完成：' + nativeDrc.error)
+    }
   }
   if (fab) {
     lines.push('- 原型制造文件（未通过原生 DRC）含 Gerber 与钻孔文件 ' + (fab.counts.gerberFiles || 0) + ' 个、物料清单 ' + (fab.counts.bomRows || 0) + ' 行、贴装坐标 ' + (fab.counts.pnpRows || 0) + ' 行' + (fab.files.step ? '、板级模型（结构核对用简化几何）' : '（未导出板级模型）'))

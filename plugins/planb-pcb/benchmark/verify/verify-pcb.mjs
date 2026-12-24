@@ -35,10 +35,25 @@ import { verifyNetworks, verifyNativeNetworks } from './network-cases.mjs'
 import { projectSync } from '../../host/project-sync.js'
 import { schematicCopy } from '../../host/schematic-copy.js'
 import { parsePath } from '../../host/eprj3/records.js'
+import { mergeKiCadDrc, parseKiCadDrcReport } from '../../host/drc-report.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
 const fixtureRoot = path.join(pluginRoot, 'benchmark', 'fixtures', 'demo-buck')
+
+{
+  const model = { project: { boardFile: 'drc-demo.kicad_pcb' }, checks: { items: [], summary: { error: 0, warn: 0, info: 0 } } }
+  const report = parseKiCadDrcReport(JSON.stringify({
+    source: 'drc-demo.kicad_pcb',
+    violations: [{ type: 'shorting_items', severity: 'error', description: '短路了两个不同网络的项目', items: [{ description: 'R1 的焊盘 1', pos: { x: 1, y: 2 } }] }],
+    unconnected_items: [],
+  }))
+  mergeKiCadDrc(model, report)
+  assert.equal(model.checks.summary.error, 1, 'KiCad DRC 违规应合并为错误检查项')
+  assert.equal(model.checks.drc.violations, 1, '应保留 KiCad DRC 汇总')
+  assert.equal(model.checks.items[0].source, 'kicad-drc', '检查项应带 KiCad 来源')
+  pass('KiCad DRC JSON：违规合并、来源与汇总字段正确')
+}
 
 function fail(message) {
   console.error('FAIL ' + message)

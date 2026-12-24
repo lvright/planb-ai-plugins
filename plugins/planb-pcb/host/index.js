@@ -27,6 +27,8 @@ import { SEARCH_DEFINITION, IMPORT_DEFINITION, EXPORT_DEFINITION, runPartSearch,
 import { BOM_HEALTH_DEFINITION, runBomHealth } from './bom-tool.js'
 import { SIMULATE_DEFINITION, MODEL_IMPORT_DEFINITION, runSimulate, runSimulation, runSimModelImport, importModelFile, deleteModelFile, simulationInfo } from './simulation.js'
 import { kicadRuntimeInfo } from './kicad-runtime.js'
+import { runNativeDrc } from './native-drc.js'
+import { mergeKiCadDrc, readKiCadDrcReport } from './drc-report.js'
 
 const PLUGIN_ID = 'planb-pcb'
 const OUTPUT_ROOT = 'pcb'
@@ -238,7 +240,7 @@ function createApi(settings) {
   return async (req, res, kind) => {
     try {
       const query = queryOf(req)
-      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.7.5' })
+      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.7.6' })
       if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: kicadRuntimeInfo(query.get('workspace') || '') })
       if (kind === 'pingjs') {
         // 渲染层只对注入过脚本的宿主插件重写回环路径；这段脚本负责让 /pcb/api 前缀进入映射表。
@@ -477,10 +479,17 @@ function toolDefinitions(settings) {
       },
     },
     {
-      definition: {
+  definition: {
         name: 'pcb_project_inspect',
         description: '解析一个 PCB 工程并生成工程报告与页面预览数据：板框/层叠/器件/焊盘/网络/BOM/检查/报价摘要。交付物写到 <工作区>/pcb/<工程名>/，主文件为 工程报告.md。',
-        parameters: { type: 'object', properties: { project: commonProject, name: commonName }, additionalProperties: false },
+        parameters: {
+          type: 'object',
+          properties: {
+            project: commonProject,
+            name: commonName,
+          },
+          additionalProperties: false,
+        },
       },
       run: async () => {
         return async (args, runCtx) => {
@@ -558,8 +567,17 @@ function toolDefinitions(settings) {
     {
       definition: {
         name: 'pcb_check',
-        description: 'PCB 设计检查，定位短路、异网间距、未连通焊盘与飞线、孔环、铜到板边、线宽和孔径；同时检查射频模组下方铜、过孔到焊盘、走线到焊盘、电源线宽、连接器返修空间和位号丝印位置，输出 <工作区>/pcb/<工程名>/检查报告.md。投板前仍需原生 DRC 和板厂 DFM。',
-        parameters: { type: 'object', properties: { project: commonProject, name: commonName }, additionalProperties: false },
+        description: 'PCB 设计检查，定位短路、异网间距、未连通焊盘与飞线、孔环、铜到板边、线宽和孔径；同时检查射频模组下方铜、过孔到焊盘、走线到焊盘、电源线宽、连接器返修空间和位号丝印位置，输出 <工作区>/pcb/<工程名>/检查报告.md。默认在本机有 KiCad CLI 时追加原生 DRC，也可用 drcReport 导入已有 KiCad DRC JSON；原生 DRC 与内置检查不能互相替代。',
+        parameters: {
+          type: 'object',
+          properties: {
+            project: commonProject,
+            name: commonName,
+            drcReport: { type: 'string', description: '可选：KiCad DRC JSON 路径（绝对路径或工作区内相对路径）；导入后合并到检查报告，并校验报告对应同一块板。' },
+            nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时运行原生 DRC 并合并；设为 false 可跳过。' },
+          },
+          additionalProperties: false,
+        },
       },
       run: async () => {
         return async (args, runCtx) => {
@@ -567,6 +585,17 @@ function toolDefinitions(settings) {
           const { workspace, settings: local } = toolContext(runCtx, settings)
           const model = modelFor(workspace, projectArgOf(args, workspace, local), local)
           const dir = outputDir(workspace, model, outputNameOf(args))
+          if (args.drcReport) {
+            const drcPath = path.isAbsolute(args.drcReport) ? args.drcReport : path.resolve(workspace, args.drcReport)
+            mergeKiCadDrc(model, readKiCadDrcReport(drcPath))
+          }
+          if (args.nativeDrc !== false && model.project && model.project.boardFile) {
+            const native = await runNativeDrc({ workspace, boardFile: model.project.boardFile })
+            if (native.available && native.report) {
+              writeText(dir, '原生DRC.json', native.reportText)
+              mergeKiCadDrc(model, native.report)
+            }
+          }
           const mdFile = writeText(dir, '检查报告.md', checksMarkdown(model))
           writeText(dir, 'checks.json', JSON.stringify(model.checks || { items: [], summary: {} }, null, 2) + '\n')
           const files = dedupeDeliverables([

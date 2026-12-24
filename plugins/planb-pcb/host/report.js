@@ -161,13 +161,17 @@ export function checksMarkdown(model) {
     const c = checks.coverage
     lines.push('铜图元已检查 ' + (c.checked || 0) + ' 个，跳过 ' + (c.skipped || 0) + ' 个，飞线 ' + (checks.airwires?.length || 0) + ' 条。' + (c.complete ? '' : '部分检查未完成，需在原生工程中复核。'), '')
   }
+  if (checks.drc) {
+    const d = checks.drc
+    lines.push('KiCad 原生 DRC：' + (d.violations || 0) + ' 个违规（错误 ' + (d.errors || 0) + ' / 警告 ' + (d.warnings || 0) + '）、' + (d.unconnected || 0) + ' 个未连接' + (d.kicadVersion ? '（KiCad ' + d.kicadVersion + '）' : '') + '；按类型：' + Object.entries(d.byType || {}).map(([type, count]) => type + ' ' + count).join('、') + '。', '')
+  }
   for (const item of items) {
     const badge = item.level === 'error' ? '错误' : item.level === 'warn' ? '警告' : '提示'
     const p = item.location
     const location = p ? ' · ' + p.layer + ' (' + p.x.toFixed(3) + ', ' + p.y.toFixed(3) + ') mm' : ''
     lines.push('- [' + badge + '] **' + item.title + '** ' + item.detail + (item.refs && item.refs.length ? '（' + item.refs.slice(0, 12).join('、') + (item.refs.length > 12 ? ' 等' : '') + '）' : '') + location)
   }
-  lines.push('', '说明：检查项为规则化核查，不等价于完整 DRC/ERC；未覆盖项见插件文档的能力边界。', '')
+  lines.push('', '说明：内置检查为规则化核查，不等价于完整 DRC/ERC；如合并了 KiCad 原生 DRC，两者可能对同一问题重复计数。未覆盖项见插件文档的能力边界。', '')
   return lines.join('\n')
 }
 

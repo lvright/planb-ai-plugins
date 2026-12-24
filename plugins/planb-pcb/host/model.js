@@ -19,6 +19,7 @@ import { devicePinIssues } from './device-pins.js'
 import { buildQuote, quoteInputsFromModel } from './quote.js'
 import { schematicSources } from './fab-kicad.js'
 import { nativeRevision } from './native-erc.js'
+import { mergeKiCadDrc, readKiCadDrcReport } from './drc-report.js'
 
 export const SCHEMA = 'planb-pcb/project@1'
 const MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -263,6 +264,13 @@ function loadEprj3Model(target, options = {}) {
   model.project.warnings = warnings.slice(0, MAX_WARNINGS)
 
   model.checks = aggregateChecks(model, options)
+  if (options.drcReportPath) {
+    try {
+      mergeKiCadDrc(model, readKiCadDrcReport(String(options.drcReportPath)))
+    } catch (error) {
+      pushWarnings(model.project.warnings, ['KiCad DRC 报告未合并：' + (error && error.message ? error.message : String(error))])
+    }
+  }
 
   try {
     if (model.board && model.board.bbox && model.board.bbox.w > 0 && model.board.bbox.h > 0) {
@@ -436,6 +444,14 @@ export function loadProjectModel(target, options = {}) {
   model.project.warnings = warnings.slice(0, MAX_WARNINGS)
 
   model.checks = aggregateChecks(model, options)
+
+  if (options.drcReportPath) {
+    try {
+      mergeKiCadDrc(model, readKiCadDrcReport(String(options.drcReportPath)))
+    } catch (error) {
+      pushWarnings(model.project.warnings, ['KiCad DRC 报告未合并：' + (error && error.message ? error.message : String(error))])
+    }
+  }
 
   try {
     if (model.board && model.board.bbox && model.board.bbox.w > 0 && model.board.bbox.h > 0) {
