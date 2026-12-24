@@ -27,7 +27,8 @@ import {
   SILK_COLOR,
   VIA_COLOR,
   kindOfLayerName,
-  layerColor
+  layerColor,
+  netColor
 } from './layer-style.js'
 
 const EMPTY = []
@@ -152,8 +153,8 @@ function renderPcbItem(item, index, context) {
   const key = 'i' + index
   const scale = context.scale
   const strokeFor = (width) => strokeWidthFor(width, scale)
-  const color = context.colorOf(item.layer || (item.t === 'via' ? 'via' : ''))
   const net = typeof item.net === 'string' ? item.net : ''
+  const color = context.netColorMode && net && isCopperItem(item) ? netColor(net) : context.colorOf(item.layer || (item.t === 'via' ? 'via' : ''))
   const match = context.highlightNet !== '' && net !== '' && net === context.highlightNet
   const dim = context.highlightNet !== '' && !match && isCopperItem(item)
   const opacity = dim ? 0.22 : 1
@@ -261,7 +262,7 @@ function renderPcbItem(item, index, context) {
   if (item.t === 'zone') {
     const points = normalizePoints(item.points)
     if (!points) return null
-    const zoneColor = match ? HIGHLIGHT_COLOR : color
+    const zoneColor = match ? HIGHLIGHT_COLOR : (context.netColorMode && net ? netColor(net) : color)
     const contours = [points, ...(item.holes || []).map(normalizePoints)].filter(Boolean)
     const outline = item.keepout || item.fill === false
     return (
@@ -288,7 +289,7 @@ function renderPcbItem(item, index, context) {
     const drill = Math.abs(Number(item.drill) || 0)
     const cx = Number(item.x)
     const cy = Number(item.y)
-    const ringColor = match ? HIGHLIGHT_COLOR : VIA_COLOR
+    const ringColor = match ? HIGHLIGHT_COLOR : (context.netColorMode && net ? netColor(net) : VIA_COLOR)
     return (
       <g key={key} data-item={index} transform={'translate(' + cx + ' ' + cy + ')'} opacity={opacity}>
         <circle r={size / 2} fill={ringColor} stroke="#0b1016" strokeWidth={strokeFor(0.06)} />
@@ -344,7 +345,7 @@ function renderPad(item, key, context, match, opacity) {
   const h = Math.abs(Number(item.h) || 0)
   const angle = Number(item.angle) || 0
   const shape = String(item.shape || 'rect').toLowerCase()
-  const fill = match ? HIGHLIGHT_COLOR : PAD_COLOR
+  const fill = match ? HIGHLIGHT_COLOR : (context.netColorMode && item.net ? netColor(item.net) : PAD_COLOR)
   const stroke = match ? '#fff0c2' : 'rgba(8,12,18,0.55)'
   const strokeWidth = strokeFor(0.06)
   const rx = Number(item.rx)
@@ -404,6 +405,8 @@ export function PcbCanvas(props) {
   const [hiddenLayers, setHiddenLayers] = useState(() => defaultHiddenLayers(layerList))
   const [legendOpen, setLegendOpen] = useState(false)
   const [showWires, setShowWires] = useState(true)
+  const [netColorMode, setNetColorMode] = useState(false)
+  const [layerAlpha, setLayerAlpha] = useState(1)
   const [selected, setSelected] = useState(null)
   const [located, setLocated] = useState(null)
   const [measure, setMeasure] = useState([])
@@ -546,11 +549,11 @@ export function PcbCanvas(props) {
     }
     order.sort((a, b) => itemPriority(a.item) - itemPriority(b.item) || a.index - b.index)
     for (const entry of order) {
-      const node = renderPcbItem(entry.item, entry.index, { scale: renderScale, colorOf, highlightNet })
+      const node = renderPcbItem(entry.item, entry.index, { scale: renderScale, colorOf, highlightNet, netColorMode })
       if (node) out.push(node)
     }
     return out
-  }, [items, visible, renderScale, highlightNet, colorOf])
+  }, [items, visible, renderScale, highlightNet, colorOf, netColorMode])
 
   const footprintMarkers = useMemo(() => {
     if (!highlightRefs.length && !located?.fp) return EMPTY
@@ -620,6 +623,7 @@ export function PcbCanvas(props) {
     <div className="fpcb-board" onKeyDown={keyDown}>
     <BoardToolbar {...{ mode, changeMode, route, airwires, showWires, legendOpen, canvas }}
       singleLayer={active}
+      netColorMode={netColorMode} toggleNetColor={() => setNetColorMode(!netColorMode)}
       toggleWires={() => setShowWires(!showWires)} toggleLegend={() => setLegendOpen(!legendOpen)} />
     <LayerStrip copper={copper} active={active} onChange={chooseLayer} locked={routing && route.current ? route.layer : ''} />
     {single && mode === 'select' && <LayerInspector key={active} data={single} onLocate={locate} selection={located || highlightNet} />}
@@ -649,7 +653,7 @@ export function PcbCanvas(props) {
         aria-label="PCB 布局预览"
       >
         <g transform={'translate(' + canvas.view.tx + ' ' + canvas.view.ty + ') scale(' + canvas.view.scale + ')'}>
-          {elements}
+          <g opacity={layerAlpha}>{elements}</g>
           {footprintMarkers}
           <g pointerEvents="none">{wires}</g>
           <RouteOverlay route={route} scale={renderScale} target={routing ? anchor || cursorMm : null} hidden={hidden} copper={copper} />
@@ -681,6 +685,12 @@ export function PcbCanvas(props) {
               )
             })}
             {layerList.length === 0 ? <span className="fpcb-legend-empty">没有图层信息</span> : null}
+          </div>
+          <div className="fpcb-legend-alpha" role="group" aria-label="叠层透明度">
+            <span className="fpcb-legend-title">叠层透明度</span>
+            {[[ '100%', 1 ], [ '70%', 0.7 ], [ '45%', 0.45 ]].map(([label, value]) => (
+              <button key={label} type="button" className="fpcb-legend-action" aria-pressed={Math.abs(layerAlpha - value) < 0.01} onClick={() => setLayerAlpha(value)}>{label}</button>
+            ))}
           </div>
         </div>
       ) : null}

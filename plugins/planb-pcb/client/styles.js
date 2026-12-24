@@ -89,6 +89,8 @@ export const STYLE = [
   '.fpcb-legend-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size: 12px}',
   '.fpcb-legend-count{color:var(--fpcb-canvas-ink-dim);font-size: 12px;font-variant-numeric:tabular-nums}',
   '.fpcb-legend-empty{padding:6px;font-size: 12px;color:var(--fpcb-canvas-ink-dim)}',
+  '.fpcb-legend-alpha{display:flex;align-items:center;gap:6px;padding:5px 8px;border-top:1px solid var(--fpcb-canvas-line-soft)}',
+  '.fpcb-legend-alpha .fpcb-legend-action[aria-pressed="true"]{color:var(--fpcb-canvas-ink);font-weight:600}',
 
   '.fpcb-canvas-empty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:6px;max-width:340px;padding:18px 22px;border:1px dashed var(--fpcb-canvas-line);border-radius:var(--r-md);background:var(--fpcb-canvas-panel);color:var(--fpcb-canvas-ink-dim);text-align:center;z-index:2}',
   '.fpcb-canvas-empty strong{color:var(--fpcb-canvas-ink);font-size: 14px;font-weight:500}',

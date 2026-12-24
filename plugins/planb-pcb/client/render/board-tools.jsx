@@ -55,7 +55,7 @@ export function snapAnchor(point, anchors, scale, layer, copper) {
   return match
 }
 
-export function BoardToolbar({ route, mode, changeMode, airwires, showWires, toggleWires, legendOpen, toggleLegend, canvas, singleLayer }) {
+export function BoardToolbar({ route, mode, changeMode, airwires, showWires, toggleWires, legendOpen, toggleLegend, canvas, singleLayer, netColorMode, toggleNetColor }) {
   const tools = [
     ['select', '选择', '选择焊盘、走线或过孔'],
     ['ruler', '测距', '两点测距，自动吸附焊盘与过孔中心'],
@@ -72,6 +72,9 @@ export function BoardToolbar({ route, mode, changeMode, airwires, showWires, tog
       <i />
       <button type="button" className="fpcb-board-tool" title={singleLayer ? '多层视图可显示跨层飞线' : '未连通端点的飞线'} aria-label="飞线" disabled={Boolean(singleLayer)} aria-pressed={!singleLayer && showWires} onClick={toggleWires}>
         <Icon name="waypoints" size={15} />飞线 {airwires.length}
+      </button>
+      <button type="button" className="fpcb-board-tool" title="按网络给走线、焊盘、过孔和铺铜着色" aria-label="网络着色" aria-pressed={Boolean(netColorMode)} onClick={toggleNetColor}>
+        <Icon name="tag" size={15} /><span>网络着色</span>
       </button>
       <button type="button" className="fpcb-board-tool" title="图层显隐" aria-label="图层显隐" aria-pressed={legendOpen} onClick={toggleLegend}>
         <Icon name="layers" size={15} /><span>图层</span>

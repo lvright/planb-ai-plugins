@@ -41,6 +41,7 @@ import { ASSEMBLY_PROFILES, assemblyProfileOf } from '../../host/assembly-profil
 import { synthesizePlanes } from '../../host/plane-synthesis.js'
 import { stackupChecks } from '../../host/stackup-checks.js'
 import { parseKicadSchematic } from '../../host/kicad-schematic.js'
+import { netColor } from '../../client/render/layer-style.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -344,6 +345,9 @@ async function main() {
   assert.ok(bundle.includes('仅此层') && bundle.includes('全部显示'), '3D 图层面板应打包逐层显隐与仅看一层')
   assert.ok(bundle.includes('fpcb-3d-finish-swatch') && bundle.includes('阻焊'), '3D 成品视图应提供阻焊颜色切换')
   assert.ok(bundle.includes('fpcb-3d-net') && bundle.includes('高亮网络'), '3D 视图应主打网络高亮与跨层灯柱')
+  assert.ok(bundle.includes('网络着色') && bundle.includes('叠层透明度'), 'PCB 2D 预览应打包网络着色与叠层透明度控件')
+  assert.equal(netColor('GND'), netColor('GND'), '同一网络应得到稳定颜色')
+  assert.notEqual(netColor('GND'), netColor('VBUS'), '不同网络应得到不同颜色')
   pass('客户端 bundle：pcb 预览 provider、3D 图层/分层/高亮与仿真默认脉冲源已打包')
   {
     const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'plugin.json'), 'utf8'))

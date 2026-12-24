@@ -11,6 +11,17 @@ export const VIA_COLOR = '#9aa4b2'
 export const HIGHLIGHT_COLOR = '#ffcf6b'
 export const COPPER_COLORS = { 'F.Cu': '#c83434', 'B.Cu': '#4d7fc4' }
 export const INNER_COPPER = ['#3aa17e', '#b56ec4', '#c79a3a', '#4aa3c8', '#a8a84a', '#c46a9a']
+export const NET_COLORS = ['#e06c6c', '#5aa7e0', '#5bb88a', '#d6a24a', '#b47ad6', '#4cb8b1', '#d979a5', '#a2b95c', '#8b92e8', '#c78b62', '#71c2c7', '#d47e55']
+
+export function netColor(name) {
+  const text = String(name || '')
+  let hash = 2166136261
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return NET_COLORS[(hash >>> 0) % NET_COLORS.length]
+}
 
 export function kindOfLayerName(name) {
   const text = String(name || '')
