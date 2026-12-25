@@ -51,6 +51,7 @@ export function probeCompilerCapabilities(workspace) {
       { id: 'placement', title: '布局引擎', status: vulcan ? 'external' : 'experimental', detail: vulcan ? 'Vulcan\'s Trials: ' + vulcan : '内置 packComponents（experimental）；Vulcan\'s Trials 未在 PATH/PLANB_VULCAN_TRIALS' },
       { id: 'routing', title: '布线引擎', status: 'ready', detail: 'tscircuit 自动布线；FreeRouting ' + (freerouting ? '已缓存' : '未检测到缓存') },
       { id: 'signoff', title: '验证与 signoff', status: 'ready', detail: kicad ? 'KiCad CLI DRC: ' + kicad : 'KiCad CLI 未检测到（只有内置检查）' },
+      { id: 'adoption', title: '候选采用门禁', status: 'ready', detail: 'pcb_candidate_gate：exact expectedNets + KiCad DRC + 未连接 + 图板一致性 + 新增警告，拒绝质量回退' },
       { id: 'si', title: 'SI / EMC', status: gerber2ems || openems ? 'available' : 'not-connected', detail: 'gerber2ems=' + (gerber2ems ? 'yes' : 'no') + ' / openEMS=' + (openems ? 'yes' : 'no') + '；尚未接入合同流水线' },
     ],
     adapters: { kicad, vulcan, easyeda, kforge, skidl, atopile, openems, gerber2ems, freerouting },
