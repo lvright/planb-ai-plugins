@@ -4,6 +4,7 @@ import path from 'node:path'
 import { runCircuitGenerate } from './circuit-tool.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { validateZeroContract, contractToCircuitSpec, verifyContractResult } from './zero-contract.js'
+import { buildContractNetlist } from './netlist-preflight.js'
 
 function field(value) {
   return String(value === undefined || value === null ? '' : value).replace(/\|/g, '\\|').replace(/\n/g, ' ')
@@ -35,6 +36,7 @@ function contractReport(contract, audit, context) {
     lines.push('- 公开依据：' + contract.sources.map((source) => typeof source === 'string' ? source : (source.title || source.url || '')).filter(Boolean).join('；'))
   }
   lines.push('- 板框：' + context.boardLabel)
+  if (audit.netlistPreflight) lines.push('- 网表预检：' + audit.netlistPreflight.nets + ' 个网络 / ' + audit.netlistPreflight.connections + ' 条连接，与 expectedNets 一致')
   lines.push('', '## 合同网络核对', '', '| 合同网络 | 合同焊盘 | 实际网络名 | 结果 |', '| --- | --- | --- | --- |')
   for (const check of audit.netChecks) {
     lines.push('| ' + field(check.expectedNet) + ' | ' + field(check.expectedPads.join(', ')) + ' | ' + field(check.actualNet) + ' | ' + (check.ok ? '通过' : '未通过') + ' |')
@@ -67,6 +69,8 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
   const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'))
   const validation = validateZeroContract(contract)
   if (!validation.ok) throw new Error('合同无效：' + validation.errors.join('；'))
+  const netlist = buildContractNetlist(contract)
+  if (!netlist.ok) throw new Error('接口合同网表预检未通过：' + netlist.errors.join('；'))
 
   const spec = contractToCircuitSpec(contract, args.name)
   if (args.compactLayout === true) spec.compactLayout = true
@@ -78,10 +82,13 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
   const drcPath = path.join(dir, '原生DRC.json')
   const model = loadProjectModel(resolveProjectTarget(dir, boardPath), fs.existsSync(drcPath) ? { drcReportPath: drcPath } : {})
   const audit = verifyContractResult(model, contract)
+  audit.netlistPreflight = { ok: netlist.ok, nets: netlist.nets.length, connections: netlist.connections.length }
 
   const auditJsonPath = path.join(dir, '合同核对.json')
   const auditMdPath = path.join(dir, '合同核对.md')
-  const files = [auditMdPath, auditJsonPath]
+  const netlistJsonPath = path.join(dir, '合同网表.json')
+  fs.writeFileSync(netlistJsonPath, JSON.stringify({ schema: 'planb-pcb/contract-netlist@1', contractId: contract.id || contract.name, contractFile: contractPath, netlist }, null, 2) + '\n', 'utf8')
+  const files = [auditMdPath, auditJsonPath, netlistJsonPath]
   const report = contractReport(contract, audit, {
     contractLabel: path.relative(workspace, contractPath).split(path.sep).join('/'),
     boardLabel: model.board && model.board.bbox ? model.board.bbox.w + '×' + model.board.bbox.h + ' mm / ' + model.board.copperLayerCount + ' 层' : '无',
@@ -98,6 +105,7 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
     '## 从零合同生成 · ' + contract.name,
     '- 合同：' + path.relative(workspace, contractPath).split(path.sep).join('/'),
     '- 网络核对：' + audit.netChecks.filter((check) => check.ok).length + ' / ' + audit.netChecks.length + ' 个合同网络通过',
+    '- 网表预检：' + netlist.nets.length + ' 个网络 / ' + netlist.connections.length + ' 条连接，与 expectedNets 一致',
     '- 检查：错误 ' + audit.summary.error + ' / 警告 ' + audit.summary.warn + ' / 飞线 ' + audit.unconnected + ' / 图板差异 ' + audit.parity,
     '- 结论：' + (audit.ok ? '通过' : '未通过'),
     '- 核对报告：' + path.relative(workspace, auditMdPath).split(path.sep).join('/'),
@@ -110,6 +118,6 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
     durationMs: Date.now() - started,
     deliverables: allDeliverables,
     deliverable: auditMdPath,
-    resultMeta: { contractId: contract.id || contract.name, accepted: audit.ok, errors: audit.errors.length, expectedNets: audit.netChecks.length, generatedName: spec.name },
+    resultMeta: { contractId: contract.id || contract.name, accepted: audit.ok, errors: audit.errors.length, expectedNets: audit.netChecks.length, netlistNets: netlist.nets.length, generatedName: spec.name },
   }
 }

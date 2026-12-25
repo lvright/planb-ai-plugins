@@ -43,6 +43,7 @@ import { stackupChecks } from '../../host/stackup-checks.js'
 import { layoutQualityChecks } from '../../host/layout-quality.js'
 import { validateZeroContract } from '../../host/zero-contract.js'
 import { runContractGenerate } from '../../host/contract-tool.js'
+import { buildContractNetlist } from '../../host/netlist-preflight.js'
 import { parseKicadSchematic } from '../../host/kicad-schematic.js'
 import { netColor } from '../../client/render/layer-style.js'
 import { runPcbSnapshot } from '../../host/pcb-snapshot.js'
@@ -310,9 +311,9 @@ async function main() {
   }
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
-  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_contract_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_snapshot'])
+  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_snapshot'])
   assert.equal(routes.length, 16, '应注册 16 条页面接口')
-  pass('宿主注册：19 个工具 + 16 条 /pcb/api 路由')
+  pass('宿主注册：20 个工具 + 16 条 /pcb/api 路由')
   await verifyErc()
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
@@ -584,6 +585,10 @@ async function main() {
     const contractPath = path.join(here, '..', 'contracts', 'ldo-3v3.block.json')
     const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'))
     assert.equal(validateZeroContract(contract).ok, true, '零生成合同应通过校验')
+    assert.equal(buildContractNetlist(contract).ok, true, 'LDO 合同应先通过网表预检')
+    const shorted = structuredClone(contract)
+    shorted.connections.push({ from: 'J1.VIN', to: 'J2.3V3_OUT' })
+    assert.equal(buildContractNetlist(shorted).ok, false, '连接跨接两个 expectedNet 时，网表预检必须拒绝')
     const bad = structuredClone(contract)
     bad.sourcePolicy = 'copied-from-original'
     assert.equal(validateZeroContract(bad).ok, false, '引用原版数据的合同必须被拒绝')
@@ -594,6 +599,13 @@ async function main() {
     assert.ok(fs.existsSync(path.join(contractWorkspace, 'pcb', contract.name, '合同核对.md')), '应写合同核对报告')
     assert.ok(fs.existsSync(path.join(contractWorkspace, 'pcb', contract.name, '合同核对.json')), '应写合同核对 JSON')
     pass('从零合同生成：LDO 3 网合同逐焊盘通过，0 飞线 0 错误')
+  }
+
+  {
+    const caps = await runTool('pcb_compiler_capabilities', {})
+    assert.match(caps.output, /合同 → 网表预检/, '能力清单应列出合同网表预检层')
+    assert.ok(Array.isArray(caps.capabilities.layers) && caps.capabilities.layers.length >= 6)
+    pass('编译器能力清单：合同/网表/生成/选型/布局/布线/DRC/SI 分层状态')
   }
 
   {
