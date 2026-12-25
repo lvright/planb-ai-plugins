@@ -230,6 +230,403 @@ function writeStep(file) {
   fs.writeFileSync(file, lines.join('\n'))
 }
 
+
+
+function writeKicadPcbFixture(file) {
+  fs.writeFileSync(file, [
+    '(kicad_pcb',
+    '  (version 20241229)',
+    '  (generator "kb-test")',
+    '  (general (thickness 1.6))',
+    '  (paper "A4")',
+    '  (layers',
+    '    (0 "F.Cu" signal)',
+    '    (31 "B.Cu" signal)',
+    '    (44 "Edge.Cuts" user)',
+    '  )',
+    '  (setup',
+    '    (pad_to_mask_clearance 0)',
+    '    (stackup',
+    '      (layer "F.Cu" (type "copper") (thickness 0.035))',
+    '      (layer "dielectric 1" (type "core") (thickness 1.51) (material "FR4") (epsilon_r 4.5) (loss_tangent 0.02))',
+    '      (layer "B.Cu" (type "copper") (thickness 0.035))',
+    '    )',
+    '  )',
+    '  (net 0 "")',
+    '  (net 1 "GND")',
+    '  (net 2 "VIN")',
+    '  (title_block (title "知识库测试板") (rev "A") (company "知识库测试"))',
+    '  (footprint "Resistor:0402"',
+    '    (layer "F.Cu")',
+    '    (at 20 20)',
+    '    (attr smd)',
+    '    (property "Reference" "R1" (at 0 0 0) (layer "F.SilkS"))',
+    '    (property "Value" "10k" (at 0 0 0) (layer "F.Fab"))',
+    '    (property "Footprint" "Resistor:0402" (at 0 0 0) (layer "F.Fab"))',
+    '    (property "Supplier Part Number" "C12345" (at 0 0 0) (layer "F.Fab"))',
+    '    (pad "1" smd rect (at -1 0) (size 0.8 0.8) (layers "F.Cu" "F.Paste") (net 1 "GND"))',
+    '    (pad "2" smd rect (at 1 0) (size 0.8 0.8) (layers "F.Cu" "F.Paste") (net 2 "VIN"))',
+    '  )',
+    '  (footprint "Chip:QFN16"',
+    '    (layer "B.Cu")',
+    '    (at 40 30)',
+    '    (attr smd)',
+    '    (property "Reference" "U1" (at 0 0 0))',
+    '    (property "Value" "MCU-KB" (at 0 0 0))',
+    '    (property "Description" "知识库测试主控" (at 0 0 0))',
+    '    (pad "1" smd rect (at -1 0) (size 0.5 0.5) (layers "B.Cu") (net "GND"))',
+    '    (pad "2" smd rect (at 1 0) (size 0.5 0.5) (layers "B.Cu") (net "VIN"))',
+    '  )',
+    '  (gr_rect (start 10 10) (end 70 50) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))',
+    '  (gr_text "KB_PCB_TEXT" (at 15 15) (layer "F.SilkS") (effects (font (size 1 1))))',
+    '  (segment (start 21 20) (end 30 20) (width 0.25) (layer "F.Cu") (net 2))',
+    '  (via (at 30 20) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 2))',
+    ')',
+  ].join('\n'))
+}
+
+function writeKicadSchematicFixture(file) {
+  fs.writeFileSync(file, [
+    '(kicad_sch',
+    '  (version 20250114)',
+    '  (generator "kb-test")',
+    '  (paper "A4")',
+    '  (title_block (title "知识库测试原理图") (rev "B"))',
+    '  (lib_symbols',
+    '    (symbol "Device:R" (property "Reference" "R" (at 0 0 0)))',
+    '    (symbol "Device:C" (property "Reference" "C" (at 0 0 0)))',
+    '  )',
+    '  (symbol (lib_id "Device:R") (at 10 10 0) (unit 1)',
+    '    (property "Reference" "R1" (at 0 0 0))',
+    '    (property "Value" "10k" (at 0 0 0))',
+    '    (property "Footprint" "Resistor:0402" (at 0 0 0))',
+    '    (property "Description" "电阻" (at 0 0 0))',
+    '  )',
+    '  (symbol (lib_id "Device:C") (at 30 10 0) (unit 1)',
+    '    (property "Reference" "C1" (at 0 0 0))',
+    '    (property "Value" "100nF" (at 0 0 0))',
+    '    (property "Footprint" "Capacitor:0402" (at 0 0 0))',
+    '  )',
+    '  (global_label "KB_SIG_A" (shape input) (at 10 10 0))',
+    '  (label "KB_LOCAL" (at 20 20 0))',
+    '  (text "KB_SCH_TEXT" (at 5 5 0))',
+    '  (wire (pts (xy 0 0) (xy 10 0)))',
+    '  (junction (at 10 0))',
+    '  (sheet (at 0 0) (size 10 10)',
+    '    (property "Sheetname" "电源页" (at 0 0 0))',
+    '    (property "Sheetfile" "power.kicad_sch" (at 0 0 0))',
+    '  )',
+    ')',
+  ].join('\n'))
+}
+
+function writeKicadProjectFixture(file) {
+  fs.writeFileSync(file, JSON.stringify({
+    meta: { filename: '测试板.kicad_pro', version: 3 },
+    version: 1,
+    sheets: [['11111111-2222-3333-4444-555555555555', 'Root']],
+    text_variables: { BOARD_TITLE: '知识库测试板' },
+    net_settings: {
+      classes: [{ name: 'Default', track_width: 0.2, clearance: 0.15, via_diameter: 0.6, via_drill: 0.3 }],
+    },
+    board: {
+      design_settings: {
+        rules: { min_track_width: 0.15, min_clearance: 0.15 },
+        track_widths: [0.2, 0.3],
+        via_dimensions: [{ diameter: 0.6, drill: 0.3 }],
+      },
+    },
+  }, null, 2))
+}
+
+function writeKicadModFixture(file) {
+  fs.writeFileSync(file, [
+    '(footprint "KB_SOT23"',
+    '  (version 20260206)',
+    '  (generator "pcbnew")',
+    '  (layer "F.Cu")',
+    '  (property "Reference" "Q" (at 0 0 0))',
+    '  (property "Value" "SOT23" (at 0 0 0))',
+    '  (property "Description" "三极管封装" (at 0 0 0))',
+    '  (pad "1" smd rect (at -1 0) (size 0.5 0.6) (layers "F.Cu"))',
+    '  (pad "2" smd rect (at 0 0) (size 0.5 0.6) (layers "F.Cu"))',
+    '  (pad "3" smd rect (at 1 0) (size 0.5 0.6) (layers "F.Cu"))',
+    ')',
+  ].join('\n'))
+}
+
+function writeGerberFixture(file) {
+  fs.writeFileSync(file, [
+    '%TF.GenerationSoftware,KB-Test,1.0*%',
+    '%TF.CreationDate,2026-12-25T00:00:00Z*%',
+    '%TF.FileFunction,Copper,L1,Top*%',
+    '%TF.FilePolarity,Positive*%',
+    '%FSLAX46Y46*%',
+    '%MOMM*%',
+    '%LPD*%',
+    'G04 KB_GERBER_COMMENT*',
+    'G01*',
+    '%ADD10C,0.250000*%',
+    '%ADD11R,1.200000X0.800000*%',
+    'D10*',
+    'X10000000Y20000000D02*',
+    'X20000000Y20000000D01*',
+    'D11*',
+    'X30000000Y20000000D03*',
+    'G36*',
+    'X10000000Y10000000D02*',
+    'G37*',
+    'M02*',
+  ].join('\n'))
+}
+
+function writeDrillFixture(file) {
+  fs.writeFileSync(file, [
+    'M48',
+    '; DRILL file {kb-test}',
+    '; #@! TF.FileFunction,Plated,1,2,PTH',
+    'FMAT,2',
+    'METRIC',
+    'T1C0.800000',
+    'T2C3.200000',
+    '%',
+    'G90',
+    'G05',
+    'T1',
+    'X1000Y2000',
+    'X2000Y3000',
+    'T2',
+    'X3000Y4000',
+    'M30',
+  ].join('\n'))
+}
+
+function writeGbrJobFixture(file) {
+  fs.writeFileSync(file, JSON.stringify({
+    Header: { GenerationSoftware: { Vendor: 'KB', Application: 'Test', Version: '1' } },
+    GeneralSpecs: {
+      ProjectId: { Name: 'KB测试板', Revision: 'A' },
+      Size: { X: 60, Y: 40 }, LayerNumber: 2, BoardThickness: 1.6, Finish: 'ENIG',
+    },
+    DesignRules: [{ Layers: 'Outer', MinLineWidth: 0.15 }],
+    FilesAttributes: [
+      { Path: '测试板-F_Cu.gbr', FileFunction: 'Copper,L1,Top', FilePolarity: 'Positive' },
+      { Path: '测试板-B_Cu.gbr', FileFunction: 'Copper,L2,Bot', FilePolarity: 'Positive' },
+    ],
+    MaterialStackup: [
+      { Type: 'Copper', Name: 'F.Cu', Thickness: 0.035 },
+      { Type: 'Dielectric', Name: 'Core', Thickness: 1.53, Material: 'FR4' },
+    ],
+  }, null, 2))
+}
+
+function writeDsnFixture(file) {
+  fs.writeFileSync(file, [
+    '(pcb kb-test.dsn',
+    '  (resolution um 10)',
+    '  (unit um)',
+    '  (structure',
+    '    (layer F.Cu (type signal))',
+    '    (layer B.Cu (type signal))',
+    '    (via "Via800:400")',
+    '    (rule (width 250) (clearance 200))',
+    '    (boundary (path pcb 0 0 0 1000 0 1000 2000 0 2000 0 0))',
+    '  )',
+    '  (network',
+    '    (net KB_NET_A (pins R1-1 U1-2))',
+    '    (net KB_NET_B (pins R1-2 C1-1))',
+    '  )',
+    ')',
+  ].join('\n'))
+}
+
+function writeSesFixture(file) {
+  fs.writeFileSync(file, [
+    '(session "KB测试板"',
+    '  (base_design "KB测试板")',
+    '  (placement',
+    '    (resolution um 10)',
+    '    (component "comp"',
+    '      (place R1 1000 2000 front 0)',
+    '      (place U1 3000 4000 back 90)',
+    '    )',
+    '  )',
+    '  (routes',
+    '    (resolution um 10)',
+    '    (network "GND"',
+    '      (network_out',
+    '        (wire (path F.Cu 250 1000 2000 3000 4000))',
+    '        (via "Via800:400" 3000 4000)',
+    '      )',
+    '    )',
+    '  )',
+    ')',
+  ].join('\n'))
+}
+
+function writeEdaProjectFixture(file) {
+  fs.writeFileSync(file, JSON.stringify({
+    name: 'KB测试工程', content: 'KB工程标题', format: 'folder', pcb_count: 1,
+    profile: {
+      boards: { b1: { uuid: 'b1', title: 'KB主控板' } },
+      schematics: { s1: { uuid: 's1', name: 'KB主图' } },
+      sheets: { sh1: { uuid: 'sh1', title: 'KB页1', schematic_uuid: 's1' } },
+      pcbs: { p1: { uuid: 'p1', title: 'KB电路板' } },
+    },
+  }, null, 2))
+}
+
+function writeEdaContainerFixture(file) {
+  const rows = [
+    { type: 'DOCHEAD', body: { docType: 'PCB', uuid: 'doc1' } },
+    { type: 'META', id: 'META', body: { title: 'KB立创板' } },
+    { type: 'NET', id: '["NET","GND"]', body: { name: 'GND' } },
+    { type: 'ATTR', id: 'a1', body: { parentId: 'c1', key: 'Designator', value: 'R1' } },
+    { type: 'ATTR', id: 'a2', body: { parentId: 'c1', key: 'Name', value: '10k' } },
+    { type: 'ATTR', id: 'a3', body: { parentId: 'c1', key: 'Footprint', value: 'R0402' } },
+    { type: 'COMPONENT', id: 'c1', body: { x: 1, y: 2 } },
+    { type: 'LINE', id: 'l1', body: { netName: 'GND' } },
+  ]
+  fs.writeFileSync(file, rows.map((row) => JSON.stringify({ type: row.type, id: row.id || null }) + '||' + JSON.stringify(row.body) + '|').join('\n'))
+}
+
+function writePlcProjectFixture(file) {
+  fs.writeFileSync(file, JSON.stringify({
+    schema: 'planb-plc/v1',
+    name: '知识库测试输送线',
+    description: 'PLC_KB_DESC',
+    controller: { vendor: 'mitsubishi', model: 'FX5U' },
+    scanMs: 20,
+    io: [
+      { address: 'X0', name: '启动按钮', direction: 'input', comment: '常开' },
+      { address: 'Y0', name: '输送电机', direction: 'output' },
+    ],
+    tags: [
+      { address: 'M0', name: '运行标志', type: 'bool' },
+      { address: 'T0', name: '延时', type: 'timer', presetMs: 1000 },
+    ],
+    rungs: [{ id: 'R1', comment: '启动自锁', condition: { type: 'contact', device: 'X0' }, outputs: [{ type: 'coil', device: 'M0' }, { type: 'ton', device: 'T0', presetMs: 1000 }] }],
+    scenarios: [{ id: 's1', name: '启动测试', durationMs: 1500, expect: [{ atMs: 100, device: 'Y0', value: true, comment: '运行' }] }],
+    assumptions: ['KB_ASSUME_1'],
+  }, null, 2))
+}
+
+function writePlcTextFixtures(dir) {
+  fs.writeFileSync(path.join(dir, '输送线.st'), [
+    '(* 知识库 PLC 测试 *)',
+    'PROGRAM KB_Conveyor',
+    'VAR',
+    '  X0 AT %IX0.0 : BOOL; (* 启动 *)',
+    '  Y0 AT %QX0.0 : BOOL; (* 输送电机 *)',
+    '  T0 : TON; (* 延时 *)',
+    'END_VAR',
+    'IF X0 THEN',
+    '  Y0 := TRUE;',
+    'END_IF;',
+    'END_PROGRAM',
+  ].join('\n'))
+  fs.writeFileSync(path.join(dir, '输送线.il'), [
+    '(* 知识库 PLC IL 测试 *)',
+    'LD X0',
+    'OR M0',
+    'OUT Y0',
+    'OUT T0 K10',
+    'END',
+  ].join('\n'))
+}
+
+function writeCncFixtures(dir) {
+  fs.writeFileSync(path.join(dir, '程序.nc'), [
+    '%',
+    'O0101 (KB_PART)',
+    'G21 G90 G54',
+    'T1 M06',
+    'S12000 M03',
+    'G0 X0 Y0 Z5',
+    'G1 Z-1 F300',
+    'G1 X10 Y0',
+    'G2 X20 Y0 I5 J0',
+    'G81 Z-5 R2 F120',
+    'G80',
+    'M05',
+    'M30',
+    '%',
+  ].join('\n'))
+  fs.writeFileSync(path.join(dir, '程序.mpf'), [
+    '; KB_MPF_COMMENT',
+    '%_N_KB_MAIN_MPF',
+    'N10 G17 G21 G90',
+    'N20 T1 D1 M6',
+    'N30 S8000 M3',
+    'N40 G0 X0 Y0',
+    'N50 G1 X10 Y0 F250',
+    'N60 M30',
+  ].join('\n'))
+  fs.writeFileSync(path.join(dir, '程序.apt'), [
+    '$$ KB_APT_PART',
+    'PARTNO KB_APT',
+    'CUTTER/10.0',
+    'SPINDL/12000',
+    'FEDRAT/300',
+    'GOTO/0,0,5',
+    'GODLTA/0,0,-5',
+  ].join('\n'))
+}
+
+function writeL5xFixture(file) {
+  fs.writeFileSync(file, [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="21.00">',
+    '  <Controller Name="KB_Controller">',
+    '    <Programs>',
+    '      <Program Name="MainProgram">',
+    '        <Routines><Routine Name="MainRoutine"><RLLContent/></Routine></Routines>',
+    '      </Program>',
+    '      <Tags><Tag Name="Motor_Start" TagType="Base"><Description>启动电机</Description><Data/></Tag></Tags>',
+    '    </Programs>',
+    '  </Controller>',
+    '</RSLogix5000Content>',
+  ].join('\n'))
+}
+
+function writeEagleBrdFixture(file) {
+  fs.writeFileSync(file, [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<eagle version="9.6.2">',
+    '  <drawing><board>',
+    '    <elements>',
+    '      <element name="R1" library="rcl" package="R0603"/>',
+    '      <element name="U1" library="mcu" package="QFN16"/>',
+    '    </elements>',
+    '    <signals>',
+    '      <signal name="GND"><contactref element="R1" pad="2"/></signal>',
+    '      <signal name="VIN"><contactref element="R1" pad="1"/></signal>',
+    '    </signals>',
+    '  </board></drawing>',
+    '</eagle>',
+  ].join('\n'))
+}
+
+function writeNetFixture(file) {
+  fs.writeFileSync(file, [
+    '(export (version D)',
+    '  (nets',
+    '    (net (code 1) (name GND) (node (ref R1) (pin 1)))',
+    '    (net (code 2) (name VIN) (node (ref R1) (pin 2)))',
+    '  )',
+    ')',
+    'KB_NET_MARKER',
+  ].join('\n'))
+}
+
+function writeBinaryPcbFixture(file) {
+  const magic = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+  const ascii = Buffer.from('Altium_KB_BINARY_MARKER', 'latin1')
+  const prefix = Buffer.concat([magic, ascii, Buffer.from([0])])
+  const wide = Buffer.from('KB_WIDE_TEXT', 'utf16le')
+  fs.writeFileSync(file, Buffer.concat([prefix, wide, Buffer.from([0, 0])]))
+}
+
 function writePng(file) {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   fs.writeFileSync(file, png)
@@ -258,6 +655,26 @@ try {
   fs.writeFileSync(path.join(workspace, '顶盖.dwg'), dwgHead)
   fs.copyFileSync(path.join(workspace, '中文标题栏-轴齿.dxf'), path.join(workspace, '顶盖.dxf'))
 
+  // PCB / EDA 与 PLC / CNC 工程格式夹具
+  writeKicadPcbFixture(path.join(workspace, '测试板.kicad_pcb'))
+  writeKicadSchematicFixture(path.join(workspace, '测试板.kicad_sch'))
+  writeKicadProjectFixture(path.join(workspace, '测试板.kicad_pro'))
+  writeKicadModFixture(path.join(workspace, '测试封装.kicad_mod'))
+  writeGerberFixture(path.join(workspace, '测试板-F_Cu.gbr'))
+  writeDrillFixture(path.join(workspace, '钻孔.drl'))
+  writeGbrJobFixture(path.join(workspace, '测试板-job.gbrjob'))
+  writeDsnFixture(path.join(workspace, '测试板.dsn'))
+  writeSesFixture(path.join(workspace, '测试板.ses'))
+  writeEdaProjectFixture(path.join(workspace, '测试板.eprj3'))
+  writeEdaContainerFixture(path.join(workspace, '测试板.epcb2'))
+  writePlcProjectFixture(path.join(workspace, '输送线.plc'))
+  writePlcTextFixtures(workspace)
+  writeCncFixtures(workspace)
+  writeL5xFixture(path.join(workspace, '标签.l5x'))
+  writeEagleBrdFixture(path.join(workspace, '测试板.brd'))
+  writeNetFixture(path.join(workspace, '测试板.net'))
+  writeBinaryPcbFixture(path.join(workspace, '旧工程.PcbDoc'))
+
   // OCR 是可选增强：探测不可用时跳过与 OCR 相关的断言，不把环境问题算作失败
   let ocrAvailable = false
   let ocrReason = ''
@@ -270,7 +687,7 @@ try {
   } catch (error) {
     ocrReason = error.message
   }
-  let fixtureCount = 11
+  let fixtureCount = 32
   const OCR_IMAGE = 'OCR测试图.png'
   if (ocrAvailable) {
     try {
@@ -467,6 +884,92 @@ try {
   check('IGES 实体/参数记录计数', Number(igesMeta.entityCount) > 0, JSON.stringify(igesMeta))
   const igesChunks = store.fileDetail(dataset.id, filesByName.get('曲面.igs').path).chunks
   check('IGES 有曲面模型概况分段', igesChunks.some((chunk) => chunk.part === 'model'))
+
+  section('PCB / EDA 工程格式')
+  const stateFormats = store.state().formats
+  check(
+    'state 暴露 PCB / PLC / CNC 扩展名分组',
+    ['kicad_pcb', 'kicad_sch', 'kicad_pro', 'gbr', 'drl', 'eprj3'].every((ext) => (stateFormats.pcb || []).includes(ext))
+      && ['plc', 'st', 'il', 'l5x'].every((ext) => (stateFormats.plc || []).includes(ext))
+      && ['nc', 'mpf', 'apt'].every((ext) => (stateFormats.cnc || []).includes(ext)),
+    JSON.stringify({ pcb: (stateFormats.pcb || []).length, plc: (stateFormats.plc || []).length, cnc: (stateFormats.cnc || []).length }),
+  )
+  const newFixtureNames = ['测试板.kicad_pcb', '测试板.kicad_sch', '测试板.kicad_pro', '测试封装.kicad_mod', '测试板-F_Cu.gbr', '钻孔.drl', '测试板-job.gbrjob', '测试板.dsn', '测试板.ses', '测试板.eprj3', '测试板.epcb2', '输送线.plc', '输送线.st', '输送线.il', '程序.nc', '程序.mpf', '程序.apt', '标签.l5x', '测试板.brd', '测试板.net', '旧工程.PcbDoc']
+  check('新格式夹具全部入索引', newFixtureNames.every((name) => filesByName.has(name)), newFixtureNames.filter((name) => !filesByName.has(name)).join('、'))
+
+  const pcbFile = store.fileDetail(dataset.id, filesByName.get('测试板.kicad_pcb').path)
+  const pcbMeta = pcbFile.file.meta.pcb || {}
+  check('KiCad PCB 读取版本/板厚/铜层/板框', pcbMeta.version === '20241229' && pcbMeta.thicknessMm === 1.6 && pcbMeta.copperLayerCount === 2 && Array.isArray(pcbMeta.bboxMm) && pcbMeta.bboxMm[0] === 60 && pcbMeta.bboxMm[1] === 40, JSON.stringify({ v: pcbMeta.version, t: pcbMeta.thicknessMm, c: pcbMeta.copperLayerCount, b: pcbMeta.bboxMm }))
+  check('KiCad PCB 读取器件位号/值/封装/层', Array.isArray(pcbMeta.components) && pcbMeta.components.some((item) => item.ref === 'R1' && item.value === '10k' && item.footprint === 'Resistor:0402') && pcbMeta.components.some((item) => item.ref === 'U1' && item.value === 'MCU-KB' && item.layer === '底层'), JSON.stringify((pcbMeta.components || []).map((item) => [item.ref, item.value, item.layer])))
+  check('KiCad PCB 读取自定义属性', (pcbMeta.components || []).some((item) => item.properties && item.properties['Supplier Part Number'] === 'C12345'))
+  check('KiCad PCB 读取网络/叠层/走线/过孔', pcbMeta.netCount === 2 && pcbMeta.nets.includes('GND') && pcbMeta.nets.includes('VIN') && (pcbMeta.stackup || []).some((item) => item.material === 'FR4') && pcbMeta.segmentCount === 1 && pcbMeta.viaCount === 1 && Array.isArray(pcbMeta.viaDrillMm) && pcbMeta.viaDrillMm.includes(0.4), JSON.stringify({ nets: pcbMeta.nets, stack: pcbMeta.stackup, w: pcbMeta.trackWidthsMm, d: pcbMeta.viaDrillMm }))
+  check('KiCad PCB 读取板图文字', textOf('测试板.kicad_pcb').includes('KB_PCB_TEXT'))
+  check('KiCad PCB 按器件/网络/叠层分段', pcbFile.chunks.some((chunk) => chunk.part === 'pcb-parts' && chunk.text.includes('MCU-KB')) && pcbFile.chunks.some((chunk) => chunk.part === 'pcb-nets' && chunk.text.includes('GND')) && pcbFile.chunks.some((chunk) => chunk.part === 'pcb-stackup' && chunk.text.includes('FR4')), pcbFile.chunks.map((chunk) => chunk.part).join(','))
+  check('KiCad PCB 正文可检索', store.search({ ids: [dataset.id], query: 'MCU-KB', topK: 6 }).hits.some((hit) => hit.name === '测试板.kicad_pcb'))
+  check('KiCad PCB 抽取器标签使用新格式名', pcbFile.file.extractor === 'KiCad PCB 版图 抽取器', pcbFile.file.extractor)
+
+  const schFile = store.fileDetail(dataset.id, filesByName.get('测试板.kicad_sch').path)
+  const schMeta = schFile.file.meta.schematic || {}
+  check('KiCad 原理图读取器件与库符号', schMeta.symbolCount === 2 && schMeta.libSymbolCount === 2 && schMeta.components.some((item) => item.ref === 'R1' && item.value === '10k') && schMeta.components.some((item) => item.ref === 'C1' && item.value === '100nF'), JSON.stringify(schMeta.components))
+  check('KiCad 原理图读取网络标签/文字/层次图纸', schMeta.labels.includes('KB_SIG_A') && schMeta.labels.includes('KB_LOCAL') && schMeta.texts.includes('KB_SCH_TEXT') && schMeta.sheetCount === 1 && schMeta.sheets[0].name === '电源页' && schMeta.sheets[0].file === 'power.kicad_sch', JSON.stringify({ labels: schMeta.labels, sheets: schMeta.sheets }))
+  check('KiCad 原理图正文可检索', textOf('测试板.kicad_sch').includes('KB_SCH_TEXT') && textOf('测试板.kicad_sch').includes('100nF'))
+
+  const proFile = store.fileDetail(dataset.id, filesByName.get('测试板.kicad_pro').path)
+  const proMeta = proFile.file.meta.pcb || {}
+  check('KiCad 工程读取网络类与规则', proMeta.netClassCount === 1 && Array.isArray(proMeta.netClasses) && proMeta.netClasses[0].track_width === 0.2 && proMeta.netClasses[0].clearance === 0.15 && Array.isArray(proMeta.trackWidthsMm) && proMeta.trackWidthsMm.includes(0.3), JSON.stringify(proMeta.netClasses))
+  check('KiCad 工程读取文本变量与设置全文', textOf('测试板.kicad_pro').includes('BOARD_TITLE') && textOf('测试板.kicad_pro').includes('知识库测试板'))
+  const modMeta = store.fileDetail(dataset.id, filesByName.get('测试封装.kicad_mod').path).file.meta.pcb || {}
+  check('KiCad 封装读取焊盘与描述', modMeta.pads === 3 && textOf('测试封装.kicad_mod').includes('三极管封装') && textOf('测试封装.kicad_mod').includes('KB_SOT23'))
+
+  const gerberMeta = store.fileDetail(dataset.id, filesByName.get('测试板-F_Cu.gbr').path).file.meta.pcb || {}
+  check('Gerber 读取图层功能/单位/光圈/图元计数', String(gerberMeta.fileFunction).includes('Copper') && gerberMeta.apertureCount === 2 && gerberMeta.drawCount === 1 && gerberMeta.flashCount === 1 && gerberMeta.regionCount === 1, JSON.stringify({ fn: gerberMeta.fileFunction, ap: gerberMeta.apertureCount, d: gerberMeta.drawCount, f: gerberMeta.flashCount }))
+  check('Gerber 读取坐标范围与注释', Array.isArray(gerberMeta.bboxMm) && gerberMeta.bboxMm[0] === 20 && gerberMeta.bboxMm[1] === 10 && textOf('测试板-F_Cu.gbr').includes('KB_GERBER_COMMENT'), JSON.stringify(gerberMeta.bboxMm))
+  const drillMeta = store.fileDetail(dataset.id, filesByName.get('钻孔.drl').path).file.meta.pcb || {}
+  check('Excellon 读取孔径、孔数与图层类型', drillMeta.holeCount === 3 && drillMeta.toolCount === 2 && drillMeta.tools.some((item) => item.id === 'T2' && item.diameterMm === 3.2 && item.hits === 1) && String(drillMeta.fileFunction).includes('Plated'), JSON.stringify(drillMeta.tools))
+  const jobMeta = store.fileDetail(dataset.id, filesByName.get('测试板-job.gbrjob').path).file.meta.pcb || {}
+  check('Gerber 作业单读取层数/板厚/板尺寸', jobMeta.layerCount === 2 && jobMeta.thicknessMm === 1.6 && jobMeta.sizeMm === '60 × 40 mm' && jobMeta.finish === 'ENIG' && textOf('测试板-job.gbrjob').includes('KB测试板'))
+  const dsnMeta = store.fileDetail(dataset.id, filesByName.get('测试板.dsn').path).file.meta.pcb || {}
+  check('Specctra DSN 读取层/网络/规则', Array.isArray(dsnMeta.layers) && dsnMeta.layers.includes('F.Cu') && dsnMeta.netCount === 2 && dsnMeta.nets.includes('KB_NET_A') && dsnMeta.defaultRule && dsnMeta.defaultRule.width === 250, JSON.stringify(dsnMeta.netCount))
+  const sesMeta = store.fileDetail(dataset.id, filesByName.get('测试板.ses').path).file.meta.pcb || {}
+  check('Specctra SES 读取放置与布线统计', Array.isArray(sesMeta.placements) && sesMeta.placements.length === 2 && sesMeta.wireCount === 1 && sesMeta.viaCount === 1 && textOf('测试板.ses').includes('KB测试板'), JSON.stringify(sesMeta.placements))
+
+  const edaIndexMeta = store.fileDetail(dataset.id, filesByName.get('测试板.eprj3').path).file.meta.pcb || {}
+  check('立创EDA 工程索引读取板/原理图/图纸', Array.isArray(edaIndexMeta.boards) && edaIndexMeta.boards.includes('KB主控板') && edaIndexMeta.schematics.includes('KB主图') && edaIndexMeta.pcbs.includes('KB电路板'), JSON.stringify(edaIndexMeta))
+  const edaContainerMeta = store.fileDetail(dataset.id, filesByName.get('测试板.epcb2').path).file.meta.pcb || {}
+  check('立创EDA 容器读取器件与网络', edaContainerMeta.componentCount === 1 && edaContainerMeta.components[0].ref === 'R1' && edaContainerMeta.components[0].value === '10k' && edaContainerMeta.nets.includes('GND') && textOf('测试板.epcb2').includes('KB立创板'), JSON.stringify(edaContainerMeta.components))
+  const brdMeta = store.fileDetail(dataset.id, filesByName.get('测试板.brd').path).file.meta.pcb || {}
+  check('Eagle 板图读取器件与信号', Array.isArray(brdMeta.components) && brdMeta.components.some((item) => item.ref === 'R1') && brdMeta.signals.includes('GND') && brdMeta.signals.includes('VIN'))
+  check('PCB 网表与二进制工程入索引', textOf('测试板.net').includes('KB_NET_MARKER') && filesByName.has('测试板.net'))
+  const altFile = store.fileDetail(dataset.id, filesByName.get('旧工程.PcbDoc').path).file
+  check('二进制 PCB 工程以低置信度提取可读字符串', altFile.confidence === 'low' && textOf('旧工程.PcbDoc').includes('KB_BINARY_MARKER') && textOf('旧工程.PcbDoc').includes('KB_WIDE_TEXT') && altFile.note.includes('二进制'), altFile.note)
+
+  section('PLC / CNC 程序格式')
+  const plcFile = store.fileDetail(dataset.id, filesByName.get('输送线.plc').path)
+  const plcMeta = plcFile.file.meta.program || {}
+  check('PLC 项目读取 IO/软元件/支路/场景', plcMeta.ioCount === 2 && plcMeta.tagCount === 2 && plcMeta.rungCount === 1 && plcMeta.scenarioCount === 1 && plcMeta.controller.includes('FX5U'), JSON.stringify({ io: plcMeta.ioCount, tag: plcMeta.tagCount, rung: plcMeta.rungCount }))
+  check('PLC 项目读取中文名称与注释', textOf('输送线.plc').includes('启动按钮') && textOf('输送线.plc').includes('启动自锁') && textOf('输送线.plc').includes('KB_ASSUME_1') && textOf('输送线.plc').includes('延时'))
+  check('PLC 项目可按 IO 名称检索', store.search({ ids: [dataset.id], query: '启动按钮', topK: 8 }).hits.some((hit) => hit.name === '输送线.plc'))
+  const stMeta = store.fileDetail(dataset.id, filesByName.get('输送线.st').path).file.meta.program || {}
+  check('ST 读取程序块与变量声明', stMeta.varCount >= 3 && stMeta.varNames.includes('X0') && textOf('输送线.st').includes('KB_Conveyor') && textOf('输送线.st').includes('输送电机'), JSON.stringify({ vars: stMeta.varNames, count: stMeta.varCount }))
+  const ilMeta = store.fileDetail(dataset.id, filesByName.get('输送线.il').path).file.meta.program || {}
+  check('IL 读取指令分布', ilMeta.instructionCounts && ilMeta.instructionCounts.LD >= 1 && ilMeta.instructionCounts.OUT >= 1 && textOf('输送线.il').includes('OUT Y0'), JSON.stringify(ilMeta.instructionCounts))
+
+  const ncMeta = store.fileDetail(dataset.id, filesByName.get('程序.nc').path).file.meta.program || {}
+  check('CNC G 代码读取程序号/刀具/转速/进给', ncMeta.programNumber === '0101' && ncMeta.tools.includes('T1') && ncMeta.spindleSpeeds.includes('12000') && ncMeta.feedRates.includes('300'), JSON.stringify({ number: ncMeta.programNumber, tools: ncMeta.tools, s: ncMeta.spindleSpeeds, f: ncMeta.feedRates }))
+  check('CNC G 代码读取坐标模式/循环/G 代码', ncMeta.workOffsets.includes('G54') && ncMeta.cycles.includes('G81') && ncMeta.coordinateMode === 'absolute' && ncMeta.unitsCode === 'mm' && ncMeta.gCodeCounts.G2 >= 1, JSON.stringify({ work: ncMeta.workOffsets, cycles: ncMeta.cycles, mode: ncMeta.coordinateMode }))
+  check('CNC G 代码正文可检索', textOf('程序.nc').includes('KB_PART') && store.search({ ids: [dataset.id], query: 'KB_PART', topK: 6 }).hits.some((hit) => hit.name === '程序.nc'))
+  const mpfMeta = store.fileDetail(dataset.id, filesByName.get('程序.mpf').path).file.meta.program || {}
+  check('Sinumerik MPF 读取程序名/注释/刀具', mpfMeta.programName === 'KB_MAIN' && textOf('程序.mpf').includes('KB_MPF_COMMENT') && mpfMeta.tools.includes('T1') && mpfMeta.unitsCode === 'mm', JSON.stringify({ name: mpfMeta.programName, tools: mpfMeta.tools }))
+  const aptMeta = store.fileDetail(dataset.id, filesByName.get('程序.apt').path).file.meta.program || {}
+  check('APT 刀位数据读取关键词统计', aptMeta.keywordCounts && aptMeta.keywordCounts.GOTO >= 1 && aptMeta.keywordCounts.GODLTA >= 1 && textOf('程序.apt').includes('KB_APT_PART'), JSON.stringify(aptMeta.keywordCounts))
+
+  const l5xMeta = store.fileDetail(dataset.id, filesByName.get('标签.l5x').path).file.meta.program || {}
+  check('Rockwell L5X 读取控制器/程序/例程/标签', Array.isArray(l5xMeta.controllers) && l5xMeta.controllers.includes('KB_Controller') && l5xMeta.programs.includes('MainProgram') && l5xMeta.routines.includes('MainRoutine') && l5xMeta.tags.includes('Motor_Start') && textOf('标签.l5x').includes('启动电机'), JSON.stringify({ c: l5xMeta.controllers, p: l5xMeta.programs, t: l5xMeta.tags }))
+
+  const aiHostModule = require(path.join(repoRoot, 'plugins/planb/planb-knowledge-base/host/ai.js'))
+  check('AI 格式族识别 PCB / PLC / CNC', aiHostModule.formatFamilyOf({ ext: 'kicad_pcb' }) === 'pcb' && aiHostModule.formatFamilyOf({ ext: 'plc' }) === 'plc' && aiHostModule.formatFamilyOf({ ext: 'nc' }) === 'cnc' && aiHostModule.formatFamilyOf({ ext: 'docx' }) === 'document')
+  const pcbAiPrompt = aiHostModule.buildMessages({ name: '测试板.kicad_pcb', rel: '测试板.kicad_pcb', ext: 'kicad_pcb', kind: 'drawing', meta: pcbMeta, text: textOf('测试板.kicad_pcb') }).prompt
+  check('AI 使用 PCB 专用格式提示', pcbAiPrompt.includes('PCB / 电子设计工程文件') && pcbAiPrompt.includes('KiCad'))
 
   section('DWG 关联与文件清单工具')
   const dwgChunks = chunksOf('顶盖.dwg')

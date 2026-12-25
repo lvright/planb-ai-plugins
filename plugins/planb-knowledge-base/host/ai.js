@@ -7,7 +7,7 @@
  * 普通图片、截图、图标与网页素材会被归为非制造资料，避免被文件名或 OCR 关键词误判成零件图。
  */
 
-const AI_PROMPT_VERSION = 2
+const AI_PROMPT_VERSION = 3
 const MAX_CONTEXT_CHARS = 9000
 const MAX_AI_CHUNKS = 8
 const MAX_CHUNK_CHARS = 900
@@ -26,12 +26,17 @@ const FEATURE_LABELS = {
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
 const MODEL_EXTENSIONS = new Set(['step', 'stp', 'iges', 'igs', 'stl'])
 const DRAWING_EXTENSIONS = new Set(['dxf', 'dwg', 'svg'])
+let engineeringModule = null
+try { engineeringModule = require('./engineering') } catch { engineeringModule = null }
 
 const FORMAT_GUIDES = {
   drawing2d: '这是二维工程图/图纸。请按标题栏、文字、尺寸标注、孔位与图层信息整理：documentType 写具体图纸类型（零件图/装配图/钣金图/加工图/非制造图纸等）；product、drawingNo、parts、materials、dimensions 优先从标题栏与图纸文字中抽取；chunks 建议围绕图纸概览、标题栏、尺寸与公差、技术要求、工艺路线、待确认项来分，但只输出原文有依据的类别。如果它实际是普通截图、海报或非制造图纸，isManufacturing 必须为 false。',
   model3d: '这是三维模型（STEP/IGES/STL）。输入可能包含 OCP/OCCT 读取的真实几何统计（外包尺寸、体积、表面积、实体/壳/面/边数量、曲面类型与孔候选）以及几何规则识别的加工特征清单（孔、口袋/槽、台阶、通道、倒角、圆角，含直径/深度/外廓/置信度），也可能只有文件头与实体计数。依据实际提供的数字和特征清单归纳模型类型、零件/装配关系、加工特征与待确认项；没有给出的信息不要编造。信息不足时把 confidence 设为 low 并在 notes 里说明。chunks 建议围绕模型结构、零件与装配、几何统计、加工特征、制造关注点、待确认项来分。',
   image: '这是图片。如果消息附带了图片，请直接看图片并说明图形是什么（graphicType 写具体类型：零件照片/工程图纸/三维渲染/软件界面截图/Logo/图标/网页配图/手绘草图等，visualSummary 描述画面主体、视角、结构、可见文字与用途），并结合 OCR 文本、文件名与路径判断。软件界面/ERP 截图、网页截图、Logo、图标、照片、演示配图等一律 isManufacturing=false，documentType 写明具体是什么图片，product、drawingNo、parts、materials、dimensions、process、features 必须全部为空；只有图片或 OCR 明确出现工程图纸标题栏、图号、材料、尺寸公差、技术要求等制造特征时，才 isManufacturing=true 并抽取字段。普通图片的 chunks 只做内容主题、图片类型或画面描述的简短分段，不要输出制造工艺类内容。没有附带图片时只能依据 OCR 文本与路径，不能假装看懂了图像内容。',
   pdf: '这是 PDF。如果消息附带 PDF 首页图像，请结合页面图像说明版面和图形是什么（graphicType 与 visualSummary），再结合文本层/OCR 判断是工程图纸、扫描图纸、工艺文件、BOM 还是普通文档；不要把普通说明文档硬套成制造图纸。没有附带图像时只依据文本层/OCR。',
+  pcb: '这是 PCB / 电子设计工程文件（KiCad、立创EDA、Gerber、Excellon 钻孔、网表、叠层或工程设置）。请按工程名/板名、板层与叠层、板框尺寸、板厚、器件位号与型号、封装、网络、走线/过孔统计、设计规则来整理。documentType 写具体类型（如 KiCad PCB 版图 / 原理图 / Gerber 光绘 / Excellon 钻孔 / Gerber 作业单 / 网表）；product 写板名或工程名，不要把位号当产品；parts 可列器件位号；materials 可写基材/阻焊/表面处理等原文出现的材料；dimensions 写板框尺寸、板厚、线宽线距等；features 写层数、网络、关键器件、接口或钻孔统计。没有数据的层叠/工艺/DRC 结论不要编造；Gerber/钻孔只有图层统计，不能推断电路功能。',
+  plc: '这是 PLC 项目或 PLC 程序源码（.plc、ST、SCL、IL、LD、FBD、AWL、L5X 等）。请按控制器/项目名、IO 地址与注释、软元件（M/T/C/D）、梯形图支路与输出逻辑、程序块、变量声明、仿真场景/断言来整理。documentType 写具体类型（如 PLC 梯形图项目 / PLC ST 程序 / PLC 指令表）；product 写项目/设备归属（没有就留空）；process 可写动作顺序或工艺步骤；features 写 IO 点数、定时器/计数器、互锁或安全回路线索。不要编造地址或宣称程序已通过验证/可直接下载；这不是实际 PLC 编译或安全验收。',
+  cnc: '这是 CNC 加工程序或刀位文本（G 代码、Sinumerik MPF/SPF、海德汉 .hnc、APT/CL 等）。请按程序名/程序号、单位与坐标模式、工件坐标系、刀具 T、主轴转速 S、进给 F、G/M 代码、钻孔/铣削循环、注释里的工序或图纸信息来整理。documentType 写具体类型（如 CNC G 代码 / Sinumerik 主程序 / APT 刀位数据）；parts 可列刀具；dimensions 可写刀具直径、坐标范围等原文数字；process 写文件注明的工序；features 写刀具/循环/G 代码统计。这是文本统计，不是刀路仿真或上机验证，不得推断没出现的加工结果。',
   document: '这是文档或表格。根据主题、章节、工序、物料或质量要求做语义分段；普通说明、新闻、代码等资料不要硬套制造字段与工艺分段。',
 }
 
@@ -84,6 +89,9 @@ function formatFamilyOf(doc) {
   if (MODEL_EXTENSIONS.has(ext)) return 'model3d'
   if (DRAWING_EXTENSIONS.has(ext)) return 'drawing2d'
   if (ext === 'pdf') return 'pdf'
+  if (engineeringModule && engineeringModule.PCB_FORMATS[ext]) return 'pcb'
+  if (engineeringModule && engineeringModule.PLC_FORMATS[ext]) return 'plc'
+  if (engineeringModule && engineeringModule.CNC_FORMATS[ext]) return 'cnc'
   return 'document'
 }
 
@@ -209,6 +217,21 @@ function buildContext(doc, family) {
     addMeta('工作表', meta.sheets)
     addMeta('缺字形数', meta.missingGlyphs)
   }
+  if (family === 'pcb') {
+    const pcb = meta.pcb && typeof meta.pcb === 'object' ? meta.pcb : {}
+    addMeta('PCB/EDA 格式', pcb.format)
+    addMeta('工程/板名', pcb.title)
+    addMeta('铜层数', pcb.copperLayerCount)
+    addMeta('板厚 mm', pcb.thicknessMm)
+    addMeta('板框 mm', pcb.bboxMm || pcb.sizeMm)
+    addMeta('板层', pcb.copperLayers)
+    addMeta('器件数量', pcb.footprintCount || pcb.componentCount)
+    addMeta('器件摘要', Array.isArray(pcb.components) ? pcb.components.slice(0, 40).map((item) => [item.ref, item.value, item.footprint].filter(Boolean).join(' ')) : '')
+    addMeta('网络', Array.isArray(pcb.nets) ? pcb.nets.slice(0, 60) : '')
+    addMeta('叠层', Array.isArray(pcb.stackup) ? pcb.stackup.slice(0, 20) : '')
+    addMeta('PCB 抽取警告', pcb.warnings)
+  }
+  if (family === 'plc' || family === 'cnc') addMeta('程序摘要', meta.program)
   const recognition = recognitionSummary(doc)
   if (recognition) lines.push('规则抽取候选（可能有误，请依据原文核对）：' + recognition)
   if (meta.ocr && meta.ocr.chars) lines.push('OCR：' + compactText((meta.ocr.engine || 'macOS Vision') + ' 识别 ' + meta.ocr.chars + ' 字', 120))
@@ -236,6 +259,7 @@ function systemPrompt() {
     '4. chunks 是按资料类型组织的语义分段，每段独立可读、可检索；提炼准确信息，不要整段照抄原文；普通图片与非制造文档不要生成制造工艺类分段。',
     '5. 输出固定 JSON 结构：{"isManufacturing": boolean, "documentType": string, "graphicType": string, "visualSummary": string, "summary": string, "product": string, "drawingNo": string, "parts": string[], "materials": string[], "dimensions": string[], "process": string[], "features": string[], "confidence": "high"|"medium"|"low", "notes": string[], "chunks": [{"title": string, "text": string}]}。',
     '6. 有图像输入时：graphicType 写图形/页面主体类型，visualSummary 写画面里实际看到的主体、结构、文字和用途；没有图像输入时这两项留空，不要编造图像内容。',
+    '7. PCB/EDA 工程、PLC 程序与 CNC 加工程序同样属于制造资料，但只能依据给定文本归纳；不要编造层叠、接线、地址、刀路或验证结论。',
   ].join('\n')
 }
 

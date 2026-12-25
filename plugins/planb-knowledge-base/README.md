@@ -27,10 +27,41 @@
 | 图纸 | stl | 三角面片数、ASCII/二进制判定、外包尺寸；**OCP/OCCT 面统计与表面积**（无 OCP 时只用网格统计） |
 | 图纸 | svg | 图内文字、`title/desc`、图幅与 viewBox |
 | 图纸 | dwg | 只读文件头：版本、大小；不解析正文/几何。训练时会自动关联**同名 DXF/PDF**，并在分段里写清「同名可解析文件」 |
+| PCB / EDA | kicad_pcb / kicad_sch / kicad_pro / kicad_sym / kicad_mod / kicad_wks / kicad_dru / kicad_prl | KiCad 8–10 版图/原理图/工程设置/符号库/封装库/图框/规则/本地设置。版图读板厚、铜层与叠层（材料/εr/损耗）、板框 Edge.Cuts 尺寸、网络、器件 BOM（位号/值/封装/层/焊盘/自定义属性）、走线宽度与层分布、过孔钻孔/外径、铺铜区与图面文字；原理图读符号实例、值、封装、库符号、网络标签、层次图纸与文字；工程 JSON 读层设、网络类线宽/间距/过孔与文本变量；符号/封装读名称、描述与引脚/焊盘数 |
+| PCB / EDA | eprj3 / esch2 / epcb2 / epan2 | 立创EDA 专业版：工程索引的工程名、单板、原理图、图纸、PCB 列表；容器记录读文档类型/标题、器件位号/值/封装、网络名、记录类型计数与属性文字（记录可解析率低时标记解析边界） |
+| PCB / EDA | gbr / ger / gtl / gbl / gts / gbs / gto / gbo / gko / gm1 / gm2 / gp1 / gp2 / tl / bl / ts / bs / to / bo / ko / gbrjob | RS-274X 光绘：FileFunction 图层功能/极性/单位/坐标格式、光圈与宏、D01/D02/D03 与区域计数、坐标范围、注释；.gbrjob 作业单读工程名/层数/板厚/尺寸/表面处理、文件列表与 MaterialStackup |
+| PCB / EDA | drl / drill / xln / exc / ncd | Excellon 钻孔：公制/英制、PTH/NPTH 文件类型、刀具孔径与每把刀孔数、槽孔计数 |
+| PCB / EDA | dsn / ses | Specctra：DSN 读分辨率、布线层、网络与引脚、默认线宽/间距、过孔规格；SES 读放置器件、wire/via 计数 |
+| PCB / EDA | net / cvg / ipc2581 | 网表与 IPC-2581 制造数据的原文抽取与标签统计（只做文本检索，不判断电气连通/DRC） |
+| PCB / EDA | brd / sch / lbr | Eagle XML 板图/原理图/元件库：器件 ref、信号网络名与元件列表；非 XML 的同扩展名文件退化为文本/二进制字符串读取 |
+| PCB / EDA | pcbdoc / schdoc / prjpcb / pcb | Altium / PADS / 通用 PCB 二进制工程：**只提取可打印 ASCII / UTF-16 字符串**（器件名、型号、备注），不解析原生对象结构，置信度为低 |
+| PLC | plc | iUniva planb-plc/v1 JSON：项目/控制器/扫描周期、IO 地址与注释、软元件（M/T/C/D）及预设、梯形图支路条件与输出（线圈/SET/RST/TON/TOF/CTU/MOVE/ADD/SUB）、仿真场景与断言、假设/待确认 |
+| PLC | st / scl / il / ld / fbd / awl / plcproj | ST/SCL/IL/LD/FBD/AWL 等源码：程序块名、变量声明（含 AT 地址与初值）、指令分布、注释与原文；.plcproj 工程按文本读取 |
+| PLC | l5x / l5k / rss | Rockwell：L5X 读 Controller/Program/Routine/Tag 名称并保留 XML 文本；L5K 按文本；RSS 为二进制字符串低置信读取 |
+| CNC | nc / ncc / nc1 / cnc / gcode / ngc / tap / gco / eia | G 代码：程序号/名、刀具 T、主轴 S、进给 F、工件坐标系 G54–59、单位 G20/21、坐标模式 G90/91、G0–G3 插补、G73/74/76/81–89 固定循环、M 代码分布、坐标块数与注释 |
+| CNC | mpf / spf / hnc | Sinumerik MPF/SPF 与 Heidenhain HNC：程序名、刀具/转速/进给/坐标块、注释与原文 |
+| CNC | apt / cls / nci / pst / cps | APT 源程序、CL/NCI 刀位数据与后处理器：指令词统计（GOTO/GODLTA/CUTTER/SPINDL/FEDRAT 等）与原文 |
 | 图片 | png / jpg / jpeg / webp / gif / bmp | 文件头尺寸、缩略图与 **macOS Vision OCR 文字**；OCR 结果生成「图片识别文字」分段，可按图里的标题栏、材料、技术要求检索（识别有误差，以原图为准） |
 
 DXF 文本会先按文件声明的代码页解码（老版 AutoCAD/CAXA 的 ANSI_936 中文图纸不再乱码；解码出现大量替换字符时会把置信度降为低并提示另存新版 DXF），再做 CAD 转义清洗：`\U+XXXX`（中文 Unicode 转义）、`%%c/%%d/%%p`、`\P` 换行、
 `{\fSimSun|...;文字}` 字体开关、`\S+0.02^ 0;` 上下偏差、`∅/Ø` 直径符号，都会还原成可读文字后再入索引。
+
+### PCB / EDA 工程格式
+
+PCB / EDA 文件按信息类型单独分块（不套用 DXF 的标题栏/孔位模板）：`PCB / EDA 概况`、`器件清单（BOM）`、`网络清单`、`叠层结构`、`布线统计`、`图面文字` 与 `原理图网络标签` 等；各段带文件名进入同一套 BM25 索引，
+因此可以直接搜 `U1`、`MCU-KB`、`GND`、`F.Cu`、`FR4`、`0.25 mm`、`T2=3.2 mm`、`Via800:400` 这类器件/网络/叠层/钻孔信息。
+
+- KiCad 版图同时兼容 KiCad 8/9 的 `(net 1 "GND")` 与 KiCad 10 焊盘里的 `(net "GND")`；板框尺寸来自 Edge.Cuts 的 line/rect/arc/circle/poly。
+- `.kicad_pro` 只含工程设置与网络类，不含真实走线；`.kicad_sch` 只读文件文本，不代表 ERC 通过；`.kicad_mod/.kicad_sym` 只读名称/描述/引脚或焊盘数。
+- Gerber 坐标范围与图元计数是文本统计；网络、叠层、设计规则等以 KiCad/EDA 原工程和厂商 CAM 为准，不能从 Gerber 反推电路功能或 DRC 结果。
+- 二进制 `.pcbdoc/.schdoc/.prjpcb/.pcb` 仅提取可读字符串（置信度低），不解析原生对象；需要在 Altium/PADS 中查看完整工程。
+- 知识库详情与预览抽屉里的「在右侧打开」会把 `.kicad_pcb/.kicad_sch/.kicad_pro/.eprj3/.esch2/.epcb2` 交给已安装的 PCB 工作台，把 `.plc/.plcproj` 交给 PLC 工作台。
+
+### PLC 与 CNC 程序格式
+
+- `.plc` 是 iUniva 的 planb-plc/v1 项目 JSON：IO 清单、内部软元件、梯形图支路（条件树与输出）、仿真场景/断言、假设/待确认都进入检索。ST/SCL/IL 等源码抽取程序块、变量声明与指令统计后保留原文。
+- G 代码按文本统计程序号、T/S/F、G54–59、G20/21、G90/91、G0–G3、固定循环与 M 代码；MPF/SPF/HNC 与 APT/CL 特殊格式走各自的语言提示与统计。统计不等于程序仿真、刀路验证或上机签核。
+- AI 内容分析为 PCB/EDA、PLC、CNC 分别提供专用提示（格式族），只依据已抽取文本归纳；不会编造网络、地址、刀路或 DRC 结论。
 
 ## 图纸分块
 
@@ -72,6 +103,9 @@ DXF 文本会先按文件声明的代码页解码（老版 AutoCAD/CAXA 的 ANSI
 - 不同格式用不同的提示与输出重点：
   - 二维图纸（DXF/DWG/SVG/PDF）：按标题栏、尺寸与公差、技术要求、工艺路线、待确认项归纳；
   - 三维模型（STEP/IGES/STL）：优先依据 OCP/OCCT 读取的真实几何统计（外包尺寸、体积、表面积、实体/壳/面/边、曲面类型、孔候选）、几何规则识别的加工特征清单（孔/口袋/槽/台阶/通道/倒角/圆角，含直径/深度/外廓）与文件头零件名归纳模型结构、零件/装配关系和待确认项；没有给出的信息不编造；
+  - PCB / EDA（KiCad、立创EDA、Gerber、Excellon、Specctra、网表等）：按工程名/板名、铜层与叠层、板框尺寸、板厚、器件位号与值/封装、网络、走线/过孔统计、设计规则与解析边界归纳；Gerber 只有图元统计时不推断电路功能；
+  - PLC（.plc、ST、SCL、IL、LD、FBD、AWL、L5X 等）：按控制器、IO 与软元件、梯形图支路/输出、程序块、变量声明、场景断言归纳，不宣称已通过 PLC 编译或现场安全验收；
+  - CNC（G 代码、MPF/SPF、HNC、APT/CL 等）：按程序号、坐标模式、T/S/F、G/M 代码、固定循环、刀具/坐标块与注释归纳，不把文本统计当作刀路仿真；
   - 图片：视觉模型结合图像与 OCR 文本说明图形是什么（`graphicType` 图形/页面类型，`visualSummary` 画面主体/结构/文字/用途），并结合文件名与路径判断。软件截图、Logo、图标、照片等会被标记为 `isManufacturing=false`，清空产品/零件/材料/尺寸字段，不生成制造工艺分段；
   - 文档/表格/PDF：按主题、章节、工序、物料和质量要求做语义分段，普通说明文档不硬套制造字段；PDF 首页图像可让模型描述页面版式与图形主体。
 - 模型输出统一的 JSON 结果写入 `meta.ai`（含 `graphicType`、`visualSummary`），并生成独立的「AI 资料解析 / AI 分段」（`part: ai`）进入 BM25 索引；识别结果会与规则抽取合并，图片被判定为非制造资料时还会跳过「同目录相关图纸」和工艺图谱。预览抽屉会显示图形类型、画面描述与内容摘要。
@@ -95,7 +129,7 @@ DXF 文本会先按文件声明的代码页解码（老版 AutoCAD/CAXA 的 ANSI
 - 图谱默认「精简视图」只显示 产品 / 零件 / 图纸 / 材料 / BOM 五类，工艺、特征、文档按需打开；关系线默认只看关键关系（`next`/`requires`/`same_as`/`has_feature` 只在选中节点时显示）。
 - 点击节点在画布内弹出详情卡（类型、属性、来源文件、关联节点），不再占用右侧一整栏；支持滚轮缩放、拖拽平移、+/-/重置、搜索高亮与选中聚焦，`Esc` 关闭弹层。
 - 图纸文件在「文件预览」抽屉里**直接内嵌预览图**，和图片一样点开即看：DXF 自动生成矢量图（超大型图纸会截断并标注）、PDF 第一页、图片原图；STL 用抽样三角面片做等轴测着色预览；STEP/IGES 优先用本机 OCP（Python）网格化后按实际几何做着色预览，缺少 OCP 时 STEP 回退到外包尺寸示意并标注；DWG 借用同名 DXF/PDF。三维模型的预览抽屉还会显示「这张图是什么」（模型类型/零件/外形尺寸/特征统计，有 AI 时以 AI 摘要为准）、几何统计和「加工特征清单」表；需要测量/旋转时再用抽屉里的「在右侧打开」进入交互查看器。
-- 所有图纸/图片/PDF 的文件行右侧也提供「在右侧打开图纸预览」按钮；浏览器演示环境没有 App 桥时会自动隐藏。
+- 所有图纸/图片/PDF 的文件行右侧也提供「在右侧打开」按钮；浏览器演示环境没有 App 桥时会自动隐藏。`.kicad_pcb/.kicad_sch/.kicad_pro/.eprj3/.esch2/.epcb2` 交给已安装的 PCB 工作台，`.plc/.plcproj` 交给 PLC 工作台，`.st/.il` 走代码预览（对应插件未安装时会提示未加载）。
 - 「文件预览」抽屉会按分段类型列出全部片段（概况/标题栏/产品与零件/几何/孔位/尺寸/工艺/技术要求/OCR 文字等），可以直接看到训练把信息切成了什么。
 
 ## 检索与问答
@@ -120,13 +154,13 @@ DXF 文本会先按文件声明的代码页解码（老版 AutoCAD/CAXA 的 ANSI
 - 抽取器 / 索引结构升级后，插件激活时会在后台自动补一次增量训练（因为 `extractVersion` 变化会重新抽取）。
 - 训练在后台跑并让出事件循环，页面每 0.9s 轮询 `/kb/api/status` 显示进度（当前文件 + 百分比）；启用 OCR 后图片/扫描 PDF 每张约 2–3 秒。
 - 单文件上限按格式分级：DXF/STEP/IGES 走流式解析可到 256 MB；PDF/Office 需整缓冲上限 24 MB（PDF 单条解压流 32 MB、单份 PDF 解码上限 96 MB，docx/xlsx 单成员解压 64 MB）；
-  DWG/STL 只读文件头上限 256 MB；图片 24 MB。单库最多 12000 文件、最深 10 层。
+  DWG/STL 只读文件头上限 256 MB；图片 24 MB。KiCad/立创EDA/Gerber/Excellon/网表/PLC/CNC 等工程格式按整文件读取，单文件上限 24 MB；单库最多 12000 文件、最深 10 层。
 - 超过上限或超出数量上限的文件不会静默消失：训练日志和「设置 → 上次训练结果」会列出**跳过原因与超大文件名**。
   大图纸建议在 CAD 里另存小体积版本，或按项目拆成多个知识库。
 - 旧版（1.x 单库）的 `.planb-kb/index.json` 会在首次加载时自动迁移成默认知识库。
 - 文件列表支持「批量从知识库移除」：只删索引与分段，**不动磁盘文件**；移除过的路径记进该库的 `excluded`。
 - 文件列表的分组就是资料范围里的真实目录（递归）：可以按目录筛选，也可以「新建分组」——等价于在工作区里建同名文件夹。
-- 文件级操作在「文件预览」抽屉里：重命名（真实改名磁盘文件并同步索引）、打开文件所在位置、在右侧打开图纸预览。
+- 文件级操作在「文件预览」抽屉里：重命名（真实改名磁盘文件并同步索引）、打开文件所在位置、在右侧打开（图纸预览/PCB 工作台/PLC 工作台/代码预览）。
 - 图片与扫描 PDF 在 OCR 可用时读取图内文字；OCR 不可用时如实标注原因，并保留文件名/尺寸/缩略图索引。
 
 ## 渲染层如何拿到数据
@@ -168,7 +202,7 @@ DXF 文本会先按文件声明的代码页解码（老版 AutoCAD/CAXA 的 ANSI
 # 渲染层源码是 JSX，构建成宿主加载的 classic script
 node plugins/planb/planb-knowledge-base/scripts/build-client.mjs
 
-# 宿主半部验收（夹具在临时目录现建，不写仓库；81 项断言，OCR/OCP 不可用时自动跳过对应用例）
+# 宿主半部验收（夹具在临时目录现建，不写仓库；121 项断言，OCR/OCP 不可用时自动跳过对应用例）
 pnpm run verify:knowledge-base
 ```
 
@@ -178,9 +212,10 @@ pnpm run verify:knowledge-base
 - `client/ui.jsx`：图标与基础组件（`Field` 用 `div` 而不是 `label`：字段里常放按钮组，`label` 会把点击转发给内部第一个控件）
 - `host/index.js`：抽取、分块、存储、检索、问答、HTTP 与工具注册（只用标准库）
 - `host/ai.js`：按格式组织提示、解析模型 JSON、合并识别结果与生成 AI 分段
+- `host/engineering.js`：KiCad / 立创EDA / Gerber / Excellon / Specctra 等 PCB/EDA 与 PLC / CNC 程序格式的文本与轻量结构化抽取（格式映射也在这里）
 - `host/model_geometry.js` + `native/model_inspect.py`：探测带 OCP 的 Python 并读取三维真实几何统计；`native/step_features.py`：从 CAD 插件抽出的 STEP/IGES 几何规则加工特征分类逻辑
 - `native/model_preview.py`：STEP/IGES 预览用 OCP 网格采样；`native/ocr_drawings.py`：macOS Vision OCR
-- `benchmark/verify/verify-knowledge-base.mjs`：中文标题栏 DXF / 纯几何切割 DXF / 9 MB 大 DXF / PNG / CID 中文 PDF / OCR 测试图 / 同名 DXF+DWG / STEP/STL/IGES / 工艺卡片 MD 的 81 项端到端验收（含产品/零件/尺寸识别、DXF/PDF/图片/STEP/STL 内嵌预览与真实 STEP 着色、OCP 真实几何统计与 AI 输入、加工特征清单写入 meta/分块/AI 输入、文档文字分块、图片/PDF 文本+图形分析（视觉模型附带图像）、OCR 状态与旧缓存补抽、AI 分格式分析/分段/搜索/缓存、分块长度配置）
+- `benchmark/verify/verify-knowledge-base.mjs`：中文标题栏 DXF / 纯几何切割 DXF / 9 MB 大 DXF / PNG / CID 中文 PDF / OCR 测试图 / 同名 DXF+DWG / STEP/STL/IGES / 工艺卡片 MD 与 21 个 PCB/EDA、PLC/CNC 新格式夹具的 121 项端到端验收（含 KiCad PCB/原理图/工程/封装、Gerber、Excellon、gbrjob、Specctra DSN/SES、立创EDA、Eagle、网表、Altium 二进制、.plc/ST/IL、G 代码/MPF/APT/L5X 与 AI 格式族；另含产品/零件/尺寸识别、DXF/PDF/图片/STEP/STL 内嵌预览与真实 STEP 着色、OCP 真实几何统计与 AI 输入、加工特征清单写入 meta/分块/AI 输入、文档文字分块、图片/PDF 文本+图形分析（视觉模型附带图像）、OCR 状态与旧缓存补抽、AI 分格式分析/分段/搜索/缓存、分块长度配置）
 
 ## 故障排查
 
@@ -203,6 +238,7 @@ pnpm run verify:knowledge-base
 - 图谱是启发式抽取：孔位/折弯/螺纹来自 DXF 实体与文字，BOM 依赖表头别名，工艺依赖工序表/箭头文本；已过滤长句、文档接口路径与版本号等噪声，但真实零件/工艺关系仍需人工核对；不做真实 CAD 几何拓扑、装配约束或公差链。
 - DWG 无法读正文；PDF 优先文本层，无文本层/质量差时回退 macOS Vision OCR（仅 macOS，识别有误差）；图片 OCR 同样依赖 macOS Vision，非 macOS 环境只索引文件名/尺寸/缩略图。
 - 内嵌预览是快速示意：DXF 不展开图块且超大图纸会截断；STL/STEP/IGES 为等轴测着色下的抽样三角面片，不保证完整网格、透明/隐藏线或装配树；STEP/IGES 需要本机 Python 装有 OCP，缺少 OCP 时 STEP 只画外包尺寸示意，精确测量/旋转请用右侧交互查看器或原 CAD；DWG 预览依赖同名 DXF/PDF。
+- PCB/EDA 与 PLC/CNC 是文件文本规则抽取，不是 EDA/CAM/PLC 引擎：不做原理图 ERC、PCB DRC、信号完整性、刀路仿真或 PLC 编译验证；二进制 .pcbdoc/.schdoc/.prjpcb/.pcb/.rss 只提取可读字符串（置信度低）；Gerber/钻孔只做图层与图元统计。关键数值、层叠、地址与安全回路以原工程与对应专业软件为准。
 - 三维模型的 OCP 几何统计包含真实外包尺寸、体积、表面积、拓扑数量和圆柱面孔候选；加工特征清单复用 CAD 插件的几何规则分类（孔/口袋/台阶/通道/倒角/圆角，MFCAD++ 评测口径：fillet/hole/pocket/step 高可信，passage/chamfer 中等），不是机器学习或完整特征树，复杂自由曲面/多实体装配可能漏检或误检，需人工确认；STL 的「体积」对开放网格可能为 0，STL 不跑特征分类。
 - AI 内容分析依赖宿主配置的默认模型，会按文件数量消耗模型调用；模型的文档类型判断与要点抽取属于辅助线索，可能出错，关键图号/尺寸/材料以原文件与规则抽取结果为准。普通图片的 OCR 仍需本机 PyObjC/Vision 可用。
 - 图形视觉分析只覆盖图片与 PDF 首页（PDF 其他页依赖文本层/OCR 与首页推断），需要宿主至少有一个支持视觉且允许发送图片的已配置模型（如通义千问 VL）；没有视觉模型时自动退回文字/OCR 分析。文档（md/docx/xlsx/csv 等）只做文本抽取与 AI 归纳，不读取文档内嵌图片。

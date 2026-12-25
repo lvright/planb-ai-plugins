@@ -28,6 +28,12 @@ const PART_LABELS = {
   meta: '文件信息',
   ai: 'AI 解析',
   features: '加工特征',
+  pcb: 'PCB / EDA 概况',
+  'pcb-parts': 'PCB 器件',
+  'pcb-nets': 'PCB 网络',
+  'pcb-stackup': 'PCB 叠层',
+  'pcb-routing': 'PCB 布线',
+  'pcb-text': 'PCB 文字',
 }
 
 const META_LABELS = {
@@ -181,6 +187,26 @@ export function ChunkDrawer({ open, datasetId, filePath, focusIndex, onClose, mo
     }
     const ocrField = ocrMetaField(file.meta)
     if (ocrField.length) rows.push(ocrField)
+    const pcb = file.meta.pcb
+    if (pcb && typeof pcb === 'object') {
+      if (pcb.format) rows.push(['工程格式', pcb.format])
+      if (pcb.title) rows.push(['工程 / 板名', pcb.title])
+      if (pcb.copperLayerCount) rows.push(['铜层数', String(pcb.copperLayerCount)])
+      if (pcb.thicknessMm !== undefined && pcb.thicknessMm !== null) rows.push(['板厚', pcb.thicknessMm + ' mm'])
+      if (Array.isArray(pcb.bboxMm)) rows.push(['板框尺寸', pcb.bboxMm.join(' × ') + ' mm'])
+      if (pcb.footprintCount !== undefined) rows.push(['器件数', String(pcb.footprintCount)])
+      if (pcb.netCount !== undefined) rows.push(['网络数', String(pcb.netCount)])
+      if (pcb.holeCount !== undefined) rows.push(['钻孔数', String(pcb.holeCount)])
+    }
+    const program = file.meta.program
+    if (program && typeof program === 'object') {
+      if (program.language) rows.push(['语言 / 格式', program.language])
+      if (program.programName) rows.push(['程序名', program.programName])
+      if (program.controller) rows.push(['控制器', program.controller])
+      if (Array.isArray(program.tools) && program.tools.length) rows.push(['刀具', program.tools.slice(0, 30).join('、')])
+      if (Array.isArray(program.workOffsets) && program.workOffsets.length) rows.push(['工件坐标系', program.workOffsets.join('、')])
+      if (program.ioCount !== undefined) rows.push(['IO 点', String(program.ioCount)])
+    }
     for (const [key, value] of Object.entries(file.meta)) {
       if (key === 'entities') {
         const text = formatMeta('entities', value)

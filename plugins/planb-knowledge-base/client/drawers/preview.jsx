@@ -5,6 +5,16 @@ import { ocrMetaField } from '../ocr-state.js'
 
 /** 可以交给 App 右侧查看器的文件类型；DWG 依赖宿主的同名 DXF/PDF 关联能力。 */
 const PREVIEWABLE = new Set(['dxf', 'dwg', 'step', 'stp', 'iges', 'igs', 'stl', 'svg', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
+/** 由 App 里已安装的 PCB / PLC / 代码查看器接手的类型（知识库不生成内嵌图）。 */
+const APP_PREVIEWABLE = new Set(['plc', 'plcproj', 'kicad_pro', 'kicad_pcb', 'kicad_sch', 'eprj3', 'esch2', 'epcb2', 'st', 'il'])
+
+function appPreviewLabel(ext) {
+  if (ext === 'pdf') return 'PDF 预览'
+  if (ext === 'plc' || ext === 'plcproj') return 'PLC 工作台'
+  if (['kicad_pro', 'kicad_pcb', 'kicad_sch', 'eprj3', 'esch2', 'epcb2'].includes(ext)) return 'PCB 工作台'
+  if (ext === 'st' || ext === 'il') return '代码预览'
+  return '图纸预览'
+}
 
 const PART_LABELS = {
   overview: '图纸概况',
@@ -31,6 +41,12 @@ const PART_LABELS = {
   meta: '文件信息',
   ai: 'AI 解析',
   features: '加工特征',
+  pcb: 'PCB / EDA 概况',
+  'pcb-parts': 'PCB 器件',
+  'pcb-nets': 'PCB 网络',
+  'pcb-stackup': 'PCB 叠层',
+  'pcb-routing': 'PCB 布线',
+  'pcb-text': 'PCB 文字',
 }
 
 const FEATURE_LABELS = { hole: '孔', pocket: '口袋/槽', step: '台阶', passage: '通道', chamfer: '倒角', fillet: '圆角' }
@@ -192,6 +208,37 @@ export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, on
       const ocrField = ocrMetaField(meta, true)
       if (ocrField.length) push(ocrField[0], ocrField[1])
     }
+    if (meta.pcb && typeof meta.pcb === 'object') {
+      const pcb = meta.pcb
+      if (pcb.format) push('工程格式', pcb.format)
+      if (pcb.title) push('工程 / 板名', pcb.title)
+      if (pcb.copperLayerCount) push('铜层数', pcb.copperLayerCount)
+      if (pcb.thicknessMm !== undefined && pcb.thicknessMm !== null) push('板厚', pcb.thicknessMm + ' mm')
+      if (Array.isArray(pcb.bboxMm)) push('板框尺寸', pcb.bboxMm.join(' × ') + ' mm')
+      else if (pcb.sizeMm) push('板框尺寸', pcb.sizeMm)
+      if (pcb.footprintCount !== undefined) push('器件数', pcb.footprintCount)
+      else if (pcb.componentCount !== undefined) push('器件数', pcb.componentCount)
+      if (pcb.netCount !== undefined) push('网络数', pcb.netCount)
+      if (pcb.padCount !== undefined) push('焊盘数', pcb.padCount)
+      if (pcb.segmentCount !== undefined) push('走线段数', pcb.segmentCount)
+      if (pcb.viaCount !== undefined) push('过孔数', pcb.viaCount)
+      if (pcb.holeCount !== undefined) push('钻孔数', pcb.holeCount)
+      if (pcb.layerCount !== undefined && !pcb.copperLayerCount) push('层数', pcb.layerCount)
+    }
+    if (meta.program && typeof meta.program === 'object') {
+      const program = meta.program
+      if (program.category) push('程序类别', program.category === 'plc' ? 'PLC' : 'CNC')
+      if (program.language) push('语言 / 格式', program.language)
+      if (program.programName) push('程序名', program.programName)
+      if (program.programNumber) push('程序号', program.programNumber)
+      if (program.controller) push('控制器', program.controller)
+      if (Array.isArray(program.tools) && program.tools.length) push('刀具', program.tools.slice(0, 30).join('、'))
+      if (Array.isArray(program.workOffsets) && program.workOffsets.length) push('工件坐标系', program.workOffsets.join('、'))
+      if (Array.isArray(program.feedRates) && program.feedRates.length) push('进给 F', program.feedRates.slice(0, 20).join('、'))
+      if (Array.isArray(program.spindleSpeeds) && program.spindleSpeeds.length) push('主轴转速 S', program.spindleSpeeds.slice(0, 20).join('、'))
+      if (program.ioCount !== undefined) push('IO 点', program.ioCount)
+      if (program.rungCount !== undefined) push('梯形图支路', program.rungCount)
+    }
     return out
   }, [file])
 
@@ -268,9 +315,9 @@ export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, on
               {file ? file.ext.toUpperCase() + ' · ' + formatBytes(file.size) : ''}
             </span>
             <span className="fkb-row">
-              {file && PREVIEWABLE.has(file.ext) && appPreviewSupported() ? (
+              {file && (PREVIEWABLE.has(file.ext) || APP_PREVIEWABLE.has(file.ext)) && appPreviewSupported() ? (
                 <Button variant="primary" icon="eye" onClick={openPreviewInApp} disabled={openingPreview || !file.abs}>
-                  {openingPreview ? '打开中…' : file.ext === 'pdf' ? 'PDF 预览' : file.kind === 'image' ? '图片预览' : '图纸预览'}
+                  {openingPreview ? '打开中…' : file.kind === 'image' ? '图片预览' : appPreviewLabel(file.ext)}
                 </Button>
               ) : null}
               <Button icon="external" onClick={reveal} disabled={!file || !file.abs}>打开所在位置</Button>
@@ -414,12 +461,12 @@ export function PreviewDrawer({ open, datasetId, filePath, onClose, onNotify, on
               </div>
             ) : null}
 
-            {file && PREVIEWABLE.has(file.ext) && appPreviewSupported() ? (
+            {file && (PREVIEWABLE.has(file.ext) || APP_PREVIEWABLE.has(file.ext)) && appPreviewSupported() ? (
               <div className="fkb-pv-previewbar">
                 <Button variant="primary" icon="eye" onClick={openPreviewInApp} disabled={openingPreview || !file.abs}>
-                  {openingPreview ? '打开中…' : '在右侧打开图纸预览'}
+                  {openingPreview ? '打开中…' : '在右侧打开' + appPreviewLabel(file.ext)}
                 </Button>
-                <span className="fkb-muted">交给 App 自带查看器：DXF 可交互、STEP/STL 可旋转、PDF 分页、图片可放大；DWG 依赖同名 DXF/PDF。</span>
+                <span className="fkb-muted">交给 App 自带查看器：DXF 可交互、STEP/STL 可旋转、PDF 分页、图片可放大；DWG 依赖同名 DXF/PDF，PCB/PLC 工程由对应插件的工作台打开。</span>
               </div>
             ) : null}
 

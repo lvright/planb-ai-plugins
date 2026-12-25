@@ -2374,7 +2374,13 @@ var __KB_ENTRY = (() => {
     interpret: "图纸类型",
     meta: "文件信息",
     ai: "AI 解析",
-    features: "加工特征"
+    features: "加工特征",
+    pcb: "PCB / EDA 概况",
+    "pcb-parts": "PCB 器件",
+    "pcb-nets": "PCB 网络",
+    "pcb-stackup": "PCB 叠层",
+    "pcb-routing": "PCB 布线",
+    "pcb-text": "PCB 文字"
   };
   var META_LABELS = {
     units: "单位",
@@ -2514,6 +2520,26 @@ var __KB_ENTRY = (() => {
       }
       const ocrField = ocrMetaField(file.meta);
       if (ocrField.length) rows.push(ocrField);
+      const pcb = file.meta.pcb;
+      if (pcb && typeof pcb === "object") {
+        if (pcb.format) rows.push(["工程格式", pcb.format]);
+        if (pcb.title) rows.push(["工程 / 板名", pcb.title]);
+        if (pcb.copperLayerCount) rows.push(["铜层数", String(pcb.copperLayerCount)]);
+        if (pcb.thicknessMm !== void 0 && pcb.thicknessMm !== null) rows.push(["板厚", pcb.thicknessMm + " mm"]);
+        if (Array.isArray(pcb.bboxMm)) rows.push(["板框尺寸", pcb.bboxMm.join(" × ") + " mm"]);
+        if (pcb.footprintCount !== void 0) rows.push(["器件数", String(pcb.footprintCount)]);
+        if (pcb.netCount !== void 0) rows.push(["网络数", String(pcb.netCount)]);
+        if (pcb.holeCount !== void 0) rows.push(["钻孔数", String(pcb.holeCount)]);
+      }
+      const program = file.meta.program;
+      if (program && typeof program === "object") {
+        if (program.language) rows.push(["语言 / 格式", program.language]);
+        if (program.programName) rows.push(["程序名", program.programName]);
+        if (program.controller) rows.push(["控制器", program.controller]);
+        if (Array.isArray(program.tools) && program.tools.length) rows.push(["刀具", program.tools.slice(0, 30).join("、")]);
+        if (Array.isArray(program.workOffsets) && program.workOffsets.length) rows.push(["工件坐标系", program.workOffsets.join("、")]);
+        if (program.ioCount !== void 0) rows.push(["IO 点", String(program.ioCount)]);
+      }
       for (const [key, value] of Object.entries(file.meta)) {
         if (key === "entities") {
           const text2 = formatMeta("entities", value);
@@ -2677,6 +2703,14 @@ var __KB_ENTRY = (() => {
   var import_react7 = __toESM(__require("react"));
   var import_jsx_runtime7 = __require("react/jsx-runtime");
   var PREVIEWABLE2 = /* @__PURE__ */ new Set(["dxf", "dwg", "step", "stp", "iges", "igs", "stl", "svg", "pdf", "png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+  var APP_PREVIEWABLE = /* @__PURE__ */ new Set(["plc", "plcproj", "kicad_pro", "kicad_pcb", "kicad_sch", "eprj3", "esch2", "epcb2", "st", "il"]);
+  function appPreviewLabel(ext) {
+    if (ext === "pdf") return "PDF 预览";
+    if (ext === "plc" || ext === "plcproj") return "PLC 工作台";
+    if (["kicad_pro", "kicad_pcb", "kicad_sch", "eprj3", "esch2", "epcb2"].includes(ext)) return "PCB 工作台";
+    if (ext === "st" || ext === "il") return "代码预览";
+    return "图纸预览";
+  }
   var PART_LABELS2 = {
     overview: "图纸概况",
     title: "标题栏",
@@ -2701,7 +2735,13 @@ var __KB_ENTRY = (() => {
     interpret: "图纸类型",
     meta: "文件信息",
     ai: "AI 解析",
-    features: "加工特征"
+    features: "加工特征",
+    pcb: "PCB / EDA 概况",
+    "pcb-parts": "PCB 器件",
+    "pcb-nets": "PCB 网络",
+    "pcb-stackup": "PCB 叠层",
+    "pcb-routing": "PCB 布线",
+    "pcb-text": "PCB 文字"
   };
   var FEATURE_LABELS = { hole: "孔", pocket: "口袋/槽", step: "台阶", passage: "通道", chamfer: "倒角", fillet: "圆角" };
   function featureSizeText(item) {
@@ -2845,6 +2885,37 @@ var __KB_ENTRY = (() => {
         const ocrField = ocrMetaField(meta, true);
         if (ocrField.length) push(ocrField[0], ocrField[1]);
       }
+      if (meta.pcb && typeof meta.pcb === "object") {
+        const pcb = meta.pcb;
+        if (pcb.format) push("工程格式", pcb.format);
+        if (pcb.title) push("工程 / 板名", pcb.title);
+        if (pcb.copperLayerCount) push("铜层数", pcb.copperLayerCount);
+        if (pcb.thicknessMm !== void 0 && pcb.thicknessMm !== null) push("板厚", pcb.thicknessMm + " mm");
+        if (Array.isArray(pcb.bboxMm)) push("板框尺寸", pcb.bboxMm.join(" × ") + " mm");
+        else if (pcb.sizeMm) push("板框尺寸", pcb.sizeMm);
+        if (pcb.footprintCount !== void 0) push("器件数", pcb.footprintCount);
+        else if (pcb.componentCount !== void 0) push("器件数", pcb.componentCount);
+        if (pcb.netCount !== void 0) push("网络数", pcb.netCount);
+        if (pcb.padCount !== void 0) push("焊盘数", pcb.padCount);
+        if (pcb.segmentCount !== void 0) push("走线段数", pcb.segmentCount);
+        if (pcb.viaCount !== void 0) push("过孔数", pcb.viaCount);
+        if (pcb.holeCount !== void 0) push("钻孔数", pcb.holeCount);
+        if (pcb.layerCount !== void 0 && !pcb.copperLayerCount) push("层数", pcb.layerCount);
+      }
+      if (meta.program && typeof meta.program === "object") {
+        const program = meta.program;
+        if (program.category) push("程序类别", program.category === "plc" ? "PLC" : "CNC");
+        if (program.language) push("语言 / 格式", program.language);
+        if (program.programName) push("程序名", program.programName);
+        if (program.programNumber) push("程序号", program.programNumber);
+        if (program.controller) push("控制器", program.controller);
+        if (Array.isArray(program.tools) && program.tools.length) push("刀具", program.tools.slice(0, 30).join("、"));
+        if (Array.isArray(program.workOffsets) && program.workOffsets.length) push("工件坐标系", program.workOffsets.join("、"));
+        if (Array.isArray(program.feedRates) && program.feedRates.length) push("进给 F", program.feedRates.slice(0, 20).join("、"));
+        if (Array.isArray(program.spindleSpeeds) && program.spindleSpeeds.length) push("主轴转速 S", program.spindleSpeeds.slice(0, 20).join("、"));
+        if (program.ioCount !== void 0) push("IO 点", program.ioCount);
+        if (program.rungCount !== void 0) push("梯形图支路", program.rungCount);
+      }
       return out;
     }, [file]);
     const entities = (0, import_react7.useMemo)(() => {
@@ -2911,7 +2982,7 @@ var __KB_ENTRY = (() => {
           footer: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "fkb-muted", children: file ? file.ext.toUpperCase() + " · " + formatBytes(file.size) : "" }),
             /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { className: "fkb-row", children: [
-              file && PREVIEWABLE2.has(file.ext) && appPreviewSupported() ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", icon: "eye", onClick: openPreviewInApp, disabled: openingPreview || !file.abs, children: openingPreview ? "打开中…" : file.ext === "pdf" ? "PDF 预览" : file.kind === "image" ? "图片预览" : "图纸预览" }) : null,
+              file && (PREVIEWABLE2.has(file.ext) || APP_PREVIEWABLE.has(file.ext)) && appPreviewSupported() ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", icon: "eye", onClick: openPreviewInApp, disabled: openingPreview || !file.abs, children: openingPreview ? "打开中…" : file.kind === "image" ? "图片预览" : appPreviewLabel(file.ext) }) : null,
               /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { icon: "external", onClick: reveal, disabled: !file || !file.abs, children: "打开所在位置" }),
               /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
                 Button,
@@ -3067,9 +3138,9 @@ var __KB_ENTRY = (() => {
               ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "fkb-muted", style: { marginTop: 6 }, children: "未识别到孔 / 口袋 / 台阶 / 通道 / 倒角 / 圆角特征。" }),
               Array.isArray(modelGeometry.features) && modelGeometry.features.length > 100 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "fkb-muted", style: { marginTop: 6 }, children: "仅显示前 100 个特征。" }) : null
             ] }) : null,
-            file && PREVIEWABLE2.has(file.ext) && appPreviewSupported() ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "fkb-pv-previewbar", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", icon: "eye", onClick: openPreviewInApp, disabled: openingPreview || !file.abs, children: openingPreview ? "打开中…" : "在右侧打开图纸预览" }),
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "fkb-muted", children: "交给 App 自带查看器：DXF 可交互、STEP/STL 可旋转、PDF 分页、图片可放大；DWG 依赖同名 DXF/PDF。" })
+            file && (PREVIEWABLE2.has(file.ext) || APP_PREVIEWABLE.has(file.ext)) && appPreviewSupported() ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "fkb-pv-previewbar", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", icon: "eye", onClick: openPreviewInApp, disabled: openingPreview || !file.abs, children: openingPreview ? "打开中…" : "在右侧打开" + appPreviewLabel(file.ext) }),
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "fkb-muted", children: "交给 App 自带查看器：DXF 可交互、STEP/STL 可旋转、PDF 分页、图片可放大；DWG 依赖同名 DXF/PDF，PCB/PLC 工程由对应插件的工作台打开。" })
             ] }) : null,
             rows.length ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "fkb-pv-card", children: rows.map(([label, value]) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "fkb-pv-kv", children: [
               /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: label }),
@@ -4018,8 +4089,34 @@ var __KB_ENTRY = (() => {
   // plugins/planb/planb-knowledge-base/client/views/detail.jsx
   var import_jsx_runtime10 = __require("react/jsx-runtime");
   var PAGE_SIZES = [10, 20, 50];
-  var APP_PREVIEW_EXTS = /* @__PURE__ */ new Set(["dxf", "dwg", "step", "stp", "iges", "igs", "stl", "svg", "pdf", "png", "jpg", "jpeg", "webp", "gif", "bmp"]);
-  var BUILD_STAMP = false ? "" : "2026-12-15 10:41";
+  var APP_PREVIEW_EXTS = /* @__PURE__ */ new Set([
+    "dxf",
+    "dwg",
+    "step",
+    "stp",
+    "iges",
+    "igs",
+    "stl",
+    "svg",
+    "pdf",
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "plc",
+    "plcproj",
+    "kicad_pro",
+    "kicad_pcb",
+    "kicad_sch",
+    "eprj3",
+    "esch2",
+    "epcb2",
+    "st",
+    "il"
+  ]);
+  var BUILD_STAMP = false ? "" : "2026-12-25 03:47";
   function pageList(current, total) {
     if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
     const out = [1];
@@ -4383,7 +4480,10 @@ var __KB_ENTRY = (() => {
               stats.docs || 0,
               " 文档 · ",
               stats.drawings || 0,
-              " 图纸 · ",
+              " 图纸",
+              stats.pcbs ? "（含 PCB 工程 " + stats.pcbs + "）" : "",
+              stats.programs ? " · PLC/CNC 程序 " + stats.programs : "",
+              " · ",
               stats.chunks || 0,
               " 分段 · ",
               formatBytes(stats.bytes || 0),

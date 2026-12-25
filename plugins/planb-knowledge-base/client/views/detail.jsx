@@ -10,7 +10,10 @@ import { GraphView } from './graph.jsx'
 
 const PAGE_SIZES = [10, 20, 50]
 /** 可以直接交给 App 右侧查看器的文件类型。 */
-const APP_PREVIEW_EXTS = new Set(['dxf', 'dwg', 'step', 'stp', 'iges', 'igs', 'stl', 'svg', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
+const APP_PREVIEW_EXTS = new Set([
+  'dxf', 'dwg', 'step', 'stp', 'iges', 'igs', 'stl', 'svg', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp',
+  'plc', 'plcproj', 'kicad_pro', 'kicad_pcb', 'kicad_sch', 'eprj3', 'esch2', 'epcb2', 'st', 'il',
+])
 // 由 build-client.mjs 在构建时注入，用来一眼确认页面加载的是哪一版
 const BUILD_STAMP = typeof __KB_BUILD__ === 'undefined' ? '' : __KB_BUILD__
 
@@ -414,7 +417,7 @@ export function DetailView({ datasetId, datasets, workspace, onBack, onNotify, o
             </div>
             <div className="fkb-dhead-sub" title={roots.join('\n')}>
               <span>
-                {stats.files || 0} 文件 · {stats.docs || 0} 文档 · {stats.drawings || 0} 图纸 · {stats.chunks || 0} 分段 · {formatBytes(stats.bytes || 0)}
+                {stats.files || 0} 文件 · {stats.docs || 0} 文档 · {stats.drawings || 0} 图纸{stats.pcbs ? '（含 PCB 工程 ' + stats.pcbs + '）' : ''}{stats.programs ? ' · PLC/CNC 程序 ' + stats.programs : ''} · {stats.chunks || 0} 分段 · {formatBytes(stats.bytes || 0)}
                 {' · '}{roots.length} 个资料范围 · 上次训练 {fromNow(dataset.builtAt)}
               </span>
             </div>

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "planb-knowledge-base",
   "name": "知识库",
-  "version": "2.4.0",
-  "description": "多知识库本地 RAG：文档/图纸/BOM 入索引，文档/表格/PDF 文本层与图片 OCR 文字都分切成段；PDF 与图片可附图像给视觉模型识别图形是什么（图形类型与画面描述）；DXF 深度解析标题栏、图块文字、标注实测值、几何轮廓与孔位；STEP/IGES/STL 通过本机 OCP 读取真实几何统计（外包尺寸、体积、表面积、实体/面/边数量、曲面类型与孔候选），并按几何规则识别加工特征清单（孔/口袋/台阶/通道/倒角/圆角）；可按知识库开关 AI 内容分析，按图纸/三维模型/图片/文档分别识别后再分切存储，普通截图与图标不会被误判为制造资料；自动归纳产品/零件/材料/图号/关键尺寸，按正文与文件名双路检索；图谱精简视图与节点弹层，图纸可在抽屉内直接预览（DXF/PDF/STL 着色网格、STEP/IGES 实际几何网格化），分块查看与带引用的问答测试。",
+  "version": "2.5.0",
+  "description": "多知识库本地 RAG：文档/图纸/BOM 入索引，文档/表格/PDF 文本层与图片 OCR 文字都分切成段；PDF 与图片可附图像给视觉模型识别图形是什么（图形类型与画面描述）；DXF 深度解析标题栏、图块文字、标注实测值、几何轮廓与孔位；STEP/IGES/STL 通过本机 OCP 读取真实几何统计（外包尺寸、体积、表面积、实体/面/边数量、曲面类型与孔候选），并按几何规则识别加工特征清单（孔/口袋/台阶/通道/倒角/圆角）；可按知识库开关 AI 内容分析，按图纸/三维模型/图片/文档分别识别后再分切存储，普通截图与图标不会被误判为制造资料；自动归纳产品/零件/材料/图号/关键尺寸，按正文与文件名双路检索；图谱精简视图与节点弹层，图纸可在抽屉内直接预览（DXF/PDF/STL 着色网格、STEP/IGES 实际几何网格化），分块查看与带引用的问答测试。 新增 KiCad / 立创EDA / Gerber / Excellon / Specctra / IPC-2581 等 PCB 与 EDA 工程格式，以及 PLC（.plc、ST、SCL、IL、LD、FBD、AWL、L5X）和 CNC（G 代码、Sinumerik MPF/SPF、海德汉 HNC、APT/CL 等）程序格式的读取、分节检索与 AI 分析。",
   "author": "iuniva",
   "icon": "database",
   "accent": "sky",
@@ -80,6 +80,8 @@
     "ai-analysis",
     "3d-mesh-preview",
     "step-features",
-    "vision-analysis"
+    "vision-analysis",
+    "pcb-formats",
+    "plc-cnc-formats"
   ]
 }

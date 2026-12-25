@@ -4,7 +4,8 @@
  * iuniva 知识库 —— 宿主半部（main process），多知识库（数据集）版。
  *
  * 管理多个知识库（数据集）的名称、简介、资料范围（可多目录）与分块配置；按类型做
- * 正文/元数据抽取（MD/TXT/CSV/JSON/HTML/DOCX/XLSX/PDF 与 STEP/IGES/DXF/DWG/STL/SVG）；
+ * 正文/元数据抽取（MD/TXT/CSV/JSON/HTML/DOCX/XLSX/PDF、STEP/IGES/DXF/DWG/STL/SVG，以及
+ * KiCad/立创EDA/Gerber/Excellon 等 PCB/EDA 工程与 PLC/CNC 程序格式）；
  * 训练（增量扫描 + 分块）后持久化到 <workspace>/.planb-kb/datasets.json 与
  * data/<id>/index.json；以 BM25（中文二元词 + 拉丁词）跨库检索，可选由宿主模型做
  * 带引用的 RAG 问答；最后通过 loopback HTTP 路由把能力交给渲染层页面，并注册 Agent 工具。
@@ -29,14 +30,16 @@ let aiModule = null
 try { aiModule = require('./ai') } catch { aiModule = null }
 let modelGeometryModule = null
 try { modelGeometryModule = require('./model_geometry') } catch { modelGeometryModule = null }
+let engineeringModule = null
+try { engineeringModule = require('./engineering') } catch { engineeringModule = null }
 
 const PLUGIN_ID = 'planb-knowledge-base'
 const INDEX_DIR = '.planb-kb'
-const INDEX_VERSION = 5
+const INDEX_VERSION = 6
 /** 抽取器 schema 版本；升级后增量训练会重新抽取缓存文件，而不是只复用旧分段。 */
-const EXTRACT_VERSION = 12
+const EXTRACT_VERSION = 13
 /** host 侧构建标记：改完 host.js 必须完全退出应用才生效（宿主不清 require 缓存）。 */
-const HOST_BUILD = '2026-12-15 20:10'
+const HOST_BUILD = '2026-12-25 11:55'
 /** 模型几何/特征 meta 结构版本；升级后增量训练会补算缓存里的三维模型 */
 const MODEL_GEOMETRY_VERSION = 2
 const MAX_FILES = 12000
@@ -74,7 +77,16 @@ const IMAGE_FORMATS = {
 const IMAGE_MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp',
 }
-const KIND_OF = (ext) => (DRAWING_FORMATS[ext] ? 'drawing' : IMAGE_FORMATS[ext] ? 'image' : 'doc')
+// PCB / EDA 工程按图纸检索，PLC / CNC 程序按文档检索；保持既有 kind 取值，避免界面和工具筛选口径分裂。
+const PCB_FORMATS = engineeringModule ? engineeringModule.PCB_FORMATS : {}
+const PLC_FORMATS = engineeringModule ? engineeringModule.PLC_FORMATS : {}
+const CNC_FORMATS = engineeringModule ? engineeringModule.CNC_FORMATS : {}
+const PROGRAM_FORMATS = engineeringModule ? engineeringModule.PROGRAM_FORMATS : {}
+const isPcbExt = (ext) => Boolean(PCB_FORMATS[ext])
+const isProgramExt = (ext) => Boolean(PROGRAM_FORMATS[ext])
+const isSupportedExt = (ext) => Boolean(DOC_FORMATS[ext] || DRAWING_FORMATS[ext] || IMAGE_FORMATS[ext] || PCB_FORMATS[ext] || PROGRAM_FORMATS[ext])
+const formatLabelOf = (ext) => DOC_FORMATS[ext] || DRAWING_FORMATS[ext] || IMAGE_FORMATS[ext] || PCB_FORMATS[ext] || PROGRAM_FORMATS[ext] || ext
+const KIND_OF = (ext) => (DRAWING_FORMATS[ext] || PCB_FORMATS[ext] ? 'drawing' : IMAGE_FORMATS[ext] ? 'image' : 'doc')
 const SKIP_DIRS = new Set([
   'node_modules', '.git', 'dist', 'build', 'out', '.cache', '.next', 'target', '__pycache__',
   INDEX_DIR, '.venv', 'venv', 'Library', '.idea', '.vscode', 'coverage', '.turbo',
@@ -1907,6 +1919,10 @@ function extractImage(absPath, ext) {
 }
 
 function extractFile(absPath, ext) {
+  if (engineeringModule && (PCB_FORMATS[ext] || PROGRAM_FORMATS[ext])) {
+    const engineering = engineeringModule.extract(absPath, ext)
+    if (engineering) return engineering
+  }
   if (IMAGE_FORMATS[ext]) return extractImage(absPath, ext)
   if (DOC_FORMATS[ext]) {
     if (ext === 'docx') return extractDocx(absPath)
@@ -1984,6 +2000,7 @@ function labelOf(key) {
 function recognitionChunks(doc) {
   const recognition = doc.meta && doc.meta.recognition
   if (!recognition) return []
+  if (isPcbExt(doc.ext)) return []
   if (recognition.isManufacturing === false) return []
   // 只给图纸/图片/PDF 生成产品识别分段；普通文档（README/HTML/JSON）可能被文件名误识别，不进入检索
   const visualDoc = doc.kind === 'drawing' || doc.kind === 'image' || doc.ext === 'pdf'
@@ -2102,7 +2119,7 @@ function buildDrawingChunks(doc, options = {}) {
   const geometry = meta.geometry || {}
   const groups = meta.textGroups || {}
   const chunks = []
-  const format = DRAWING_FORMATS[doc.ext] || doc.ext
+  const format = formatLabelOf(doc.ext)
   const push = (suffix, lines, part) => {
     const text = lines.filter((line) => line !== undefined && line !== null && String(line).trim()).join('\n')
     if (text.trim()) chunks.push({ title: doc.name + ' · ' + suffix, text, part })
@@ -2369,6 +2386,65 @@ function modelGeometryNeedsRefresh(doc) {
   return !(geometry && typeof geometry === 'object' && geometry.engine && geometry.version === MODEL_GEOMETRY_VERSION)
 }
 
+/** PCB/EDA 工程文本按二级标题分节：器件、网络、叠层、布线分别入不同分段，方便定位。 */
+function splitEngineeringSections(text) {
+  const sections = []
+  let current = null
+  for (const line of String(text || '').split('\n')) {
+    if (line.startsWith('## ')) {
+      if (current) sections.push(current)
+      current = { heading: line.slice(3).trim(), lines: [line] }
+    } else {
+      if (!current) current = { heading: '', lines: [] }
+      current.lines.push(line)
+    }
+  }
+  if (current) sections.push(current)
+  return sections.map((item) => ({ heading: item.heading, text: item.lines.join('\n').trim() })).filter((item) => item.text)
+}
+
+function pcbSectionPart(heading) {
+  const name = String(heading || '')
+  if (/解析边界/.test(name)) return 'boundary'
+  if (/器件|器件清单|BOM|符号清单|封装/.test(name)) return 'pcb-parts'
+  if (/网络|标签|信号/.test(name)) return 'pcb-nets'
+  if (/叠层/.test(name)) return 'pcb-stackup'
+  if (/布线|走线|过孔|板框/.test(name)) return 'pcb-routing'
+  if (/文字|丝印/.test(name)) return 'pcb-text'
+  return 'pcb'
+}
+
+function buildPcbChunks(doc, options = {}) {
+  const meta = doc.meta || {}
+  const bounds = chunkBoundsOf(options)
+  const chunks = []
+  const overview = ['## 工程文件概况', '- 文件：' + doc.rel, '- 格式：' + formatLabelOf(doc.ext)]
+  if (meta.schema) overview.push('- Schema：' + meta.schema)
+  if (meta.version) overview.push('- 版本：' + meta.version)
+  if (meta.units) overview.push('- 单位：' + meta.units)
+  if (meta.sizeMm) overview.push('- 外包尺寸：' + meta.sizeMm)
+  chunks.push({ title: doc.name + ' · 工程文件概况', text: overview.join('\n'), part: 'pcb' })
+  const sections = splitEngineeringSections(doc.text)
+  for (const section of sections) {
+    const part = pcbSectionPart(section.heading)
+    const pieces = chunkText(section.text, bounds.size, bounds.overlap)
+    pieces.forEach((piece, index) => {
+      chunks.push({
+        title: doc.name + ' · ' + (section.heading || '工程文字') + (pieces.length > 1 ? ' ' + (index + 1) : ''),
+        text: piece,
+        part,
+      })
+    })
+  }
+  if (!sections.length) {
+    chunkText(doc.text || '', bounds.size, bounds.overlap).forEach((piece, index) => {
+      chunks.push({ title: doc.name + ' · 工程文字' + (index ? ' ' + (index + 1) : ''), text: piece, part: 'pcb' })
+    })
+  }
+  chunks.push(...aiChunkList(doc))
+  return chunks
+}
+
 function buildChunks(doc, options = {}) {
   const chunks = []
   if (doc.kind === 'image') {
@@ -2409,12 +2485,13 @@ function buildChunks(doc, options = {}) {
     chunks.push(...aiChunkList(doc))
     return chunks
   }
+  if (isPcbExt(doc.ext)) return buildPcbChunks(doc, options)
   if (doc.kind === 'drawing') return buildDrawingChunks(doc, options)
   const meta = doc.meta || {}
   const documentBounds = chunkBoundsOf(options)
   const pieces = chunkText(doc.text || '', documentBounds.size, documentBounds.overlap)
   if (!pieces.length) {
-    chunks.push({ title: doc.name, text: doc.rel + '（' + (DOC_FORMATS[doc.ext] || doc.ext) + '，无可抽取正文）', part: 'meta' })
+    chunks.push({ title: doc.name, text: doc.rel + '（' + formatLabelOf(doc.ext) + '，无可抽取正文）', part: 'meta' })
   } else {
     pieces.forEach((piece, index) => {
       chunks.push({ title: index === 0 ? doc.name : doc.name + ' #' + (index + 1), text: piece, part: 'text' })
@@ -2451,7 +2528,7 @@ function emptySkippedReasons() {
 }
 
 function emptyStats() {
-  return { files: 0, docs: 0, drawings: 0, chunks: 0, bytes: 0, skipped: 0, lowConfidence: 0, skippedReasons: emptySkippedReasons(), skippedLarge: [] }
+  return { files: 0, docs: 0, drawings: 0, images: 0, pcbs: 0, programs: 0, chunks: 0, bytes: 0, skipped: 0, lowConfidence: 0, skippedReasons: emptySkippedReasons(), skippedLarge: [] }
 }
 
 /** 由 docs 反算统计：训练与「从知识库移除」共用同一套口径，避免两个数字打架。 */
@@ -2461,6 +2538,8 @@ function statsOfDocs(docs, extra = {}) {
     docs: docs.filter((doc) => doc.kind === 'doc').length,
     drawings: docs.filter((doc) => doc.kind === 'drawing').length,
     images: docs.filter((doc) => doc.kind === 'image').length,
+    pcbs: docs.filter((doc) => isPcbExt(doc.ext)).length,
+    programs: docs.filter((doc) => isProgramExt(doc.ext)).length,
     chunks: docs.reduce((sum, doc) => sum + (doc.chunks || []).length, 0),
     bytes: docs.reduce((sum, doc) => sum + (doc.size || 0), 0),
     skipped: Number(extra.skipped) || 0,
@@ -2575,7 +2654,7 @@ function walkRoots(roots, wsRoot) {
       }
       if (!entry.isFile()) continue
       const ext = path.extname(entry.name).normalize('NFKC').slice(1).toLowerCase()
-      if (!DOC_FORMATS[ext] && !DRAWING_FORMATS[ext] && !IMAGE_FORMATS[ext]) {
+      if (!isSupportedExt(ext)) {
         skipped += 1
         skippedReasons.unsupported += 1
         continue
@@ -2594,7 +2673,7 @@ function walkRoots(roots, wsRoot) {
       visit(abs, 0)
     } else {
       const ext = path.extname(abs).normalize('NFKC').slice(1).toLowerCase()
-      if (DOC_FORMATS[ext] || DRAWING_FORMATS[ext] || IMAGE_FORMATS[ext]) addFile(abs, ext, stat)
+      if (isSupportedExt(ext)) addFile(abs, ext, stat)
       else { skipped += 1; skippedReasons.unsupported += 1 }
     }
   }
@@ -3401,7 +3480,7 @@ function createStore(ctx) {
             kind,
             size: file.size,
             mtime: file.mtime,
-            extractor: (DRAWING_FORMATS[file.ext] || IMAGE_FORMATS[file.ext] || DOC_FORMATS[file.ext] || file.ext) + ' 抽取器',
+            extractor: formatLabelOf(file.ext) + ' 抽取器',
             confidence: extracted.confidence || 'medium',
             note: extracted.note || '',
             meta: extracted.meta || {},
@@ -3409,7 +3488,7 @@ function createStore(ctx) {
             chunks: [],
             extractVersion: EXTRACT_VERSION,
           }
-          if (recognizeModule && typeof recognizeModule.buildRecognition === 'function') {
+          if (recognizeModule && typeof recognizeModule.buildRecognition === 'function' && !isPcbExt(doc.ext)) {
             try {
               doc.meta = Object.assign({}, doc.meta, {
                 recognition: recognizeModule.buildRecognition(doc, {
@@ -3428,6 +3507,10 @@ function createStore(ctx) {
           if (!interpretation || interpretation.source === 'model') {
             doc.meta.interpretation = modelInterpretationOf(doc)
           }
+        }
+        if (isPcbExt(doc.ext) || isProgramExt(doc.ext)) {
+          if (!doc.meta) doc.meta = {}
+          doc.meta.engineering = true
         }
         docs.push(doc)
         job.done += 1
@@ -3645,6 +3728,10 @@ function createStore(ctx) {
         docs: Object.keys(DOC_FORMATS),
         drawings: Object.keys(DRAWING_FORMATS),
         images: Object.keys(IMAGE_FORMATS),
+        pcb: Object.keys(PCB_FORMATS),
+        plc: Object.keys(PLC_FORMATS),
+        cnc: Object.keys(CNC_FORMATS),
+        programs: Object.keys(PROGRAM_FORMATS),
       },
       ocr: ocrStatus(),
       preview: store.previewStatus(),
@@ -4002,10 +4089,10 @@ function createStore(ctx) {
         items.push({ name: entry.name, path: abs, type: 'dir', items: count })
       } else {
         const ext = path.extname(entry.name).slice(1).toLowerCase()
-        if (!DOC_FORMATS[ext] && !DRAWING_FORMATS[ext]) continue
+        if (!isSupportedExt(ext)) continue
         let size = 0
         try { size = fs.statSync(abs).size } catch { size = 0 }
-        items.push({ name: entry.name, path: abs, type: 'file', size, ext, kind: DRAWING_FORMATS[ext] ? 'drawing' : 'doc' })
+        items.push({ name: entry.name, path: abs, type: 'file', size, ext, kind: KIND_OF(ext) })
       }
     }
     items.sort((a, b2) => (a.type === b2.type ? a.name.localeCompare(b2.name, 'zh') : a.type === 'dir' ? -1 : 1))
