@@ -1,0 +1,237 @@
+{
+  "schema": "planb-pcb/zero-contract@1",
+  "id": "thor-zero-v1-m2-2-buck-24v-5v",
+  "name": "Thor从零-M2-24V转5V-BUCK块",
+  "stage": "M2.2",
+  "goal": "用 LM2596S-5.0 构建 24V→5V 3A 级开关电源块：输入 100uF/35V + 100nF，输出 220uF/16V + 100nF，33uH，SS54 续流二极管。",
+  "sourcePolicy": "from-scratch-public-specs-only",
+  "sources": [
+    {
+      "type": "datasheet",
+      "title": "LM2596S-5.0 datasheet",
+      "note": "固定 5V 典型应用：CIN 100uF、COUT 220uF、33uH、肖特基续流；引脚 1 VIN / 2 OUTPUT / 3 GND / 4 FEEDBACK / 5 ON/OFF"
+    },
+    {
+      "type": "datasheet",
+      "title": "SS54 40V 5A Schottky",
+      "note": "续流二极管"
+    }
+  ],
+  "board": {
+    "width": 62,
+    "height": 50,
+    "layers": 2,
+    "thicknessMm": 1.6
+  },
+  "compactLayout": true,
+  "components": [
+    {
+      "name": "J1",
+      "type": "pinheader",
+      "value": "2",
+      "footprint": "pinrow2",
+      "pins": [
+        "VIN",
+        "GND"
+      ]
+    },
+    {
+      "name": "J2",
+      "type": "pinheader",
+      "value": "2",
+      "footprint": "pinrow2",
+      "pins": [
+        "5V",
+        "GND"
+      ]
+    },
+    {
+      "name": "U1",
+      "type": "chip",
+      "value": "LM2596S-5.0",
+      "manufacturerPartNumber": "LM2596S-5.0",
+      "footprint": "to-263-5",
+      "pinLabels": {
+        "1": "VIN",
+        "2": "SW",
+        "3": "GND",
+        "4": "FB",
+        "5": "GND",
+        "6": "GND"
+      }
+    },
+    {
+      "name": "C1",
+      "type": "capacitor",
+      "value": "100uF/35V",
+      "footprint": "electrolytic"
+    },
+    {
+      "name": "C2",
+      "type": "capacitor",
+      "value": "220uF/16V",
+      "footprint": "electrolytic"
+    },
+    {
+      "name": "C3",
+      "type": "capacitor",
+      "value": "100nF",
+      "footprint": "0603"
+    },
+    {
+      "name": "C4",
+      "type": "capacitor",
+      "value": "100nF",
+      "footprint": "0603"
+    },
+    {
+      "name": "D1",
+      "type": "chip",
+      "value": "SS54",
+      "footprint": "smc",
+      "manufacturerPartNumber": "SS54",
+      "pinLabels": {
+        "1": "A",
+        "2": "K"
+      }
+    },
+    {
+      "name": "L1",
+      "type": "inductor",
+      "value": "33uH",
+      "footprint": "1210"
+    }
+  ],
+  "connections": [
+    {
+      "from": "J1.VIN",
+      "to": "U1.VIN"
+    },
+    {
+      "from": "J1.VIN",
+      "to": "C1.pin1"
+    },
+    {
+      "from": "J1.VIN",
+      "to": "C3.pin1"
+    },
+    {
+      "from": "C1.pin2",
+      "to": "J1.GND"
+    },
+    {
+      "from": "C3.pin2",
+      "to": "J1.GND"
+    },
+    {
+      "from": "U1.SW",
+      "to": "L1.pin1"
+    },
+    {
+      "from": "U1.SW",
+      "to": "D1.2"
+    },
+    {
+      "from": "U1.FB",
+      "to": "J2.5V"
+    },
+    {
+      "from": "L1.pin2",
+      "to": "J2.5V"
+    },
+    {
+      "from": "C2.pin1",
+      "to": "J2.5V"
+    },
+    {
+      "from": "C4.pin1",
+      "to": "J2.5V"
+    },
+    {
+      "from": "C2.pin2",
+      "to": "J2.GND"
+    },
+    {
+      "from": "C4.pin2",
+      "to": "J2.GND"
+    },
+    {
+      "from": "J2.GND",
+      "to": "J1.GND"
+    },
+    {
+      "from": "J1.GND",
+      "to": "C3.pin2"
+    },
+    {
+      "from": "C3.pin2",
+      "to": "C1.pin2"
+    },
+    {
+      "from": "C1.pin2",
+      "to": "D1.1"
+    },
+    {
+      "from": "D1.1",
+      "to": "U1.3"
+    },
+    {
+      "from": "U1.3",
+      "to": "U1.6"
+    },
+    {
+      "from": "U1.6",
+      "to": "U1.5"
+    },
+    {
+      "from": "U1.5",
+      "to": "J2.GND"
+    },
+    {
+      "from": "J2.GND",
+      "to": "C2.pin2"
+    },
+    {
+      "from": "C2.pin2",
+      "to": "C4.pin2"
+    }
+  ],
+  "expectedNets": {
+    "VIN": [
+      "J1.1",
+      "U1.1",
+      "C1.1",
+      "C3.1"
+    ],
+    "SW": [
+      "U1.2",
+      "L1.1",
+      "D1.2"
+    ],
+    "5V": [
+      "J2.1",
+      "U1.4",
+      "L1.2",
+      "C2.1",
+      "C4.1"
+    ],
+    "GND": [
+      "J1.2",
+      "J2.2",
+      "C1.2",
+      "C2.2",
+      "C3.2",
+      "C4.2",
+      "D1.1",
+      "U1.3",
+      "U1.6",
+      "U1.5"
+    ]
+  },
+  "acceptance": {
+    "maxErrors": 0,
+    "maxUnconnected": 0,
+    "maxParity": 0,
+    "maxWarnings": 20
+  }
+}

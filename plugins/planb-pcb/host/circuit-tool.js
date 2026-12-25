@@ -96,7 +96,7 @@ function safeName(value, fallback) {
 }
 
 // 生成器可能只给符号库写入封装，实例仍为空。相同库符号可以选用不同封装，必须按位号核对板上实体。
-function fillGeneratedFootprints({ pcb, sch }) {
+export function fillGeneratedFootprints({ pcb, sch }) {
   const property = (node, key) => children(node, 'property').find((p) => atom(p, 0) === key)
   const reference = (node, board = false) => {
     const fromProperty = atom(property(node, 'Reference'), 1)
@@ -120,11 +120,13 @@ function fillGeneratedFootprints({ pcb, sch }) {
   const seen = new Set()
   for (const symbol of symbols) {
     const ref = reference(symbol)
+    if (ref.startsWith('#')) continue
     if (seen.has(ref)) ids.delete(ref)
     seen.add(ref)
   }
   const replacements = []
   for (const symbol of symbols) {
+    if (reference(symbol).startsWith('#')) continue
     const field = property(symbol, 'Footprint')
     if (!field || atom(field, 1) !== '') continue
     const id = ids.get(reference(symbol))

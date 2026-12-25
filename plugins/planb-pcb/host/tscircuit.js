@@ -282,6 +282,14 @@ function autoNetNames(connections) {
 function estimateSizeMm(component) {
   const type = String(component.type || '').toLowerCase()
   const text = (String(component.footprint || DEFAULT_FOOTPRINT[type] || '') + ' ' + type + ' ' + String(component.standard || '') + ' ' + String(component.value || '') + ' ' + String(component.manufacturerPartNumber || '')).toLowerCase()
+  const footprint = String(component.footprint || '').toLowerCase()
+  // 这些 footprint 的实际 tscircuit 外框远大于“芯片默认 9 mm”，布局估算必须用真实占位，否则会互相压住。
+  if (footprint === 'to-263-5') return 18
+  if (footprint === 'to-263') return 17
+  if (footprint === 'electrolytic') return 11
+  if (footprint === 'smc') return 11
+  if (footprint === 'smb') return 8
+  if (footprint === 'sot223') return 9
   if (/esp32-s3-mini|esp32-s3-wroom|esp32-wroom|esp32-wrover|esp32-c3-mini|esp32-c6-mini/.test(text)) return 26
   if (/esp8266|esp-12|rak\d{4}|nrf52|sim7600|sim800|a7670/.test(text)) return 24
   // pinrowN 是 2.54 mm 单排，封装与布局必须使用同一个针数。

@@ -596,6 +596,21 @@ async function main() {
     pass('从零合同生成：LDO 3 网合同逐焊盘通过，0 飞线 0 错误')
   }
 
+  {
+    const contractPath = path.join(here, '..', 'contracts', 'buck-24v-5v.block.json')
+    const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'))
+    assert.equal(validateZeroContract(contract).ok, true, '24V→5V BUCK 合同应通过校验')
+    const contractWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pcb-contract-buck-'))
+    const contractResult = await runContractGenerate({ contract: contractPath }, { workspacePath: contractWorkspace }, {})
+    assert.equal(contractResult.resultMeta.accepted, true, '24V→5V BUCK 合同块应通过逐网核对与 DRC 门禁')
+    assert.equal(contractResult.resultMeta.expectedNets, 4)
+    const audit = JSON.parse(fs.readFileSync(path.join(contractWorkspace, 'pcb', contract.name, '合同核对.json'), 'utf8'))
+    assert.equal(audit.netChecks.every((check) => check.ok), true)
+    assert.equal(audit.parity, 0)
+    assert.equal(audit.unconnected, 0)
+    pass('从零合同生成：24V→5V BUCK 4 网逐焊盘通过，0 飞线 0 错误')
+  }
+
   // 8. eprj3：circuit.json → 立创EDA 专业版工程，回读与格式校验
   const eprj3Export = await runTool('pcb_eprj3_export', { project: 'pcb/tscircuit-demo' })
   assert.ok(String(eprj3Export.output).includes('立创EDA 专业版工程已生成'), '立创工程导出应给出摘要')
