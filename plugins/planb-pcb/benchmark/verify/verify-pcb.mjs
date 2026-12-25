@@ -313,9 +313,9 @@ async function main() {
   }
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
-  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_skidl_netlist', 'pcb_snapshot'])
+  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_placement_candidate', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_skidl_netlist', 'pcb_snapshot'])
   assert.equal(routes.length, 16, '应注册 16 条页面接口')
-  pass('宿主注册：21 个工具 + 16 条 /pcb/api 路由')
+  pass('宿主注册：22 个工具 + 16 条 /pcb/api 路由')
   await verifyErc()
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
