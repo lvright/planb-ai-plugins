@@ -33,7 +33,18 @@
       "pins": [
         "VIN",
         "GND"
-      ]
+      ],
+      "lcscId": "C56434579",
+      "lcscEvidence": {
+        "lcsc": "C56434579",
+        "model": "YXY-PZ2.54-1X2PIN-DIP",
+        "package": "Plugin,P=2.54mm",
+        "manufacturer": "YIXINYING",
+        "stock": 7836,
+        "unitPrice": 0.0093,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "J2",
@@ -43,7 +54,18 @@
       "pins": [
         "5V",
         "GND"
-      ]
+      ],
+      "lcscId": "C56434579",
+      "lcscEvidence": {
+        "lcsc": "C56434579",
+        "model": "YXY-PZ2.54-1X2PIN-DIP",
+        "package": "Plugin,P=2.54mm",
+        "manufacturer": "YIXINYING",
+        "stock": 7836,
+        "unitPrice": 0.0093,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "U1",
@@ -58,31 +80,86 @@
         "4": "FB",
         "5": "GND",
         "6": "GND"
+      },
+      "lcscId": "C116713",
+      "lcscEvidence": {
+        "lcsc": "C116713",
+        "model": "LM2596S-5.0/NOPB",
+        "package": "TO-263-5",
+        "manufacturer": "Texas Instruments",
+        "stock": 4564,
+        "unitPrice": 1.5494,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
       }
     },
     {
       "name": "C1",
       "type": "capacitor",
       "value": "100uF/35V",
-      "footprint": "electrolytic"
+      "footprint": "electrolytic",
+      "lcscId": "C970686",
+      "lcscEvidence": {
+        "lcsc": "C970686",
+        "model": "RVT1V101M0607 100UF 35V",
+        "package": "SMD,D6.3xL7.7mm",
+        "manufacturer": "DMBJ",
+        "stock": 40969,
+        "unitPrice": 0.0403,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "C2",
       "type": "capacitor",
       "value": "220uF/16V",
-      "footprint": "electrolytic"
+      "footprint": "electrolytic",
+      "lcscId": "C970695",
+      "lcscEvidence": {
+        "lcsc": "C970695",
+        "model": "RVT1C221M0607 220UF 16V",
+        "package": "SMD,D6.3xL7.7mm",
+        "manufacturer": "DMBJ",
+        "stock": 31535,
+        "unitPrice": 0.0357,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "C3",
       "type": "capacitor",
       "value": "100nF",
-      "footprint": "0603"
+      "footprint": "0603",
+      "lcscId": "C14663",
+      "lcscEvidence": {
+        "lcsc": "C14663",
+        "model": "CC0603KRX7R9BB104",
+        "package": "0603",
+        "manufacturer": "YAGEO",
+        "stock": 31777340,
+        "unitPrice": 0.0045,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "C4",
       "type": "capacitor",
       "value": "100nF",
-      "footprint": "0603"
+      "footprint": "0603",
+      "lcscId": "C14663",
+      "lcscEvidence": {
+        "lcsc": "C14663",
+        "model": "CC0603KRX7R9BB104",
+        "package": "0603",
+        "manufacturer": "YAGEO",
+        "stock": 31777340,
+        "unitPrice": 0.0045,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "D1",
@@ -93,13 +170,35 @@
       "pinLabels": {
         "1": "A",
         "2": "K"
+      },
+      "lcscId": "C16103",
+      "lcscEvidence": {
+        "lcsc": "C16103",
+        "model": "SS54C",
+        "package": "SMC(DO-214AB)",
+        "manufacturer": "MDD(Microdiode Semiconductor)",
+        "stock": 30941,
+        "unitPrice": 0.1017,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
       }
     },
     {
       "name": "L1",
       "type": "inductor",
       "value": "33uH",
-      "footprint": "1210"
+      "footprint": "1210",
+      "lcscId": "C9390",
+      "lcscEvidence": {
+        "lcsc": "C9390",
+        "model": "SMNR5040-330MT",
+        "package": "SMD,5x5mm",
+        "manufacturer": "SXN(Shun Xiang Nuo Elec)",
+        "stock": 9664,
+        "unitPrice": 0.0922,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     }
   ],
   "connections": [

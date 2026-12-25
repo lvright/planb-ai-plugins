@@ -44,6 +44,8 @@ import { layoutQualityChecks } from '../../host/layout-quality.js'
 import { validateZeroContract } from '../../host/zero-contract.js'
 import { runContractGenerate } from '../../host/contract-tool.js'
 import { buildContractNetlist } from '../../host/netlist-preflight.js'
+import { skidlAvailable } from '../../host/skidl-netlist.js'
+import { runSkidlContract } from '../../host/skidl-tool.js'
 import { parseKicadSchematic } from '../../host/kicad-schematic.js'
 import { netColor } from '../../client/render/layer-style.js'
 import { runPcbSnapshot } from '../../host/pcb-snapshot.js'
@@ -311,9 +313,9 @@ async function main() {
   }
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
-  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_snapshot'])
+  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_skidl_netlist', 'pcb_snapshot'])
   assert.equal(routes.length, 16, '应注册 16 条页面接口')
-  pass('宿主注册：20 个工具 + 16 条 /pcb/api 路由')
+  pass('宿主注册：21 个工具 + 16 条 /pcb/api 路由')
   await verifyErc()
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
@@ -606,6 +608,18 @@ async function main() {
     assert.match(caps.output, /合同 → 网表预检/, '能力清单应列出合同网表预检层')
     assert.ok(Array.isArray(caps.capabilities.layers) && caps.capabilities.layers.length >= 6)
     pass('编译器能力清单：合同/网表/生成/选型/布局/布线/DRC/SI 分层状态')
+  }
+
+  if (skidlAvailable()) {
+    const skidlWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pcb-skidl-'))
+    const skidlPath = path.join(here, '..', 'contracts', 'ldo-3v3.block.json')
+    const skidlResult = await runSkidlContract({ contract: skidlPath }, { workspacePath: skidlWorkspace })
+    assert.equal(skidlResult.resultMeta.accepted, true, 'SKiDL 网表应通过 expectedNets 对照')
+    assert.equal(skidlResult.resultMeta.ercErrors, 0)
+    assert.equal(skidlResult.resultMeta.expectedNets, 3)
+    pass('SKiDL 网表后端：合同 → block.py → ERC → KiCad 网表 → 3 网对照通过')
+  } else {
+    pass('SKiDL 网表后端：本机未安装 skidl（可选），已跳过')
   }
 
   {

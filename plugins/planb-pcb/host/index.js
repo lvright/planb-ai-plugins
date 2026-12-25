@@ -33,6 +33,7 @@ import { ASSEMBLY_PROFILES, assemblyProfileOf } from './assembly-profile.js'
 import { SNAPSHOT_DEFINITION, runPcbSnapshot } from './pcb-snapshot.js'
 import { CONTRACT_DEFINITION, runContractGenerate } from './contract-tool.js'
 import { CAPABILITIES_DEFINITION, runCompilerCapabilities } from './compiler-capabilities.js'
+import { SKIDL_DEFINITION, runSkidlContract } from './skidl-tool.js'
 
 const PLUGIN_ID = 'planb-pcb'
 const OUTPUT_ROOT = 'pcb'
@@ -253,7 +254,7 @@ function createApi(settings) {
   return async (req, res, kind) => {
     try {
       const query = queryOf(req)
-      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.9.2' })
+      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.9.3' })
       if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: kicadRuntimeInfo(query.get('workspace') || '') })
       if (kind === 'pingjs') {
         // 渲染层只对注入过脚本的宿主插件重写回环路径；这段脚本负责让 /pcb/api 前缀进入映射表。
@@ -436,6 +437,10 @@ function toolDefinitions(settings) {
     {
       definition: CAPABILITIES_DEFINITION,
       run: async () => async (args, runCtx) => runCompilerCapabilities(runCtx),
+    },
+    {
+      definition: SKIDL_DEFINITION,
+      run: () => async (args, runCtx) => runSkidlContract(args, runCtx),
     },
     {
       definition: FAB_DEFINITION,

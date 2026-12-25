@@ -5,6 +5,7 @@ import { runCircuitGenerate } from './circuit-tool.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { validateZeroContract, contractToCircuitSpec, verifyContractResult } from './zero-contract.js'
 import { buildContractNetlist } from './netlist-preflight.js'
+import { auditPartEvidence, partEvidenceMarkdown } from './part-evidence.js'
 
 function field(value) {
   return String(value === undefined || value === null ? '' : value).replace(/\|/g, '\\|').replace(/\n/g, ' ')
@@ -50,6 +51,7 @@ function contractReport(contract, audit, context) {
   }
   lines.push('- 板框核对：' + (audit.boardCheck.ok ? '通过' : '未通过') + '（' + audit.boardCheck.width + '×' + audit.boardCheck.height + ' mm，合同 ' + audit.boardCheck.expectedWidth + '×' + audit.boardCheck.expectedHeight + ' mm）')
   lines.push('- 器件核对：合同 ' + audit.expectedComponents.length + ' 个；生成 ' + audit.actualComponents.length + ' 个')
+  if (context.partEvidence) lines.push('', partEvidenceMarkdown(context.partEvidence).trimEnd())
   if (audit.errors.length) {
     lines.push('', '## 未通过项', '')
     for (const error of audit.errors) lines.push('- ' + error)
@@ -71,6 +73,8 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
   if (!validation.ok) throw new Error('合同无效：' + validation.errors.join('；'))
   const netlist = buildContractNetlist(contract)
   if (!netlist.ok) throw new Error('接口合同网表预检未通过：' + netlist.errors.join('；'))
+  const partEvidence = auditPartEvidence(contract)
+  if (!partEvidence.ok) throw new Error('选型证据门禁未通过：' + partEvidence.errors.join('；'))
 
   const spec = contractToCircuitSpec(contract, args.name)
   if (args.compactLayout === true) spec.compactLayout = true
@@ -83,16 +87,20 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
   const model = loadProjectModel(resolveProjectTarget(dir, boardPath), fs.existsSync(drcPath) ? { drcReportPath: drcPath } : {})
   const audit = verifyContractResult(model, contract)
   audit.netlistPreflight = { ok: netlist.ok, nets: netlist.nets.length, connections: netlist.connections.length }
+  audit.partEvidence = { ok: partEvidence.ok, rows: partEvidence.rows.length, local: partEvidence.rows.filter((row) => row.verifiedLocal).length, footprintMatches: partEvidence.rows.filter((row) => row.footprintMatches).length, warnings: partEvidence.warnings.length }
 
   const auditJsonPath = path.join(dir, '合同核对.json')
   const auditMdPath = path.join(dir, '合同核对.md')
   const netlistJsonPath = path.join(dir, '合同网表.json')
+  const partEvidencePath = path.join(dir, '物料证据.json')
   fs.writeFileSync(netlistJsonPath, JSON.stringify({ schema: 'planb-pcb/contract-netlist@1', contractId: contract.id || contract.name, contractFile: contractPath, netlist }, null, 2) + '\n', 'utf8')
-  const files = [auditMdPath, auditJsonPath, netlistJsonPath]
+  fs.writeFileSync(partEvidencePath, JSON.stringify({ schema: 'planb-pcb/part-evidence@1', contractId: contract.id || contract.name, audit: partEvidence }, null, 2) + '\n', 'utf8')
+  const files = [auditMdPath, auditJsonPath, netlistJsonPath, partEvidencePath]
   const report = contractReport(contract, audit, {
     contractLabel: path.relative(workspace, contractPath).split(path.sep).join('/'),
     boardLabel: model.board && model.board.bbox ? model.board.bbox.w + '×' + model.board.bbox.h + ' mm / ' + model.board.copperLayerCount + ' 层' : '无',
     files,
+    partEvidence,
   })
   fs.writeFileSync(auditJsonPath, JSON.stringify({
     schema: 'planb-pcb/contract-audit@1', contractId: contract.id || contract.name, contractFile: contractPath,
@@ -106,6 +114,7 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
     '- 合同：' + path.relative(workspace, contractPath).split(path.sep).join('/'),
     '- 网络核对：' + audit.netChecks.filter((check) => check.ok).length + ' / ' + audit.netChecks.length + ' 个合同网络通过',
     '- 网表预检：' + netlist.nets.length + ' 个网络 / ' + netlist.connections.length + ' 条连接，与 expectedNets 一致',
+    '- 物料证据：' + partEvidence.rows.length + ' / ' + contract.components.length + ' 个 LCSC 料号；本地已核对 ' + partEvidence.rows.filter((row) => row.verifiedLocal).length + ' 个；封装一致 ' + partEvidence.rows.filter((row) => row.footprintMatches).length + ' 个',
     '- 检查：错误 ' + audit.summary.error + ' / 警告 ' + audit.summary.warn + ' / 飞线 ' + audit.unconnected + ' / 图板差异 ' + audit.parity,
     '- 结论：' + (audit.ok ? '通过' : '未通过'),
     '- 核对报告：' + path.relative(workspace, auditMdPath).split(path.sep).join('/'),

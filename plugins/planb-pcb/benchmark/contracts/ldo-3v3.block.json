@@ -31,7 +31,18 @@
       "pins": [
         "VIN",
         "GND"
-      ]
+      ],
+      "lcscId": "C56434579",
+      "lcscEvidence": {
+        "lcsc": "C56434579",
+        "model": "YXY-PZ2.54-1X2PIN-DIP",
+        "package": "Plugin,P=2.54mm",
+        "manufacturer": "YIXINYING",
+        "stock": 7836,
+        "unitPrice": 0.0093,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "J2",
@@ -41,7 +52,18 @@
       "pins": [
         "3V3_OUT",
         "GND"
-      ]
+      ],
+      "lcscId": "C56434579",
+      "lcscEvidence": {
+        "lcsc": "C56434579",
+        "model": "YXY-PZ2.54-1X2PIN-DIP",
+        "package": "Plugin,P=2.54mm",
+        "manufacturer": "YIXINYING",
+        "stock": 7836,
+        "unitPrice": 0.0093,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "U1",
@@ -54,19 +76,52 @@
         "2": "VOUT",
         "3": "VIN",
         "4": "VOUT"
+      },
+      "lcscId": "C6186",
+      "lcscEvidence": {
+        "lcsc": "C6186",
+        "model": "AMS1117-3.3",
+        "package": "SOT-223",
+        "manufacturer": "Advanced Monolithic Systems",
+        "stock": 856314,
+        "unitPrice": 0.2011,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
       }
     },
     {
       "name": "C1",
       "type": "capacitor",
       "value": "10uF",
-      "footprint": "0805"
+      "footprint": "0805",
+      "lcscId": "C15850",
+      "lcscEvidence": {
+        "lcsc": "C15850",
+        "model": "CL21A106KAYNNNE",
+        "package": "0805",
+        "manufacturer": "Samsung Electro-Mechanics",
+        "stock": 8846373,
+        "unitPrice": 0.0221,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     },
     {
       "name": "C2",
       "type": "capacitor",
       "value": "22uF",
-      "footprint": "0805"
+      "footprint": "0805",
+      "lcscId": "C98190",
+      "lcscEvidence": {
+        "lcsc": "C98190",
+        "model": "CL21A226MOQNNNE",
+        "package": "0805",
+        "manufacturer": "Samsung Electro-Mechanics",
+        "stock": 1477173,
+        "unitPrice": 0.0367,
+        "checkedAt": "2026-12-25",
+        "source": "lcsc"
+      }
     }
   ],
   "connections": [
