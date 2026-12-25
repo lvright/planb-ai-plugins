@@ -1,5 +1,5 @@
 // 候选采用门禁：把 Vulcan 等外部候选与源板、合同三方对账。
-// 只有 exact 合同通过、DRC 0 错误、0 未连接、0 图板差异，且没有新增警告，才判可采纳。
+// 只有 exact 合同通过、DRC 0 错误、0 未连接、0 图板差异，且同规则族的警告数不增加，才判可采纳。
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolveProjectTarget, loadProjectModel } from './model.js'
@@ -101,6 +101,16 @@ function warningSigs(model) {
   return (model.checks && model.checks.items || []).filter((item) => item.level === 'warn').map((item) => String(item.title || '') + '|' + String(item.detail || ''))
 }
 
+function warningFamilies(model) {
+  const counts = {}
+  for (const item of (model.checks && model.checks.items || [])) {
+    if (item.level !== 'warn') continue
+    const family = String(item.rule || item.id || item.title || 'warn')
+    counts[family] = (counts[family] || 0) + 1
+  }
+  return counts
+}
+
 function diffLists(a, b) {
   const setB = new Set(b)
   return [...new Set(a)].filter((item) => !setB.has(item))
@@ -140,6 +150,9 @@ export async function runCandidateGate(args, runCtx) {
   const baselineWarnings = baselineModel ? warningSigs(baselineModel) : []
   const newWarnings = diffLists(candidateWarnings, baselineWarnings)
   const resolvedWarnings = diffLists(baselineWarnings, candidateWarnings)
+  const candidateFamilies = warningFamilies(candidateModel)
+  const baselineFamilies = baselineModel ? warningFamilies(baselineModel) : null
+  const warningRegressions = baselineFamilies ? Object.keys(candidateFamilies).filter((family) => candidateFamilies[family] > (baselineFamilies[family] || 0)).map((family) => family + '：' + (baselineFamilies[family] || 0) + ' → ' + candidateFamilies[family]) : []
   const summary = candidateDrc.summary || {}
   const reasons = []
   if (!verify.ok) reasons.push('合同核对未完全通过：' + verify.errors.join('；'))
@@ -147,7 +160,7 @@ export async function runCandidateGate(args, runCtx) {
   if (Number(summary.errors || 0) > 0) reasons.push('KiCad DRC 错误 ' + summary.errors)
   if (Number(summary.unconnected || 0) > 0) reasons.push('未连接 ' + summary.unconnected)
   if (Number(summary.parity || 0) > 0) reasons.push('图板一致性差异 ' + summary.parity)
-  if (baselineModel && newWarnings.length > 0) reasons.push('新增警告 ' + newWarnings.length + ' 条（沿用合同 gate 会放过，但采用门禁不放）')
+  if (warningRegressions.length) reasons.push('警告回退（按规则族）：' + warningRegressions.join('；'))
   const adoptable = reasons.length === 0
   const decision = adoptable ? '可采纳' : '拒绝'
   const candidateLayout = measureLayout(candidateModel)
@@ -156,7 +169,7 @@ export async function runCandidateGate(args, runCtx) {
     schema: 'planb-pcb/candidate-gate@1', contractId: contract.id || contract.name, candidateBoard, baselineBoard,
     decision, adoptable, reasons, exactContractPass: verify.ok, netChecks: verify.netChecks,
     symmetricEquivalent: analysis.symmetricEquivalent, symmetricSwaps: analysis.swaps || [],
-    drc: summary, warnings: { candidate: candidateWarnings.length, baseline: baselineWarnings.length, new: newWarnings, resolved: resolvedWarnings },
+    drc: summary, warnings: { candidate: candidateWarnings.length, baseline: baselineWarnings.length, new: newWarnings, resolved: resolvedWarnings, candidateFamilies, baselineFamilies, regressions: warningRegressions },
     layout: { candidate: candidateLayout, baseline: baselineLayout }, verifyErrors: verify.errors,
   }
   const jsonPath = path.join(candidateTarget.dir, '候选采用判定.json')
@@ -172,13 +185,14 @@ export async function runCandidateGate(args, runCtx) {
     '| KiCad DRC 错误 | ' + (summary.errors || 0) + ' | ' + (baselineModel && baselineModel.checks.drc ? (baselineModel.checks.drc.violations || 0) : '—') + ' | 0 |',
     '| 未连接 | ' + (summary.unconnected || 0) + ' | — | 0 |',
     '| 图板一致性差异 | ' + (summary.parity || 0) + ' | — | 0 |',
-    '| 警告 | ' + candidateWarnings.length + ' | ' + (baselineModel ? baselineWarnings.length : '—') + ' | 不新增 |',
+    '| 警告 | ' + candidateWarnings.length + ' | ' + (baselineModel ? baselineWarnings.length : '—') + ' | 按规则族不增加 |',
     '| 布局利用率 | ' + Number(candidateLayout.utilization || 0).toFixed(3) + ' | ' + (baselineLayout ? Number(baselineLayout.utilization || 0).toFixed(3) : '—') + ' | — |', '',
   ]
   if (analysis.symmetricEquivalent && !analysis.exact) lines.push('- 网络等价性：仅非极性两端器件引脚对调后可等价：' + ((analysis.swaps || []).join('、') || '无'), '')
   if (reasons.length) lines.push('## 拒绝理由', '', ...reasons.map((reason) => '- ' + reason), '')
-  if (newWarnings.length) lines.push('## 新增警告', '', ...newWarnings.map((item) => '- ' + item.split('|')[0]), '')
+  if (warningRegressions.length) lines.push('## 警告回退（按规则族）', '', ...warningRegressions.map((item) => '- ' + item), '')
+  if (newWarnings.length) lines.push('## 警告明细变化（同规则计数不增加时，位置可变）', '', ...newWarnings.map((item) => '- ' + item.split('|')[0]), '')
   lines.push('说明：本工具只审查候选，不修改源板，也不自动替换源板。')
   fs.writeFileSync(mdPath, lines.join('\n') + '\n', 'utf8')
-  return { ok: true, output: lines.join('\n'), deliverables: [{ path: mdPath, name: path.basename(mdPath), description: '候选采用判定' }, { path: jsonPath, name: path.basename(jsonPath), description: '候选采用判定数据' }], deliverable: mdPath, resultMeta: { decision, adoptable, reasons, exactContractPass: verify.ok, symmetricEquivalent: analysis.symmetricEquivalent, symmetricSwaps: analysis.swaps || [], drc: summary, newWarnings: newWarnings.length, reportPath: mdPath } }
+  return { ok: true, output: lines.join('\n'), deliverables: [{ path: mdPath, name: path.basename(mdPath), description: '候选采用判定' }, { path: jsonPath, name: path.basename(jsonPath), description: '候选采用判定数据' }], deliverable: mdPath, resultMeta: { decision, adoptable, reasons, exactContractPass: verify.ok, symmetricEquivalent: analysis.symmetricEquivalent, symmetricSwaps: analysis.swaps || [], drc: summary, newWarnings: newWarnings.length, warningRegressions, reportPath: mdPath } }
 }

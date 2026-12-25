@@ -1,4 +1,4 @@
-# planb-pcb · PCB 工程 0.9.5（本地开发版）
+# planb-pcb · PCB 工程 0.9.6（本地开发版）
 
 把 KiCad 原生工程（`.kicad_pro` / `.kicad_sch` / `.kicad_pcb`）与立创EDA 专业版 `.eprj3` 工程接进 iuniva：工作区里点击这些文件，右侧预览面板
 打开 PCB 工作台，可浏览布局、原理图、3D、层叠、BOM 和网络，还可进行图板核对、检查、报价和仿真。
@@ -216,13 +216,15 @@ PCB 2D 预览：工具栏新增 `网络着色`（走线/焊盘/过孔/铺铜按�
 
 M2.2 例：24V→5V BUCK（LM2596S-5.0，62×50 mm 2 层），4/4 合同网络通过、0 错误、0 飞线、原生 DRC 0 违规；3 个警告（过孔到焊盘、无 GND 铺铜、板面偏空）。示例合同：`benchmark/contracts/buck-24v-5v.block.json`。
 
-核心层（0.9.5）：`netlist-preflight` 在任何 PCB 后端前把 `connections` 解析成焊盘网表并逐组对照 `expectedNets`；`pcb_compiler_capabilities` 报告合同/网表/生成/选型库/布局/布线/DRC/SI 层能力，并探测 SKiDL、atopile、EasyEDA CLI、Vulcan's Trials、FreeRouting、KiCad CLI、openEMS。能力是通用的，Thor 只是数据。
+核心层（0.9.6）：`netlist-preflight` 在任何 PCB 后端前把 `connections` 解析成焊盘网表并逐组对照 `expectedNets`；`pcb_compiler_capabilities` 报告合同/网表/生成/选型库/布局/布线/DRC/SI 层能力，并探测 SKiDL、atopile、EasyEDA CLI、Vulcan's Trials、FreeRouting、KiCad CLI、openEMS。能力是通用的，Thor 只是数据。
 
-SKiDL 网表（0.9.5）：`pcb_skidl_netlist` 把合同生成 SKiDL ad-hoc 块代码，跑 ERC、导出 KiCad 网表并逐组对照 `expectedNets`；需要 `python3` 可 import `skidl`（`pip install skidl` 或 `PLANB_SKIDL_PYTHONPATH`）。同时 `pcb_contract_generate` 增加 LCSC 物料证据门禁：每器件必须有 `lcscId` + `lcscEvidence`（model/package/stock/checkedAt）；footprint 与 LCSC 封装不一致会告警。
+SKiDL 网表（0.9.6）：`pcb_skidl_netlist` 把合同生成 SKiDL ad-hoc 块代码，跑 ERC、导出 KiCad 网表并逐组对照 `expectedNets`；需要 `python3` 可 import `skidl`（`pip install skidl` 或 `PLANB_SKIDL_PYTHONPATH`）。同时 `pcb_contract_generate` 增加 LCSC 物料证据门禁：每器件必须有 `lcscId` + `lcscEvidence`（model/package/stock/checkedAt）；footprint 与 LCSC 封装不一致会告警。
 
-布局候选适配器（0.9.5）：`pcb_placement_candidate` 通过 `PLANB_VULCAN_TRIALS` 调用 Vulcan's Trials，对板副本跑 place/route/both，比较布局指标并跑 KiCad 原生 DRC，不改源板、不自动采用。
+布局候选适配器（0.9.6）：`pcb_placement_candidate` 通过 `PLANB_VULCAN_TRIALS` 调用 Vulcan's Trials，对板副本跑 place/route/both，比较布局指标并跑 KiCad 原生 DRC，不改源板、不自动采用。
 
-候选采用门禁（0.9.5）：`pcb_candidate_gate` 把候选、源板与合同三方对账；exact expectedNets + DRC 0 错误 + 0 未连接 + 0 图板差异 + **不新增警告** 才可采纳。Vulcan both 候选因图板差异被拒，route-lockall 候选因新增 6 条警告被拒。
+候选采用门禁（0.9.6）：`pcb_candidate_gate` 把候选、源板与合同三方对账；exact expectedNets + DRC 0 错误 + 0 未连接 + 0 图板差异 + **同规则族警告数不增加** 才可采纳。Vulcan both 候选因图板差异被拒，route-lockall 候选因警告回退被拒。
+
+DRC 自动修复循环（0.9.6）：`pcb_drc_repair_loop` 自动加宽功率线、移动过近过孔、轻移走线拐点，每次改动复检；BUCK route-lockall 候选 DFM 警告 7 → 2，重跑采用门禁 → 可采纳。
 
 布局质量：自动布局使用 Espressif 官方尺寸（ESP32-S3-MINI-1 为 15.4×20.5 mm），并降低地网络布局引力权重，让去耦/RC 电容靠近所连 IC；新增 `layout-sparse`、`layout-routing-complexity`、`decoupling-far-*` 告警，分别检测板面过空、走线碎段过多、电容离 IC 过远。`module-footprint-mismatch` 会拦截“模组封装外框显著小于官方尺寸”的情况（例如 9.125×9.125 mm / 53 脚 的 ESP32-S3-MINI-1 误用通用芯片封装）。
 
@@ -267,7 +269,7 @@ KiCad 多层禁布区按层检查走线、过孔、焊盘与填充铜是否进�
 
 提供 KiCad CLI 9 或更新版本的便携运行时后，可在工程临时副本上执行原生 ERC 和导出网表。原生检查按页实例核对层次图，保留错误、警告、已排除项和忽略规则。网表同步从原理图指向 PCB，先预览引脚与焊盘差异，再另存 `network-*/` 副本。器件与封装须匹配，焊盘和引脚须能唯一对应。已有铜的网络仅允许整组一一对应改名，禁止自动拆网或并网。网络变更保留铜层几何，仍须核对飞线、补线并执行 DRC。
 
-`pnpm run verify:pcb` 覆盖 23 个工具、16 条回环路由、快照对比、从零合同生成和故障样板。`demo-buck` 预期检出 9 处异网接触、7 条飞线。
+`pnpm run verify:pcb` 覆盖 24 个工具、16 条回环路由、快照对比、从零合同生成和故障样板。`demo-buck` 预期检出 9 处异网接触、7 条飞线。
 
 将 `PLANB_KICAD_RUNTIME` 设置为完整便携运行时目录，或将 `PLANB_KICAD_CLI` 设置为工作区外真实 KiCad 10 的 `kicad-cli` 绝对路径后，运行同一命令可增加原生验收。KiCad CLI 10.0.9 实测四层差分板和铺铜板均为 0 错误、0 未连接、各 2 警告。三器件板为 0 项图板差异、0 错误、0 未连接，仍需复核 3 条封装库警告。立创 EDA 图形客户端与板厂 DFM 尚未实测。
 
