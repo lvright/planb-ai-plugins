@@ -1,4 +1,4 @@
-# planb-pcb · PCB 工程 0.8.7（本地开发版）
+# planb-pcb · PCB 工程 0.9.0（本地开发版）
 
 把 KiCad 原生工程（`.kicad_pro` / `.kicad_sch` / `.kicad_pcb`）与立创EDA 专业版 `.eprj3` 工程接进 iuniva：工作区里点击这些文件，右侧预览面板
 打开 PCB 工作台，可浏览布局、原理图、3D、层叠、BOM 和网络，还可进行图板核对、检查、报价和仿真。
@@ -210,6 +210,10 @@ PCB 2D 预览：工具栏新增 `网络着色`（走线/焊盘/过孔/铺铜按�
 
 生成规则对齐：生成后把 `.kicad_pro` netclass 与设计规则对齐插件阈值（0.15 mm 间距等），给连接生成稳定网络名并让原理图标签与 PCB net 同名；生成完成后回写合并原生 DRC 的 `checks.json`/`检查报告.md`。
 
+## 从零合同生成（0.9.0）
+
+`pcb_contract_generate` 面向 Thor 级载板的块级从零生成：合同 JSON 先声明 `sourcePolicy=from-scratch-public-specs-only`、器件、连接、`expectedNets` 和验收阈值；生成后逐焊盘核对合同网络、板框、器件、错误、飞线、图板一致性，并写 `合同核对.md` / `合同核对.json`。首个 M2.1 例：5V→3.3V LDO（AMS1117-3.3 + 10uF/22uF），合同网络 3/3 通过、0 飞线、0 原生 DRC 违规。示例合同：`benchmark/contracts/ldo-3v3.block.json`；方案见 `docs/插件开发/PCB从零生成合同.md`。
+
 布局质量：自动布局使用 Espressif 官方尺寸（ESP32-S3-MINI-1 为 15.4×20.5 mm），并降低地网络布局引力权重，让去耦/RC 电容靠近所连 IC；新增 `layout-sparse`、`layout-routing-complexity`、`decoupling-far-*` 告警，分别检测板面过空、走线碎段过多、电容离 IC 过远。`module-footprint-mismatch` 会拦截“模组封装外框显著小于官方尺寸”的情况（例如 9.125×9.125 mm / 53 脚 的 ESP32-S3-MINI-1 误用通用芯片封装）。
 
 原生 DRC：`pcb_circuit_generate` 默认在本机找到 KiCad CLI 时，生成后自动运行一次 KiCad 原生 DRC（含 `--schematic-parity`、铺铜重填）并把结果合并进检查摘要；`pcb_check` 也接受 `nativeDrc` 和 `drcReport`（导入已有 KiCad DRC JSON）。原生 DRC 与内置检查是两层独立检查，不能互相替代。
@@ -253,7 +257,7 @@ KiCad 多层禁布区按层检查走线、过孔、焊盘与填充铜是否进�
 
 提供 KiCad CLI 9 或更新版本的便携运行时后，可在工程临时副本上执行原生 ERC 和导出网表。原生检查按页实例核对层次图，保留错误、警告、已排除项和忽略规则。网表同步从原理图指向 PCB，先预览引脚与焊盘差异，再另存 `network-*/` 副本。器件与封装须匹配，焊盘和引脚须能唯一对应。已有铜的网络仅允许整组一一对应改名，禁止自动拆网或并网。网络变更保留铜层几何，仍须核对飞线、补线并执行 DRC。
 
-`pnpm run verify:pcb` 覆盖 18 个工具、16 条回环路由、快照对比和故障样板。`demo-buck` 预期检出 9 处异网接触、7 条飞线。
+`pnpm run verify:pcb` 覆盖 19 个工具、16 条回环路由、快照对比、从零合同生成和故障样板。`demo-buck` 预期检出 9 处异网接触、7 条飞线。
 
 将 `PLANB_KICAD_RUNTIME` 设置为完整便携运行时目录，或将 `PLANB_KICAD_CLI` 设置为工作区外真实 KiCad 10 的 `kicad-cli` 绝对路径后，运行同一命令可增加原生验收。KiCad CLI 10.0.9 实测四层差分板和铺铜板均为 0 错误、0 未连接、各 2 警告。三器件板为 0 项图板差异、0 错误、0 未连接，仍需复核 3 条封装库警告。立创 EDA 图形客户端与板厂 DFM 尚未实测。
 

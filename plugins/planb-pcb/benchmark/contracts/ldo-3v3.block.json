@@ -1,0 +1,136 @@
+{
+  "schema": "planb-pcb/zero-contract@1",
+  "id": "thor-zero-v1-m2-1-ldo-3v3",
+  "name": "Thor从零-M2-LDO-3V3块",
+  "stage": "M2.1",
+  "goal": "建立从零合同生成闭环：用 AMS1117-3.3 把 5V 降为 3.3V，输入 10uF / 输出 22uF，逐焊盘核对预期网络。",
+  "sourcePolicy": "from-scratch-public-specs-only",
+  "sources": [
+    {
+      "type": "datasheet",
+      "title": "AMS1117 3.3V LDO datasheet",
+      "note": "SOT-223 引脚与典型应用"
+    },
+    {
+      "type": "requirement",
+      "title": "ThorT5000 载板 M1 需求合同"
+    }
+  ],
+  "board": {
+    "width": 44,
+    "height": 32,
+    "layers": 2,
+    "thicknessMm": 1.6
+  },
+  "components": [
+    {
+      "name": "J1",
+      "type": "pinheader",
+      "value": "2",
+      "footprint": "pinrow2",
+      "pins": [
+        "VIN",
+        "GND"
+      ]
+    },
+    {
+      "name": "J2",
+      "type": "pinheader",
+      "value": "2",
+      "footprint": "pinrow2",
+      "pins": [
+        "3V3_OUT",
+        "GND"
+      ]
+    },
+    {
+      "name": "U1",
+      "type": "chip",
+      "value": "AMS1117-3.3",
+      "manufacturerPartNumber": "AMS1117-3.3",
+      "footprint": "sot223",
+      "pinLabels": {
+        "1": "GND",
+        "2": "VOUT",
+        "3": "VIN",
+        "4": "VOUT"
+      }
+    },
+    {
+      "name": "C1",
+      "type": "capacitor",
+      "value": "10uF",
+      "footprint": "0805"
+    },
+    {
+      "name": "C2",
+      "type": "capacitor",
+      "value": "22uF",
+      "footprint": "0805"
+    }
+  ],
+  "connections": [
+    {
+      "from": "J1.VIN",
+      "to": "U1.VIN"
+    },
+    {
+      "from": "J1.VIN",
+      "to": "C1.pin1"
+    },
+    {
+      "from": "C1.pin2",
+      "to": "J1.GND"
+    },
+    {
+      "from": "U1.2",
+      "to": "J2.3V3_OUT"
+    },
+    {
+      "from": "U1.2",
+      "to": "C2.pin1"
+    },
+    {
+      "from": "C2.pin2",
+      "to": "J2.GND"
+    },
+    {
+      "from": "U1.4",
+      "to": "J2.3V3_OUT"
+    },
+    {
+      "from": "U1.GND",
+      "to": "J1.GND"
+    },
+    {
+      "from": "U1.GND",
+      "to": "J2.GND"
+    }
+  ],
+  "expectedNets": {
+    "VIN": [
+      "J1.1",
+      "C1.1",
+      "U1.3"
+    ],
+    "3V3_OUT": [
+      "J2.1",
+      "C2.1",
+      "U1.2",
+      "U1.4"
+    ],
+    "GND": [
+      "J1.2",
+      "J2.2",
+      "C1.2",
+      "C2.2",
+      "U1.1"
+    ]
+  },
+  "acceptance": {
+    "maxErrors": 0,
+    "maxUnconnected": 0,
+    "maxParity": 0,
+    "maxWarnings": 20
+  }
+}

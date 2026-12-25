@@ -1,6 +1,6 @@
 {
   "name": "planb-pcb",
-  "version": "0.8.7",
+  "version": "0.9.0",
   "private": true,
   "description": "KiCad 与立创 EDA 工程预览，铜层检查、交互补线、BOM 与制造导出。",
   "type": "module",
@@ -52,6 +52,7 @@
     "host/bom.js",
     "host/assembly-profile.js",
     "host/circuit-tool.js",
+    "host/contract-tool.js",
     "host/copper-checks.js",
     "host/copper-geometry.js",
     "host/edge-checks.js",
@@ -97,6 +98,7 @@
     "host/sexpr.js",
     "host/simulation.js",
     "host/stackup-checks.js",
+    "host/zero-contract.js",
     "host/tscircuit.js",
     "native/freerouting/LICENSE",
     "native/freerouting/freerouting-cli-2.6.0-macos-arm64.tar.gz",

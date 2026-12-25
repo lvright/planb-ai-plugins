@@ -41,6 +41,8 @@ import { ASSEMBLY_PROFILES, assemblyProfileOf } from '../../host/assembly-profil
 import { synthesizePlanes } from '../../host/plane-synthesis.js'
 import { stackupChecks } from '../../host/stackup-checks.js'
 import { layoutQualityChecks } from '../../host/layout-quality.js'
+import { validateZeroContract } from '../../host/zero-contract.js'
+import { runContractGenerate } from '../../host/contract-tool.js'
 import { parseKicadSchematic } from '../../host/kicad-schematic.js'
 import { netColor } from '../../client/render/layer-style.js'
 import { runPcbSnapshot } from '../../host/pcb-snapshot.js'
@@ -308,9 +310,9 @@ async function main() {
   }
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
-  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_snapshot'])
+  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_check', 'pcb_circuit_generate', 'pcb_contract_generate', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_snapshot'])
   assert.equal(routes.length, 16, '应注册 16 条页面接口')
-  pass('宿主注册：18 个工具 + 16 条 /pcb/api 路由')
+  pass('宿主注册：19 个工具 + 16 条 /pcb/api 路由')
   await verifyErc()
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
@@ -577,6 +579,22 @@ async function main() {
     pass('R1 改值后阻止制造导出，图板同步到副本后再次通过原生检查')
   }
   pass('tscircuit 生成：pcb_trace ' + pcbTraces + ' 条 / 走线 ' + circuitModel.board.stats.segments + ' 段 / 原理图导线 ' + schWires + ' 段')
+
+  {
+    const contractPath = path.join(here, '..', 'contracts', 'ldo-3v3.block.json')
+    const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'))
+    assert.equal(validateZeroContract(contract).ok, true, '零生成合同应通过校验')
+    const bad = structuredClone(contract)
+    bad.sourcePolicy = 'copied-from-original'
+    assert.equal(validateZeroContract(bad).ok, false, '引用原版数据的合同必须被拒绝')
+    const contractWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pcb-contract-'))
+    const contractResult = await runContractGenerate({ contract: contractPath }, { workspacePath: contractWorkspace }, {})
+    assert.equal(contractResult.resultMeta.accepted, true, 'LDO 合同块应通过逐网核对与 DRC 门禁')
+    assert.equal(contractResult.resultMeta.expectedNets, 3)
+    assert.ok(fs.existsSync(path.join(contractWorkspace, 'pcb', contract.name, '合同核对.md')), '应写合同核对报告')
+    assert.ok(fs.existsSync(path.join(contractWorkspace, 'pcb', contract.name, '合同核对.json')), '应写合同核对 JSON')
+    pass('从零合同生成：LDO 3 网合同逐焊盘通过，0 飞线 0 错误')
+  }
 
   // 8. eprj3：circuit.json → 立创EDA 专业版工程，回读与格式校验
   const eprj3Export = await runTool('pcb_eprj3_export', { project: 'pcb/tscircuit-demo' })
