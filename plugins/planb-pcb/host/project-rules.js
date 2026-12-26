@@ -40,6 +40,11 @@ export function alignGeneratedProjectRules(proPath, settings = {}) {
       if (Number(rules[key]) !== next) { rules[key] = next; changed.push(key + '=' + next) }
     }
   }
+  const severity = data.board && data.board.design_settings && data.board.design_settings.rule_severities
+  if (severity && severity.lib_footprint_issues === 'ignore') {
+    delete severity.lib_footprint_issues
+    changed.push('rule_severities.lib_footprint_issues=enabled')
+  }
   if (changed.length) fs.writeFileSync(proPath, JSON.stringify(data, null, 2) + '\n', 'utf8')
   return { changed }
 }
