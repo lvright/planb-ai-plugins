@@ -13,16 +13,16 @@ const CLI_NAMES = process.platform === 'win32'
   ? ['kicad-cli.exe', 'kicad-cli-nightly.exe']
   : ['kicad-cli', 'kicad-cli-nightly']
 const CLI_VARS = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATH', 'LANG', 'LC_ALL', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_CONFIG_HOME', 'KICAD_CONFIG_HOME']
-const CRITICAL = new Set([
+export const CRITICAL = new Set([
   'clearance', 'shorting_items', 'tracks_crossing', 'unconnected_items', 'invalid_outline',
   'copper_edge_clearance', 'hole_clearance', 'hole_to_hole', 'track_width', 'via_diameter', 'annular_width', 'drill_out_of_range',
 ])
-const PARITY = new Set([
+export const PARITY = new Set([
   'duplicate_footprints', 'missing_footprint', 'extra_footprint', 'net_conflict',
   'footprint_symbol_mismatch', 'footprint_symbol_field_mismatch',
 ])
-const ELECTRICAL = new Set([
-  'pin_not_connected', 'pin_not_driven', 'power_pin_not_driven', 'missing_power_pin', 'pin_to_pin',
+export const ELECTRICAL = new Set([
+  'unconnected_wire_endpoint', 'multiple_net_names', 'pin_not_connected', 'pin_not_driven', 'power_pin_not_driven', 'missing_power_pin', 'pin_to_pin',
   'duplicate_reference', 'unannotated', 'duplicate_sheet_names', 'different_unit_net', 'different_unit_footprint',
   'hier_label_mismatch', 'label_dangling', 'wire_dangling', 'no_connect_connected', 'bus_definition_conflict',
   'bus_entry_needed', 'bus_label_syntax', 'bus_to_bus_conflict', 'bus_to_net_conflict', 'conflicting_netclasses',
@@ -155,7 +155,7 @@ async function checkElectrical(checkedBoard, workspace, version, reportFile) {
   }
   const disabled = [...ignored].filter((key) => ELECTRICAL.has(key))
   if (disabled.length) throw new Error('工程禁用了关键 ERC 规则 ' + disabled.join('、') + '，请启用后再导出。')
-  const blockers = report.issues.filter((issue) => issue.level === 'error' || ELECTRICAL.has(issue.type))
+  const blockers = report.issues.filter((issue) => issue.level === 'error' || issue.excluded || ELECTRICAL.has(issue.type))
   if (blockers.length) {
     const first = blockers[0]
     const reason = [first.file, first.type, first.title].join(' · ').slice(0, 320)

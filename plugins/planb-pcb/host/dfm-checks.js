@@ -8,7 +8,7 @@ const DEFAULT_MIN_VIA_PAD_CLEARANCE = 0.25
 const DEFAULT_MIN_TRACE_PAD_CLEARANCE = 0.2
 const DEFAULT_CONNECTOR_REWORK_CLEARANCE = 2
 const DEFAULT_REFERENCE_MAX_DISTANCE = 4
-const MAX_FINDINGS = 24
+const MAX_FINDINGS = 2048
 const MAX_CLEARANCE_PAIRS = 2000000
 
 const MODULE_RE = /(?:ESP32(?:-[A-Z0-9]+)?[-_ ]?(?:MINI|WROOM|WROVER|SOLO|WROOM-32|S3-MINI)|ESP8266|ESP32-S3|ESP32-C3|WROOM|WROVER|RAK\d{4}|nRF52|NRF52|SIM7600|SIM800|A7670|EC20|无线模组|WiFi模组|Wi-Fi模组|通信模组)/i
@@ -168,6 +168,7 @@ function isModule(footprint) {
 }
 
 function isConnector(footprint) {
+  if (/^(?:U|IC|D|Q|R|C|L|FB|F|TVS)\d/i.test(footprint.ref || '')) return false
   const text = [footprint.ref, footprint.value, footprint.libId].filter(Boolean).join(' ')
   return CONNECTOR_RE.test(text) || /^(?:J|CN|USB|CON)\d/i.test(String(footprint.ref || ''))
 }
@@ -180,7 +181,7 @@ function isGround(net) {
   return GROUND_RE.test(String(net || ''))
 }
 
-function powerWidthFor(net) {
+export function powerWidthFor(net) {
   const name = String(net || '')
   if (!POWER_NET_RE.test(name) || GROUND_RE.test(name)) return 0
   if (USB_POWER_RE.test(name)) return 0.8
@@ -306,7 +307,10 @@ function viaPadChecks(items, pads, layers, minimum) {
       if (!layers.some((layer) => sameCopperLayer(via, layer) && sameCopperLayer(pad, layer))) continue
       const padBox = boxOfItem(pad)
       if (viaBox && padBox && !boxOverlap(expandBox(viaBox, minimum), padBox)) continue
-      if (++pairs > MAX_CLEARANCE_PAIRS) return findings
+      if (++pairs > MAX_CLEARANCE_PAIRS || findings.length >= MAX_FINDINGS) {
+        findings.push(finding('dfm-truncated', 'error', '装配检查不完整', '检查对数或违规项超出上限，请分区检查焊盘净距。', []))
+        return findings
+      }
       const first = copperGeometry(via)
       const second = copperGeometry(pad)
       if (!first || !second) continue
@@ -324,7 +328,6 @@ function viaPadChecks(items, pads, layers, minimum) {
       '过孔 ' + (via.net || '无网络') + ' 与 ' + (ref ? ref + '.' + (pad.pin || '?') : '焊盘') + ' 边缘净距 ' + round(Math.max(0, worst.gap)) + ' mm，低于 ' + minimum + ' mm。回流或手工焊接时焊锡会沿孔壁流走，建议过孔盖油并移到焊盘外侧，至少留出焊盘边缘到孔环的间距。',
       [ref], { x: worst.x, y: worst.y, layer: pad.layer, net: pad.net || via.net || '' },
     ))
-    if (findings.length >= MAX_FINDINGS) break
   }
   return findings
 }
@@ -341,7 +344,10 @@ function tracePadChecks(items, pads, layers, minimum, baseClearance) {
       if (!layers.some((layer) => sameCopperLayer(trace, layer) && sameCopperLayer(pad, layer))) continue
       const padBox = boxOfItem(pad)
       if (traceBox && padBox && !boxOverlap(expandBox(traceBox, minimum), padBox)) continue
-      if (++pairs > MAX_CLEARANCE_PAIRS) return findings
+      if (++pairs > MAX_CLEARANCE_PAIRS || findings.length >= MAX_FINDINGS) {
+        findings.push(finding('dfm-truncated', 'error', '装配检查不完整', '检查对数或违规项超出上限，请分区检查焊盘净距。', []))
+        return findings
+      }
       const first = copperGeometry(trace)
       const second = copperGeometry(pad)
       if (!first || !second) continue
@@ -357,7 +363,6 @@ function tracePadChecks(items, pads, layers, minimum, baseClearance) {
       '走线 ' + (trace.net || '无网络') + ' 与 ' + (worst.pad.ref || '') + '.' + (worst.pad.pin || '?') + ' 焊盘边缘净距 ' + round(worst.gap) + ' mm，低于建议的 ' + minimum + ' mm。焊锡或助焊剂残留可能桥连，建议走线外移或缩小焊盘开窗。',
       [worst.pad.ref], { x: worst.x, y: worst.y, layer: trace.layer, net: trace.net || '' },
     ))
-    if (findings.length >= MAX_FINDINGS) break
   }
   return findings
 }
@@ -402,7 +407,7 @@ function connectorChecks(footprints, minimum) {
     const body = bodyBoxOf(connector)
     if (!body) continue
     for (const passive of passives) {
-      if (passive === connector) continue
+      if (passive === connector || (connector.layer && passive.layer && connector.layer !== passive.layer)) continue
       const other = bodyBoxOf(passive)
       if (!other) continue
       const gap = boxDistance(body, other)
@@ -568,7 +573,7 @@ function connectorEdgeChecks(footprints, board) {
   if (!boardBox) return findings
   for (const footprint of footprints) {
     const text = [footprint.ref, footprint.value, footprint.libId].filter(Boolean).join(' ')
-    if (!EXTERNAL_CONNECTOR_RE.test(text)) continue
+    if (!isConnector(footprint) || !EXTERNAL_CONNECTOR_RE.test(text)) continue
     const body = bodyBoxOf(footprint)
     if (!body) continue
     const distance = nearestEdgeDistance(body, boardBox)
@@ -676,9 +681,14 @@ export function checkDfm(model, options = {}) {
   findings.push(...connectorEdgeChecks(footprints, model?.board))
 
   const levelOrder = { error: 0, warn: 1, info: 2 }
-  findings.sort((first, second) => (levelOrder[first.level] || 3) - (levelOrder[second.level] || 3))
+  findings.sort((first, second) => (levelOrder[first.level] ?? 3) - (levelOrder[second.level] ?? 3))
+  if (findings.length > MAX_FINDINGS) {
+    const omitted = findings.length - MAX_FINDINGS
+    findings.length = MAX_FINDINGS
+    findings.unshift(finding('dfm-truncated', 'error', '装配检查不完整', '还有 ' + omitted + ' 项超出上限，请修正后重查。', []))
+  }
   return {
-    items: findings.slice(0, MAX_FINDINGS),
+    items: findings,
     coverage: {
       checked: items.length,
       footprints: footprints.length,

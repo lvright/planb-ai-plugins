@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { parseKicadPcb } from './kicad-pcb.js'
 import { atom, children, child, nodes, parseSexpr } from './sexpr.js'
 import { checkCopper } from './copper-checks.js'
+import { powerWidthFor } from './dfm-checks.js'
 import { aggregateChecks, loadProjectModel, resolveProjectTarget } from './model.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -28,6 +29,22 @@ const DEFAULT_COPPER_LAYERS = ['F.Cu', 'B.Cu']
 function cacheRoot() {
   const home = process.env.PLANB_HOME || path.join(os.homedir(), '.planb-dsh')
   return path.join(home, 'cache', 'freerouting')
+}
+
+/** 只探测本机已有布线运行时，不联网、不下载。 */
+export function hasLocalRouter() {
+  const asset = platformAsset()
+  if (!asset) return false
+  const dir = path.join(cacheRoot(), FREEROUTING_VERSION, process.platform + '-' + process.arch)
+  const binary = path.join(dir, process.platform === 'win32' ? 'freerouting-cli.exe' : 'freerouting-cli')
+  const bundled = path.join(here, '..', 'native', 'freerouting', asset)
+  for (const file of [binary, bundled]) {
+    try {
+      const stat = fs.statSync(file)
+      if (stat.isFile() && stat.size > 1024 * 1024) return true
+    } catch {}
+  }
+  return false
 }
 
 function platformAsset() {
@@ -195,11 +212,16 @@ function padstackLines(id, pad, copperLayers) {
   return lines.join('\n')
 }
 
-/**
- * 由解析后的工程模型构建 Specctra DSN。
- * @param {Record<string, unknown>} model
- * @param {{ margin?: number }} [options]
- */
+// 同网过孔也有吸锡风险。禁孔区与铜间距叠加，不能把额外的禁孔间距加在线路上。
+function padObstacle(pad, layer, extraMm) {
+  const shape = dsnPad(pad)
+  const x = Number(pad.x) * SCALE, y = -Number(pad.y) * SCALE
+  const half = (value) => (Math.max(value, Number(pad.drill) || 0) / 2 + extraMm) * SCALE
+  const w = half(shape.w), h = half(shape.h)
+  const coords = shape.shape === 'circle' ? [w * 2, x, y] : [x - w, y - h, x + w, y + h]
+  return '(' + (shape.shape === 'circle' ? 'circle' : 'rect') + ' ' + layer + ' ' + coords.map((n) => n.toFixed(3)).join(' ') + ')'
+}
+
 /** 在焊盘图元里找与引脚坐标最近的焊盘，用于取尺寸/形状。 */
 function padForPin(pin, pads) {
   let best = null
@@ -224,9 +246,15 @@ function padForPin(pin, pads) {
 export function buildDsn(model, options = {}) {
   const board = (model && model.board) || {}
   const bbox = board.bbox || { x: 0, y: 0, w: 20, h: 20 }
-  // boundary 留 5 mm 余量保证布线完成，越界铜在回灌前统一裁到板内（见 clipRoutingToBoard）。
-  const marginMm = options.margin === undefined ? 5 : Number(options.margin)
-  const margin = (Number.isFinite(marginMm) ? marginMm : 5) * SCALE
+  const rules = model.checks?.rules || {}
+  const clearance = Math.ceil(Math.max(0.2, rules.minClearanceMm || 0, rules.minTracePadClearanceMm || 0) * SCALE)
+  const width = Math.ceil(Math.max(0.25, rules.minTraceWidthMm || 0) * SCALE)
+  const drill = Math.ceil(Math.max(0.4, rules.minDrillMm || 0) * SCALE)
+  const diameter = Math.max(800, drill + Math.ceil(2 * (rules.minAnnularRingMm || 0.1) * SCALE))
+  const viaId = '"Via[0-1]_' + diameter + ':' + drill + '_um"'
+  const viaGuard = Math.max(0, (rules.minViaPadClearanceMm || 0.25) - clearance / SCALE)
+  // 从板内求解，避免把越界路径裁断后当成有效连接。非矩形板仍需回读复核真实板边。
+  const margin = Number.isFinite(options.margin) ? options.margin * SCALE : -Math.max(0, (rules.minEdgeClearanceMm || 0.3) * SCALE - clearance)
   const items = (model.pcb && model.pcb.items) || []
   const footprints = (model.pcb && model.pcb.footprints) || []
   const pins = (model.pcb && model.pcb.pins) || []
@@ -306,20 +334,20 @@ export function buildDsn(model, options = {}) {
   out.push('    (boundary')
   out.push('      (path pcb 0  ' + x0 + ' ' + y0 + '  ' + x1 + ' ' + y0 + '  ' + x1 + ' ' + y1 + '  ' + x0 + ' ' + y1 + '  ' + x0 + ' ' + y0 + ')')
   out.push('    )')
-  // 无网络焊盘和 NPTH 孔也是真实障碍。布线器不会从 network 段推断它们，
-  // 必须在 structure 里显式 keepout，否则会沿连接器焊盘/安装孔穿线并造成短路。
   for (const pad of pads) {
-    if (pad.plated !== false && pad.net && !pad.drillSlot) continue
-    const radius = Math.max(Number(pad.w) || 0, Number(pad.h) || 0, Number(pad.drill) || 0) / 2 + 0.25
-    if (!(radius > 0)) continue
-    for (const layer of resolvedLayers) {
-      out.push('    (keepout "" (circle ' + layer + ' ' + (Number(pad.x) * SCALE).toFixed(3) + ' ' + (-Number(pad.y) * SCALE).toFixed(3) + ' ' + (radius * SCALE).toFixed(3) + '))')
+    if (pad.plated === false || !pad.net) {
+      for (const layer of resolvedLayers) out.push('    (keepout "" ' + padObstacle(pad, layer, viaGuard) + ')')
+    } else {
+      // 贯通孔焊盘在所有铜层都有铜环，贴片焊盘只保护自身层。
+      const layer = resolvedLayers.includes(pad.layer) ? pad.layer : resolvedLayers[0]
+      const obstacleLayers = pad.through || Number(pad.drill) > 0 ? resolvedLayers : [layer]
+      for (const obstacleLayer of obstacleLayers) out.push('    (via_keepout "" ' + padObstacle(pad, obstacleLayer, viaGuard) + ')')
     }
   }
-  out.push('    (via "Via[0-1]_800:400_um")')
+  out.push('    (via ' + viaId + ')')
   out.push('    (rule')
-  out.push('      (width 250)')
-  out.push('      (clearance 200)')
+  out.push('      (width ' + width + ')')
+  out.push('      (clearance ' + clearance + ')')
   out.push('    )')
   out.push('  )')
   out.push('  (placement')
@@ -335,9 +363,8 @@ export function buildDsn(model, options = {}) {
   out.push('  (library')
   for (const text of images.values()) out.push(text)
   for (const text of padstacks.values()) out.push(text)
-  out.push('    (padstack "Via[0-1]_800:400_um"')
-  // 过孔铜环直径必须按真实 0.8 mm 写（曾写成 0.4 mm，布线器按更小的过孔留间距，回灌后与真实过孔重叠）。
-  for (const layer of resolvedLayers) out.push('      (shape (circle ' + layer + ' 800))')
+  out.push('    (padstack ' + viaId)
+  for (const layer of resolvedLayers) out.push('      (shape (circle ' + layer + ' ' + diameter + '))')
   out.push('      (attach off)')
   out.push('    )')
   out.push('  )')
@@ -345,16 +372,19 @@ export function buildDsn(model, options = {}) {
   // 符号替换后的网络名可能相同，编号才能保证中文、斜杠、空格等网络无损往返。
   const netMap = Object.fromEntries([...netPads.keys()].map((net, i) => ['N' + (i + 1), net]))
   for (const [id, net] of Object.entries(netMap)) out.push('    (net ' + id + ' (pins ' + netPads.get(net).join(' ') + '))')
-  out.push('    (class kicad_default')
-  for (const id of Object.keys(netMap)) out.push('      ' + id)
-  out.push('      (circuit')
-  out.push('        (use_via "Via[0-1]_800:400_um")')
-  out.push('      )')
-  out.push('      (rule')
-  out.push('        (width 250)')
-  out.push('        (clearance 200)')
-  out.push('      )')
-  out.push('    )')
+  const classes = new Map()
+  for (const [id, net] of Object.entries(netMap)) {
+    const target = Math.max(width, Math.ceil(powerWidthFor(net) * SCALE))
+    if (!classes.has(target)) classes.set(target, [])
+    classes.get(target).push(id)
+  }
+  for (const [target, ids] of classes) {
+    out.push('    (class width_' + target)
+    for (const id of ids) out.push('      ' + id)
+    out.push('      (circuit (use_via ' + viaId + '))')
+    out.push('      (rule (width ' + target + ') (clearance ' + clearance + '))')
+    out.push('    )')
+  }
   out.push('  )')
   out.push('  (wiring')
   out.push('  )')
@@ -445,6 +475,42 @@ function routingSource(pcbText) {
   return { prefix: parts.join(''), suffix: pcbText.slice(close), key, layers, refs }
 }
 
+// 在最终写入精度上收缩度为二的共线节点。分岔、换层、变线宽及折返均保留。
+function compactTracks(routing) {
+  const tracks = new Set(), joints = new Map()
+  const point = (p) => [Math.round(p.x * 10000), Math.round(p.y * 10000)]
+  const viaPoints = new Set(routing.vias.map((via) => point(via).join()))
+  for (const { netName, layer, width, points } of routing.wires) {
+    for (let i = 1; i < points.length; i++) {
+      const a = point(points[i - 1]), b = point(points[i])
+      if (a[0] === b[0] && a[1] === b[1]) continue
+      const track = { netName, layer, width, ends: [a, b] }
+      tracks.add(track)
+      for (const [end, xy] of track.ends.entries()) {
+        if (viaPoints.has(xy.join())) continue
+        const key = JSON.stringify([netName, layer, ...xy])
+        if (!joints.has(key)) joints.set(key, [])
+        joints.get(key).push({ track, end })
+      }
+    }
+  }
+  for (const joint of joints.values()) {
+    if (joint.length !== 2) continue
+    const [first, second] = joint
+    const left = first.track, right = second.track
+    if (left === right || left.width !== right.width) continue
+    const [x, y] = left.ends[first.end]
+    const [ax, ay] = left.ends[1 - first.end], [bx, by] = right.ends[1 - second.end]
+    if ((ax - x) * (by - y) !== (ay - y) * (bx - x) || (ax - x) * (bx - x) + (ay - y) * (by - y) >= 0) continue
+    const far = right.ends[1 - second.end]
+    left.ends[first.end] = far
+    tracks.delete(right)
+    const other = joints.get(JSON.stringify([right.netName, right.layer, ...far]))
+    if (other?.length === 2) other[other.findIndex((e) => e.track === right)] = first
+  }
+  return tracks
+}
+
 /** 只替换板根节点下的走线和过孔，保留同一行的其他图元、字符串和未知属性。 */
 export function applyRouting(pcbText, routing, { map } = {}, source = routingSource(pcbText)) {
   const { prefix, suffix, key, layers, refs } = source
@@ -454,15 +520,11 @@ export function applyRouting(pcbText, routing, { map } = {}, source = routingSou
     return refs.get(original)
   }
   const insert = []
-  for (const wire of routing.wires) {
+  for (const wire of compactTracks(routing)) {
     const id = netRef(wire.netName)
     if (!layers.has(wire.layer)) throw new Error('布线结果含有未知铜层。' + wire.layer)
-    for (let i = 1; i < wire.points.length; i++) {
-      const start = wire.points[i - 1], end = wire.points[i]
-      const a = start.x.toFixed(4) + ' ' + start.y.toFixed(4), b = end.x.toFixed(4) + ' ' + end.y.toFixed(4)
-      if (a === b) continue
-      insert.push('  (segment (start ' + a + ') (end ' + b + ') (width ' + wire.width.toFixed(4) + ') (layer ' + JSON.stringify(wire.layer) + ') (net ' + id + ') (' + key + ' ' + crypto.randomUUID() + '))')
-    }
+    const [a, b] = wire.ends.map((point) => point.map((n) => (n / 10000).toFixed(4)).join(' '))
+    insert.push('  (segment (start ' + a + ') (end ' + b + ') (width ' + wire.width.toFixed(4) + ') (layer ' + JSON.stringify(wire.layer) + ') (net ' + id + ') (' + key + ' ' + crypto.randomUUID() + '))')
   }
   const segments = insert.length
   if (!segments) throw new Error('布线器未返回有效走线，保留原板。')
@@ -516,11 +578,21 @@ export function verifyBoardModel(model, state = connectivity(model)) {
     }
   }
   let minWidth = Infinity
+  let shortSegments = 0
   for (const item of model.pcb.items) {
     if (item.net && (item.t === 'line' || item.t === 'arc')) minWidth = Math.min(minWidth, item.width)
+    if (item.net && item.t === 'line' && Math.hypot(item.x2 - item.x1, item.y2 - item.y1) < item.width) shortSegments++
   }
+  const findings = model.checks?.items || []
   return {
     openPins, openNets, openPinsDetail,
+    errors: findings.filter((i) => i.level === 'error' && i.rule !== 'net-open').length,
+    viaPad: findings.filter((i) => ['via-pad-solder-wicking', 'via-in-pad'].includes(i.rule)).length,
+    copperWarnings: findings.filter((i) => i.level === 'warn' && ['power-trace-width', 'trace-pad-solder-clearance'].includes(i.rule)).length,
+    fragmented: findings.some((i) => i.id === 'layout-routing-complexity'),
+    shortSegments,
+    segments: model.board.stats.segments,
+    vias: model.board.stats.vias,
     totalLength: model.board.stats.trackLengthMm,
     minWidth: Number.isFinite(minWidth) ? minWidth : 0,
     layerCount: model.board.copperLayerCount,
@@ -537,8 +609,11 @@ export function reviewReplacement(model, applied, before = connectivity(model)) 
   for (const item of parsed.pcb.items) if (item.t === 'via') item.draftVia = true
   const candidate = { ...model, ...parsed }
   const checks = aggregateChecks(candidate, model.checks.rules)
+  candidate.checks = checks
   if (!checks.coverage.complete) throw new Error('板框或铜层检查不完整，不能回灌自动布线。')
-  const error = checks.items.find((i) => i.level === 'error' && i.rule !== 'net-open')
+  // 已存在的连接器返修空间错误与布线无关。允许修复铜层，保留该错误并阻止交付。
+  const fixed = new Set(model.checks.items.filter((i) => i.level === 'error' && i.rule === 'connector-rework-clearance').map((i) => JSON.stringify(i)))
+  const error = checks.items.find((i) => i.level === 'error' && i.rule !== 'net-open' && !fixed.has(JSON.stringify(i)))
   if (error) throw new Error('候选布线未通过检查。' + error.detail)
   const after = connectivity(candidate)
   const merged = new Map()
@@ -553,8 +628,15 @@ export function reviewReplacement(model, applied, before = connectivity(model)) 
   return verifyBoardModel(candidate, after)
 }
 
-function scoreRouting(checked, routing, applied) {
-  return checked.openPins * 1000 + checked.openNets.length * 100 + applied.vias * 5 + checked.totalLength * 0.5 + routing.wires.length * 0.2
+function scoreRouting(checked) {
+  return checked.vias * 5 + checked.totalLength * 0.5 + checked.segments + checked.shortSegments * 2
+}
+
+// 连通性与工艺问题逐项排序，不能让长板减少的线长抵消一个未接引脚。
+export function compareRouting(a, b) {
+  return a.errors - b.errors || a.openPins - b.openPins || a.openNets.length - b.openNets.length ||
+    a.viaPad - b.viaPad || a.copperWarnings - b.copperWarnings || Number(a.fragmented) - Number(b.fragmented) ||
+    scoreRouting(a) - scoreRouting(b)
 }
 
 export async function routeProject(input) {
@@ -584,15 +666,24 @@ export async function routeProject(input) {
   fs.writeFileSync(dsnPath, dsn.text, 'utf8')
   const binary = await ensureFreerouting(input.logger)
   const passes = Math.max(1, Math.min(100, Number(input.passes) || 10))
-  const strategies = input.compare
-    ? [{ passes: Math.max(5, Math.min(20, passes)) }, { passes: Math.max(20, Math.min(60, passes * 3)) }]
-    : [{ passes }]
+  const strategies = [
+    { passes: input.compare ? Math.max(5, Math.min(20, passes)) : passes, fanout: true },
+    { passes: Math.max(20, Math.min(60, passes * 3)), fanout: false },
+  ]
   const runs = []
   for (let index = 0; index < strategies.length; index += 1) {
+    if (index && !input.compare) {
+      const first = runs[0]
+      if (first.durationMs >= 300000 || (first.ok && !first.checked.openPins && !first.checked.viaPad &&
+        !first.checked.copperWarnings && !first.checked.fragmented)) break
+    }
     const strategy = strategies[index]
-    const sesPath = path.join(routingDir, name + (strategies.length > 1 ? '-s' + (index + 1) : '') + '.ses')
+    const sesPath = path.join(routingDir, name + '-s' + (index + 1) + '.ses')
     const started = Date.now()
-    const run = spawnSync(binary, ['-de', dsnPath, '-do', sesPath, '-l', 'en', '--router.autorouter.max_passes=' + strategy.passes], { encoding: 'utf8', timeout: 300000, maxBuffer: 32 * 1024 * 1024 })
+    const run = spawnSync(binary, ['-de', dsnPath, '-do', sesPath, '-l', 'en',
+      '--router.autorouter.max_passes=' + strategy.passes, '--router.fanout.enabled=' + strategy.fanout,
+      '--router.optimizer.item_selection_strategy=' + (strategy.fanout ? 'prioritized' : 'sequential')],
+    { encoding: 'utf8', timeout: 300000, maxBuffer: 32 * 1024 * 1024 })
     const durationMs = Date.now() - started
     if (run.status !== 0 || !fs.lstatSync(sesPath, { throwIfNoEntry: false })?.isFile()) {
       runs.push({ passes: strategy.passes, ok: false, durationMs, error: '布线器没有产出结果', score: Infinity })
@@ -608,16 +699,17 @@ export async function routeProject(input) {
       const routing = clip.routing
       const applied = applyRouting(pcbText, routing, { map: dsn.netMap }, source)
       const checked = reviewReplacement(input.model, applied, before)
-      runs.push({ passes: strategy.passes, ok: true, durationMs, routing, applied, checked, sesPath, clip, score: scoreRouting(checked, routing, applied) })
+      runs.push({ passes: strategy.passes, ok: true, durationMs, applied, checked, sesPath, clip, score: scoreRouting(checked) })
     } catch (error) {
       runs.push({ passes: strategy.passes, ok: false, durationMs, error: error.message, score: Infinity })
     }
   }
-  const successful = runs.filter((item) => item.ok).sort((a, b) => a.score - b.score)
+  const successful = runs.filter((item) => item.ok).sort((a, b) => compareRouting(a.checked, b.checked))
   if (!successful.length) throw new Error(runs.find((item) => item.error)?.error || '布线器没有产出可回灌的走线')
   const best = successful[0]
-  // 原布线如果更完整，就不要为了“更好看”牺牲连通性。
-  const keepExisting = baseline.openPins < best.checked.openPins
+  const keepExisting = compareRouting(baseline, best.checked) <= 0
+  const final = keepExisting ? baseline : best.checked
+  const blocked = Boolean(final.errors || final.openPins)
   const backup = path.join(routingDir, path.basename(boardPath) + '.autoroute.bak')
   assertBoard(boardPath, revision)
   fs.writeFileSync(backup, pcbText, { flag: 'wx' })
@@ -630,30 +722,35 @@ export async function routeProject(input) {
   const reportLines = [
     '# ' + name + ' · 布线优化报告',
     '',
-    '- 布线方式：自动布线优化',
-    '- 采用参数：' + best.passes + ' 轮优化；走线段 ' + best.applied.segments + '；过孔 ' + best.applied.vias + '；耗时 ' + (best.durationMs / 1000).toFixed(1) + ' 秒',
-    '- 走线总长：' + best.checked.totalLength + ' mm；最小线宽：' + best.checked.minWidth + ' mm',
-    '- 板框修剪：' + ((best.clip && best.clip.clippedWires) || 0) + ' 段越界走线已裁到板内，丢弃板外过孔 ' + ((best.clip && best.clip.droppedVias) || 0) + ' 个',
-    keepExisting
-      ? '- 本次未覆盖：原布线有 ' + baseline.openPins + ' 个引脚未连接，新布线有 ' + best.checked.openPins + ' 个；保留原布线更完整。'
-      : '- 连通性检查：' + (best.checked.openPins === 0 ? '全部引脚已连接' : best.checked.openPins + ' 个引脚未连接（' + (best.checked.openNets ? best.checked.openNets.length : 0) + ' 个网络）'),
+    keepExisting ? '- 保留原布线，候选方案未改善综合结果。' : '- 已采用 ' + best.passes + ' 轮优化的布线方案。',
+    '- 走线 ' + baseline.segments + ' → ' + final.segments + ' 段，过孔 ' + baseline.vias + ' → ' + final.vias + ' 个，过孔贴盘 ' + baseline.viaPad + ' → ' + final.viaPad + ' 处。',
+    '- 走线总长 ' + final.totalLength + ' mm，最小线宽 ' + final.minWidth + ' mm，短于线宽的线段 ' + final.shortSegments + ' 段。',
+    '- 连接检查发现 ' + final.openPins + ' 个未连通引脚，涉及 ' + final.openNets.length + ' 个网络。',
+    '- 电源线宽和走线距焊盘过近警告合计 ' + final.copperWarnings + ' 项，其他检查错误 ' + final.errors + ' 项。',
   ]
-  if (best.checked.openPinsDetail && best.checked.openPinsDetail.length) {
-    reportLines.push('', '## 未连通引脚', '', '| 网络 | 器件.引脚 | 层 | 坐标 |', '| --- | --- | --- | --- |')
-    for (const pin of best.checked.openPinsDetail) reportLines.push('| ' + pin.net + ' | ' + pin.ref + '.' + pin.pin + ' | ' + pin.layer + ' | ' + pin.x + ', ' + pin.y + ' |')
+  if (blocked) {
+    reportLines.push('- 仍存在错误或未连接引脚，禁止投板。请修复后重新检查。')
+    for (const issue of input.model.checks.items) {
+      if (issue.rule === 'connector-rework-clearance' && issue.level === 'error') reportLines.push('- ' + issue.detail)
+    }
   }
-  const unroutedMatch = String((runs.find((item) => item === best) || {}).log || '').match(/final score: ([\d.]+) \((\d+) unrouted/)
-  if (unroutedMatch) reportLines.push('- 布线器结果：未布线 ' + unroutedMatch[2] + ' 项，评分 ' + unroutedMatch[1])
-  if (strategies.length > 1) {
-    reportLines.push('', '## 参数对比（评分越低越好）')
-    reportLines.push('', '| 优化轮数 | 连通未闭环 | 过孔 | 总长 mm | 评分 | 结果 |', '| --- | --- | --- | --- | --- | --- |')
+  if (!keepExisting && (best.clip.clippedWires || best.clip.droppedVias)) {
+    reportLines.push('- 裁剪越界走线 ' + best.clip.clippedWires + ' 段，丢弃板外过孔 ' + best.clip.droppedVias + ' 个。')
+  }
+  if (final.openPinsDetail.length) {
+    reportLines.push('', '## 未连通引脚', '', '| 网络 | 器件.引脚 | 层 | 坐标 |', '| --- | --- | --- | --- |')
+    for (const pin of final.openPinsDetail) reportLines.push('| ' + pin.net + ' | ' + pin.ref + '.' + pin.pin + ' | ' + pin.layer + ' | ' + pin.x + ', ' + pin.y + ' |')
+  }
+  if (runs.length > 1 || keepExisting) {
+    reportLines.push('', '## 候选方案对比', '', '先复核连接、焊盘间距、电源线宽和碎段告警，再按过孔、线长和线段数量择优。')
+    reportLines.push('', '| 优化轮数 | 未连引脚 | 过孔贴盘 | 线段 | 过孔 | 总长 mm | 结果 |', '| --- | --- | --- | --- | --- | --- | --- |')
     for (const item of runs) {
-      if (!item.ok) { reportLines.push('| ' + item.passes + ' | - | - | - | - | 失败 |'); continue }
-      reportLines.push('| ' + item.passes + ' | ' + item.checked.openPins + ' | ' + item.applied.vias + ' | ' + item.checked.totalLength + ' | ' + item.score.toFixed(1) + ' | ' + (item === best ? '采用' : '备选') + ' |')
+      if (!item.ok) { reportLines.push('| ' + item.passes + ' | - | - | - | - | - | 失败 |'); continue }
+      reportLines.push('| ' + item.passes + ' | ' + item.checked.openPins + ' | ' + item.checked.viaPad + ' | ' + item.applied.segments + ' | ' + item.applied.vias + ' | ' + item.checked.totalLength + ' | ' + (!keepExisting && item === best ? '采用' : '备选') + ' |')
     }
     reportLines.push('')
   }
-  reportLines.push('边界：自动布线只处理几何连接，不做 ERC/DFM/阻抗/工艺校验；投板前需在 EDA 工具里复核。')
+  reportLines.push('自动布线仅复核板级几何和部分工艺规则。投板前仍需核对原生 ERC、DRC、载流能力、阻抗和板厂工艺。')
   const reportPath = path.join(routingDir, '布线优化报告.md')
   fs.writeFileSync(reportPath, reportLines.join('\n'), 'utf8')
   return {
@@ -661,14 +758,15 @@ export async function routeProject(input) {
     dsnPath,
     sesPath: best.sesPath,
     reportPath,
+    blocked,
     keptExisting: keepExisting,
     baseline: { openPins: baseline.openPins, openNets: baseline.openNets ? baseline.openNets.length : 0 },
     durationMs: runs.reduce((sum, item) => sum + (item.durationMs || 0), 0),
-    segments: best.applied.segments,
-    vias: best.applied.vias,
-    wires: best.routing.wires.length,
-    checked: best.checked,
-    passes: best.passes,
+    segments: final.segments,
+    vias: final.vias,
+    wires: final.segments,
+    checked: final,
+    passes: keepExisting ? 0 : best.passes,
     comparison: runs.map((item) => ({ passes: item.passes, ok: item.ok, durationMs: item.durationMs, score: item.score, checked: item.checked, segments: item.applied ? item.applied.segments : 0, vias: item.applied ? item.applied.vias : 0 })),
     backupPath: backup,
   }
@@ -676,13 +774,13 @@ export async function routeProject(input) {
 
 export const ROUTE_DEFINITION = {
   name: 'pcb_route',
-  description: '重新布线：用优化布线器重新规划 PCB 走线，让走线更规整、少绕路（比内置自动布线的结果更好看、更合理）。用户说“重新布线/优化走线/走线太乱”时使用；布完会做引脚连通性检查与线长/线宽统计，并输出布线优化报告。首次使用会自动准备布线组件；失败时保留原有走线。',
+  description: '重新规划 PCB 走线，按装配规则保护焊盘，比较连接、工艺警告和布线长度，输出布线优化报告。候选方案未改善或失败时保留原布线。首次使用会自动准备布线组件。',
   parameters: {
     type: 'object',
     properties: {
       project: { type: 'string', description: '工程目录或目录下 .kicad_pcb 路径；省略时要求工作区里只有一个生成的工程。' },
       passes: { type: 'number', description: '优化轮数（默认 10，越大越慢）。' },
-      compare: { type: 'boolean', description: '是否用两组参数各布一次、按连通性/过孔/总长评分取最优；更慢但结果通常更好。' },
+      compare: { type: 'boolean', description: '是否始终对比两种布线策略。默认仅在第一种策略失败或仍有断线、过孔贴盘、碎段告警时重试。' },
     },
     additionalProperties: false,
   },
@@ -691,7 +789,7 @@ export const ROUTE_DEFINITION = {
 /**
  * 工具入口：解析工程 → FreeRouting 布线 → 回灌并重新解析工程。
  */
-export async function runRoute(args, runCtx) {
+export async function runRoute(args, runCtx, settings = {}) {
   const workspace = runCtx && typeof runCtx.workspacePath === 'string' ? path.resolve(runCtx.workspacePath) : ''
   if (!workspace) throw new Error('缺少会话工作区，无法执行布线。')
   const raw = String((args && args.project) || '').trim()
@@ -718,34 +816,52 @@ export async function runRoute(args, runCtx) {
   const boards = fs.readdirSync(projectDir).filter((name) => /\.kicad_pcb$/i.test(name))
   if (!exact && boards.length !== 1) throw new Error('请指定唯一的 KiCad 板文件。')
   const target = resolveProjectTarget(projectDir, exact ? path.resolve(workspace, raw) : boards[0])
-  const model = loadProjectModel(target, {})
+  const model = loadProjectModel(target, settings)
   const pcbFile = path.basename(model.project.boardFile || '')
   const started = Date.now()
   const result = await routeProject({ projectDir, model, passes: args && args.passes, compare: Boolean(args && args.compare), logger: runCtx && runCtx.logger })
   let after = null
-  try { after = loadProjectModel(target, {}) } catch (error) { after = null }
+  try { after = loadProjectModel(target, settings) } catch (error) { after = null }
+  let acceptance = null
+  if (after?.project?.schematicRoot) {
+    try {
+      const module = await import('./acceptance.js')
+      acceptance = await module.inspectProject(after, {
+        workspace,
+        dir: projectDir,
+        strict: Boolean(settings.strict || (args && args.strict === true)),
+      })
+    } catch (error) {
+      acceptance = { accepted: false, blockers: ['最终 ERC/DRC 验收未完成：' + error.message] }
+    }
+  }
   const relative = (file) => path.relative(workspace, file).split(path.sep).join('/')
+  const blocked = result.blocked || !after || Boolean(after.checks.summary.error) || Boolean(acceptance && !acceptance.accepted)
   const deliverables = [
-    deliverableFile(path.join(projectDir, pcbFile), 'PCB 布局（优化布线完成，点击右侧预览）'),
+    !blocked && deliverableFile(path.join(projectDir, pcbFile), result.keptExisting ? 'PCB 布局（保留原布线）' : 'PCB 布局（点击右侧预览）'),
     deliverableFile(result.reportPath, '布线优化报告'),
   ].filter(Boolean)
   const lines = [
-    (result.keptExisting ? '## 保留原布线，以下为候选结果 · ' : '## 重新布线完成 · ') + path.basename(projectDir),
+    (result.keptExisting ? '## 保留原布线 · ' : '## 重新布线结果 · ') + path.basename(projectDir),
     '',
     '- 走线段：' + result.segments + '；过孔：' + result.vias + '；耗时 ' + (result.durationMs / 1000).toFixed(1) + ' 秒',
   ]
   if (result.checked) {
     lines.push('- 走线总长 ' + result.checked.totalLength + ' mm / 最小线宽 ' + result.checked.minWidth + ' mm / ' + (result.checked.openPins === 0 ? '引脚全部连通' : result.checked.openPins + ' 个引脚未连通'))
     if (result.comparison && result.comparison.length > 1) {
-      lines.push('- 参数对比：' + result.comparison.map((item) => item.passes + ' 轮→评分 ' + (Number.isFinite(item.score) ? item.score.toFixed(1) : '失败')).join('；') + '，采用 ' + result.passes + ' 轮')
+      lines.push('- ' + result.comparison.length + ' 组方案已对比，' + (result.keptExisting ? '保留原板。' : '采用 ' + result.passes + ' 轮的方案。'))
     }
   }
   if (after) {
     lines.push('- 回读：走线 ' + after.board.stats.segments + ' 段 / 网络 ' + after.board.stats.nets + ' 个 / 走线总长 ' + after.board.stats.trackLengthMm + ' mm / 检查错误 ' + (after.checks && after.checks.summary ? after.checks.summary.error : 0) + ' 项')
   }
+  if (blocked) lines.push('- ' + (after ? '仍存在检查错误或未连接引脚。请参考报告修复后复检，禁止投板。' : '板文件回读失败，禁止投板。请检查文件后重新运行。'))
+  if (acceptance && acceptance.blockers.length) {
+    for (const blocker of acceptance.blockers.slice(0, 8)) lines.push('- 验收阻断：' + blocker)
+  }
   lines.push('- 报告：' + relative(result.reportPath))
-  lines.push('', '边界：自动布线只处理几何连接，不做 ERC/DFM/阻抗/工艺校验；投板前仍需在 EDA 工具里复核。首次执行会自动准备布线组件。')
-  return { ok: true, output: lines.join('\n'), durationMs: Date.now() - started, deliverables, deliverable: deliverables[0] }
+  lines.push('', '投板前仍需复核原生 ERC、DRC、载流能力、阻抗和板厂工艺。')
+  return { ok: !blocked, output: lines.join('\n'), durationMs: Date.now() - started, deliverables, deliverable: deliverables[0] }
 }
 
 function deliverableFile(file, description) {

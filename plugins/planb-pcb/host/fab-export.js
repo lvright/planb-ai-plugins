@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { loadEngine } from './tscircuit.js'
 import { alignGeneratedProject } from './generated-parity.js'
 import { exportKicad, findKicadCli, schematicSources } from './fab-kicad.js'
+import { generatedLibraryFiles } from './generated-libraries.js'
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex')
 const stat = (file) => fs.lstatSync(file, { throwIfNoEntry: false })
@@ -90,6 +91,7 @@ function sourceFiles(boardFile, native) {
   } else {
     files.push(path.join(path.dirname(boardFile), 'circuit.json'))
   }
+  files.push(...generatedLibraryFiles(path.dirname(boardFile)))
   return files.map((file) => ({ path: path.relative(path.dirname(boardFile), file).split(path.sep).join('/'), sha256: sha256(readFile(file)) }))
 }
 

@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolveProjectTarget, loadProjectModel } from './model.js'
-import { runNativeDrc } from './native-drc.js'
+import { inspectProject } from './acceptance.js'
 import { verifyContractResult } from './zero-contract.js'
 import { measureLayout } from './layout-quality.js'
 
@@ -116,7 +116,7 @@ function diffLists(a, b) {
   return [...new Set(a)].filter((item) => !setB.has(item))
 }
 
-export async function runCandidateGate(args, runCtx) {
+export async function runCandidateGate(args, runCtx, settings = {}) {
   const workspace = path.resolve(runCtx.workspacePath || '')
   const contractPath = path.resolve(workspace, String(args.contract || ''))
   if (!fs.existsSync(contractPath)) throw new Error('合同不存在：' + args.contract)
@@ -128,24 +128,13 @@ export async function runCandidateGate(args, runCtx) {
   try { baselineTarget = resolveProjectTarget(workspace, baselineInput) } catch { baselineTarget = null }
   if (baselineTarget && path.resolve(boardOf(baselineTarget)) === path.resolve(candidateBoard)) baselineTarget = null
   const baselineBoard = baselineTarget ? boardOf(baselineTarget) : ''
-  const candidateDrc = await runNativeDrc({ workspace, boardFile: candidateBoard })
-  if (!candidateDrc.available) throw new Error(candidateDrc.reason || 'KiCad DRC 不可用，无法做采用门禁')
-  const candidateDrcPath = path.join(candidateTarget.dir, '候选DRC.json')
-  fs.writeFileSync(candidateDrcPath, JSON.stringify(candidateDrc.report || {}, null, 2) + '\n', 'utf8')
-  const candidateModel = loadProjectModel(candidateTarget, { drcReportPath: candidateDrcPath })
+  const candidateModel = loadProjectModel(candidateTarget, settings)
+  const strict = settings.strict || contract.acceptance?.strict || contract.acceptance?.maxWarnings === 0
+  const acceptance = await inspectProject(candidateModel, { workspace, strict })
   const verify = verifyContractResult(candidateModel, contract)
   const analysis = symmetricAnalysis(candidateModel, contract)
-  let baselineModel = null
-  let baselineDrc = null
-  if (baselineTarget) {
-    let drcPath = path.join(baselineTarget.dir, '原生DRC.json')
-    if (!fs.existsSync(drcPath)) {
-      baselineDrc = await runNativeDrc({ workspace, boardFile: baselineBoard })
-      drcPath = path.join(candidateTarget.dir, '基线DRC.json')
-      fs.writeFileSync(drcPath, JSON.stringify(baselineDrc.report || {}, null, 2) + '\n', 'utf8')
-    }
-    baselineModel = loadProjectModel(baselineTarget, { drcReportPath: drcPath })
-  }
+  const baselineModel = baselineTarget ? loadProjectModel(baselineTarget, settings) : null
+  if (baselineModel) await inspectProject(baselineModel, { workspace, strict })
   const candidateWarnings = warningSigs(candidateModel)
   const baselineWarnings = baselineModel ? warningSigs(baselineModel) : []
   const newWarnings = diffLists(candidateWarnings, baselineWarnings)
@@ -153,8 +142,8 @@ export async function runCandidateGate(args, runCtx) {
   const candidateFamilies = warningFamilies(candidateModel)
   const baselineFamilies = baselineModel ? warningFamilies(baselineModel) : null
   const warningRegressions = baselineFamilies ? Object.keys(candidateFamilies).filter((family) => candidateFamilies[family] > (baselineFamilies[family] || 0)).map((family) => family + '：' + (baselineFamilies[family] || 0) + ' → ' + candidateFamilies[family]) : []
-  const summary = candidateDrc.summary || {}
-  const reasons = []
+  const summary = candidateModel.checks.drc || {}
+  const reasons = [...acceptance.blockers]
   if (!verify.ok) reasons.push('合同核对未完全通过：' + verify.errors.join('；'))
   if (analysis.symmetricEquivalent && !analysis.exact) reasons.push('网络连接只在「把非极性两端器件的引脚对调」后才等价（' + (analysis.swaps || []).join('、') + '）；不能算 exact 合同通过')
   if (Number(summary.errors || 0) > 0) reasons.push('KiCad DRC 错误 ' + summary.errors)

@@ -29,7 +29,9 @@ import { verifySchematic } from './schematic-cases.mjs'
 import { verifySync } from './sync-cases.mjs'
 import { verifyErc, verifyNativeErc } from './erc-cases.mjs'
 import { verifySheets } from './sheet-cases.mjs'
-import { verifyLayout } from './layout-cases.mjs'
+import { verifyElectrical } from './electrical-cases.mjs'
+import { verifyGeneratedLibraries } from './generated-library-cases.mjs'
+import { verifyLayout, verifyPadAwareLayout } from './layout-cases.mjs'
 import { verifyDfm } from './dfm-cases.mjs'
 import { buildBom } from '../../host/bom.js'
 import { verifyNetworks, verifyNativeNetworks } from './network-cases.mjs'
@@ -313,9 +315,9 @@ async function main() {
   }
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
-  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_candidate_gate', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_drc_repair_loop', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_placement_candidate', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_skidl_netlist', 'pcb_snapshot'])
+  assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_candidate_gate', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_design_knowledge', 'pcb_drc_repair_loop', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_placement_candidate', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_skidl_netlist', 'pcb_snapshot'])
   assert.equal(routes.length, 16, '应注册 16 条页面接口')
-  pass('宿主注册：24 个工具 + 16 条 /pcb/api 路由')
+  pass('宿主注册：25 个工具 + 16 条 /pcb/api 路由')
   await verifyErc()
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
@@ -369,7 +371,7 @@ async function main() {
   assert.ok(bundle.includes('pcb-workbench'), '客户端 bundle 应注册 pcb-workbench 预览 provider')
   assert.ok(/kinds:\s*\[\s*['"]pcb['"]\s*\]/.test(bundle), "预览 provider 的 kinds 应为 ['pcb']")
   assert.ok(!bundle.includes('sidebar.panellist'), '预览模式不应再注册左侧菜单')
-  assert.ok(/kind:s*["']pulse["']/.test(bundle), '仿真默认激励源应为脉冲')
+  for (const text of ['直流压降', 'SPICE 分析', '请先填写']) assert.ok(bundle.includes(text), '电气测试缺少 ' + text)
   assert.ok(bundle.includes('瞬态分析里直流源是恒定值'), '仿真页应提示直流源 + 瞬态的平直波形')
   assert.ok(bundle.includes('仅此层') && bundle.includes('全部显示'), '3D 图层面板应打包逐层显隐与仅看一层')
   assert.ok(bundle.includes('fpcb-3d-finish-swatch') && bundle.includes('阻焊'), '3D 成品视图应提供阻焊颜色切换')
@@ -377,7 +379,7 @@ async function main() {
   assert.ok(bundle.includes('网络着色') && bundle.includes('叠层透明度'), 'PCB 2D 预览应打包网络着色与叠层透明度控件')
   assert.equal(netColor('GND'), netColor('GND'), '同一网络应得到稳定颜色')
   assert.notEqual(netColor('GND'), netColor('VBUS'), '不同网络应得到不同颜色')
-  pass('客户端 bundle：pcb 预览 provider、3D 图层/分层/高亮与仿真默认脉冲源已打包')
+  pass('客户端 bundle：pcb 预览 provider、3D 图层/分层/高亮与电气测试已打包')
   {
     const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'plugin.json'), 'utf8'))
     assert.equal(manifest.permissions.shell, true, '权限清单应声明 shell（会调用 ngspice/布线器/内置构建器）')
@@ -389,6 +391,11 @@ async function main() {
     pass('权限清单：shell / network 与实际能力一致')
   }
 
+  verifyElectrical()
+  await verifyGeneratedLibraries()
+  pass('直流压降、铜损、激励和模型完整性检查')
+  await verifyPadAwareLayout()
+  pass('实际封装、板框和去耦电容焊盘位置')
   const runCtx = { workspacePath: workspace, permission: 'workspace-write' }
   const byName = new Map(registered.map((tool) => [tool.definition.name, tool]))
   const runTool = async (name, args) => byName.get(name).run(args || {}, runCtx)

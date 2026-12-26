@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { findKicadCli, invoke, schematicSources } from './fab-kicad.js'
 import { drcCheckItems, drcSummary, parseKiCadDrcReport } from './drc-report.js'
+import { generatedLibraryFiles } from './generated-libraries.js'
 
 export async function runNativeDrc({ workspace, boardFile, refillBoard = false }) {
   const cli = findKicadCli(workspace)
@@ -13,8 +14,9 @@ export async function runNativeDrc({ workspace, boardFile, refillBoard = false }
     const originalBoard = fs.readFileSync(boardFile)
     const base = path.dirname(boardFile)
     const files = [boardFile, boardFile.replace(/\.kicad_pcb$/i, '.kicad_pro'), boardFile.replace(/\.kicad_pcb$/i, '.kicad_dru')]
-    try { files.push(...schematicSources(boardFile)) } catch { /* 没有原理图也可以跑板级 DRC */ }
+    files.push(...schematicSources(boardFile))
     const copied = []
+    files.push(...generatedLibraryFiles(base))
     for (const file of files) {
       if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue
       const rel = path.relative(base, file)
@@ -27,6 +29,7 @@ export async function runNativeDrc({ workspace, boardFile, refillBoard = false }
     if (!fs.existsSync(copiedBoard)) return { available: true, error: '没有把板文件复制到临时检查目录。' }
     const version = await invoke(cli, ['version'], root)
     const major = Number(version.match(/^(\d+)\./)?.[1])
+    if (!(major >= 9)) throw new Error('请使用 KiCad 9 或更新版本。')
     const reportFile = path.join(root, 'drc.json')
     const hasSchematic = copied.some((file) => file.endsWith('.kicad_sch'))
     const args = ['pcb', 'drc', '--format', 'json', '--severity-all', '--all-track-errors']
@@ -35,6 +38,9 @@ export async function runNativeDrc({ workspace, boardFile, refillBoard = false }
     args.push('--output', reportFile, copiedBoard)
     await invoke(cli, args, root)
     const report = parseKiCadDrcReport(fs.readFileSync(reportFile, 'utf8'))
+    if (report.kicad_version !== version || report.source !== path.basename(boardFile) ||
+        (report.included_severities && !['error', 'warning', 'exclusion'].every((level) => report.included_severities.includes(level))) ||
+        (hasSchematic && !Array.isArray(report.schematic_parity))) throw new Error('原生 DRC 报告与当前工程、版本或检查范围不符。')
     let refilled = false
     if (refillBoard && major >= 10) {
       const filled = fs.readFileSync(copiedBoard)
@@ -46,6 +52,7 @@ export async function runNativeDrc({ workspace, boardFile, refillBoard = false }
     }
     return {
       available: true,
+      parityChecked: hasSchematic,
       cli,
       version,
       report,

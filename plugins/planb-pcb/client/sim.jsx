@@ -1,11 +1,23 @@
-/**
- * 仿真页签：配置激励源与分析类型，调用宿主 ngspice 跑工作点 / 瞬态 / AC / DC，画波形。
- *
- * 只对含 circuit.json 的 PlanB 生成工程可用；芯片/连接器/按键等无 SPICE 模型器件会被跳过并列出。
- */
 import { useEffect, useMemo, useState } from 'react'
 import * as api from './api.js'
 import { Icon } from './icons.jsx'
+import { ElectricalPanel } from './electrical.jsx'
+import { electricalStyles } from './electrical.css.js'
+
+export function SimPanel(props) {
+  const [spice, setSpice] = useState(false)
+  if (props.blocked) return <div className="fpcb-sim-empty">存在未保存的编辑，请先保存并重新加载工程再测试。</div>
+  return (
+    <div className="fpcb-electrical">
+      <style>{electricalStyles}</style>
+      <div className="fpcb-sim-analysis" role="group" aria-label="电气测试方式">
+        <button type="button" aria-pressed={!spice} onClick={() => setSpice(false)} className={'fpcb-sim-tab' + (!spice ? ' is-on' : '')}>直流压降</button>
+        <button type="button" aria-pressed={spice} onClick={() => setSpice(true)} className={'fpcb-sim-tab' + (spice ? ' is-on' : '')}>SPICE 分析</button>
+      </div>
+      {spice ? <SpicePanel {...props} /> : <ElectricalPanel model={props.model} />}
+    </div>
+  )
+}
 
 const ANALYSES = [
   { id: 'op', label: '工作点' },
@@ -14,7 +26,7 @@ const ANALYSES = [
   { id: 'dc', label: 'DC 扫描' },
 ]
 
-const COLORS = ['#2f6fed', '#d97706', '#1f7a55', '#c93b2f', '#7c3aed', '#0891b2', '#4d7c0f', '#be185d']
+const COLORS = ['var(--accent)', 'var(--warning-strong)', 'var(--success)', 'var(--destructive)', 'var(--chart-4)', 'var(--chart-5)']
 
 function fmtTick(value) {
   const number = Number(value)
@@ -24,6 +36,15 @@ function fmtTick(value) {
   if (abs >= 1000 || abs < 0.01) return number.toExponential(1).replace('e+', 'e')
   if (abs >= 1) return String(Math.round(number * 100) / 100)
   return String(Math.round(number * 1000) / 1000)
+}
+
+function traceTerminals(result, trace) {
+  const name = /^v\((.+)\)$/i.exec(trace.name)?.[1]?.toUpperCase()
+  return result.nodes?.find((node) => node.node === name)?.ports || []
+}
+
+function traceUnit(trace) {
+  return trace.type === 'current' ? 'A' : trace.type === 'voltage' ? 'V' : trace.type
 }
 
 function sourceLabel(source) {
@@ -37,9 +58,7 @@ function downloadText(filename, text) {
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = filename
-  document.body.appendChild(anchor)
   anchor.click()
-  anchor.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
@@ -59,6 +78,21 @@ function WaveformPlot(props) {
   const available = plot.traces
   const visible = available.filter((trace) => props.selected.includes(trace.name))
   if (!visible.length) return <div className="fpcb-sim-empty">选择至少一条波形显示。</div>
+  if (result.analysis === 'op') return (
+    <table className="fpcb-spice-op">
+      <thead><tr><th>变量</th><th>工作点</th></tr></thead>
+      <tbody>
+        {visible.map((trace) => (
+          <tr key={trace.name}>
+            <td title={traceTerminals(result, trace).join('、')}>
+              {trace.name} <span className="fpcb-sim-note">{traceTerminals(result, trace).slice(0, 3).join('、')}</span>
+            </td>
+            <td>{Number(trace.values[0].toPrecision(6))} {traceUnit(trace)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
   const valuesOf = (trace) => (mode === 'phase' && Array.isArray(trace.phases) ? trace.phases : trace.values)
   const width = 820
   const height = 360
@@ -69,16 +103,20 @@ function WaveformPlot(props) {
   let minX = Math.min(...xs)
   let maxX = Math.max(...xs)
   if (minX === maxX) { minX -= 1; maxX += 1 }
-  const allValues = []
-  for (const trace of visible) for (const value of valuesOf(trace)) if (Number.isFinite(value)) allValues.push(value)
-  let minY = Math.min(...allValues)
-  let maxY = Math.max(...allValues)
+  let minY = Infinity, maxY = -Infinity
+  for (const trace of visible) for (const value of valuesOf(trace)) {
+    if (!Number.isFinite(value)) continue
+    minY = Math.min(minY, value)
+    maxY = Math.max(maxY, value)
+  }
   if (!Number.isFinite(minY) || !Number.isFinite(maxY)) { minY = -1; maxY = 1 }
   if (minY === maxY) { minY -= 0.5; maxY += 0.5 }
   const spanY = maxY - minY
   minY -= spanY * 0.08
   maxY += spanY * 0.08
-  const sx = (value) => pad.left + ((value - minX) / (maxX - minX)) * innerW
+  const logX = result.analysis === 'ac' && minX > 0
+  const axisX = (ratio) => logX ? minX * Math.pow(maxX / minX, ratio) : minX + ratio * (maxX - minX)
+  const sx = (value) => pad.left + (logX ? Math.log(value / minX) / Math.log(maxX / minX) : (value - minX) / (maxX - minX)) * innerW
   const sy = (value) => pad.top + (1 - (value - minY) / (maxY - minY)) * innerH
   const gridY = [0, 0.25, 0.5, 0.75, 1]
   const gridX = [0, 0.25, 0.5, 0.75, 1]
@@ -87,14 +125,15 @@ function WaveformPlot(props) {
     const rect = target.getBoundingClientRect()
     const viewX = ((clientX - rect.left) / Math.max(1, rect.width)) * width
     const ratio = Math.max(0, Math.min(1, (viewX - pad.left) / innerW))
-    return Math.max(0, Math.min(total - 1, Math.round(ratio * (total - 1))))
+    const targetX = axisX(ratio)
+    return xs.reduce((best, value, index) => Math.abs(value - targetX) < Math.abs(xs[best] - targetX) ? index : best, 0)
   }
-  const active = cursor
+  const active = cursor !== null && cursor < total ? cursor : null
   const activeX = active !== null && total ? plot.x[active] : null
   const makeMove = (pinnedMode) => (event) => {
     if (pinned && !pinnedMode) return
     setCursor(indexAt(event.clientX, event.currentTarget))
-    if (pinnedMode) setPinned(true)
+    if (pinnedMode) setPinned((value) => !value)
   }
   const leave = () => { if (!pinned) setCursor(null) }
   return (
@@ -105,7 +144,7 @@ function WaveformPlot(props) {
           {visible.slice(0, 6).map((trace) => (
             <span key={trace.name} className="fpcb-sim-cursor-item">
               <i style={{ background: COLORS[Math.max(0, available.findIndex((item) => item.name === trace.name)) % COLORS.length] }} />
-              {trace.name} = {fmtTick(valuesOf(trace)[active])}{mode === 'phase' ? '°' : ''}
+              {trace.name} = {fmtTick(valuesOf(trace)[active])}{mode === 'phase' ? '°' : ' ' + traceUnit(trace)}
             </span>
           ))}
         </div>
@@ -131,7 +170,7 @@ function WaveformPlot(props) {
         })}
         {gridX.map((ratio) => {
           const x = pad.left + ratio * innerW
-          const value = minX + ratio * (maxX - minX)
+          const value = axisX(ratio)
           return (
             <g key={'x' + ratio}>
               <line x1={x} y1={pad.top} x2={x} y2={height - pad.bottom} stroke="var(--line)" strokeDasharray="2 4" />
@@ -160,37 +199,29 @@ function WaveformPlot(props) {
   )
 }
 
-function pickDefaultTerminal(info) {
-  const terminals = info && Array.isArray(info.terminals) ? info.terminals : []
-  if (!terminals.length) return ''
-  const unsupported = new Set((info && Array.isArray(info.unsupported) ? info.unsupported : []).map((item) => item && item.ref))
-  const refOf = (terminal) => String(terminal).split('.')[0]
-  const supported = (terminal) => !unsupported.has(refOf(terminal))
-  // 优先选能真正参与仿真的无源器件：芯片/连接器会被跳过，驱动它们的引脚只会得到一条平直线。
-  return terminals.find((terminal) => /^[RCL]/i.test(refOf(terminal)) && supported(terminal))
-    || terminals.find((terminal) => /^D/i.test(refOf(terminal)) && supported(terminal))
-    || terminals.find((terminal) => supported(terminal))
-    || terminals.find((terminal) => /^U\d/.test(terminal))
-    || terminals.find((terminal) => /^J\d/.test(terminal))
-    || terminals[0]
-}
-
-function newSource(info, index = 0) {
+function newSource(index = 0) {
   return {
     name: 'V' + (index + 1),
-    kind: 'pulse',
-    positive: pickDefaultTerminal(info),
-    negative: '0',
+    kind: 'dc',
+    positive: '',
+    negative: '',
+    dc: '',
+    ac: 0,
+    amplitude: '',
     v1: 0,
-    v2: 5,
-    delay: 0,
+    v2: '',
     rise: 1e-6,
     fall: 1e-6,
     width: 5e-4,
     period: 1e-3,
-    dc: 5,
-    ac: 1,
   }
+}
+
+function sourceReady(source) {
+  if (!source.positive.trim() || !source.negative.trim() || !source.name.trim()) return false
+  if (source.kind === 'pulse') return Number.isFinite(source.v1) && Number.isFinite(source.v2)
+  if (source.kind === 'sine') return Number.isFinite(source.amplitude)
+  return Number.isFinite(source.dc)
 }
 
 function NumberField(props) {
@@ -210,83 +241,17 @@ function NumberField(props) {
   )
 }
 
-function Waveform(props) {
-  const result = props.result
-  if (!result || !result.plot) return null
-  const plot = result.plot
-  const available = plot.traces
-  const selected = props.selected
-  const visible = available.filter((trace) => selected.includes(trace.name))
-  if (!visible.length) return <div className="fpcb-sim-empty">选择至少一条波形显示。</div>
-  const width = 820
-  const height = 340
-  const pad = { left: 56, right: 16, top: 18, bottom: 38 }
-  const innerW = width - pad.left - pad.right
-  const innerH = height - pad.top - pad.bottom
-  const xs = plot.x.length ? plot.x : [0]
-  let minX = Math.min(...xs)
-  let maxX = Math.max(...xs)
-  if (minX === maxX) { minX -= 1; maxX += 1 }
-  const values = []
-  for (const trace of visible) for (const value of trace.values) if (Number.isFinite(value)) values.push(value)
-  let minY = Math.min(...values)
-  let maxY = Math.max(...values)
-  if (!Number.isFinite(minY) || !Number.isFinite(maxY)) { minY = -1; maxY = 1 }
-  if (minY === maxY) { minY -= 0.5; maxY += 0.5 }
-  const spanY = maxY - minY
-  minY -= spanY * 0.08
-  maxY += spanY * 0.08
-  const sx = (value) => pad.left + ((value - minX) / (maxX - minX)) * innerW
-  const sy = (value) => pad.top + (1 - (value - minY) / (maxY - minY)) * innerH
-  const gridY = [0, 0.25, 0.5, 0.75, 1]
-  const gridX = [0, 0.25, 0.5, 0.75, 1]
-  return (
-    <div className="fpcb-sim-wave">
-      <svg viewBox={'0 0 ' + width + ' ' + height} role="img" aria-label="仿真波形">
-        <rect x={pad.left} y={pad.top} width={innerW} height={innerH} fill="var(--surface-muted)" stroke="var(--line)" />
-        {gridY.map((ratio) => {
-          const y = pad.top + ratio * innerH
-          const value = maxY - ratio * (maxY - minY)
-          return (
-            <g key={'y' + ratio}>
-              <line x1={pad.left} y1={y} x2={width - pad.right} y2={y} stroke="var(--line)" strokeDasharray="2 4" />
-              <text x={pad.left - 8} y={y + 4} textAnchor="end" className="fpcb-sim-tick">{fmtTick(value)}</text>
-            </g>
-          )
-        })}
-        {gridX.map((ratio) => {
-          const x = pad.left + ratio * innerW
-          const value = minX + ratio * (maxX - minX)
-          return (
-            <g key={'x' + ratio}>
-              <line x1={x} y1={pad.top} x2={x} y2={height - pad.bottom} stroke="var(--line)" strokeDasharray="2 4" />
-              <text x={x} y={height - pad.bottom + 16} textAnchor="middle" className="fpcb-sim-tick">{fmtTick(value)}</text>
-            </g>
-          )
-        })}
-        <text x={pad.left + innerW / 2} y={height - 6} textAnchor="middle" className="fpcb-sim-axis">{plot.xName}{plot.complex ? '（幅值）' : ''}</text>
-        {visible.map((trace) => {
-          const color = COLORS[Math.max(0, available.findIndex((item) => item.name === trace.name)) % COLORS.length]
-          const points = trace.values.map((value, i) => sx(plot.x[i]) + ',' + sy(value)).join(' ')
-          return <polyline key={trace.name} points={points} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" />
-        })}
-      </svg>
-    </div>
-  )
-}
-
-export function SimPanel(props) {
+function SpicePanel(props) {
   const projectPath = typeof props.projectPath === 'string' ? props.projectPath : ''
   const workspace = typeof props.workspace === 'string' ? props.workspace : ''
   const [info, setInfo] = useState(null)
   const [infoState, setInfoState] = useState('idle')
   const [infoError, setInfoError] = useState('')
-  const [analysis, setAnalysis] = useState('tran')
+  const [analysis, setAnalysis] = useState('op')
   const [sources, setSources] = useState([])
-  const [edited, setEdited] = useState(false)
   const [tran, setTran] = useState({ tstep: 0.000001, tstop: 0.001 })
   const [ac, setAc] = useState({ points: 20, fstart: 1, fstop: 1000000 })
-  const [dc, setDc] = useState({ source: 'V1', start: 0, stop: 5, step: 1 })
+  const [dc, setDc] = useState({ source: '', start: 0, stop: 5, step: 1 })
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
@@ -311,9 +276,7 @@ export function SimPanel(props) {
         setInfo(data)
         setInfoState('ready')
         setBindings(data.bindings && typeof data.bindings === 'object' ? data.bindings : {})
-        // 切换工程时重新给默认激励源，避免沿用上一个工程的端子（会解析不到节点、结果变成平直线）。
-        setEdited(false)
-        setSources([newSource(data, 0)])
+        setSources([newSource()])
       })
       .catch((loadError) => {
         if (cancelled) return
@@ -336,16 +299,22 @@ export function SimPanel(props) {
   const unsupported = info && Array.isArray(info.unsupported) ? info.unsupported : []
   const warnings = info && Array.isArray(info.warnings) ? info.warnings : []
 
+  useEffect(() => {
+    setResult(null)
+    setError('')
+  }, [analysis, sources, ac, dc, tran, bindings])
+
   const updateSource = (index, patch) => {
-    setEdited(true)
     setSources((current) => current.map((source, i) => (i === index ? { ...source, ...patch } : source)))
   }
   const addSource = () => {
-    setEdited(true)
-    setSources((current) => [...current, newSource(info, current.length)])
+    setSources((current) => {
+      let index = 0
+      while (current.some((source) => source.name.toUpperCase() === 'V' + (index + 1))) index++
+      return [...current, newSource(index)]
+    })
   }
   const removeSource = (index) => {
-    setEdited(true)
     setSources((current) => current.filter((source, i) => i !== index))
   }
 
@@ -389,7 +358,7 @@ export function SimPanel(props) {
     setBindings((current) => {
       const next = { ...current }
       if (subckt) next[ref] = { subckt }
-      else delete next[ref]
+      else next[ref] = null
       return next
     })
   }
@@ -418,23 +387,22 @@ export function SimPanel(props) {
     downloadText(projectName + '-仿真-' + analysisLabel + '.csv', rows.join('\n'))
   }
 
+  const scanSource = sources.find((source) => source.name === dc.source)?.name || sources[0]?.name || ''
   const run = async () => {
     if (!projectPath) return
+    setResult(null)
     setRunning(true)
     setError('')
     try {
       const payload = { analysis, sources, tran, ac, dc, maxPoints: 1200, bindings }
-      if (analysis === 'dc') payload.dc = { ...dc, source: (sources[0] && sources[0].name) || dc.source }
+      if (analysis === 'dc') payload.dc = { ...dc, source: scanSource }
       const data = await api.simulate(projectPath, workspace, payload)
       setResult(data)
       const traces = data && data.plot ? data.plot.traces : []
       const voltageTraces = traces.filter((trace) => trace.name.startsWith('v('))
-      const defaults = (voltageTraces.length ? voltageTraces : traces).slice(0, 4).map((trace) => trace.name)
+      const defaults = data.analysis === 'op' ? traces.slice(0, 12).map((trace) => trace.name)
+        : (voltageTraces.length ? voltageTraces : traces).slice(0, 4).map((trace) => trace.name)
       setSelected(defaults)
-      api.simInfo(projectPath, workspace).then((refreshed) => {
-        setInfo(refreshed)
-        setBindings(refreshed.bindings && typeof refreshed.bindings === 'object' ? refreshed.bindings : {})
-      }).catch(() => undefined)
     } catch (runError) {
       setError(api.describeError(runError))
       setResult(null)
@@ -450,6 +418,10 @@ export function SimPanel(props) {
   const ready = infoState === 'ready' && info && info.hasCircuit && info.ngspice && info.ngspice.available
   const traces = result && result.plot ? result.plot.traces : []
   const availableTraces = traces
+  const needsSource = !sources.length || !sources.every(sourceReady)
+  const missingAc = analysis === 'ac' && !sources.some((source) => source.kind === 'dc' && source.ac > 0)
+  const skipped = result?.unsupported || unsupported
+  const bindable = [...unsupported, ...Object.keys(bindings).filter((ref) => !unsupported.some((item) => item.ref === ref)).map((ref) => ({ ref, type: '已绑定' }))]
 
   return (
     <div className="fpcb-sim">
@@ -462,7 +434,7 @@ export function SimPanel(props) {
               role="tab"
               aria-selected={analysis === item.id}
               className={'fpcb-sim-tab' + (analysis === item.id ? ' is-on' : '')}
-              onClick={() => setAnalysis(item.id)}
+              disabled={running} onClick={() => setAnalysis(item.id)}
             >
               {item.label}
             </button>
@@ -473,7 +445,7 @@ export function SimPanel(props) {
             ? 'ngspice ' + (info.ngspice.version || '') + (String(info.ngspice.binary || '').includes('/native/ngspice/') ? ' · 内置' : ' · ' + (info.ngspice.binary || ''))
             : infoState === 'loading' ? '检测仿真引擎…' : 'ngspice 不可用'}
         </span>
-        <button type="button" className="fpcb-btn fpcb-btn--primary" onClick={run} disabled={!ready || running}>
+        <button type="button" className="fpcb-btn fpcb-btn--primary" onClick={run} disabled={!ready || running || modelBusy || needsSource || missingAc}>
           <Icon name="wave" size={14} />
           {running ? '仿真中…' : '运行仿真'}
         </button>
@@ -481,14 +453,15 @@ export function SimPanel(props) {
 
       {infoState === 'loading' ? <div className="fpcb-sim-empty">读取工程与仿真支持信息…</div> : null}
       {infoState === 'error' ? <div className="fpcb-sim-error">{infoError}</div> : null}
-      {info && info.hasCircuit === false ? <div className="fpcb-sim-empty">这个工程没有可仿真的电路数据，不能仿真。请重新生成工程后再试。</div> : null}
+      {info && info.hasCircuit === false ? <div className="fpcb-sim-empty">这个工程缺少 SPICE 所需的原始电路数据。可切换到直流压降，直接测试 PCB 走线。</div> : null}
+      {info?.hasCircuit && info.ok === false && <div className="fpcb-sim-error">{info.message}请核对工程后重新打开。</div>}
       {info && info.hasCircuit && info.ngspice && !info.ngspice.available ? (
         <div className="fpcb-sim-error">没有找到 ngspice。请安装 ngspice（或设置 PLANB_NGSPICE 指向可执行文件），然后重新打开页面。</div>
       ) : null}
 
       {ready ? (
         <div className="fpcb-sim-body">
-          <section className="fpcb-sim-controls" aria-label="仿真设置">
+          <fieldset disabled={running || modelBusy} className="fpcb-sim-controls" aria-label="仿真设置">
             <div className="fpcb-sim-group">
               <div className="fpcb-sim-group-head">
                 <span>激励源</span>
@@ -512,26 +485,26 @@ export function SimPanel(props) {
                     </button>
                   </div>
                   <div className="fpcb-sim-source-row">
-                    <input className="fpcb-input" list="fpcb-sim-terminals" value={source.positive || ''} placeholder="正端，如 U1.VIN" aria-label="正端" onChange={(event) => updateSource(index, { positive: event.target.value })} />
-                    <input className="fpcb-input" list="fpcb-sim-terminals" value={source.negative || ''} placeholder="负端，如 0" aria-label="负端" onChange={(event) => updateSource(index, { negative: event.target.value })} />
+                    <label className="fpcb-sim-field"><span>正端</span><input className="fpcb-input" list="fpcb-sim-terminals" value={source.positive || ''} placeholder="如 U1.VIN" aria-label="正端" onChange={(event) => updateSource(index, { positive: event.target.value })} /></label>
+                    <label className="fpcb-sim-field"><span>负端</span><input className="fpcb-input" list="fpcb-sim-terminals" value={source.negative || ''} placeholder="如 U1.GND" aria-label="负端" onChange={(event) => updateSource(index, { negative: event.target.value })} /></label>
                   </div>
                   {source.kind === 'sine' ? (
                     <div className="fpcb-sim-source-row">
                       <NumberField label="偏置" value={source.offset ?? 0} onChange={(value) => updateSource(index, { offset: value })} />
-                      <NumberField label="幅值" value={source.amplitude ?? 1} onChange={(value) => updateSource(index, { amplitude: value })} />
-                      <NumberField label="频率" value={source.frequency ?? 1000} onChange={(value) => updateSource(index, { frequency: value })} />
+                      <NumberField label="幅值" value={source.amplitude ?? ''} onChange={(value) => updateSource(index, { amplitude: value })} />
+                      <NumberField label="频率 Hz" value={source.frequency ?? 1000} onChange={(value) => updateSource(index, { frequency: value })} />
                     </div>
                   ) : source.kind === 'pulse' ? (
                     <div className="fpcb-sim-source-row">
                       <NumberField label="低电平" value={source.v1 ?? 0} onChange={(value) => updateSource(index, { v1: value })} />
-                      <NumberField label="高电平" value={source.v2 ?? 5} onChange={(value) => updateSource(index, { v2: value })} />
-                      <NumberField label="周期" value={source.period ?? 0.002} onChange={(value) => updateSource(index, { period: value })} />
-                      <NumberField label="脉宽" value={source.width ?? 0.001} onChange={(value) => updateSource(index, { width: value })} />
+                      <NumberField label="高电平" value={source.v2 ?? ''} onChange={(value) => updateSource(index, { v2: value })} />
+                      <NumberField label="周期 s" value={source.period ?? 0.002} onChange={(value) => updateSource(index, { period: value })} />
+                      <NumberField label="脉宽 s" value={source.width ?? 0.001} onChange={(value) => updateSource(index, { width: value })} />
                     </div>
                   ) : (
                     <div className="fpcb-sim-source-row">
-                      <NumberField label="直流电压" value={source.dc ?? 0} onChange={(value) => updateSource(index, { dc: value })} />
-                      <NumberField label="AC 幅值" value={source.ac ?? 0} onChange={(value) => updateSource(index, { ac: value })} />
+                      <NumberField label="直流 V" value={source.dc ?? 0} onChange={(value) => updateSource(index, { dc: value })} />
+                      <NumberField label="AC V" value={source.ac ?? 0} onChange={(value) => updateSource(index, { ac: value })} />
                     </div>
                   )}
                 </div>
@@ -561,10 +534,10 @@ export function SimPanel(props) {
                   </div>
                 </div>
               )) : <p className="fpcb-sim-note">还没有厂商模型。导入 .lib/.mod/.subckt 后，可把芯片/USB 绑定到子电路再仿真。</p>}
-              {unsupported.length ? (
+              {bindable.length && subcktOptions.length ? (
                 <div className="fpcb-sim-bind">
                   <div className="fpcb-sim-bind-head">器件绑定</div>
-                  {unsupported.map((item) => (
+                  {bindable.map((item) => (
                     <label className="fpcb-sim-bind-row" key={item.ref}>
                       <span>{item.ref} · {item.type}</span>
                       <select className="fpcb-select" value={(bindings[item.ref] && bindings[item.ref].subckt) || ''} onChange={(event) => updateBinding(item.ref, event.target.value)}>
@@ -595,6 +568,11 @@ export function SimPanel(props) {
               ) : null}
               {analysis === 'dc' ? (
                 <div className="fpcb-sim-source-row">
+                  <label className="fpcb-sim-field"><span>扫描源</span>
+                    <select className="fpcb-select" aria-label="扫描源" value={scanSource} onChange={(event) => setDc({ ...dc, source: event.target.value })}>
+                      {sources.map((source, index) => <option key={index} value={source.name}>{source.name}</option>)}
+                    </select>
+                  </label>
                   <NumberField label="起始 V" value={dc.start} onChange={(value) => setDc((current) => ({ ...current, start: value }))} />
                   <NumberField label="终止 V" value={dc.stop} onChange={(value) => setDc((current) => ({ ...current, stop: value }))} />
                   <NumberField label="步长 V" value={dc.step} onChange={(value) => setDc((current) => ({ ...current, step: value }))} />
@@ -603,16 +581,14 @@ export function SimPanel(props) {
               {analysis === 'op' ? <p className="fpcb-sim-note">工作点：只计算静态节点电压与支路电流，不需要额外参数。</p> : null}
             </div>
 
-            {unsupported.length ? (
-              <div className="fpcb-sim-note">
-                <strong>跳过 {unsupported.length} 个无 SPICE 模型的器件：</strong>
-                {unsupported.map((item) => item.ref + '（' + item.type + '）').join('、')}
-              </div>
-            ) : null}
-            {warnings.length ? <div className="fpcb-sim-note">{warnings.join('；')}</div> : null}
-          </section>
+          </fieldset>
 
           <section className="fpcb-sim-plot" aria-label="仿真波形">
+            <p className="fpcb-sim-note">按工程生成时的原始电路分析。后续原理图编辑和 PCB 走线寄生参数未纳入，请先核对网表。</p>
+            {skipped.length > 0 && <div className="fpcb-sim-error">
+              {result ? '本次分析' : '已保存的模型配置'}跳过 {skipped.length} 个器件，结果仅覆盖局部电路。{skipped.map((item) => item.ref).join('、')}
+            </div>}
+            {(result?.warnings || warnings).map((warning, index) => <p key={index} className="fpcb-sim-note">{warning}</p>)}
             {error ? <div className="fpcb-sim-error">{error}</div> : null}
             {result && result.plot ? (
               <div className="fpcb-sim-plot-head">
@@ -635,8 +611,8 @@ export function SimPanel(props) {
             {!result && !error ? (
               <div className="fpcb-sim-empty">
                 <Icon name="wave" size={20} />
-                <p>设置激励源与分析参数后点“运行仿真”。</p>
-                <p className="fpcb-sim-note">只支持 R/C/L/二极管/LED；芯片、连接器需要 SPICE 模型后才能仿真。</p>
+                <p>{running ? '正在求解电路…' : needsSource ? '请先填写正负端子和激励值。' : missingAc ? 'AC 扫描需要至少一个正的 AC 幅值。' : '核对激励源与分析参数后点“运行仿真”。'}</p>
+                <p className="fpcb-sim-note">电阻、电容、电感、二极管、LED 和保险丝使用简化模型。其余器件需要单独绑定模型。</p>
               </div>
             ) : null}
             {result ? <WaveformPlot result={result} selected={selected} mode={acMode} /> : null}
@@ -648,7 +624,7 @@ export function SimPanel(props) {
                     type="button"
                     className={'fpcb-sim-legend-item' + (selected.includes(trace.name) ? ' is-on' : '')}
                     onClick={() => toggleTrace(trace.name)}
-                    title={trace.type}
+                    title={traceUnit(trace) + ' ' + traceTerminals(result, trace).join('、')}
                   >
                     <i style={{ background: selected.includes(trace.name) ? COLORS[index % COLORS.length] : 'var(--ink-4)' }} />
                     {trace.name}
@@ -662,8 +638,7 @@ export function SimPanel(props) {
       ) : null}
 
       <datalist id="fpcb-sim-terminals">
-        {['0', 'gnd'].map((value) => <option key={value} value={value} />)}
-        {nodes.map((node) => <option key={node.node} value={node.node} />)}
+        {nodes.some((node) => node.ground) && nodes.map((node) => <option key={node.node} value={node.node} label={node.ports.slice(0, 3).join('、')} />)}
         {terminals.map((terminal) => <option key={terminal} value={terminal} />)}
       </datalist>
 
@@ -671,7 +646,7 @@ export function SimPanel(props) {
         <div className="fpcb-sim-netlist">
           <button type="button" className="fpcb-sim-netlist-toggle" onClick={() => setShowNetlist((value) => !value)}>
             <Icon name={showNetlist ? 'chevron-down' : 'chevron-right'} size={12} />
-            网表预览（'op' 模式）{showNetlist ? '（点击收起）' : '（点击展开）'}
+            {result ? '本次仿真网表' : '已保存的电路网表（无激励源）'}{showNetlist ? '（点击收起）' : '（点击展开）'}
           </button>
           {showNetlist ? <pre>{result && result.netlist ? result.netlist : info.netlist}</pre> : null}
         </div>

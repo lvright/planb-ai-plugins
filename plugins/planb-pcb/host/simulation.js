@@ -34,7 +34,7 @@ export function parseSiValue(raw) {
   const number = Number(match[1])
   if (!Number.isFinite(number)) return null
   const suffix = match[2] ? String(match[2]).toLowerCase() : ''
-  const factor = suffix ? (SI_SUFFIX[suffix] ?? SI_SUFFIX[match[2]] ?? 1) : 1
+  const factor = suffix ? (SI_SUFFIX[match[2]] ?? SI_SUFFIX[suffix] ?? 1) : 1
   return number * factor
 }
 
@@ -63,7 +63,7 @@ function unionFind() {
 export function analyzeCircuit(circuit) {
   const elements = Array.isArray(circuit) ? circuit : []
   const components = elements.filter((element) => element && element.type === 'source_component')
-  const ports = elements.filter((element) => element && element.type === 'source_port')
+  const ports = elements.filter((element) => element && element.type === 'source_port').map((port) => ({ ...port }))
   const traces = elements.filter((element) => element && element.type === 'source_trace')
   const componentById = new Map(components.map((component) => [component.source_component_id, component]))
   const portById = new Map(ports.map((port) => [port.source_port_id, port]))
@@ -81,6 +81,7 @@ export function analyzeCircuit(circuit) {
   const groups = new Map()
   for (const port of ports) {
     const key = find(port.subcircuit_connectivity_map_key || port.source_port_id)
+    port.groupKey = key
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(port)
   }
@@ -138,16 +139,11 @@ function chooseGround(analysis, sources) {
     const port = resolvePortOfTerminal(analysis, source && source.negative)
     if (port) return portKey(port)
   }
-  let best = null
-  let bestCount = -1
-  for (const [key, ports] of analysis.groups) {
-    if (ports.length > bestCount) { best = key; bestCount = ports.length }
-  }
-  return best
+  return null
 }
 
 function portKey(port) {
-  return port.subcircuit_connectivity_map_key || port.source_port_id
+  return port.groupKey
 }
 
 function buildNodeMap(analysis, groundKey) {
@@ -184,7 +180,7 @@ function componentNodes(analysis, nodeByGroup, component) {
 
 function valueOf(component, key) {
   const value = Number(component[key])
-  if (Number.isFinite(value) && value !== 0) return value
+  if (Number.isFinite(value) && value > 0) return value
   const display = component.display_resistance || component.display_capacitance || component.display_inductance
   const parsed = parseSiValue(display)
   return parsed && parsed > 0 ? parsed : null
@@ -216,7 +212,11 @@ export function parseSubckts(text) {
   const regex = /^\s*\.subckt\s+([^\s]+)\s*([^\n]*)$/gim
   let match
   while ((match = regex.exec(source))) {
-    const pins = String(match[2] || '').trim().split(/\s+/).filter(Boolean).filter((token) => !/^(params:|params$)/i.test(token))
+    const pins = []
+    for (const token of String(match[2] || '').trim().split(/\s+/)) {
+      if (!token || /^(?:params?:?|[;$])/i.test(token) || token.includes('=')) break
+      pins.push(token)
+    }
     result.push({ name: match[1], pins })
   }
   return result
@@ -298,7 +298,7 @@ function subcktIndex(models) {
 
 function normalizeAnalysis(options) {
   const analysis = String(options.analysis || 'op').toLowerCase()
-  const params = options && options.params && typeof options.params === 'object' ? options.params : options
+  const params = { ...options, ...options.params, ...options[analysis] }
   const number = (value, fallback) => {
     const parsed = Number(value)
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
@@ -327,7 +327,7 @@ export function buildSpiceNetlist(circuit, options = {}) {
   const groundKey = chooseGround(analysis, sources)
   const { nodeByGroup, nodes } = buildNodeMap(analysis, groundKey)
   const warnings = []
-  if (!groundKey) warnings.push('没有找到接地网络，节点编号可能不符合预期。')
+  if (!groundKey) warnings.push('未找到地网络，请使用器件引脚指定参考负端。')
   const unsupported = []
   const lines = ['* iuniva 电路仿真网表', '* 生成时间：' + new Date().toISOString()]
   const models = Array.isArray(options.models) ? options.models : []
@@ -335,12 +335,16 @@ export function buildSpiceNetlist(circuit, options = {}) {
   const subckts = subcktIndex(models)
   for (const model of models) lines.push('.include "' + MODEL_DIR + '/' + model.file + '"')
   const usedModels = new Set()
+  const driven = new Set(), modeled = new Set()
   const sourceNames = []
   let sourceIndex = 0
   for (const source of sources) {
     const kind = String(source.kind || 'dc').toLowerCase()
     const name = String(source.name || 'V' + (sourceIndex + 1)).trim()
     sourceIndex += 1
+    if (!/^V[A-Za-z0-9_]+$/i.test(name) || sourceNames.some((item) => item.toLowerCase() === name.toLowerCase())) {
+      throw new Error('电压源名称应以 V 开头，后接字母、数字或下划线，且不能重复。')
+    }
     const positive = resolveTerminalNode(analysis, nodeByGroup, source.positive)
     const negative = resolveTerminalNode(analysis, nodeByGroup, source.negative)
     if (!positive || !negative) {
@@ -351,11 +355,21 @@ export function buildSpiceNetlist(circuit, options = {}) {
       warnings.push('激励源 ' + name + ' 正负端是同一个节点，已跳过。')
       continue
     }
-    sourceNames.push(name)
     if (kind === 'sine') {
-      lines.push(name + ' ' + positive + ' ' + negative + ' SIN(' + formatNumber(source.offset || 0) + ' ' + formatNumber(source.amplitude || 1) + ' ' + formatNumber(source.frequency || 1000) + ' ' + formatNumber(source.delay || 0) + ' ' + formatNumber(source.theta || 0) + ' ' + formatNumber(source.phase || 0) + ')')
+      if (!Number.isFinite(source.amplitude) || !((source.frequency ?? 1000) > 0)) throw new Error('请核对正弦激励的幅值和频率。')
     } else if (kind === 'pulse') {
-      lines.push(name + ' ' + positive + ' ' + negative + ' PULSE(' + formatNumber(source.v1 || 0) + ' ' + formatNumber(source.v2 ?? 5) + ' ' + formatNumber(source.delay || 0) + ' ' + formatNumber(source.rise || 1e-9) + ' ' + formatNumber(source.fall || 1e-9) + ' ' + formatNumber(source.width || 1e-3) + ' ' + formatNumber(source.period || 2e-3) + ')')
+      const width = source.width ?? 1e-3, period = source.period ?? 2e-3
+      if (!Number.isFinite(source.v2) || !(width > 0 && period > width)) throw new Error('请核对脉冲电平，脉宽应大于零且短于周期。')
+    } else if (kind !== 'dc' || (!Number.isFinite(source.dc) && !(source.ac > 0))) {
+      throw new Error('请指定直流电压或交流幅值。')
+    }
+    sourceNames.push(name)
+    driven.add(positive)
+    driven.add(negative)
+    if (kind === 'sine') {
+      lines.push(name + ' ' + positive + ' ' + negative + ' SIN(' + formatNumber(source.offset || 0) + ' ' + formatNumber(source.amplitude) + ' ' + formatNumber(source.frequency || 1000) + ' ' + formatNumber(source.delay || 0) + ' ' + formatNumber(source.theta || 0) + ' ' + formatNumber(source.phase || 0) + ')')
+    } else if (kind === 'pulse') {
+      lines.push(name + ' ' + positive + ' ' + negative + ' PULSE(' + formatNumber(source.v1 || 0) + ' ' + formatNumber(source.v2) + ' ' + formatNumber(source.delay || 0) + ' ' + formatNumber(source.rise || 1e-9) + ' ' + formatNumber(source.fall || 1e-9) + ' ' + formatNumber(source.width || 1e-3) + ' ' + formatNumber(source.period || 2e-3) + ')')
     } else {
       let line = name + ' ' + positive + ' ' + negative + ' DC ' + formatNumber(source.dc || 0)
       if (source.ac !== undefined && source.ac !== null && Number(source.ac) !== 0) line += ' AC ' + formatNumber(source.ac) + ' ' + formatNumber(source.phase || 0)
@@ -374,6 +388,7 @@ export function buildSpiceNetlist(circuit, options = {}) {
         unsupported.push({ ref: name, type: ftype, reason: '绑定 ' + subckt.name + ' 需要 ' + subckt.pins.length + ' 个引脚，器件有 ' + pins.length + ' 个' })
         continue
       }
+      for (const pin of pins) modeled.add(pin.node)
       lines.push('X' + name + ' ' + pins.map((pin) => pin.node).join(' ') + ' ' + subckt.name)
       continue
     }
@@ -403,11 +418,17 @@ export function buildSpiceNetlist(circuit, options = {}) {
       usedModels.add('DLED')
       lines.push(elementName('D') + ' ' + first.node + ' ' + second.node + ' DLED')
     } else if (ftype === 'simple_fuse') {
+      warnings.push(name + ' 保险丝按 10 mΩ 固定电阻估算，未模拟熔断。')
       lines.push(elementName('R') + ' ' + first.node + ' ' + second.node + ' 0.01')
     } else {
       unsupported.push({ ref: name, type: ftype, reason: '没有可用的仿真模型（需要芯片厂商提供的模型）' })
+      continue
     }
+    modeled.add(first.node)
+    modeled.add(second.node)
   }
+  if (usedModels.size) warnings.push('二极管和 LED 使用通用模型，正向压降和动态特性需核对厂商参数。')
+  const unloaded = [...driven].filter((node) => !modeled.has(node))
   if (usedModels.has('DGEN')) lines.push('.model DGEN D(Is=1e-14 N=1)')
   if (usedModels.has('DLED')) lines.push('.model DLED D(Is=1e-20 N=1.8 Cj=1p)')
   const analysisSpec = normalizeAnalysis(options)
@@ -416,13 +437,13 @@ export function buildSpiceNetlist(circuit, options = {}) {
     warnings.push('瞬态分析里只有直流源，波形会是恒定值；需要变化请改用正弦/脉冲源，或改用交流/直流扫描。')
   }
   lines.push('', '.control', 'set filetype=ascii', analysisCommand(analysisSpec, sourceNames), 'write sim-result.raw all', 'quit', '.endc', '.end')
-  return { netlist: lines.join('\n') + '\n', unsupported, warnings, nodes, analysisSpec, sourceNames }
+  return { netlist: lines.join('\n') + '\n', unsupported, warnings, nodes, analysisSpec, sourceNames, unloaded }
 }
 
 function resolveTerminalNode(analysis, nodeByGroup, terminal) {
   const text = String(terminal || '').trim()
   if (!text) return null
-  if (/^0$|^gnd$/i.test(text)) return '0'
+  if (/^0$|^gnd$/i.test(text)) return [...nodeByGroup.values()].includes('0') ? '0' : null
   for (const node of nodeByGroup.values()) if (node === text) return node
   const port = resolvePortOfTerminal(analysis, text)
   if (!port) return null
@@ -459,7 +480,7 @@ export function ngspiceInfo() {
   const result = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000 })
   const text = String(result.stdout || '') + String(result.stderr || '')
   const version = (text.match(/ngspice-([\d.]+)/) || [])[1] || null
-  return { available: true, binary, version }
+  return { available: result.status === 0, binary, version }
 }
 
 /** 解析 ngspice ASCII rawfile。 */
@@ -512,6 +533,7 @@ export function parseRawfile(rawText) {
     points.push(row)
     cursor += varCount
   }
+  if (Number(header['No. Points']) !== points.length || cursor !== tokens.length) throw new Error('波形数据缺失或无效，请核对电路是否收敛。')
   return { header, variables, flags, complex, points, pointsCount: points.length }
 }
 
@@ -564,16 +586,16 @@ export function runSimulation(projectDir, options = {}) {
   let circuit
   try { circuit = JSON.parse(fs.readFileSync(circuitPath, 'utf8')) } catch (error) { throw new Error('工程里的电路数据无法读取，请重新生成工程后再试。') }
   const store = loadModelStore(projectDir)
-  const bindings = { ...store.bindings, ...(options.bindings && typeof options.bindings === 'object' ? options.bindings : {}) }
-  if (options.bindings && typeof options.bindings === 'object') {
-    const merged = { ...store.bindings }
-    for (const [ref, binding] of Object.entries(options.bindings)) {
-      if (binding && binding.subckt) merged[ref] = binding
-      else delete merged[ref]
-    }
-    saveModelStore(projectDir, { models: store.models, bindings: merged })
+  const bindings = { ...store.bindings }
+  for (const [ref, binding] of Object.entries(options.bindings || {})) {
+    if (binding?.subckt) bindings[ref] = binding
+    else delete bindings[ref]
   }
   const built = buildSpiceNetlist(circuit, { ...options, models: store.models, bindings })
+  if (!options.sources?.length) throw new Error('请先填写电源端子和激励值。')
+  if (built.sourceNames.length !== options.sources.length) throw new Error('存在无效激励，已停止仿真。' + built.warnings.join(' '))
+  if (built.unloaded.length) throw new Error('激励端未连接到可仿真的器件，请核对端子和模型绑定。')
+  if (built.analysisSpec.analysis === 'ac' && !options.sources.some((source) => (source.kind || 'dc') === 'dc' && source.ac > 0)) throw new Error('交流扫描需要至少一个正的交流激励幅值。')
   const info = ngspiceInfo()
   if (!info.available) throw new Error('当前环境没有可用的电路仿真组件，无法运行仿真。请安装仿真组件后重试，或联系管理员检查插件环境。')
   const simDir = path.join(projectDir, 'sim')
@@ -590,12 +612,15 @@ export function runSimulation(projectDir, options = {}) {
   try { raw = parseRawfile(fs.readFileSync(rawPath, 'utf8')) } catch (error) { throw new Error('仿真结果无法读取，请重新运行仿真。') }
   if (!raw.points.length) throw new Error('仿真没有产生结果数据，请检查激励源与器件参数后重试。')
   const plot = plotFromRaw(raw, options.maxPoints)
+  if (options.bindings) saveModelStore(projectDir, { models: store.models, bindings })
   const analysisLabels = { op: '工作点', tran: '瞬态', ac: '交流扫描', dc: '直流扫描' }
   const lines = []
   lines.push('# 仿真报告 · ' + path.basename(projectDir), '')
   lines.push('- 时间：' + new Date().toISOString())
   lines.push('- 分析：' + (analysisLabels[built.analysisSpec.analysis] || '电路仿真'))
   lines.push('- 数据点：' + plot.points + ' / ' + plot.totalPoints)
+  lines.push('- 基于生成时的电路数据，不含后续原理图编辑和布线寄生参数。')
+  if (built.unsupported.length) lines.push('- 仅覆盖局部电路，不可据此判断整板功能。')
   lines.push('- 节点：' + built.nodes.length + '；变量：' + raw.variables.length + '；跳过器件：' + built.unsupported.length)
   lines.push('', '## 波形变量', '', '| 变量 | 类型 |', '| --- | --- |')
   for (const variable of raw.variables) lines.push('| ' + variable.name + ' | ' + (variable.type || '-') + ' |')

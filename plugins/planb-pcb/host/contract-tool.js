@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { runCircuitGenerate } from './circuit-tool.js'
-import { loadProjectModel, resolveProjectTarget } from './model.js'
+import { strictField } from './acceptance.js'
 import { validateZeroContract, contractToCircuitSpec, verifyContractResult } from './zero-contract.js'
 import { buildContractNetlist } from './netlist-preflight.js'
 import { auditPartEvidence, partEvidenceMarkdown } from './part-evidence.js'
@@ -19,6 +19,7 @@ export const CONTRACT_DEFINITION = {
     properties: {
       contract: { type: 'string', description: '合同 JSON 路径（相对工作区或绝对路径）。合同里必须有 schema=planb-pcb/zero-contract@1、sourcePolicy=from-scratch-public-specs-only、board/components/connections/expectedNets/acceptance。' },
       name: { type: 'string', description: '可选：覆盖合同 name 的输出子目录名；默认使用合同 name。' },
+      strict: strictField,
       compactLayout: { type: 'boolean', description: '可选：覆盖合同 compactLayout。' },
     },
     required: ['contract'],
@@ -43,9 +44,10 @@ function contractReport(contract, audit, context) {
     lines.push('| ' + field(check.expectedNet) + ' | ' + field(check.expectedPads.join(', ')) + ' | ' + field(check.actualNet) + ' | ' + (check.ok ? '通过' : '未通过') + ' |')
   }
   lines.push('', '## 生成后检查', '')
-  lines.push('- 内置检查：错误 ' + audit.summary.error + ' / 警告 ' + audit.summary.warn + ' / 提示 ' + (audit.summary.info || 0))
+  lines.push('- 文件检查：错误 ' + audit.summary.error + ' / 警告 ' + audit.summary.warn + ' / 提示 ' + (audit.summary.info || 0))
   lines.push('- 飞线：' + audit.unconnected)
   lines.push('- 原生 DRC：' + (audit.drcViolations === null ? '未运行' : audit.drcViolations + ' 个违规') + '；图板一致性差异：' + audit.parity)
+  lines.push('- 原生 ERC · ' + (audit.erc?.native ? audit.erc.error + ' 项错误，' + audit.erc.warn + ' 项警告' : '未完成'))
   if (audit.drcByType && Object.keys(audit.drcByType).length) {
     lines.push('- 原生 DRC 类型：' + Object.entries(audit.drcByType).map(([key, value]) => key + ' ' + value).join('、'))
   }
@@ -78,14 +80,17 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
 
   const spec = contractToCircuitSpec(contract, args.name)
   if (args.compactLayout === true) spec.compactLayout = true
-  const generated = await runCircuitGenerate(spec, runCtx, settings)
-  const boardDeliverable = (generated.deliverables || []).find((item) => /\.kicad_pcb$/i.test(String(item.path || '')))
-  if (!boardDeliverable) throw new Error('生成结果里没有找到 .kicad_pcb')
-  const boardPath = boardDeliverable.path
-  const dir = path.dirname(boardPath)
-  const drcPath = path.join(dir, '原生DRC.json')
-  const model = loadProjectModel(resolveProjectTarget(dir, boardPath), fs.existsSync(drcPath) ? { drcReportPath: drcPath } : {})
-  const audit = verifyContractResult(model, contract)
+  spec.strict = args.strict === true || contract.acceptance?.strict === true || contract.acceptance?.maxWarnings === 0
+  let audit, model
+  const generated = await runCircuitGenerate(spec, runCtx, settings, (checked) => {
+    model = checked
+    audit = verifyContractResult(checked, contract)
+    audit.erc = checked.checks.erc
+    return audit.errors
+  })
+  const dir = model.project.dir
+  audit.ok = generated.ok && generated.resultMeta.accepted
+  audit.errors = [...generated.resultMeta.blockers]
   audit.netlistPreflight = { ok: netlist.ok, nets: netlist.nets.length, connections: netlist.connections.length }
   audit.partEvidence = { ok: partEvidence.ok, rows: partEvidence.rows.length, local: partEvidence.rows.filter((row) => row.verifiedLocal).length, footprintMatches: partEvidence.rows.filter((row) => row.footprintMatches).length, warnings: partEvidence.warnings.length }
 
@@ -108,7 +113,7 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
   }, null, 2) + '\n', 'utf8')
   fs.writeFileSync(auditMdPath, report, 'utf8')
 
-  const allDeliverables = [...files.map((file) => ({ path: file, name: path.basename(file), description: path.basename(file) })), ...(generated.deliverables || [])]
+  const allDeliverables = [...[auditMdPath].map((file) => ({ path: file, name: path.basename(file), description: path.basename(file) })), ...(generated.deliverables || [])]
   const output = [
     '## 从零合同生成 · ' + contract.name,
     '- 合同：' + path.relative(workspace, contractPath).split(path.sep).join('/'),
@@ -122,7 +127,7 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
     generated.output,
   ].join('\n')
   return {
-    ok: true,
+    ok: audit.ok,
     output,
     durationMs: Date.now() - started,
     deliverables: allDeliverables,
