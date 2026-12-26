@@ -42,7 +42,8 @@ export function generatedLibraryFiles(dir) {
     const sym = path.join(root, symbolFile), folder = path.join(root, footprintDir)
     if (!stat(folder)?.isDirectory()) return []
     let bytes = plainSize(sym, maxSymbolBytes)
-    if (!fs.readFileSync(sym, 'utf8').startsWith('(kicad_symbol_lib\n\t(version ')) return []
+    const symbolText = fs.readFileSync(sym, 'utf8')
+    if (!symbolText.startsWith('(kicad_symbol_lib\n\t(version ') || !symbolText.includes('\n\t(generator "iUniva")\n')) return []
     files.push(sym)
     const handle = fs.opendirSync(folder)
     const modules = []
@@ -53,7 +54,10 @@ export function generatedLibraryFiles(dir) {
         if (!entry.name.endsWith('.kicad_mod') || !moduleName.test(base) || modules.length >= maxModules) return []
         const file = path.join(folder, entry.name)
         bytes += plainSize(file, maxModuleBytes)
-        if (bytes > maxTotalBytes || !fs.readFileSync(file, 'utf8').startsWith('(footprint "' + base + '"\n\t(version ')) return []
+        if (bytes > maxTotalBytes) return []
+        const moduleText = fs.readFileSync(file, 'utf8')
+        const expectedHeader = new RegExp('^\\(footprint\\s+"' + base.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&') + '"\\s*\\n\\s*\\(version ')
+        if (!expectedHeader.test(moduleText) || !moduleText.includes('\n\t(generator "iUniva")\n')) return []
         modules.push(file)
       }
     } finally {
