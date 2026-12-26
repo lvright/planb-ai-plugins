@@ -5,12 +5,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| 版本 | 0.1.0 |
+| 版本 | 0.2.0 |
 | 宿主 | iuniva ≥ 0.2.0 |
-| 依赖 | 用户自装的 `bob` 可执行文件（不随插件分发；macOS / Windows 经 Docker / WSL 运行） |
+| 依赖 | 无（已内置 Bob 1.3.1：macOS arm64/x64、Windows x64、Linux x64） |
 | 工具 | `bob_spec` / `bob_model` / `bob_inspect` |
 | 命令 | /bob |
-| 许可证边界 | 上游为 MIT；本插件只以子进程调用，不打包、不链接，见 NOTICE.md |
+| 许可证边界 | 上游为 MIT；本插件经子进程调用随包原样分发的 Bob（见 NOTICE.md 与 native/bob/LICENSE），不静态链接 |
 
 本插件替代原 Sculta 示意建模插件（planb-sculta）。
 
@@ -38,19 +38,22 @@
 
 设置 → 插件 → 添加插件 → 本地文件夹，选择本目录；或安装市场包后重启应用。
 
-### 2.2 装 Bob 可执行文件
+### 2.2 内置 Bob 可执行文件
 
-插件不下载、不打包上游二进制。官方安装方式：
+插件已内置 Bob 1.3.1 的官方原生程序，装好插件即可用，不需要另行下载，也不需要 Docker 或 WSL：
 
-Linux / macOS：
+| 平台 | 内置文件 |
+| --- | --- |
+| macOS Apple Silicon | native/bob/darwin-arm64/bob |
+| macOS Intel | native/bob/darwin-x64/bob |
+| Windows x64 | native/bob/win32-x64/bob.exe（另有 bob-noavx.exe 备用） |
+| Linux x64 | native/bob/linux-x64/bob（另有 bob-noavx 备用） |
 
-    curl -fsSL https://raw.githubusercontent.com/bndrwe/bob/main/tools/install.sh | sh
+内置文件原样来自 https://github.com/bndrwe/bob/releases/tag/v1.3.1 ，SHA-256 见 native/bob/SHA256SUMS，许可证见 native/bob/LICENSE，来源说明见 native/bob/README.md。
+Linux ARM64 等未内置的平台，仍可按上游说明自行安装 Bob，然后在插件配置里填写路径。
 
-Windows（PowerShell）：
-
-    irm https://raw.githubusercontent.com/bndrwe/bob/main/tools/install.ps1 | iex
-
-Bob 的发行二进制是 Linux x86-64 单文件：Linux 直接原生运行；macOS 由安装脚本通过 Docker 运行（驱动 Docker Desktop / OrbStack / Colima，Apple Silicon 走 QEMU，不要启用 Rosetta 模拟）；Windows 通过 WSL 运行。也可以从 Releases 手动下载 `bob-linux-x86_64` 放进 PATH。
+查找顺序：插件配置「可执行文件」→ 环境变量 PLANB_BOB_BIN → 内置 Bob → PATH（含 ~/.local/bin）。
+内置文件按当前平台 / 架构选取；主版本无法运行（例如老 CPU 不支持 AVX2）时改用 noavx 版本。
 
 ### 2.3 配置
 
@@ -58,7 +61,7 @@ Bob 的发行二进制是 Linux x86-64 单文件：Linux 直接原生运行；ma
 
 | 字段 | 说明 |
 | --- | --- |
-| 可执行文件 | 绝对路径；留空则依次尝试环境变量 PLANB_BOB_BIN 与 PATH（含 ~/.local/bin）中的 bob |
+| 可执行文件 | 可选。留空则依次尝试环境变量 PLANB_BOB_BIN、内置 Bob 与 PATH（含 ~/.local/bin）；填写时优先使用指定的绝对路径 |
 | 单次执行超时 | 默认 180 s；CPU 路径追踪渲染较慢时可调高，只导出模型通常不到 1 秒 |
 
 ## 3. 使用
@@ -100,10 +103,10 @@ Bob 按米建模、Z 向上、角度用度：60 mm 在脚本里写成 0.06。示
     # 或
     pnpm run verify:bob
 
-10 项断言：三工具注册、语法参考、四格式导出非空（stl/glb/obj/png）、GLB/PNG 文件头、
+12 项断言：内置六平台文件哈希、配置留空时使用内置 Bob、三工具注册、语法参考、四格式导出非空（stl/glb/obj/png）、GLB/PNG 文件头、
 同一脚本两次导出 STL 字节一致、错误脚本回传行列信息且无交付物、空脚本报错且无交付物、
 交付物落在工作区内、bob_inspect 返回结构化结果（封闭且 1 个通孔）。
-找不到 bob 时退出码 2（缺依赖），与 iuniva 其它 verify-* 一致。
+连内置 Bob 也找不到时退出码 2，与 iuniva 其它 verify-* 一致。
 
 ## 5. 已知限制
 
@@ -111,7 +114,7 @@ Bob 按米建模、Z 向上、角度用度：60 mm 在脚本里写成 0.06。示
 - 不支持导入编辑已有 STEP / STL；
 - Bob 的管道语言与 Sculta-Pipe 兼容，但能力不是 Sculta 全集（无 NURBS、unwrap、remesh、decimate、bisect、group、pivot）；
 - 渲染为 CPU 路径追踪，高分辨率 / 高采样 / 复杂场景耗时较长，受单次执行超时约束；
-- macOS / Windows 需要 Docker / WSL 提供 Linux 运行环境，Apple Silicon 上不要启用 Docker 的 Rosetta 模拟；
+- Linux ARM64 等没有内置 Bob 的平台，需要自行安装并把路径告诉插件；
 - 只负责生成、渲染与自检，产物不回流到制造链路。
 
 ## 6. 文件结构
@@ -121,6 +124,7 @@ Bob 按米建模、Z 向上、角度用度：60 mm 在脚本里写成 0.06。示
       package.json          npm 元数据
       host/index.js         三个工具的宿主实现（子进程调用 + 失败原样回传）
       client/index.js       斜杠命令 /bob
+      native/bob/           内置 Bob 1.3.1 六平台原生程序、LICENSE、SHA256SUMS、来源 README
       benchmark/verify/     验收脚本
       README.md / RELEASE.md / CHANGELOG.md / NOTICE.md
 

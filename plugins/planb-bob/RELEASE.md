@@ -10,21 +10,36 @@
 
 ## 2. 发布前检查
 
-1. 本机安装最新源码后调用一次三个工具（bob_spec / bob_model / bob_inspect）；
-2. 跑验收：node benchmark/verify/verify-bob.mjs，要求 10/10；
-   没有安装 bob 时退出码 2 属正常跳过，但发布前必须在有二进制环境跑过一次通过；
-3. 确认目录里没有本机绝对路径、没有二进制、没有生成物：
+1. 本机用插件源码调用一次三个工具（bob_spec / bob_model / bob_inspect）；
+2. 跑验收：node benchmark/verify/verify-bob.mjs，要求 12/12（内置文件不齐或校验失败时退出码 2）；
+3. 确认没有本机绝对路径、生成物或本机状态：
    - plugin.json / package.json / README 里不出现本机绝对路径（home 目录、临时目录都算）；
-   - 没有 bob 二进制、没有 模型.stl 等产物；
-4. 确认 plugin.json 的 market.minHostVersion 与应用最低版本一致；
-5. 若改动了宿主调用方式，同步更新 docs 与应用仓库文档。
+   - 没有 模型.stl 等生成物，没有 node_modules、.DS_Store；
+4. 确认 native/bob/SHA256SUMS 的六个 SHA-256 与上游 v1.3.1 发布资产一致，LICENSE 存在；
+5. 确认 plugin.json 的 market.minHostVersion 与应用最低版本一致；
+6. 若改动了宿主调用方式，同步更新 docs 与应用仓库文档。
 
-## 3. 提交到 planb-ai-plugins
+## 3. 内置 Bob 二进制
+
+`native/bob/` 随插件包分发的是 Bob 官方 Release 的原样二进制（当前 v1.3.1，MIT）：
+
+    darwin-arm64/bob          bob-macos-arm64
+    darwin-x64/bob            bob-macos-x86_64
+    win32-x64/bob.exe         bob-windows-x86_64.exe
+    win32-x64/bob-noavx.exe   bob-windows-x86_64-noavx.exe
+    linux-x64/bob             bob-linux-x86_64
+    linux-x64/bob-noavx       bob-linux-x86_64-noavx
+
+不要修改二进制。升级时从 https://github.com/bndrwe/bob/releases 下载对应资产，核对官方
+SHA256SUMS，再更新 native/bob/SHA256SUMS、native/bob/README.md 与 CHANGELOG。
+`native/bob/LICENSE` 是 MIT 许可证原文，必须随包保留。
+
+## 4. 提交到 planb-ai-plugins
 
     # 在 planb-ai-plugins 仓库根目录
     cp -R /path/to/planb-ai/plugins/planb/planb-bob plugins/planb-bob
     git add plugins/planb-bob
-    git commit -m "Add planb-bob 0.1.0"
+    git commit -m "Release planb-bob 0.2.0"
     git push origin main
 
 提交内容：
@@ -32,41 +47,36 @@
     plugins/planb-bob/
       plugin.json  package.json  README.md  RELEASE.md  CHANGELOG.md  NOTICE.md  .gitignore
       host/index.js  client/index.js
+      native/bob/  六平台二进制 + LICENSE + SHA256SUMS + README.md
       benchmark/verify/verify-bob.mjs
 
-不要提交：node_modules、构建中间物、bob 二进制、任何生成模型。
+不要提交：node_modules、构建中间物、任何生成模型。
 
-## 4. 打 tag 与 Release
+## 5. 打 tag 与 Release
 
-    git tag planb-bob-v0.1.0
-    git push origin planb-bob-v0.1.0
+    git tag planb-bob-v0.2.0
+    git push origin planb-bob-v0.2.0
 
 planb-ai-plugins 的 Release 工作流会生成并上传：
 
-    plugin-0.1.0.tgz
-    plugin-0.1.0.tgz.sha256
+    plugin-0.2.0.tgz
+    plugin-0.2.0.tgz.sha256
     market-entry.json
 
 工作流打包时会排除 benchmark / node_modules / .git / .github / Python 缓存；
-验收脚本属于仓库内容，不进安装包。
+验收脚本属于仓库内容，不进安装包；native/bob/ 会进安装包。
 
-## 5. Release 说明模板
+## 6. Release 说明模板
 
-    ## planb-bob 0.1.0
+    ## planb-bob 0.2.0
 
-    Bob 示意建模与渲染接入：外部进程调用面向 AI 代理的单文件 3D 建模与路径追踪引擎，
-    管道脚本生成示意级网格并导出 GLB / STL / OBJ、渲染 PNG / GIF。
+    内置 Bob 1.3.1 原生程序（macOS arm64/x64、Windows x64、Linux x64，含 no-AVX 备用版），
+    装好插件即可用。管道脚本生成示意级网格并导出 GLB / STL / OBJ、渲染 PNG / GIF。
 
     ### 新增
-    - 工具：bob_spec（语法参考）、bob_model（生成导出 + 几何自检）、bob_inspect（网格检查）
-    - 斜杠命令：/bob
-    - 产物目录 <workspace>/bob/<name>/，可重跑
-    - 验收脚本 benchmark/verify/verify-bob.mjs（10 项断言，含导出确定性与错误脚本行列信息）
-
-    ### 依赖
-    - 需要用户自行安装 bob 可执行文件；插件不打包、不下载上游二进制
-    - macOS / Windows 通过 Docker / WSL 运行（Bob 官方二进制为 Linux x86-64）
-    - 解析顺序：插件配置 → PLANB_BOB_BIN → PATH（含 ~/.local/bin）
+    - 随插件内置 Bob，无需另装，也不需要 Docker / WSL
+    - 查找顺序：插件配置 → PLANB_BOB_BIN → 内置 Bob → PATH
+    - .pipe 文件预览也使用内置 Bob
 
     ### 边界
     - 多面体网格内核：产出为示意几何，不用于制造交付
@@ -75,12 +85,12 @@ planb-ai-plugins 的 Release 工作流会生成并上传：
 
     ### 许可证
     - 本插件代码：MIT
-    - 上游 Bob：MIT，仅以子进程方式调用，不随包分发（见 NOTICE.md）
+    - 上游 Bob：MIT，随包原样分发；许可证与来源见 native/bob/
 
     ### 验证
-    - node benchmark/verify/verify-bob.mjs → 10/10
+    - node benchmark/verify/verify-bob.mjs → 12/12
 
-## 6. 市场条目
+## 7. 市场条目
 
 工作流产出的 market-entry.json 应包含：
 
@@ -92,13 +102,13 @@ planb-ai-plugins 的 Release 工作流会生成并上传：
 
 若手工核对，安装前应确认 sha256 与发布资产一致。
 
-## 7. 回滚
+## 8. 回滚
 
 - 市场索引保留版本历史：重新指向旧版本的 tarball 即可回滚；
 - 用户端可在插件卡片里安装指定版本（市场支持版本历史）；
 - 回滚后仍需确认宿主版本满足 minHostVersion。
 
-## 8. gitignore 规则
+## 9. gitignore 规则
 
 插件目录（本仓库已带 .gitignore）：
 
@@ -123,4 +133,4 @@ planb-ai-plugins 单仓库根建议包含（若尚未覆盖）：
     plugins/*/模型.glb
     plugins/*/模型.png
 
-原则：仓库只存源码与验收脚本；二进制、生成物、本机状态一律不入库。
+原则：仓库只存源码、验收脚本与随包内置的 Bob 二进制；生成物、本机状态不入库。

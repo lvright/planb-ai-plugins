@@ -3,7 +3,7 @@
  * Bob 插件验收（planb-bob）：工具注册、语法参考、四格式导出与文件头、导出确定性、
  * 脚本错误回传、空脚本、交付物边界与网格检查。
  *
- * 可执行文件解析顺序：插件配置 → 环境变量 → PATH（含 ~/.local/bin）。
+ * 可执行文件解析顺序：插件配置 → 环境变量 → 插件内置 → PATH（含 ~/.local/bin）。
  * 找不到 bob 时按「缺依赖」处理，退出码 2，与其它 verify-* 一致。
  *
  * 用法：node plugins/planb/planb-bob/benchmark/verify/verify-bob.mjs
@@ -56,6 +56,15 @@ function resolveBinary() {
       if (isExecutable(candidate)) return candidate
     }
   }
+  const platformKey = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : ''
+  const archKey = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : ''
+  if (platformKey && archKey) {
+    const suffix = process.platform === 'win32' ? '.exe' : ''
+    for (const name of ['bob' + suffix, 'bob-noavx' + suffix]) {
+      const candidate = path.join(PLUGIN, 'native', 'bob', platformKey + '-' + archKey, name)
+      if (isExecutable(candidate)) return candidate
+    }
+  }
   return ''
 }
 
@@ -66,8 +75,8 @@ function md5(file) {
 async function main() {
   const binary = resolveBinary()
   if (!binary) {
-    console.error('SKIP：未找到 bob 可执行文件（插件配置 / PLANB_BOB_BIN / PATH 都没有）。')
-    console.error('安装：https://github.com/bndrwe/bob（Linux 原生；macOS / Windows 经 Docker / WSL）。')
+    console.error('SKIP：未找到可用的 bob 可执行文件（插件配置 / PLANB_BOB_BIN / 内置 / PATH 都没有）。')
+    console.error('插件应自带 native/bob；若文件缺失，请重新安装 planb-bob，或从 https://github.com/bndrwe/bob 安装后设置 PLANB_BOB_BIN。')
     process.exit(2)
   }
   console.log('Bob 插件验收')
@@ -88,9 +97,40 @@ async function main() {
     check('注册三个工具', registered.size === 3 && ['bob_model', 'bob_spec', 'bob_inspect'].every((name) => registered.has(name)),
       [...registered.keys()].join(', '))
 
+    try {
+      const manifest = fs.readFileSync(path.join(PLUGIN, 'native', 'bob', 'SHA256SUMS'), 'utf8').trim().split('\n').filter(Boolean)
+      const mismatched = []
+      for (const line of manifest) {
+        const [expected, relative] = line.trim().split(/\s+/)
+        const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(PLUGIN, 'native', 'bob', relative))).digest('hex')
+        if (actual !== expected) mismatched.push(relative)
+      }
+      check('内置 Bob 六平台文件齐全且哈希一致',
+        manifest.length === 6 && mismatched.length === 0 && fs.existsSync(path.join(PLUGIN, 'native', 'bob', 'LICENSE')),
+        manifest.length + ' 个文件' + (mismatched.length ? '，哈希不符：' + mismatched.join('、') : ''))
+    } catch (error) {
+      check('内置 Bob 六平台文件齐全且哈希一致', false, String(error && error.message ? error.message : error))
+    }
+
     const spec = await registered.get('bob_spec').execute({}, ctx)
-    check('bob_spec 返回语法参考', spec.ok === true && /Bob-Pipe/i.test(String(spec.output || '')),
+    check('bob_spec 返回语法参考', spec.ok === true && /Bob-Pipe/i.test(String(spec.output || '')) && spec.payload && spec.payload.binary === 'config',
       String(spec.output || '').slice(0, 40).replace(/\s+/g, ' '))
+
+    const savedBobPath = ctx.config.bobPath
+    const savedBobEnv = process.env.PLANB_BOB_BIN
+    let bundledSpec = null
+    try {
+      delete process.env.PLANB_BOB_BIN
+      ctx.config.bobPath = ''
+      bundledSpec = await registered.get('bob_spec').execute({}, ctx)
+    } finally {
+      ctx.config.bobPath = savedBobPath
+      if (savedBobEnv === undefined) delete process.env.PLANB_BOB_BIN
+      else process.env.PLANB_BOB_BIN = savedBobEnv
+    }
+    check('配置留空时使用插件内置 Bob',
+      Boolean(bundledSpec && bundledSpec.ok === true && bundledSpec.payload && bundledSpec.payload.binary === 'bundled'),
+      bundledSpec && bundledSpec.payload ? 'binary: ' + bundledSpec.payload.binary : String(bundledSpec && bundledSpec.error || ''))
 
     const script = 'plate = box(0.06, 0.04, 0.01)\n  | cut(cyl(0.01, 0.02, segs=32))'
     const first = await registered.get('bob_model').execute(

@@ -2,15 +2,15 @@
  * Bob 接入：外部进程调用面向 AI 代理的 3D 建模与路径追踪引擎。
  *
  * 定位：示意 / 探索级建模与渲染，不进制造交付链。
- * - 二进制由用户自装（MIT，Linux x86-64 单文件；macOS / Windows 经 Docker / WSL 运行），
- *   解析顺序：插件配置 → 环境变量 → PATH（含 ~/.local/bin）。
+ * - 插件内置多平台 Bob（MIT）；解析顺序：插件配置 → 环境变量 → 内置 → PATH（含 ~/.local/bin）。
  * - 脚本写进会话工作区 bob/<name>/，按米、Z 向上、度；超时与输出上限都做约束，
  *   失败原样回传上游的行列错误，不伪造成功。
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const TOOL_MODEL = 'bob_model'
 const TOOL_SPEC = 'bob_spec'
@@ -24,12 +24,13 @@ const MAX_SCRIPT = 200000
 const MAX_OUTPUT = 200000
 const MAX_STDERR = 16000
 const MAX_WARNINGS = 12
+const BUNDLED_BOB_ROOT = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'native', 'bob')
 
 function loggerOf(ctx) {
   return ctx && ctx.logger ? ctx.logger : { info: console.info, warn: console.warn, error: console.error }
 }
 
-/** Bob 在 macOS / Windows 上经 Docker / WSL 垫片运行，桌面启动时 PATH 很短，需要补齐常见安装目录。 */
+/** 兼容用户自装 Bob（含 Docker / WSL 垫片）的常见目录；桌面启动时 PATH 很短，需要补齐。 */
 function searchPath() {
   const home = process.env.HOME || process.env.USERPROFILE || ''
   const extra = [
@@ -76,6 +77,34 @@ function isExecutable(file) {
   }
 }
 
+function bundledBinaryCandidates() {
+  if (!['darwin', 'win32', 'linux'].includes(process.platform) || !['arm64', 'x64'].includes(process.arch)) return []
+  const dir = path.join(BUNDLED_BOB_ROOT, process.platform + '-' + process.arch)
+  const suffix = process.platform === 'win32' ? '.exe' : ''
+  return [path.join(dir, 'bob' + suffix), path.join(dir, 'bob-noavx' + suffix)]
+}
+
+let bundledBinaryCache = null
+
+/** 首次使用时按顺序选内置二进制；先试主版本，旧 CPU 不支持 AVX2 时再试 noavx。 */
+function findBundledBinary() {
+  if (bundledBinaryCache !== null) return bundledBinaryCache
+  for (const candidate of bundledBinaryCandidates()) {
+    try {
+      const stat = fs.statSync(candidate)
+      if (!stat.isFile()) continue
+      if (process.platform !== 'win32' && (stat.mode & 0o111) === 0) fs.chmodSync(candidate, 0o755)
+      const version = spawnSync(candidate, ['version'], { encoding: 'utf8', timeout: 3000, windowsHide: true, env: childEnv() })
+      if (version.status === 0) {
+        bundledBinaryCache = candidate
+        return candidate
+      }
+    } catch {}
+  }
+  bundledBinaryCache = ''
+  return ''
+}
+
 function expandHome(value) {
   const home = process.env.HOME || process.env.USERPROFILE || ''
   return home ? value.replace(/^~(?=$|[\\/])/, home) : value
@@ -99,15 +128,17 @@ function resolveBinary(config) {
   if (configured && isExecutable(configured)) return { command: configured, prefix: [], source: 'config' }
   const fromEnv = expandHome(String(process.env.PLANB_BOB_BIN || '').trim())
   if (fromEnv && isExecutable(fromEnv)) return { command: fromEnv, prefix: [], source: 'env' }
+  const bundled = findBundledBinary()
+  if (bundled) return { command: bundled, prefix: [], source: 'bundled' }
   const found = findOnPath('bob', childEnv())
   if (found) return { command: found, prefix: [], source: 'path' }
   return null
 }
 
 function missingBinaryError() {
-  return '未找到 Bob 程序。请先按 https://github.com/bndrwe/bob 的说明安装 Bob'
-    + '（Linux 用原生二进制，macOS / Windows 需要 Docker 或 WSL），'
-    + '再在「设置 → 插件 → Bob 建模与渲染」里填写可执行文件路径，或设置环境变量 PLANB_BOB_BIN。'
+  return '未找到可用的 Bob 程序。当前平台的内置二进制缺失或无法运行，请重新安装插件；'
+    + '也可以自行安装 Bob（https://github.com/bndrwe/bob）后在「设置 → 插件 → Bob 建模与渲染」里填写可执行文件路径，'
+    + '或设置环境变量 PLANB_BOB_BIN。'
 }
 
 function runBob(binary, args, cwd, timeoutSec) {

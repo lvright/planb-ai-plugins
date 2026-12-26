@@ -1,8 +1,8 @@
 {
   "name": "planb-bob",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Bob 示意建模与渲染：管道脚本生成示意级网格，导出 GLB/STL/OBJ 并渲染 PNG/GIF，外部进程调用不打包上游二进制。",
+  "description": "Bob 示意建模与渲染：管道脚本生成示意级网格，导出 GLB/STL/OBJ 并渲染 PNG/GIF；随插件内置 macOS / Windows / Linux 原生 Bob。",
   "type": "module",
   "main": "host/index.js",
   "files": [
@@ -11,7 +11,8 @@
     "plugin.json",
     "README.md",
     "NOTICE.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "native/bob/**"
   ],
   "keywords": [
     "planb",
