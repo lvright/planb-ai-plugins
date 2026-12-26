@@ -334,7 +334,7 @@ export const STYLE = [
   '.fpcb-report{flex:1 1 auto;min-height:0;overflow-y:auto;background:var(--surface-muted)}',
   '.fpcb-report-inner{max-width:1080px;margin:0 auto;padding:16px 20px 32px;display:flex;flex-direction:column;gap:14px}',
   '.fpcb-report-inner--wide{max-width:100%}',
-  '@container (max-width:900px){.fpcb-tabs-hint{display:none}}',
+  '@container (max-width:1110px){.fpcb-tabs-hint{display:none}}',
   '@container (max-width:720px){.fpcb-head{gap:10px;padding:10px 12px}.fpcb-emblem{display:none}.fpcb-file-chip{display:none}.fpcb-head-side .fpcb-status{display:none}}',
   '.fpcb-tabs-rail{mask-image:none}',
   '.fpcb-file-chip{max-width:40%;overflow:hidden}',

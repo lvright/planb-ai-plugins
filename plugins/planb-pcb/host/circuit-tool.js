@@ -9,14 +9,15 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { atom, children, parseSexpr } from './sexpr.js'
 import { alignGeneratedProject } from './generated-parity.js'
-import { specToTscircuitCode, buildCircuit } from './tscircuit.js'
+import { planCircuitLayout, buildCircuit } from './tscircuit.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { exportFabrication, fabDeliverables } from './fab-export.js'
 import { routeProject } from './freerouting.js'
 import { getPart, importParts, footprintFromPackage } from './parts.js'
 import { ensureCopperLayers } from './layer-stackup.js'
 import { runNativeDrc } from './native-drc.js'
-import { mergeKiCadDrc } from './drc-report.js'
+import { inspectProject, strictField } from './acceptance.js'
+import { prepareGeneratedLibraries } from './generated-libraries.js'
 import { upgradeKiCadFormats } from './format-upgrade.js'
 import { synthesizePlanes } from './plane-synthesis.js'
 import { findKicadCli } from './fab-kicad.js'
@@ -27,7 +28,7 @@ const OUTPUT_ROOT = 'pcb'
 
 export const CIRCUIT_DEFINITION = {
   name: 'pcb_circuit_generate',
-  description: '从电路描述生成真正连通的 PCB 工程：给器件与连接关系，自动完成器件布局、原理图与 PCB 连线，并写出 KiCad 工程文件（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。生成后先跑内置检查，本机有 KiCad CLI 时再自动跑一次原生 DRC（含原理图一致性）；结果未通过会明确提示。器件没给坐标时会按网表关系自动布局（相连器件相邻），用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接提交电路描述代码做更复杂的设计。',
+  description: '从电路描述生成真正连通的 PCB 工程：给器件与连接关系，自动完成器件布局、原理图与 PCB 连线，并写出 KiCad 工程文件（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。生成后回读最终工程，执行原生 ERC、DRC 和图板核对，未通过只留草稿与检查报告，必须修正后复查。要求消除全部问题时传 strict=true，禁止关闭检查或自动标注悬空来绕过。选型前用 pcb_design_knowledge 查芯片与布局规则。器件没给坐标时会按网表关系自动布局（相连器件相邻），用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接提交电路描述代码做更复杂的设计。',
   parameters: {
     type: 'object',
     properties: {
@@ -35,9 +36,8 @@ export const CIRCUIT_DEFINITION = {
       title: { type: 'string', description: '工程标题。' },
       board: {
         type: 'object',
-        description: '板框尺寸（mm）与层数（2/4/6/8/10）。',
+        description: '可选。给定的尺寸保持不变，省略宽高由实际器件占位自动估算。',
         properties: { width: { type: 'number' }, height: { type: 'number' }, layers: { type: 'number', description: '铜层数：2–32 的整数，默认 2。10 层以上会按 10 层生成后扩展铜层表，建议配合 router=freerouting 使用内层。' } },
-        required: ['width', 'height'],
         additionalProperties: false,
       },
       components: {
@@ -81,18 +81,35 @@ export const CIRCUIT_DEFINITION = {
       compactLayout: { type: 'boolean', description: '减小自动布局的器件间距，按封装和连接就近排列。保留所有已指定的坐标。' },
       router: { type: 'string', description: '布线方式：内置自动布线（默认）或优化布线（走线更规整；首次使用需联网下载约 23MB 组件）。' },
       exportStep: { type: 'boolean', description: '可选：额外导出板级 STEP（CAD/结构用，简化几何，和预览 3D 页签不同）；默认不导出。' },
-      nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，生成后自动跑一次原生 DRC 并与内置检查合并；设为 false 可跳过。' },
+      strict: strictField,
+      fabrication: { type: 'boolean', description: '通过验收后导出原生制造文件，默认开启。关闭仅跳过制造导出。' },
+      nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，生成后自动跑一次原生 DRC 并与内置检查合并；设为 false 只生成草稿。' },
       formatUpgrade: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，把生成的 KiCad 9 格式升级为当前 KiCad 最新格式，避免打开时提示旧版本文件。' },
       autoPlanes: { type: 'boolean', description: '默认 true：4 层以上且存在 GND 网络时，自动在 In1/内层铺 GND/PWR 平面并补 GND 缝合过孔，再用 KiCad 重新填铜。' },
     },
-    required: ['board'],
     additionalProperties: false,
   },
 }
 
 function safeName(value, fallback) {
   const text = String(value || '').normalize('NFKC').replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '')
-  return (text || fallback).slice(0, 64)
+  return (!text || /^\.+$/.test(text) ? fallback : text).slice(0, 64)
+}
+
+function createProjectDirectory(workspace, name) {
+  const root = path.join(workspace, OUTPUT_ROOT)
+  fs.mkdirSync(root, { recursive: true })
+  if (!fs.lstatSync(root).isDirectory()) throw new Error('工程输出路径必须是工作区内的普通目录。')
+  for (let revision = 1; revision <= 10000; revision++) {
+    const dir = path.join(root, revision === 1 ? name : name + '-修订' + revision)
+    try {
+      fs.mkdirSync(dir)
+      return dir
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  throw new Error('同名工程过多，请更换工程名称。')
 }
 
 // 生成器可能只给符号库写入封装，实例仍为空。相同库符号可以选用不同封装，必须按位号核对板上实体。
@@ -228,8 +245,7 @@ function readmeFor(design, result, input) {
     '',
     '## 使用说明',
     '',
-    '- 原理图与 PCB 均已按连接关系连线；布局与走线是自动生成的结果，投板前请在 EDA 工具中完成 DRC/ERC 与工程评审。',
-    '- 生成时对射频模组自动加顶层禁布区、过孔默认盖油，并按 VBUS/5V、3.3V 等网络加宽电源走线；连接器与阻容之间预留返修间距。',
+    '- 本工程由自动布局布线生成，请查看同目录检查报告。未通过验收的工程仅供排查，禁止直接投板或上电。',
     '- 自动禁布与线宽仍受封装、板框和布线器能力限制；投板前请用「检查」页确认模组天线净空、过孔到焊盘间距、电源载流和连接器插拔空间。',
     '- 可在右侧预览中查看 PCB 布局、原理图、层叠、物料清单、网络、检查与报价。',
     '',
@@ -243,7 +259,7 @@ function readmeFor(design, result, input) {
  * @param {Record<string, unknown>} args 工具参数
  * @param {{ workspacePath?: string }} [runCtx]
  */
-export async function runCircuitGenerate(args, runCtx, settings = {}) {
+export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   const started = Date.now()
   const workspace = runCtx && typeof runCtx.workspacePath === 'string' ? path.resolve(runCtx.workspacePath) : ''
   if (!workspace) throw new Error('缺少会话工作区，无法写入生成的工程。')
@@ -252,7 +268,7 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
   const components = Array.isArray(input.components) ? input.components : []
   const connections = Array.isArray(input.connections) ? input.connections : []
   const spec = {
-    board: { width: Number(board.width), height: Number(board.height), layers: Number(board.layers) || 2 },
+    board: { width: board.width, height: board.height, layers: Number(board.layers) || 2 },
     components: components.map((component) => ({ ...component })),
     compactLayout: input.compactLayout === true,
     connections,
@@ -299,7 +315,9 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
       throw new Error('连接器 ' + ref + ' 没有声明引脚。请为连接器补充引脚名称（例如 VBUS、GND、CC1、CC2），再用 ' + ref + '.VBUS 这类名字连线。')
     }
   }
-  const code = typeof input.code === 'string' && input.code.trim() ? input.code : specToTscircuitCode(spec, settings)
+  const planned = typeof input.code === 'string' && input.code.trim() ? null : await planCircuitLayout(spec, settings)
+  const code = planned?.code ?? input.code
+  if (planned) Object.assign(spec.board, planned.board)
   const name = safeName(input.name, '电路板')
   const title = String(input.title || name)
   const result = await buildCircuit({ code, name })
@@ -319,14 +337,14 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
   if (connectionErrors.length && input.allowConnectionErrors !== true) {
     throw new Error('部分连接或布线没有真正成立。请检查引脚名称（连接器、芯片需使用 pinN 或补充引脚名称）与连接关系；如确认忽略，可选择忽略连接错误后重试。')
   }
+  let missing = []
   if (!builtWithCode) {
     const createdNames = new Set(result.circuitJson.filter((element) => element.type === 'source_component').map((element) => String(element.name || '')))
-    const missing = spec.components.map((component) => String(component.name || '').trim()).filter((componentName) => componentName && !createdNames.has(componentName))
+    missing = spec.components.map((component) => String(component.name || '').trim()).filter((componentName) => componentName && !createdNames.has(componentName))
     if (missing.length && input.allowMissingComponents !== true) {
       throw new Error('以下器件没有被创建：' + missing.join('、') + '。常见原因：器件类型不支持、参数不完整、封装不存在或引脚名不匹配。请修正后重试；如确认忽略，可选择忽略缺失器件。')
     }
   }
-  const dir = path.join(workspace, OUTPUT_ROOT, name)
   if (!builtWithCode) {
     const aligned = fillGeneratedFootprints(result.kicad)
     Object.assign(result.kicad, alignGeneratedProject(aligned, result.kicad.pcb))
@@ -336,7 +354,7 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
   if (requestedLayers > 10 && requestedLayers <= 32) {
     result.kicad.pcb = ensureCopperLayers(result.kicad.pcb, requestedLayers).text
   }
-  fs.mkdirSync(dir, { recursive: true })
+  const dir = createProjectDirectory(workspace, name)
   const proPath = writeFile(dir, name + '.kicad_pro', result.kicad.pro)
   alignGeneratedProjectRules(proPath, settings)
   const pcbPath = writeFile(dir, name + '.kicad_pcb', result.kicad.pcb)
@@ -355,25 +373,27 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
   }
 
   let model = null
-  let parseError = ''
+  const reasons = []
+  if (missing.length || footprintErrors.length || connectionErrors.length) reasons.push('生成时缺失器件、封装或连接，需修正输入后重试')
   let formatUpgrade = null
   if (input.formatUpgrade !== false) {
     formatUpgrade = await upgradeKiCadFormats({ workspace, boardFile: pcbPath, schematicFile: schPath })
   }
-  try {
-    model = loadProjectModel(resolveProjectTarget(dir, proPath), settings)
-  } catch (error) {
-    parseError = error && error.message ? error.message : String(error)
-  }
+  let generatedLibraries = null
+  if (!builtWithCode) generatedLibraries = prepareGeneratedLibraries(pcbPath, schPath)
+  const readModel = () => loadProjectModel(resolveProjectTarget(dir, proPath), settings)
+  model = readModel()
   let routing = null
   let routingError = ''
   if (String(input.router || '').toLowerCase() === 'freerouting') {
     try {
       routing = await routeProject({ projectDir: dir, model, passes: input.routePasses, logger: runCtx && runCtx.logger })
       // 布线回灌后重新解析，让摘要里的走线/检查数据反映最终结果。
-      try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
+      model = readModel()
     } catch (error) {
       routingError = error && error.message ? error.message : String(error)
+      reasons.push('指定的优化布线未完成。' + routingError)
+      model = readModel()
     }
   }
   let planeSynthesis = null
@@ -393,37 +413,49 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
       }
     }
   }
-  let nativeDrc = null
-  if (input.nativeDrc !== false && model && model.project && model.project.boardFile) {
-    nativeDrc = await runNativeDrc({ workspace, boardFile: pcbPath, refillBoard: Boolean(planeSynthesis && planeSynthesis.added && planeSynthesis.added.length) })
-    if (planeSynthesis && planeSynthesis.added && planeSynthesis.added.length) {
-      const before = baselineDrc && baselineDrc.summary ? baselineDrc.summary : null
-      const after = nativeDrc && nativeDrc.summary ? nativeDrc.summary : null
-      const worse = !before || !after || !nativeDrc.refilled || (after.errors + after.unconnected) > (before.errors + before.unconnected)
-      if (worse) {
-        if (beforePlaneText) fs.writeFileSync(pcbPath, beforePlaneText)
-        planeSynthesis = {
-          ...planeSynthesis,
-          applied: false,
-          rejected: '原生 DRC 未改善（' + (before ? before.errors + ' 错误 / ' + before.unconnected + ' 未连接' : '无基线') + ' → ' + (after ? after.errors + ' 错误 / ' + after.unconnected + ' 未连接' : '未完成') + '）',
-        }
-        if (baselineDrc) nativeDrc = baselineDrc
-        try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
-      } else {
-        planeSynthesis.applied = true
-        try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
-      }
-    } else if (nativeDrc.refilled) {
-      try { model = loadProjectModel(resolveProjectTarget(dir, proPath), settings) } catch (error) { /* 保留旧模型 */ }
-    }
-    if (nativeDrc.available && nativeDrc.report) {
-      writeFile(dir, '原生DRC.json', nativeDrc.reportText)
-      try { mergeKiCadDrc(model, nativeDrc.report) } catch (error) { nativeDrc.mergeError = error && error.message ? error.message : String(error) }
-    }
+  if (planeSynthesis?.added?.length) {
+    const filled = await runNativeDrc({ workspace, boardFile: pcbPath, refillBoard: true })
+    const before = baselineDrc.summary
+    const after = filled.summary
+    if (!after || !filled.refilled || ['errors', 'unconnected', 'parity'].some((k) => after[k] > before[k])) {
+      fs.writeFileSync(pcbPath, beforePlaneText)
+      planeSynthesis.rejected = '铺铜未完成或检查出现退化，已恢复原板'
+    } else planeSynthesis.applied = true
   }
-  if (model && model.checks) {
-    writeFile(dir, 'checks.json', JSON.stringify(model.checks, null, 2) + '\n')
-    writeFile(dir, '检查报告.md', checksMarkdown(model))
+  model = readModel()
+  const box = model.board?.bbox
+  if (builtWithCode && box) Object.assign(spec.board, { width: box.w, height: box.h, layers: model.board.copperLayerCount })
+  if (!builtWithCode && (!box || Math.abs(box.w - spec.board.width) > 0.05 || Math.abs(box.h - spec.board.height) > 0.05 ||
+    model.board.copperLayerCount !== spec.board.layers)) reasons.push('回读的板框或铜层数与输入不一致')
+  if (!model.pcb.pins.some((pin) => pin.net)) reasons.push('未发现有效联网焊盘')
+  const strict = settings.strict === true || input.strict === true
+  if (strict && result.warnings.length) reasons.push('生成器报告 ' + result.warnings.length + ' 项警告，需先排查')
+  const acceptance = await inspectProject(model, { workspace, dir, strict, enabled: input.nativeDrc !== false, reasons })
+  if (review) {
+    acceptance.blockers.push(...review(model))
+    acceptance.accepted = !acceptance.blockers.length
+  }
+  const checks = model.checks
+  writeFile(dir, 'checks.json', JSON.stringify(checks, null, 2) + '\n')
+  const reportPath = writeFile(dir, '检查报告.md', checksMarkdown(model))
+  const relative = (file) => path.relative(workspace, file).split(path.sep).join('/')
+  const summary = [
+    '- 板框 ' + (box ? box.w + ' × ' + box.h + ' mm' : '未知') + '，' + model.board?.copperLayerCount + ' 层铜，' + model.pcb.footprints.length + ' 个器件',
+    '- 自动布线共 ' + model.board?.stats?.segments + ' 段，飞线 ' + checks.airwires.length + ' 条',
+    '- ' + (checks.erc?.native ? '原生 ERC' : '基础电气检查') + (checks.erc ? ' 错误 ' + checks.erc.error + ' 项，警告 ' + checks.erc.warn + ' 项' : '未完成'),
+    '- 原生 DRC ' + (checks.drc ? '错误 ' + checks.drc.errors + ' 项，警告 ' + checks.drc.warnings + ' 项，未连接 ' + checks.drc.unconnected + ' 处，图板差异 ' + checks.drc.parity + ' 处' : '未完成'),
+    '- 文件检查合计 ' + checks.summary.error + ' 项错误，' + checks.summary.warn + ' 项警告',
+  ]
+  if (routing) summary.push('- 优化布线共 ' + routing.vias + ' 个过孔')
+  if (planeSynthesis?.applied) summary.push('- 已重填内电层 ' + planeSynthesis.added.map((zone) => zone.layer + ' ' + zone.net).join('、'))
+  if (planeSynthesis?.rejected || planeSynthesis?.error) summary.push('- ' + (planeSynthesis.rejected || planeSynthesis.error))
+  const report = deliverable(reportPath, '设计检查报告')
+  const resultMeta = { ...acceptance, ...checks.summary, erc: checks.erc, drc: checks.drc, boardPath: pcbPath }
+  if (!acceptance.accepted) {
+    const problems = checks.items.filter((i) => i.level !== 'info').slice(0, 6).map((i) => '- ' + i.title + '。' + i.detail)
+    const output = ['## 验收未通过，已保留排查草稿', ...summary, '', ...acceptance.blockers.map((text) => '- ' + text),
+      ...problems, '草稿位于 ' + relative(dir) + '。请按检查报告修复并复查，禁止投板或上电。'].join('\n')
+    return { ok: false, output, resultMeta, durationMs: Date.now() - started, deliverables: [report], deliverable: report }
   }
   let fab = null
   let fabError = ''
@@ -431,100 +463,27 @@ export async function runCircuitGenerate(args, runCtx, settings = {}) {
     try {
       fab = await exportFabrication({
         workspace, boardFile: pcbPath, projectDir: dir, circuitJson: result.circuitJson, name, includeStep: input.exportStep === true,
-        ...(formatUpgrade && formatUpgrade.upgraded && formatUpgrade.upgraded.length ? { engine: 'kicad' } : {}),
+        engine: 'kicad',
       })
     } catch (error) {
       fabError = error && error.message ? error.message : String(error)
     }
   }
-  const relative = (file) => path.relative(workspace, file).split(path.sep).join('/')
   const files = [
     deliverable(pcbPath, routing ? 'PCB 布局（优化布线，点击右侧预览）' : 'PCB 布局（自动布线，点击右侧预览）'),
     deliverable(schPath, '原理图（已连接，点击右侧预览）'),
     deliverable(proPath, '工程文件'),
     ...(routing ? [deliverable(routing.reportPath, '布线优化报告')].filter(Boolean) : []),
     ...(fab ? fabDeliverables(fab) : []),
-    deliverable(readmePath, '工程说明'),
+    report, deliverable(readmePath, '工程说明'),
     ...(lcscBomPath ? [deliverable(lcscBomPath, '立创物料清单')].filter(Boolean) : []),
   ].filter(Boolean)
-  const overflowRefs = []
-  let actualLayers = Number(spec.board.layers) || 2
-  if (model) {
-    const boardBox = model.board && model.board.bbox
-    actualLayers = Number(model.board.copperLayerCount) || actualLayers
-    if (boardBox) {
-      for (const footprint of model.pcb.footprints || []) {
-        const box = footprint.bbox
-        if (!box) continue
-        if (box.x < boardBox.x - 0.02 || box.y < boardBox.y - 0.02 || box.x + box.w > boardBox.x + boardBox.w + 0.02 || box.y + box.h > boardBox.y + boardBox.h + 0.02) overflowRefs.push(footprint.ref)
-      }
-    }
-  }
-  const sourceTraceCount = result.circuitJson.filter((element) => element.type === 'source_trace').length
-  const routedTraceCount = Number(result.counts.pcb_trace) || 0
-  const componentCount = spec.components.length || 1
-  const areaPerComponent = Math.round((Number(spec.board.width) * Number(spec.board.height)) / componentCount)
-  const lines = [
-    '## 电路工程已生成：' + title,
-    '',
-    '- 板框：' + spec.board.width + ' × ' + spec.board.height + ' mm，' + actualLayers + ' 层铜',
-    '- 自动布线覆盖：已布通 ' + routedTraceCount + ' 条 / 连接 ' + sourceTraceCount + ' 条' + (routedTraceCount < sourceTraceCount ? '（存在未布通连接，建议先优化布线，再检查连通性）' : ''),
-    ...(areaPerComponent > 140 && componentCount >= 8 ? ['- 板面偏空：平均每个器件 ' + areaPerComponent + ' mm²；可缩小板框或传 compactLayout:true 自动紧凑布局。'] : []),
-    '- 器件：' + spec.components.length + ' 个；连接：' + spec.connections.length + ' 条',
-    '- 自动布线：PCB 走线 ' + (result.counts.pcb_trace || 0) + ' 条；原理图导线 ' + (result.counts.schematic_trace || 0) + ' 条；耗时 ' + (Number(result.evalMs) / 1000).toFixed(1) + ' 秒',
-  ]
-  if (model) {
-    const stats = model.board ? model.board.stats : {}
-    lines.push('- 解析结果：走线 ' + (stats.segments || 0) + ' 段 / 网络 ' + (stats.nets || 0) + ' 个 / 器件 ' + (stats.footprints || 0) + ' 个；原理图导线 ' + model.schematic.items.filter((item) => item.layer === 'sch-wire').length + ' 段；检查错误 ' + ((model.checks && model.checks.summary && model.checks.summary.error) || 0) + ' 项')
-    if (model.checks && model.checks.stackup && Array.isArray(model.checks.stackup.layers) && model.checks.stackup.layers.length >= 2) {
-      const s = model.checks.stackup
-      lines.push('- 叠层角色：' + s.layers.map((layer) => layer.name + ' ' + layer.role).join(' / ') + '；盲孔 ' + (s.blind || 0) + ' / 埋孔 ' + (s.buried || 0) + ' / 微孔 ' + (s.micro || 0) + ' / 通孔 ' + (s.through || 0))
-    }
-  }
-  if (overflowRefs.length) lines.push('- 警告：' + overflowRefs.join('、') + ' 的封装超出板框，请调大板框或挪动器件位置。')
-  if (lcscParts.size) lines.push('- 立创元件：' + lcscParts.size + ' 个（已导入本地器件库，立创物料清单见 ' + relative(lcscBomPath) + '）')
-  if (routing) {
-    lines.push('- 优化布线：走线 ' + routing.segments + ' 段、过孔 ' + routing.vias + ' 个，耗时 ' + (routing.durationMs / 1000).toFixed(1) + ' 秒；报告 ' + relative(routing.reportPath))
-  } else if (routingError) {
-    lines.push('- 优化布线未完成（已保留当前走线）。请稍后重试，或在 EDA 工具中手工优化走线。')
-  }
-  if (nativeDrc) {
-    if (nativeDrc.summary) {
-      const drc = nativeDrc.summary
-      lines.push('- KiCad 原生 DRC（第二层检查）：' + drc.violations + ' 个违规（错误 ' + (drc.errors || 0) + ' / 警告 ' + (drc.warnings || 0) + '）、' + drc.unconnected + ' 个未连接、' + drc.parity + ' 个原理图一致性差异；报告 pcb/' + safeName(name) + '/原生DRC.json')
-      if (drc.errors || drc.unconnected || drc.parity) lines.push('- **原生 DRC 未通过**：请先按原生 DRC 报告处理，再投板；不要只看上面的内置检查错误数。')
-    } else if (nativeDrc.available === false) {
-      lines.push('- 未找到 KiCad 命令行工具，本次未执行原生 DRC；内置检查不能替代原生 DRC。')
-    } else if (nativeDrc.error) {
-      lines.push('- 原生 DRC 未完成：' + nativeDrc.error)
-    }
-  }
-  if (planeSynthesis) {
-    if (planeSynthesis.rejected) {
-      lines.push('- 内电层未采用：' + planeSynthesis.rejected + '，已恢复原板；不会把铺铜弄坏后交付。')
-    } else if (planeSynthesis.added && planeSynthesis.added.length) {
-      lines.push('- 内电层：' + planeSynthesis.added.map((zone) => zone.layer + ' ' + zone.role + ' · ' + zone.net).join('、') + '；GND 缝合过孔 ' + (planeSynthesis.stitching?.length || 0) + ' 个' + (nativeDrc && nativeDrc.refilled ? '；已由 KiCad 重新铺铜。' : '；尚未填铜，请在 KiCad 中重填。'))
-    } else if (planeSynthesis.error) {
-      lines.push('- 内电层未生成：' + planeSynthesis.error)
-    } else if (planeSynthesis.reason) {
-      lines.push('- 内电层未生成：' + planeSynthesis.reason)
-    }
-  }
-  if (fab) {
-    const fabLabel = fab.engine === 'kicad' ? '原生制造文件（KiCad DRC 已通过）' : '原型制造文件（未通过原生 DRC）'
-    lines.push('- ' + fabLabel + '含 Gerber 与钻孔文件 ' + (fab.counts.gerberFiles || 0) + ' 个、物料清单 ' + (fab.counts.bomRows || 0) + ' 行、贴装坐标 ' + (fab.counts.pnpRows || 0) + ' 行' + (fab.files.step ? '、板级模型（结构核对用简化几何）' : '（未导出板级模型）'))
-  } else if (fabError) {
-    lines.push('- 制造文件未导出。请确认工程文件完整后重试导出。')
-  }
-  if (result.warnings && result.warnings.length) {
-    lines.push('', '生成提示：共有 ' + result.warnings.length + ' 条器件或布线提示，建议在 EDA 工具中核对器件引脚与网络连接后再投板。')
-  }
-  if (parseError) lines.push('- 自检警告：生成后的工程回读未通过，请在预览中确认文件是否完整。')
-  if (formatUpgrade && formatUpgrade.upgraded && formatUpgrade.upgraded.length) {
-    lines.push('- KiCad 文件格式：已升级到本机最新格式（' + formatUpgrade.upgraded.join(' / ') + '），打开时不再提示旧版本。')
-  } else if (formatUpgrade && formatUpgrade.errors && formatUpgrade.errors.length) {
-    lines.push('- KiCad 文件格式升级未完成：' + formatUpgrade.errors.join('；'))
-  }
-  lines.push('', '目录：' + relative(dir) + '/', '  - ' + relative(pcbPath) + ' — PCB，点击右侧预览', '  - ' + relative(schPath) + ' — 原理图，点击右侧预览', '', '边界：自动布线结果需在 EDA 工具里做 DRC/ERC 与工程评审后才能投板；这不是 OpenPE，也不是厂商级 DFM 认证。')
-  return { ok: true, output: lines.join('\n'), durationMs: Date.now() - started, deliverables: files, deliverable: files[0] }
+  const lines = ['## ' + title + ' · 文件检查通过', ...summary]
+  if (fab) lines.push('- 原生制造文件已导出，包含 ' + fab.counts.gerberFiles + ' 个制板及钻孔文件。')
+  if (fabError) lines.push('- 制造导出失败。' + fabError)
+  if (formatUpgrade?.errors?.length) lines.push('- 格式升级提示。' + formatUpgrade.errors.join('，'))
+  if (checks.summary.warn) lines.push('- 仍有警告，请逐项复核检查报告。')
+  lines.push('工程位于 ' + relative(dir) + '。投板前仍需按器件手册、负载与板厂工艺进行工程评审。')
+  return { ok: !fabError, resultMeta: { ...resultMeta, accepted: !fabError, fabrication: Boolean(fab) },
+    output: lines.join('\n'), durationMs: Date.now() - started, deliverables: fabError ? [report] : files, deliverable: fabError ? report : files[0] }
 }

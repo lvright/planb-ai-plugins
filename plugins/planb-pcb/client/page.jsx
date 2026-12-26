@@ -47,7 +47,7 @@ const VIEWS = [
   { id: 'nets', label: '网络', icon: 'waypoints' },
   { id: 'checks', label: '检查', icon: 'shield' },
   { id: 'quote', label: '报价', icon: 'calculator' },
-  { id: 'sim', label: '仿真', icon: 'wave' }
+  { id: 'sim', label: '电气测试', icon: 'wave' }
 ]
 
 const PANEL_TITLES = {
@@ -59,7 +59,7 @@ const PANEL_TITLES = {
   nets: '网络',
   checks: '检查',
   quote: '报价',
-  sim: '仿真'
+  sim: '电气测试'
 }
 
 /** 从 main 槽位 props 里取当前会话工作目录；快照形状缺失时返回空串而不是抛错。 */
@@ -580,7 +580,7 @@ export function PcbPage(props) {
           marker={ercMarker?.page === schDraft.pageIndex ? ercMarker : null} />
       : <SchCanvas model={model} />
     if (view === '3d') return <Pcb3DCanvas model={model} layerFocus={layerFocus} onLayerFocus={setLayerFocus} highlightNet={highlightNet} onHighlightNet={setHighlightNet} />
-    if (view === 'sim') return <SimPanel projectPath={activePath} workspace={workspace} />
+    if (view === 'sim') return <SimPanel model={model} blocked={Boolean(dirty)} key={activePath + ':' + (model.project?.boardRevision || '')} projectPath={activePath} workspace={workspace} />
     return <PcbCanvas key={activePath} model={model} route={schDraft.dirty ? { ...route, available: false } : route} issue={issue}
       layerFocus={layerFocus} onLayerFocus={setLayerFocus} onClear={clear} onReturn={review} onReview={review} onHighlightNet={setHighlightNet}
       highlightNet={highlightNet} highlightRefs={highlightRefs} />
@@ -729,7 +729,7 @@ export function PcbPage(props) {
             </button>
           ))}
         </div>
-        <span className="fpcb-tabs-hint">{view === 'sync' ? '图板核对' : view === 'erc' ? '原生电气检查' : view === 'sim' ? '仿真产物写入工程 sim/ 目录' : view === 'sch' ? schDraft.page ? model.schematicPages.length + ' 页' : model?.project?.schematicRevision ? '原理图另存副本' : '只读解析' : route.available ? '布线另存副本' : '只读解析'}</span>
+        <span className="fpcb-tabs-hint">{view === 'sync' ? '图板核对' : view === 'erc' ? '原生电气检查' : view === 'sim' ? '直流压降估算与 SPICE 分析' : view === 'sch' ? schDraft.page ? model.schematicPages.length + ' 页' : model?.project?.schematicRevision ? '原理图另存副本' : '只读解析' : route.available ? '布线另存副本' : '只读解析'}</span>
       </nav>
       {savedPath && <div role="status" className="fpcb-board-detail">
         <Icon name="check-circle" size={15} />
@@ -740,7 +740,7 @@ export function PcbPage(props) {
       {reportMode ? (
         <div className="fpcb-report scroll-thin">
           <div className={'fpcb-report-inner' + (view === 'sim' ? ' fpcb-report-inner--wide' : '')}>
-            {modelState === 'ready' && model ? (view === 'sim' ? <SimPanel projectPath={activePath} workspace={workspace} /> : renderPanel()) : renderPreview()}
+            {modelState === 'ready' && model ? (view === 'sim' ? <SimPanel model={model} blocked={Boolean(dirty)} key={activePath + ':' + (model.project?.boardRevision || '')} projectPath={activePath} workspace={workspace} /> : renderPanel()) : renderPreview()}
           </div>
         </div>
       ) : (

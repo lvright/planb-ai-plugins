@@ -21,7 +21,7 @@ export function measureLayout(model) {
   const bbox = model.board && model.board.bbox
   const boxes = footprintBoxes(model)
   if (!bbox || !boxes.length) return null
-  const cell = Math.max(0.5, Math.min(1, Math.min(bbox.w, bbox.h) / 80))
+  const cell = Math.max(0.5, bbox.w / 1024, bbox.h / 1024, Math.min(1, Math.min(bbox.w, bbox.h) / 80))
   const cols = Math.max(1, Math.ceil(bbox.w / cell))
   const rows = Math.max(1, Math.ceil(bbox.h / cell))
   const grid = Array.from({ length: rows }, () => new Uint8Array(cols))
@@ -35,15 +35,17 @@ export function measureLayout(model) {
   let occupied = 0
   for (const row of grid) for (const value of row) occupied += value
   let largestEmpty = 0
-  for (let y0 = 0; y0 < rows; y0 += 1) {
-    const blocked = new Uint8Array(cols)
-    for (let y = y0; y < rows; y += 1) {
-      for (let x = 0; x < cols; x += 1) blocked[x] |= grid[y][x]
-      let run = 0
-      for (let x = 0; x < cols; x += 1) {
-        if (!blocked[x]) { run += 1; largestEmpty = Math.max(largestEmpty, run * cell * (y - y0 + 1) * cell) }
-        else run = 0
+  // 逐行累积空白高度，单调栈求最大空矩形，避免大板按行数平方扫描。
+  const heights = new Uint16Array(cols + 1)
+  for (const row of grid) {
+    const stack = []
+    for (let x = 0; x <= cols; x++) {
+      heights[x] = row[x] || x === cols ? 0 : heights[x] + 1
+      while (stack.length && heights[stack.at(-1)] > heights[x]) {
+        const h = heights[stack.pop()]
+        largestEmpty = Math.max(largestEmpty, h * (x - (stack.at(-1) ?? -1) - 1) * cell * cell)
       }
+      stack.push(x)
     }
   }
   const copper = new Map()
@@ -77,8 +79,10 @@ export function measureLayout(model) {
 
 function decouplingDistance(model) {
   const pads = (model.pcb.items || []).filter((item) => item && item.t === 'pad' && item.net)
-  const byNet = new Map()
+  const byNet = new Map(), byRef = new Map()
   for (const pad of pads) {
+    if (!byRef.has(pad.ref)) byRef.set(pad.ref, [])
+    byRef.get(pad.ref).push(pad)
     const list = byNet.get(pad.net) || []
     list.push(pad)
     byNet.set(pad.net, list)
@@ -86,7 +90,7 @@ function decouplingDistance(model) {
   const findings = []
   for (const fp of model.pcb.footprints || []) {
     if (!CAP_REF.test(fp.ref || '')) continue
-    const own = pads.filter((pad) => pad.ref === fp.ref)
+    const own = byRef.get(fp.ref) || []
     if (own.length < 2) continue
     const ground = own.filter((pad) => GROUND_NET.test(pad.net))
     const signal = own.filter((pad) => !GROUND_NET.test(pad.net))
@@ -96,10 +100,10 @@ function decouplingDistance(model) {
       for (const other of byNet.get(pad.net) || []) {
         if (!IC_REF.test(other.ref || '') || other.ref === fp.ref) continue
         const distance = Math.hypot(Number(other.x) - Number(pad.x), Number(other.y) - Number(pad.y))
-        if (distance < best.distance) best = { distance, net: pad.net, ref: other.ref }
+        if (distance < best.distance) best = { distance, net: pad.net, ref: other.ref, pin: other.pin, pad }
       }
     }
-    if (best.distance > 10) findings.push({ cap: fp.ref, distance: round(best.distance), ic: best.ref, net: best.net })
+    if (Number.isFinite(best.distance) && best.distance > 10) findings.push({ pin: best.pin, pad: best.pad, cap: fp.ref, distance: round(best.distance), ic: best.ref, net: best.net })
   }
   return findings
 }
@@ -108,8 +112,8 @@ export function layoutQualityChecks(model) {
   const items = []
   if (!model.pcb || !model.board || !model.board.bbox) return { items, meta: null }
   const metrics = measureLayout(model)
-  if (!metrics || metrics.boxes < 8) return { items, meta: metrics }
-  if (metrics.utilization < 0.25) {
+  if (!metrics) return { items, meta: metrics }
+  if (metrics.boxes >= 8 && metrics.utilization < 0.25) {
     items.push({
       id: 'layout-sparse', level: 'warn', title: '板面布局偏空',
       detail: '器件外框只覆盖约 ' + round(metrics.utilization * 100) + '% 的板面，最大连续空区约 ' + round(metrics.largestEmptyAreaMm2) + ' mm²。' +
@@ -126,9 +130,9 @@ export function layoutQualityChecks(model) {
   }
   for (const finding of decouplingDistance(model)) {
     items.push({
-      id: 'decoupling-far-' + finding.cap, level: 'warn', title: '去耦/RC 电容距 IC 过远',
-      detail: finding.cap + ' 距所连 ' + finding.ic + ' 的对应引脚约 ' + finding.distance + ' mm。去耦/RC 电容应靠近对应 IC 引脚，避免长回路和额外电感。',
-      refs: [finding.cap],
+      id: 'decoupling-far-' + finding.cap, rule: 'decoupling-far', level: 'warn', title: '去耦/RC 电容距 IC 过远',
+      detail: finding.cap + ' 距所连 ' + finding.ic + '.' + finding.pin + '（' + finding.net + '）约 ' + finding.distance + ' mm。去耦/RC 电容应靠近对应 IC 引脚，避免长回路和额外电感。',
+      refs: [finding.cap, finding.ic], location: { x: finding.pad.x, y: finding.pad.y, net: finding.net, layer: finding.pad.layer },
     })
   }
   return { items, meta: metrics }

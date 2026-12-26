@@ -152,6 +152,16 @@ export function checksMarkdown(model) {
   const checks = (model && model.checks) || { items: [], summary: {} }
   const items = checks.items || []
   const lines = ['# ' + (project.title || project.name || 'PCB 工程') + ' · 设计检查报告', '', '错误 ' + ((checks.summary && checks.summary.error) || 0) + ' 项 · 警告 ' + ((checks.summary && checks.summary.warn) || 0) + ' 项 · 提示 ' + ((checks.summary && checks.summary.info) || 0) + ' 项', '']
+  if (checks.acceptance) {
+    const { accepted, strict, blockers } = checks.acceptance
+    lines.push('**' + (accepted ? '通过文件检查' : '未通过，暂缓交付') + '** · ' + (strict ? '零警告验收' : '常规验收') + '。', '')
+    for (const blocker of blockers) lines.push('- ' + blocker)
+    lines.push('')
+  }
+  if (checks.erc) {
+    const e = checks.erc
+    lines.push((e.native ? '原生 ERC' : '基础电气检查（原生 ERC 未运行）') + ' · ' + e.sheets + ' 页，错误 ' + e.error + ' 项，警告 ' + e.warn + ' 项，排除 ' + e.excluded + ' 项。', '')
+  }
   if (checks.rules) {
     const r = checks.rules
     lines.push('装配 profile：' + (r.assemblyProfile === 'machine' ? '机器贴装 / 高密度' : '手焊 / 返修'), '')
@@ -168,7 +178,7 @@ export function checksMarkdown(model) {
   }
   if (checks.drc) {
     const d = checks.drc
-    lines.push('KiCad 原生 DRC：' + (d.violations || 0) + ' 个违规（错误 ' + (d.errors || 0) + ' / 警告 ' + (d.warnings || 0) + '）、' + (d.unconnected || 0) + ' 个未连接' + (d.kicadVersion ? '（KiCad ' + d.kicadVersion + '）' : '') + '；按类型：' + Object.entries(d.byType || {}).map(([type, count]) => type + ' ' + count).join('、') + '。', '')
+    lines.push('KiCad 原生 DRC：' + (d.violations || 0) + ' 个违规（错误 ' + (d.errors || 0) + ' / 警告 ' + (d.warnings || 0) + '）、' + (d.unconnected || 0) + ' 个未连接，图板差异 ' + d.parity + ' 处' + (d.kicadVersion ? '（KiCad ' + d.kicadVersion + '）' : '') + '；按类型：' + Object.entries(d.byType || {}).map(([type, count]) => type + ' ' + count).join('、') + '。', '')
   }
   for (const item of items) {
     const badge = item.level === 'error' ? '错误' : item.level === 'warn' ? '警告' : '提示'

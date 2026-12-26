@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { specToTscircuitCode } from '../../host/tscircuit.js'
+import { planCircuitLayout, specToTscircuitCode } from '../../host/tscircuit.js'
 import { ensureCopperLayers, stackupFor } from '../../host/layer-stackup.js'
 
 function placement(spec) {
@@ -55,6 +55,27 @@ export function verifyLayout() {
   delete free.components[0].pcbY
   placement(free)
   assert.throws(() => placement({ ...spec, board: { width: 10, height: 10 } }), /布局空间/)
+  const constrained = { board: { width: 28 }, components: [
+    { name: 'J3', type: 'pinheader', value: 6, rotation: 90, pcbX: -11 },
+    { name: 'C3', type: 'capacitor', value: '1uF' },
+  ], connections: [{ from: 'J3.3', to: 'C3.1' }] }
+  const constrainedCode = specToTscircuitCode(constrained, { connectorReworkClearanceMm: 4 })
+  const [, boardHeight] = /width="28mm" height="([\d.]+)mm"/.exec(constrainedCode)
+  assert.ok(Number(boardHeight) >= 19.24, '旋转排针的纵向尺寸及边距参与板高估算')
+  assert.match(constrainedCode, /pcbX=\{-11\} pcbY=\{[\d.-]+\} pcbRotation=\{90\}/)
+  const [, capX] = /name="C3".*?pcbX=\{([\d.-]+)\}/.exec(constrainedCode)
+  assert.ok(Number(capX) + 11 - 1.5 - 1.4 >= 4, '按装配规则预留返修空间')
+  assert.throws(() => specToTscircuitCode({ ...constrained, board: { height: 0 } }), /正数/)
+  const mixedPins = {
+    components: [
+      { name: 'U1', type: 'chip', footprint: 'soic8', pins: ['VDD', 'GND', 'EN'] },
+      { name: 'C1', type: 'capacitor', value: '1uF', footprint: '0603' },
+      { name: 'J1', type: 'pinheader', value: 2 },
+    ],
+    connections: [{ from: 'U1.VDD', to: 'J1.1' }, { from: 'U1.pin1', to: 'C1.1' }],
+  }
+  assert.equal(specToTscircuitCode(mixedPins).match(/trace name="VDD"/g)?.length, 2)
+  assert.throws(() => specToTscircuitCode({ ...mixedPins, connections: [{ from: 'U1.pin1', to: 'U1.VDD' }] }), /同一个引脚/)
   const aliasCode = specToTscircuitCode({
     board: { width: 60, height: 40, layers: 2 },
     components: [
@@ -94,12 +115,13 @@ export function verifyLayout() {
       { name: 'J1', type: 'connector', standard: 'usb_c', pins: ['VBUS', 'GND'] },
       { name: 'R1', type: 'resistor', value: '10k', footprint: '0402' },
       { name: 'C5', type: 'capacitor', value: '1uF', footprint: '0402' },
-      { name: 'U2', type: 'chip', value: 'AMS1117-3.3', footprint: 'SOT-223', pins: ['VIN', 'VOUT', 'GND'] },
+      { name: 'U2', type: 'chip', value: 'AMS1117-3.3', footprint: 'SOT-223', pins: ['GND', 'VOUT', 'VIN'] },
     ],
     connections: [
       { from: 'U1.EN', to: 'R1.pin1' }, { from: 'R1.pin2', to: 'U1.GND' },
       { from: 'C5.pin1', to: 'U1.EN' }, { from: 'C5.pin2', to: 'U1.GND' },
       { from: 'J1.VBUS', to: 'U2.VIN' }, { from: 'U2.VOUT', to: 'U1.3V3' },
+      { from: 'J1.GND', to: 'U2.GND' }, { from: 'U2.GND', to: 'U1.GND' },
     ],
   })
   const rfPoints = new Map()
@@ -121,4 +143,39 @@ export function verifyLayout() {
   assert.equal((expanded.text.match(/In\d+\.Cu/g) || []).length, 10, '扩展层表应加入 10 个内层')
   assert.ok(expanded.added.includes('In10.Cu'))
   return Math.round(distance * 100) / 100
+}
+
+
+export async function verifyPadAwareLayout() {
+  const spec = {
+    board: { width: 62, height: 34, layers: 2 },
+    components: [
+      { name: 'J1', type: 'pinheader', value: 4, footprint: 'pinrow4', pins: ['VDD', 'GND', 'EN', 'OUT'], pcbX: -22, pcbY: 0 },
+      { name: 'U1', type: 'chip', footprint: 'soic8', pins: ['VDD', 'GND', 'EN', 'NC4', 'NC5', 'NC6', 'OUT', 'NC8'], pcbX: 14, pcbY: 0 },
+      ...[1, 2].map((i) => ({ name: 'C' + i, type: 'capacitor', footprint: '0603', value: '100nF' })),
+      ...Array.from({ length: 6 }, (_, i) => ({ name: 'R' + (i + 1), type: 'resistor', footprint: '0603', value: '1k' })),
+    ],
+    connections: [
+      ...['VDD', 'GND', 'EN', 'OUT'].map((pin) => ({ from: 'U1.' + pin, to: 'J1.' + pin })),
+      { from: 'C1.pin1', to: 'J1.pin1' }, { from: 'C1.pin2', to: 'J1.pin2' },
+      { from: 'C2.pin1', to: 'J1.EN' }, { from: 'C2.pin2', to: 'J1.GND' },
+      ...Array.from({ length: 6 }, (_, i) => ({ from: 'R' + (i + 1) + '.pin1', to: 'U1.OUT' })),
+    ],
+  }
+  const { board, code } = await planCircuitLayout(spec)
+  assert.deepEqual(board, spec.board)
+  const distances = []
+  // 引擎内置 SOIC8 和 0603 封装的焊盘中心，原布局误将两颗电容放在排针旁，距离均超过 35 mm。
+  for (const [, ref, x, y] of code.matchAll(/name="(C[12])".*?pcbX=\{([\d.-]+)\} pcbY=\{([\d.-]+)\}/g)) {
+    const distance = Math.hypot(Number(x) - 0.825 - (14 - 2.15), Number(y) - (ref === 'C1' ? 1.905 : -0.635))
+    assert.ok(distance < 5, ref + ' 应靠近目标引脚，实测 ' + distance + ' mm')
+    distances.push(Number(distance.toFixed(3)))
+  }
+  assert.equal(distances.length, 2)
+  const auto = await planCircuitLayout({
+    ...spec, board: { layers: 4 }, components: spec.components.map(({ pcbX, pcbY, ...part }) => part),
+  })
+  assert.equal(auto.board.layers, 4)
+  assert.ok(auto.board.width * auto.board.height < 700, '无机械约束时按封装与走线需求定板框')
+  return { distances, board: auto.board }
 }

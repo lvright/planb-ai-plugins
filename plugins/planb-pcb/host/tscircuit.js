@@ -11,6 +11,7 @@ import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { validateChipPins } from './device-pins.js'
+import { footprintGeometry, planPlacement } from './layout-planner.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const ENGINE_ARCHIVE = path.join(here, 'engine', 'tscircuit.bundle.cjs.gz')
@@ -136,7 +137,7 @@ const TYPE_ALIASES = {
 const CONNECTOR_STANDARDS = ['usb_c', 'm2', 'jst_sh', 'jst_gh', 'jst_zh', 'jst_ph', 'jst_xh', 'jst_vh']
 
 const RF_MODULE_RE = /(?:ESP32(?:-[A-Z0-9]+)?[-_ ]?(?:MINI|WROOM|WROVER|SOLO)|ESP8266|WROOM|WROVER|RAK\d{4}|nRF52|NRF52|SIM7600|SIM800|A7670|无线模组|WiFi模组|Wi-Fi模组)/i
-const CONNECTOR_RE = /(?:USB|TYPE-?C|MICRO-?USB|MINI-?USB|JST|HEADER|PINROW|CONN|TERMINAL|SMA|RJ45|排针|排母|端子|连接器)/i
+const CONNECTOR_RE = /(?:^|[ _-])(?:USB(?:[ _-]?C)?\b|TYPE-?C|MICRO-?USB|MINI-?USB|JST|HEADER|PINROW|CONN|TERMINAL|SMA\b|RJ45|排针|排母|端子|连接器)/i
 const POWER_LABEL_RE = /(?:VBUS|VUSB|VIN|VCC|VDD|VDD3P3|VBAT|PWR|V\+|V-|5V|3V3|3\.3V|12V|24V|1V8|1\.8V)/i
 const GROUND_LABEL_RE = /(?:GND|AGND|DGND|PGND|VSS|GROUND)/i
 
@@ -147,7 +148,7 @@ function isRfModule(component) {
 
 function isConnectorComponent(component) {
   const text = [component?.name, component?.value, component?.type, component?.standard, component?.footprint].filter(Boolean).join(' ')
-  return ['connector', 'usb', 'usbc', 'usb-c', 'type-c', 'typec', 'terminal', 'screwterminal'].includes(String(component?.type || '').toLowerCase()) || CONNECTOR_RE.test(text)
+  return ['connector', 'pinheader'].includes(TYPE_ALIASES[component.type]) || CONNECTOR_RE.test(text)
 }
 
 function moduleBodySize(component) {
@@ -161,16 +162,6 @@ function moduleBodySize(component) {
   return { w: size, h: size }
 }
 
-function placementClearance(component) {
-  if (isRfModule(component)) return 3
-  if (isConnectorComponent(component)) return 2.5
-  return 0
-}
-
-function edgePreferred(component) {
-  return isRfModule(component) || isConnectorComponent(component)
-}
-
 function powerWidthForLabel(label) {
   const text = String(label || '')
   if (!text) return 0
@@ -181,44 +172,8 @@ function powerWidthForLabel(label) {
   return 0.6
 }
 
-// 连接关系先按端点做并查集，再沿同一物理网络传播电源线宽，避免同一网络后半段又被收窄。
-function connectionWidths(connections) {
-  const parent = new Map()
-  const find = (key) => {
-    if (!parent.has(key)) parent.set(key, key)
-    let current = key
-    while (parent.get(current) !== current) current = parent.get(current)
-    parent.set(key, current)
-    return current
-  }
-  const union = (first, second) => {
-    const a = find(first), b = find(second)
-    if (a !== b) parent.set(a, b)
-  }
-  const endpoints = []
-  for (const connection of connections) {
-    const from = String(connection.from || '')
-    const to = String(connection.to || '')
-    if (!from || !to) continue
-    union(from, to)
-    endpoints.push(from, to)
-  }
-  const widths = new Map()
-  for (const endpoint of endpoints) {
-    const width = powerWidthForLabel(endpoint.split('.').slice(1).join('.'))
-    if (!width) continue
-    const root = find(endpoint)
-    widths.set(root, Math.max(widths.get(root) || 0, width))
-  }
-  return connections.map((connection) => {
-    const root = find(String(connection.from || ''))
-    return widths.get(root) || 0
-  })
-}
-
-// 给每条连接一个稳定、可读的网络名，并让原理图标签与 PCB 网络同名；
-// 否则 circuit-json-to-kicad 的原理图会自动命名 U1_GND1，而 PCB 用连接端点串，DRC 图板一致性会全报 net_conflict。
-function autoNetNames(connections) {
+// 物理脚号用于合并网络。器件端口名只用于渲染，防止同一引脚的名称与脚号被分成两条线。
+function connectionNets(connections) {
   const parent = new Map()
   const find = (value) => {
     if (!parent.has(value)) parent.set(value, value)
@@ -232,16 +187,17 @@ function autoNetNames(connections) {
     const ra = find(a); const rb = find(b)
     if (ra !== rb) parent.set(rb, ra)
   }
-  for (const connection of connections) union(connection.from, connection.to)
+  for (const connection of connections) union(connection.a.id, connection.b.id)
   const groups = new Map()
-  for (const connection of connections) {
-    const root = find(connection.from)
-    if (!groups.has(root)) groups.set(root, { endpoints: [], labels: [] })
+  for (const { a, b } of connections) {
+    const root = find(a.id)
+    if (!groups.has(root)) groups.set(root, { endpoints: [], labels: [], ids: new Set() })
     const group = groups.get(root)
-    for (const endpoint of [connection.from, connection.to]) {
-      if (group.endpoints.includes(endpoint)) continue
-      group.endpoints.push(endpoint)
-      group.labels.push(endpoint.slice(endpoint.lastIndexOf('.') + 1))
+    for (const endpoint of [a, b]) {
+      if (group.ids.has(endpoint.id)) continue
+      group.ids.add(endpoint.id)
+      group.endpoints.push(endpoint.ref + '.' + endpoint.label)
+      group.labels.push(endpoint.label)
     }
   }
   const used = new Set()
@@ -250,7 +206,8 @@ function autoNetNames(connections) {
   for (const [root, group] of groups) {
     const labels = group.labels
     let name = ''
-    if (labels.some((label) => /^(?:GND|AGND|DGND|VSS)\d*$/i.test(label))) name = 'GND'
+    const ground = labels.some((label) => /^(?:GND|AGND|DGND|PGND|GROUND|VSS)\d*$/i.test(label))
+    if (ground) name = 'GND'
     else {
       const power = labels.find((label) => /^(?:VBUS\d*|VCC\d*|VDD\d*|VIN|VOUT|3V3|3\.3V|5V|\+?3V3|\+?5V)$/i.test(label))
       if (power) {
@@ -273,9 +230,9 @@ function autoNetNames(connections) {
     let suffix = 2
     while (used.has(unique)) unique = base + '_' + suffix++
     used.add(unique)
-    names.set(root, unique)
+    names.set(root, { name: unique, ground, width: Math.max(...labels.map(powerWidthForLabel)) })
   }
-  return connections.map((connection) => names.get(find(connection.from)))
+  return connections.map((connection) => names.get(find(connection.a.id)))
 }
 
 /** 粗略估计器件占板尺寸（mm），用于布局留边，避免大器件压出板边。 */
@@ -297,7 +254,7 @@ function estimateSizeMm(component) {
   if (row || type === 'pinheader') return Math.max(4, Number(row?.[1] || component.value) * 2.54 + 2)
   const sizes = { '01005': 1.2, '0201': 1.8, '0402': 2.2, '0603': 2.8, '0805': 3.4, '1206': 4.4, '1210': 4.6, '2010': 6.4, '2512': 7.6 }
   for (const [key, value] of Object.entries(sizes)) if (text.includes(key)) return value
-  if (/usb|type-?c/.test(text)) return 12
+  if (isConnectorComponent(component) && /usb|type-?c/.test(text)) return 12
   if (/jst|terminal|screw/.test(text)) return 10
   if (/soic-?16|sop-?16/.test(text)) return 12
   if (/soic-?8|sop-?8/.test(text)) return 7
@@ -313,118 +270,6 @@ function coordinate(value) {
   if (value === null || value === undefined || value === '') return undefined
   if (!Number.isFinite(Number(value))) throw new Error('器件坐标必须为有效毫米数值。')
   return Number(value)
-}
-
-// 从已放器件的四边产生候选中心，按接线距离和占用范围择优。单轴指定也作为硬约束。
-function packComponents(components, connections, order, width, height, margin, gap) {
-  const rank = new Map(order.map((ref, i) => [ref, i]))
-  const parts = new Map()
-  for (const component of components) {
-    const ref = String(component.name || '').trim()
-    const x = coordinate(component.pcbX), y = coordinate(component.pcbY)
-    const size = estimateSizeMm(component)
-    const rfBody = isRfModule(component) ? moduleBodySize(component) : null
-    const passive = /^(?:01005|0201|0402|0603|0805|1206|1210|2010|2512)$/.test(component.footprint || DEFAULT_FOOTPRINT[component.type])
-    const pinrow = /^pinrow\d+\b/i.test(component.footprint || '') || component.type === 'pinheader'
-    const h = pinrow ? 3 : passive ? Math.max(1.6, size * 0.7) : size
-    parts.set(ref, {
-      component, ref, x, y, w: rfBody ? rfBody.w : size, h: rfBody ? rfBody.h : h, rank: rank.get(ref), links: new Map(),
-      clearance: placementClearance(component), edge: edgePreferred(component),
-    })
-  }
-  for (const { from, to } of connections) {
-    const a = parts.get(String(from).split('.')[0].trim()), b = parts.get(String(to).split('.')[0].trim())
-    if (!a || !b || a === b) continue
-    // 地网络几乎连到所有器件，若和信号线同权会把去耦电容拉向连接器；地连接降权，让电容靠近所连 IC 的信号/电源脚。
-    const endpointLabel = (endpoint) => String(endpoint).slice(String(endpoint).lastIndexOf('.') + 1)
-    const weight = GROUND_LABEL_RE.test(endpointLabel(from)) || GROUND_LABEL_RE.test(endpointLabel(to)) ? 0.35 : 1
-    a.links.set(b, (a.links.get(b) || 0) + weight)
-    b.links.set(a, (b.links.get(a) || 0) + weight)
-  }
-  const all = [...parts.values()]
-  const fixed = all.filter((p) => p.x !== undefined && p.y !== undefined)
-  const pending = all.filter((p) => p.x === undefined || p.y === undefined)
-  const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
-  let best = null
-  for (const largeFirst of [true, false]) {
-    const placed = new Map(fixed.map((p) => [p, p]))
-    const remaining = new Set(pending)
-    const extent = { left: Infinity, right: -Infinity, top: -Infinity, bottom: Infinity }
-    const grow = (p) => ({
-      left: Math.min(extent.left, p.x - p.w / 2), right: Math.max(extent.right, p.x + p.w / 2),
-      bottom: Math.min(extent.bottom, p.y - p.h / 2), top: Math.max(extent.top, p.y + p.h / 2),
-    })
-    for (const p of fixed) Object.assign(extent, grow(p))
-    let length = 0
-    while (remaining.size) {
-      let part, priority = -Infinity
-      for (const p of remaining) {
-        let weight = 0
-        for (const [neighbor, count] of p.links) if (placed.has(neighbor)) weight += count
-        const score = (p.x !== undefined || p.y !== undefined ? 1e6 : 0) +
-          (largeFirst ? p.w * p.h * 100 + weight : weight * 100 + p.links.size + p.w * p.h * 0.01)
-        if (score > priority || (score === priority && p.rank < part.rank)) { part = p; priority = score }
-      }
-      const near = [...part.links].filter(([p]) => placed.has(p)).map(([p, weight]) => [placed.get(p), weight])
-      const limitX = (width - part.w) / 2 - margin, limitY = (height - part.h) / 2 - margin
-      if (limitX < 0 || limitY < 0) break
-      let chosen, minimum = Infinity
-      const trial = (x, y) => {
-        const candidate = { ...part,
-          x: part.x ?? Math.round(10000 * Math.max(-limitX, Math.min(limitX, x))) / 10000,
-          y: part.y ?? Math.round(10000 * Math.max(-limitY, Math.min(limitY, y))) / 10000 }
-        if (Math.abs(candidate.x) > limitX + 1e-6 || Math.abs(candidate.y) > limitY + 1e-6) return
-        const edgeGap = Math.min(limitX - Math.abs(candidate.x), limitY - Math.abs(candidate.y))
-        if (part.edge && part.x === undefined && part.y === undefined && edgeGap > 4) return
-        const box = grow(candidate)
-        const wire = near.reduce((sum, [p, count]) => sum + distance(candidate, p) * count, 0)
-        const score = wire + 0.3 * (box.right - box.left + box.top - box.bottom) +
-          (near.length ? 0.02 : 0.4) * Math.hypot(candidate.x, candidate.y) +
-          (part.edge ? 0.3 * edgeGap : 0)
-        if (score >= minimum) return
-        for (const p of placed.values()) {
-          const keep = p.clearance + part.clearance
-          if (Math.abs(candidate.x - p.x) < (p.w + part.w) / 2 + gap + keep - 1e-6 &&
-              Math.abs(candidate.y - p.y) < (p.h + part.h) / 2 + gap + keep - 1e-6) return
-        }
-        minimum = score
-        chosen = { candidate, box, wire }
-      }
-      trial(0, 0)
-      if (part.edge) {
-        trial(-limitX, -limitY)
-        trial(limitX, -limitY)
-        trial(-limitX, limitY)
-        trial(limitX, limitY)
-        trial(-limitX, 0)
-        trial(limitX, 0)
-        trial(0, -limitY)
-        trial(0, limitY)
-      }
-      for (const p of placed.values()) {
-        const keep = p.clearance + part.clearance
-        const dx = (p.w + part.w) / 2 + gap + keep, dy = (p.h + part.h) / 2 + gap + keep
-        for (const sign of [-1, 1]) {
-          trial(p.x + sign * dx, p.y)
-          trial(p.x, p.y + sign * dy)
-          for (const side of [-1, 1]) {
-            trial(p.x + sign * dx, p.y + side * (p.h - part.h) / 2)
-            trial(p.x + side * (p.w - part.w) / 2, p.y + sign * dy)
-          }
-        }
-      }
-      if (!chosen) break
-      Object.assign(extent, chosen.box)
-      length += chosen.wire
-      placed.set(part, chosen.candidate)
-      remaining.delete(part)
-    }
-    if (remaining.size) continue
-    const score = length + 0.3 * (extent.right - extent.left + extent.top - extent.bottom)
-    if (!best || best.score > score) best = { placed, score }
-  }
-  if (!best) throw new Error('无法在当前板框与固定器件之间留出布局空间，请调整机械位置或板框。')
-  return new Map([...best.placed].map(([part, position]) => [part.component, position]))
 }
 
 // 以物理脚号选端口。排针不接收自定义脚名，芯片和连接器也可能有多个同名电源脚。
@@ -473,13 +318,12 @@ function componentPins(component) {
       if (['anode', 'pos', 'left'].includes(alias)) pin = 1
       if (['cathode', 'neg', 'right'].includes(alias)) pin = 2
     }
-    if (pin === undefined && !aliases.size && !count && /^[\w-]+$/.test(label)) return label
+    if (pin === undefined && !aliases.size && !count && /^[\w-]+$/.test(label)) return { selector: label, label }
     if (!Number.isSafeInteger(pin) || pin < 1 || pin > count) throw new Error(name + '.' + label + ' 是未知引脚，请核对脚号或名称。')
-    if (polarized) return pin === 1 ? 'anode' : 'cathode'
-    // pinheader 的端口只接受 pinN。芯片和连接器保留明确的功能名，便于
-    // 原理图和生成代码展示 VCC、GND、SDA 等工程网络，而数字脚仍可用 pinN。
-    if (type !== 'pinheader' && label && !/^(?:pin|p)?\d+$/i.test(label)) return label
-    return 'pin' + pin
+    let selector = 'pin' + pin
+    if (polarized) selector = pin === 1 ? 'anode' : 'cathode'
+    else if ((type === 'chip' || type === 'connector') && aliases.get(alias) === pin && !/^pin\d+$/i.test(label)) selector = labels[pin]
+    return { selector, pin, label: labels[pin] || selector }
   }
 }
 
@@ -501,12 +345,13 @@ function normalizeConnections(components, connections) {
     const ref = raw.slice(0, dot)
     const item = refs.get(ref.toLowerCase())
     if (!item) throw new Error('连接引用了未知器件 ' + ref + '。')
-    return item.name + '.' + item.resolve(raw.slice(dot + 1))
+    const resolved = item.resolve(raw.slice(dot + 1))
+    return { ...resolved, ref: item.name, id: item.name + '.' + (resolved.pin ?? resolved.selector) }
   }
   return connections.map((connection) => {
-    const from = endpoint(connection?.from), to = endpoint(connection?.to)
-    if (from === to) throw new Error('连接的两端是同一个引脚 ' + from + '。')
-    return { from, to }
+    const a = endpoint(connection?.from), b = endpoint(connection?.to)
+    if (a.id === b.id) throw new Error('连接的两端是同一个引脚 ' + a.id + '。')
+    return { a, b, from: a.ref + '.' + a.selector, to: b.ref + '.' + b.selector }
   })
 }
 
@@ -546,19 +391,13 @@ function renderComponent(component, pcbX, pcbY) {
   const footprint = resolvedFootprint ? ' footprint=' + JSON.stringify(resolvedFootprint) : ''
   const x = Number.isFinite(Number(pcbX)) ? ' pcbX={' + Number(pcbX) + '}' : ''
   const y = Number.isFinite(Number(pcbY)) ? ' pcbY={' + Number(pcbY) + '}' : ''
-  return '    <' + type + ' name=' + JSON.stringify(name) + attrs.join('') + footprint + x + y + ' />'
+  const angle = coordinate(component.rotation) ?? 0
+  const rotation = angle ? ' pcbRotation={' + angle + '}' : ''
+  return '    <' + type + ' name=' + JSON.stringify(name) + attrs.join('') + footprint + x + y + rotation + ' />'
 }
 
-/**
- * 把结构化电路 spec 转成 tscircuit TSX 代码。
- * @param {Record<string, unknown>} spec {board, components, connections}
- * @param {Record<string, number>} [rules] 走线和过孔的几何阈值，单位为毫米
- */
-export function specToTscircuitCode(spec, rules = {}) {
+function normalizedCircuit(spec) {
   const board = spec && spec.board ? spec.board : {}
-  const width = Number(board.width)
-  const height = Number(board.height)
-  if (!(width > 0) || !(height > 0)) throw new Error('电路描述需要提供板框宽度与高度（mm）。')
   const layers = board.layers === undefined || board.layers === null || board.layers === '' ? 2 : Number(board.layers)
   if (!Number.isInteger(layers) || layers < 2 || layers > 32) throw new Error('铜层数必须是 2 到 32 的整数。')
   // tscircuit 当前只接受 1/2/4/6/8/10 层；超过 10 层先按 10 层生成，随后在 KiCad 层表上扩展。
@@ -566,6 +405,48 @@ export function specToTscircuitCode(spec, rules = {}) {
   const components = Array.isArray(spec.components) ? spec.components.map((c) => ({ ...c })) : []
   if (!components.length) throw new Error('电路描述至少需要一个器件。')
   const connections = normalizeConnections(components, Array.isArray(spec.connections) ? spec.connections : [])
+  return { board, layers, components, connections, tscLayers }
+}
+
+function basicFootprint(component) {
+  const footprint = component.footprint || DEFAULT_FOOTPRINT[component.type] || ''
+  const passive = /^(?:01005|0201|0402|0603|0805|1206|1210|2010|2512)$/.test(footprint)
+  const pinrow = Number(/^pinrow(\d+)\b/i.exec(footprint)?.[1] || (component.type === 'pinheader' ? component.value : 0))
+  return { footprint, passive, pinrow }
+}
+
+// 以未布线的封装样本读取端口坐标。等效封装只渲染一次，通用贴片和排针直接按已知尺寸计算。
+export async function planCircuitLayout(spec, rules = {}) {
+  const circuit = normalizedCircuit(spec)
+  const samples = new Map(), names = new Map(), measured = new Map()
+  if (circuit.components.some((p) => coordinate(p.pcbX) == null || coordinate(p.pcbY) == null)) {
+    for (const component of circuit.components) {
+      const { footprint, passive, pinrow } = basicFootprint(component)
+      if (passive || pinrow) continue
+      const key = JSON.stringify([component.type, footprint, component.standard, component.rotation, component.pinLabels,
+        footprint ? null : component.manufacturerPartNumber || component.value])
+      if (!samples.has(key)) samples.set(key, component)
+      names.set(component, samples.get(key).name)
+    }
+  }
+  if (samples.size) {
+    const cols = Math.ceil(Math.sqrt(samples.size))
+    const side = cols * 80
+    const lines = [...samples.values()].map((p, i) => renderComponent(p, 40 + i % cols * 80 - side / 2, 40 + Math.floor(i / cols) * 80 - side / 2))
+    const engine = await loadEngine()
+    const elements = await engine.runTscircuitCode('export default () => (<board width="' + side + 'mm" height="' + side + 'mm" routingDisabled={true}>\n' + lines.join('\n') + '\n</board>)')
+    const geometry = footprintGeometry(elements)
+    for (const [part, name] of names) measured.set(part, geometry.get(name))
+  }
+  return renderCircuit(spec, rules, circuit, measured)
+}
+
+export function specToTscircuitCode(spec, rules = {}) {
+  return renderCircuit(spec, rules, normalizedCircuit(spec), new Map()).code
+}
+
+function renderCircuit(spec, rules, circuit, geometry) {
+  const { board, layers, tscLayers, components, connections } = circuit
   // 走线搜索前确定过孔外径，避免布线后增大孔环侵占邻网间距。
   const mm = (value, fallback) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback
   // 结构化生成要同时满足导出工程默认网络类、板级约束与插件检查阈值。
@@ -588,102 +469,51 @@ export function specToTscircuitCode(spec, rules = {}) {
     minViaEdgeToPadEdgeClearance: viaPadClearance,
     minBoardEdgeClearance: Math.max(0.3, mm(rules.minEdgeClearanceMm, 0.3)),
   }
+  const parts = components.map((component) => {
+    const { footprint, passive, pinrow } = basicFootprint(component)
+    const rf = isRfModule(component), connector = isConnectorComponent(component)
+    const measured = geometry.get(component)
+    const angle = coordinate(component.rotation) ?? 0
+    const size = estimateSizeMm(component)
+    const body = rf ? moduleBodySize(component) : null
+    const swap = Math.abs(angle % 180) === 90
+    const useMeasured = measured && !rf && angle % 90 === 0
+    const w = body?.w ?? (useMeasured ? Math.max(2, (swap ? measured.h : measured.w) + 0.6) : size)
+    const h = body?.h ?? (useMeasured ? Math.max(2, (swap ? measured.w : measured.h) + 0.6)
+      : pinrow ? 3 : passive ? Math.max(1.6, size * 0.7) : size)
+    return {
+      component, w, h, angle, rf, pinrow, footprint, measured,
+      x: coordinate(component.pcbX), y: coordinate(component.pcbY),
+      edge: rf || connector, ic: !connector && ['chip', 'opamp', 'mosfet', 'transistor'].includes(TYPE_ALIASES[component.type]),
+      clearance: rf ? 3 : connector ? mm(rules.connectorReworkClearanceMm, 2) + 0.35 : 0,
+    }
+  })
+  const nets = connectionNets(connections)
+  const { layout, width, height } = planPlacement(parts, connections, nets, board, {
+    margin: Math.max(1, limits.minBoardEdgeClearance),
+    gap: Math.max(spec.compactLayout ? 0.9 : 1.4, clearance * 2 + widthMm, tracePadClearance * 2 + widthMm),
+  })
   const attrs = Object.entries(limits).map(([key, value]) => key + '={' + value + '}').join(' ')
   const lines = ['export default () => (', '  <board width="' + width + 'mm" height="' + height + 'mm"' + ([1, 2, 4, 6, 8, 10].includes(tscLayers) ? ' layers={' + tscLayers + '}' : '') + ' ' + attrs + ' defaultViaTenting="both_sides" isViaInPadAllowed={false} defaultTraceWidth={' + widthMm + '}>']
-  // 未给坐标的器件：按网表构建关系图，用谱排序（Fiedler 向量）让相连器件尽量相邻，再一行/多行摆放。
-  const unplaced = components.filter((component) => coordinate(component.pcbX) === undefined || coordinate(component.pcbY) === undefined)
-  let layout = new Map()
-  if (unplaced.length) {
-    const byName = new Map()
-    const names = []
-    for (const component of unplaced) {
-      const name = String(component.name || '').trim()
-      if (!name) continue
-      names.push(name)
-      byName.set(name, component)
-    }
-    const index = new Map(names.map((name, i) => [name, i]))
-    const adjacency = names.map(() => new Map())
-    for (const connection of connections) {
-      const fromRef = String(connection.from || '').split('.')[0].trim()
-      const toRef = String(connection.to || '').split('.')[0].trim()
-      const a = index.get(fromRef)
-      const b = index.get(toRef)
-      if (a === undefined || b === undefined || a === b) continue
-      adjacency[a].set(b, (adjacency[a].get(b) || 0) + 1)
-      adjacency[b].set(a, (adjacency[b].get(a) || 0) + 1)
-    }
-    // 谱排序：在拉普拉斯矩阵上做正交于常数向量的幂迭代，近似第二小特征向量。
-    const n = names.length
-    const degree = adjacency.map((row) => [...row.values()].reduce((sum, w) => sum + w, 0))
-    const maxDegree = Math.max(1, ...degree)
-    const alpha = 0.9 / (maxDegree * 2)
-    let vector = names.map((_, i) => (i === 0 ? 1 : Math.sin(i * 1.7) + 0.5))
-    for (let iteration = 0; iteration < 80; iteration += 1) {
-      const next = vector.map((value, i) => {
-        let laplacian = degree[i] * value
-        for (const [j, weight] of adjacency[i]) laplacian -= weight * vector[j]
-        return value - alpha * laplacian
-      })
-      const mean = next.reduce((sum, value) => sum + value, 0) / Math.max(1, next.length)
-      for (let i = 0; i < next.length; i += 1) next[i] -= mean
-      const norm = Math.sqrt(next.reduce((sum, value) => sum + value * value, 0)) || 1
-      vector = next.map((value) => value / norm)
-    }
-    const orderedNames = [...names].sort((a, b) => vector[index.get(a)] - vector[index.get(b)])
-    // 布局按“紧凑网格”排：间距有上限，整体居中，避免器件被拉满整块板导致稀疏和超长走线。
-    const aspect = width / Math.max(1, height)
-    const maxSize = Math.max(...orderedNames.map((name) => estimateSizeMm(byName.get(name))), 6)
-    const slot = Math.max(10, maxSize + 4)
-    let columns = Math.max(1, Math.ceil(Math.sqrt(n * aspect)))
-    while (columns > 1 && (columns - 1) * slot + maxSize > width - 6) columns -= 1
-    const rows = Math.max(1, Math.ceil(n / columns))
-    // 大器件（USB/继电器/排针）要按尺寸留间距，否则中心距小于器件宽度会叠在一起导致自动布线失败。
-    const spacingX = Math.min(slot, Math.max(7, (width - 12) / Math.max(1, columns - 1) || slot))
-    const spacingY = Math.min(slot, Math.max(7, (height - 12) / Math.max(1, rows - 1) || slot))
-    const compact = spec.compactLayout || components.length >= 8 || width < columns * slot || height < rows * slot || components.some((c) =>
-      coordinate(c.pcbX) !== undefined || coordinate(c.pcbY) !== undefined || isRfModule(c) || isConnectorComponent(c))
-    if (compact) {
-      layout = packComponents(components, connections, orderedNames, width, height, Math.max(1, limits.minBoardEdgeClearance),
-        Math.max(spec.compactLayout ? 0.9 : 1.4, clearance * 2 + widthMm))
-    } else {
-      orderedNames.forEach((name, i) => {
-        const component = byName.get(name)
-        const row = Math.floor(i / columns)
-        const rawColumn = i % columns
-        const column = row % 2 === 0 ? rawColumn : columns - 1 - rawColumn
-        const margin = Math.min(Math.max(5, estimateSizeMm(component) / 2 + 3), Math.min(width, height) / 2 - 1)
-        const limitX = Math.max(0, width / 2 - margin)
-        const limitY = Math.max(0, height / 2 - margin)
-        const rawX = (column - (columns - 1) / 2) * spacingX
-        const rawY = ((rows - 1) / 2 - row) * spacingY
-        const x = Math.max(-limitX, Math.min(limitX, rawX))
-        const y = Math.max(-limitY, Math.min(limitY, rawY))
-        layout.set(component, { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 })
-      })
-    }
-  }
   for (const component of components) {
     const auto = layout.get(component)
     const x = coordinate(component.pcbX) ?? auto?.x
     const y = coordinate(component.pcbY) ?? auto?.y
     lines.push(renderComponent(component, x, y))
     if (isRfModule(component) && Number.isFinite(Number(x)) && Number.isFinite(Number(y))) {
-      const body = moduleBodySize(component)
+      const body = auto
       const keepoutWidth = Math.max(4, body.w - 2.8)
       const keepoutHeight = Math.max(4, body.h - 2.8)
       lines.push('    <keepout shape="rect" pcbX={' + Number(x) + '} pcbY={' + Number(y) + '} width={' + keepoutWidth + '} height={' + keepoutHeight + '} layers={["top"]} excludeRefs={[' + JSON.stringify('.' + component.name) + ']} />')
     }
   }
-  const widths = connectionWidths(connections)
-  const netNames = autoNetNames(connections)
   connections.forEach(({ from, to }, index) => {
-    const width = widths[index] || 0
+    const { width, name } = nets[index]
     const thickness = width > widthMm ? ' thickness={' + width + '}' : ''
-    lines.push('    <trace name=' + JSON.stringify(netNames[index]) + ' from=' + JSON.stringify('.' + from.replace('.', ' > .')) + ' to=' + JSON.stringify('.' + to.replace('.', ' > .')) + thickness + ' />')
+    lines.push('    <trace name=' + JSON.stringify(name) + ' from=' + JSON.stringify('.' + from.replace('.', ' > .')) + ' to=' + JSON.stringify('.' + to.replace('.', ' > .')) + thickness + ' />')
   })
   lines.push('  </board>', ')', '')
-  return lines.join('\n')
+  return { code: lines.join('\n'), board: { width, height, layers } }
 }
 
 function countTypes(circuitJson) {
@@ -716,7 +546,13 @@ export async function buildCircuit(input) {
   }
   if (!Array.isArray(circuitJson) || !circuitJson.length) throw new Error('电路生成没有产出结果，请检查器件与连接描述后重试。')
   const counts = countTypes(circuitJson)
-  const sch = new engine.CircuitJsonToKicadSchConverter(circuitJson)
+  // 网络标签的上下箭头只表示绘图朝向。将它当供电器件会凭空增加悬空的电源输入脚。
+  const labels = circuitJson.map((item) => {
+    if (item.type !== 'schematic_net_label' || !/^rail_(up|down)$/.test(item.symbol_name)) return item
+    const { symbol_name, ...label } = item
+    return label
+  })
+  const sch = new engine.CircuitJsonToKicadSchConverter(labels)
   sch.runUntilFinished()
   const pcb = new engine.CircuitJsonToKicadPcbConverter(circuitJson)
   pcb.runUntilFinished()

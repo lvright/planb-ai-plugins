@@ -40,14 +40,6 @@ export function alignGeneratedProjectRules(proPath, settings = {}) {
       if (Number(rules[key]) !== next) { rules[key] = next; changed.push(key + '=' + next) }
     }
   }
-  if (data.board && data.board.design_settings && (!data.board.design_settings.rule_severities || typeof data.board.design_settings.rule_severities !== 'object')) {
-    data.board.design_settings.rule_severities = {}
-  }
-  const severity = data.board && data.board.design_settings && data.board.design_settings.rule_severities
-  if (severity && typeof severity === 'object' && severity.lib_footprint_issues !== 'ignore') {
-    severity.lib_footprint_issues = 'ignore'
-    changed.push('rule_severities.lib_footprint_issues=ignore')
-  }
   if (changed.length) fs.writeFileSync(proPath, JSON.stringify(data, null, 2) + '\n', 'utf8')
   return { changed }
 }

@@ -27,8 +27,9 @@ import { SEARCH_DEFINITION, IMPORT_DEFINITION, EXPORT_DEFINITION, runPartSearch,
 import { BOM_HEALTH_DEFINITION, runBomHealth } from './bom-tool.js'
 import { SIMULATE_DEFINITION, MODEL_IMPORT_DEFINITION, runSimulate, runSimulation, runSimModelImport, importModelFile, deleteModelFile, simulationInfo } from './simulation.js'
 import { kicadRuntimeInfo } from './kicad-runtime.js'
-import { runNativeDrc } from './native-drc.js'
-import { mergeKiCadDrc, readKiCadDrcReport } from './drc-report.js'
+import { inspectProject, strictField } from './acceptance.js'
+import { KNOWLEDGE_DEFINITION, queryDesignKnowledge } from './design-knowledge.js'
+import { drcCheckItems, readKiCadDrcReport } from './drc-report.js'
 import { ASSEMBLY_PROFILES, assemblyProfileOf } from './assembly-profile.js'
 import { SNAPSHOT_DEFINITION, runPcbSnapshot } from './pcb-snapshot.js'
 import { CONTRACT_DEFINITION, runContractGenerate } from './contract-tool.js'
@@ -101,6 +102,7 @@ export function settingsOf(config) {
     defaultQuantity: Math.round(number('defaultQuantity', 10)),
     defaultLayers: Math.round(number('defaultLayers', 2)),
     assemblyProfile: profile.key,
+    strict: source.acceptance === 'strict',
     minTraceWidthMm: threshold('minTraceWidthMm'),
     minDrillMm: number('minDrillMm', 0.2),
     minClearanceMm: threshold('minClearanceMm'),
@@ -396,10 +398,12 @@ function createApi(settings) {
         const result = runSimulation(projectDir, {
           analysis: body.analysis,
           sources: body.sources,
+          bindings: body.bindings,
           tran: body.tran,
           ac: body.ac,
           dc: body.dc,
           maxPoints: body.maxPoints,
+          bindings: body.bindings,
         })
         return jsonResponse(res, 200, { ok: true, result })
       }
@@ -430,6 +434,10 @@ function toolDefinitions(settings) {
   const commonName = { type: 'string', description: '输出子目录名（默认工程名，建议用中文命名），产物写到 <工作区>/pcb/<名字>/。' }
   return [
     {
+      definition: KNOWLEDGE_DEFINITION,
+      run: async () => async (args) => queryDesignKnowledge(args),
+    },
+    {
       definition: CIRCUIT_DEFINITION,
       run: () => async (args, runCtx) => runCircuitGenerate(args, runCtx, settings),
     },
@@ -451,7 +459,7 @@ function toolDefinitions(settings) {
     },
     {
       definition: CANDIDATE_GATE_DEFINITION,
-      run: () => async (args, runCtx) => runCandidateGate(args, runCtx),
+      run: () => async (args, runCtx) => runCandidateGate(args, runCtx, settings),
     },
     {
       definition: DRC_REPAIR_LOOP_DEFINITION,
@@ -459,7 +467,7 @@ function toolDefinitions(settings) {
     },
     {
       definition: FAB_DEFINITION,
-      run: () => async (args, runCtx) => runFabExport(args, runCtx),
+      run: () => async (args, runCtx) => runFabExport(args, runCtx, settings),
     },
     {
       definition: EPRJ3_DEFINITION,
@@ -467,7 +475,7 @@ function toolDefinitions(settings) {
     },
     {
       definition: ROUTE_DEFINITION,
-      run: () => async (args, runCtx) => runRoute(args, runCtx),
+      run: () => async (args, runCtx) => runRoute(args, runCtx, settings),
     },
     {
       definition: SEARCH_DEFINITION,
@@ -608,12 +616,13 @@ function toolDefinitions(settings) {
     {
       definition: {
         name: 'pcb_check',
-        description: 'PCB 设计检查，定位短路、异网间距、未连通焊盘与飞线、孔环、铜到板边、线宽和孔径；同时检查射频模组下方铜、过孔到焊盘、走线到焊盘、电源线宽、连接器返修空间和位号丝印位置，输出 <工作区>/pcb/<工程名>/检查报告.md。默认在本机有 KiCad CLI 时追加原生 DRC，也可用 drcReport 导入已有 KiCad DRC JSON；原生 DRC 与内置检查不能互相替代。',
+        description: 'PCB 设计检查，定位短路、异网间距、未连通焊盘与飞线、孔环、铜到板边、线宽和孔径；同时检查射频模组下方铜、过孔到焊盘、走线到焊盘、电源线宽、连接器返修空间和位号丝印位置，输出 <工作区>/pcb/<工程名>/检查报告.md。默认执行原生 ERC、DRC 和图板一致性检查，未通过必须修复后重新检查，外部报告不作为签收依据，也可用 drcReport 导入已有 KiCad DRC JSON；原生 DRC 与内置检查不能互相替代。',
         parameters: {
           type: 'object',
           properties: {
             project: commonProject,
             name: commonName,
+            strict: strictField,
             drcReport: { type: 'string', description: '可选：KiCad DRC JSON 路径（绝对路径或工作区内相对路径）；导入后合并到检查报告，并校验报告对应同一块板。' },
             nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时运行原生 DRC 并合并；设为 false 可跳过。' },
           },
@@ -626,17 +635,8 @@ function toolDefinitions(settings) {
           const { workspace, settings: local } = toolContext(runCtx, settings)
           const model = modelFor(workspace, projectArgOf(args, workspace, local), local)
           const dir = outputDir(workspace, model, outputNameOf(args))
-          if (args.drcReport) {
-            const drcPath = path.isAbsolute(args.drcReport) ? args.drcReport : path.resolve(workspace, args.drcReport)
-            mergeKiCadDrc(model, readKiCadDrcReport(drcPath))
-          }
-          if (args.nativeDrc !== false && model.project && model.project.boardFile) {
-            const native = await runNativeDrc({ workspace, boardFile: model.project.boardFile })
-            if (native.available && native.report) {
-              writeText(dir, '原生DRC.json', native.reportText)
-              mergeKiCadDrc(model, native.report)
-            }
-          }
+          const imported = args.drcReport ? drcCheckItems(readKiCadDrcReport(path.resolve(workspace, args.drcReport)), model.project) : undefined
+          const acceptance = await inspectProject(model, { workspace, dir, imported, strict: local.strict || args.strict === true, enabled: args.nativeDrc !== false })
           const mdFile = writeText(dir, '检查报告.md', checksMarkdown(model))
           writeText(dir, 'checks.json', JSON.stringify(model.checks || { items: [], summary: {} }, null, 2) + '\n')
           const files = dedupeDeliverables([
@@ -644,12 +644,12 @@ function toolDefinitions(settings) {
           ])
           const summary = (model.checks && model.checks.summary) || {}
           return {
-            ok: true,
+            ok: acceptance.accepted,
             output: checksMarkdown(model),
             durationMs: Date.now() - started,
             deliverables: files,
             deliverable: files[0],
-            resultMeta: { error: summary.error || 0, warn: summary.warn || 0, info: summary.info || 0 },
+            resultMeta: { ...acceptance, error: summary.error || 0, warn: summary.warn || 0, info: summary.info || 0 },
           }
         }
       },

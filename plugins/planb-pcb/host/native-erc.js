@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { atom, child, children, parseSexpr } from './sexpr.js'
 import { findKicadCli, invoke, schematicSources } from './fab-kicad.js'
 import { parseKicadSchematic } from './kicad-schematic.js'
+import { generatedLibraryFiles } from './generated-libraries.js'
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 const relative = (dir, file) => path.relative(dir, file).split(path.sep).join('/')
@@ -57,6 +58,7 @@ function snapshot(project, destination) {
     }
     record(file, data)
   }
+  for (const file of generatedLibraryFiles(dir)) record(file, read(file))
   sources.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   const revision = sha(JSON.stringify(sources))
   const paths = new Map()
@@ -133,14 +135,16 @@ export function builtinErc(project) {
     const wires = parsed.items.filter((item) => item.t === 'line' && item.layer === 'sch-wire')
     const labels = parsed.items.filter((item) => item.t === 'label')
     const noConnects = Array.isArray(parsed.noConnects) ? parsed.noConnects : []
+    const pins = parsed.items.filter((item) => item.t === 'pin' && item.ref && item.pin)
+    const ports = [...labels, ...parsed.sheets.flatMap((sheet) => sheet.pins || []), ...pins]
     const connected = (pin) => {
-      const endpoint = { x: Number(pin.x2), y: Number(pin.y2) }
+      const endpoint = { x: Number(pin.x), y: Number(pin.y) }
       return wires.some((wire) => samePoint(endpoint, { x: wire.x1, y: wire.y1 }) || samePoint(endpoint, { x: wire.x2, y: wire.y2 })) ||
-        labels.some((label) => samePoint(endpoint, label)) || noConnects.some((point) => samePoint(endpoint, point))
+        ports.some((port) => port !== pin && samePoint(endpoint, port)) || noConnects.some((point) => samePoint(endpoint, point))
     }
-    for (const pin of parsed.items.filter((item) => item.t === 'pin' && item.ref && item.pin)) {
+    for (const pin of pins) {
       if (connected(pin)) continue
-      const position = { x: Number(pin.x2), y: Number(pin.y2) }
+      const position = { x: Number(pin.x), y: Number(pin.y) }
       issues.push({ level: 'error', type: 'pin_not_connected', title: '引脚未连接',
         detail: String(pin.ref) + '.' + String(pin.pin) + ' 未检测到导线、网络标签或无连接标记。',
         file: relativeFile, sheet: uuidPath, uuidPath, x: position.x, y: position.y, excluded: false })
@@ -241,7 +245,7 @@ async function run(project, erc) {
     }
     const text = read(report).toString('utf8')
     const result = erc ? parseErc(text, input, version) : parseNetlist(text, input)
-    return { version, revision, sources, ...result }
+    return { version, revision, sources, native: true, ...result }
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }

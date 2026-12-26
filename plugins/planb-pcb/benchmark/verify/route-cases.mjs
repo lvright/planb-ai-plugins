@@ -10,7 +10,7 @@ import { loadProjectModel, resolveProjectTarget } from '../../host/model.js'
 import { exportFabrication } from '../../host/fab-export.js'
 import { schematicSources } from '../../host/fab-kicad.js'
 import { pairStack } from '../../host/impedance.js'
-import { applyRouting, buildDsn, parseSes, reviewReplacement, routeProject, verifyBoardModel } from '../../host/freerouting.js'
+import { applyRouting, buildDsn, compareRouting, parseSes, reviewReplacement, routeProject, verifyBoardModel } from '../../host/freerouting.js'
 
 function transition(x, y, layer, size = 0.6, drill = 0.3) {
   return { x, y, via: { layer, size, drill } }
@@ -244,6 +244,20 @@ function verifyRotatedPads(source) {
 
 function verifyReplacement(model, source) {
   verifyRotatedPads(source)
+  const protectedBoard = parseKicadPcb(source.replaceAll('USB_P', 'VBUS').trim().slice(0, -1) +
+    '(footprint "Hole" (layer "F.Cu") (at 18 4) (property "Reference" "H1") (pad "" np_thru_hole circle (at 0 0) (size 2 2) (drill 2) (layers "*.Cu" "*.Mask"))))')
+  const guarded = buildDsn(protectedBoard).text
+  assert.ok(guarded.includes('(via_keepout "" (circle F.Cu 1600.000 5000.000 -9000.000))'))
+  assert.ok(guarded.includes('(keepout "" (circle In2.Cu 2100.000 18000.000 -4000.000))'))
+  assert.ok(guarded.includes('(path pcb 0  100.000 -21900.000  41900.000 -21900.000'))
+  assert.ok(guarded.includes('(class width_800\n      N1\n'))
+  const strict = buildDsn({ ...protectedBoard, checks: { rules: {
+    minTraceWidthMm: 0.35, minTracePadClearanceMm: 0.3, minViaPadClearanceMm: 0.5,
+    minDrillMm: 0.5, minAnnularRingMm: 0.25,
+  } } }).text
+  assert.ok(strict.includes('(via_keepout "" (circle F.Cu 1900.000 5000.000 -9000.000))'))
+  assert.ok(strict.includes('(width 350)') && strict.includes('(clearance 300)'))
+  assert.ok(strict.includes('(padstack "Via[0-1]_1000:500_um"') && strict.includes('(circle In1.Cu 1000)'))
   const named = source.replace('(net 0 "") (net 1 "USB_P") (net 2 "USB_N")', '')
     .replaceAll('net 1 "USB_P"', 'net "USB/P"').replaceAll('net 2 "USB_N"', 'net "USB:P"')
   const { netMap } = buildDsn(parseKicadPcb(named))
@@ -258,10 +272,27 @@ function verifyReplacement(model, source) {
     '(segment (net "USB/P") (layer "F.Cu")) ' + label + ')'
   const apply = (text = original, input = routing, map = netMap) => applyRouting(text, input, { map })
   const applied = apply()
+  const brokenIntoTracks = parseSes(session.replace('5000 -9000 37000 -9000', '5000 -9000 15000 -9000 20000 -9000)) (wire (path In1.Cu 250 37000 -9000 20000 -9000'))
+  assert.equal(apply(original, brokenIntoTracks).segments, 2)
+  const joint = { x: 20, y: 9 }
+  const branch = { ...brokenIntoTracks.wires[0], points: [joint, { x: 20, y: 6 }] }
+  assert.equal(apply(original, { ...brokenIntoTracks, wires: [...brokenIntoTracks.wires, branch] }).segments, 4)
+  assert.equal(apply(original, { ...brokenIntoTracks, vias: [{ ...joint, size: 0.8, drill: 0.4, netName: 'N1' }] }).segments, 3)
+  for (const change of [{ width: 0.5 }, { layer: 'F.Cu' }, { netName: 'N2' }, { points: [joint, { x: 19, y: 9 }] }]) {
+    const copy = structuredClone(brokenIntoTracks)
+    Object.assign(copy.wires[1], change)
+    assert.equal(apply(original, copy).segments, 3)
+  }
   assert.ok(applied.text.startsWith('\uFEFF') && applied.text.includes(label))
   const read = parseKicadPcb(applied.text)
   assert.deepEqual(read.pcb.items.filter((i) => i.t === 'line').map((i) => i.net), ['USB/P', 'USB:P'])
-  assert.equal(verifyBoardModel(read).openPins, 0)
+  const connected = verifyBoardModel(read)
+  assert.equal(connected.openPins, 0)
+  assert.equal(compareRouting(connected, connected), 0)
+  assert.ok(compareRouting(connected, { ...connected, shortSegments: 3 }) < 0)
+  for (const flaw of [{ openPins: 1 }, { viaPad: 1 }, { copperWarnings: 1 }, { fragmented: true }]) {
+    assert.ok(compareRouting({ ...connected, totalLength: 10000 }, { ...connected, ...flaw }) < 0)
+  }
   assert.throws(() => apply(original.replace('(segment ', '(segment (locked yes) ')), /锁定/)
   const withVia = (span) => original.slice(0, -1) + '(via ' + span + ' (at 10 9) (size 0.6) (drill 0.3) (net "USB/P")))'
   for (const span of ['blind (layers "F.Cu" "In1.Cu")', 'buried (layers "In1.Cu" "In2.Cu")',
