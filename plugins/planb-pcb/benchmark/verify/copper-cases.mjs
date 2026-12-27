@@ -17,6 +17,48 @@ const pad = (net, x, y, layer = 'F.Cu') => ({ t: 'pad', x, y, w: 1, h: 1, shape:
 const via = { t: 'via', x: 5, y: 0, net: 'A', layer: 'via', size: 0.6, drill: 0.3 }
 const rules = (result) => result.items.map((row) => row.rule || row.id)
 
+function verifyPadRecords() {
+  const source = [
+    '(kicad_pcb (version 20260206) (general (thickness 1.6))',
+    ' (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))',
+    ' (gr_rect (start 0 0) (end 12 8) (layer "Edge.Cuts"))',
+    ' (footprint "Device:Test" (layer "F.Cu") (at 0 0) (property "Reference" "U1" (at 1 1) (layer "F.SilkS"))',
+    '  (pad "" smd rect (at 2 2) (size 0.8 0.8) (layers "F.Paste"))',
+    '  (pad "" smd rect (at 4 2) (size 0.8 0.8) (layers "B.Paste"))',
+    '  (pad "1" smd rect (at 2 2) (size 1 1) (layers "F.Cu" "F.Paste") (net "GND"))',
+    '  (pad "2" smd rect (at 4 2) (size 1 1) (layers "B.Cu"))',
+    '  (pad "" np_thru_hole circle (at 6 2) (size 1 1) (drill 1) (layers "*.Cu" "*.Mask"))',
+    '  (pad "M" np_thru_hole circle (at 8 2) (size 1 1) (drill 1) (layers "*.Mask")))',
+    ')',
+  ].join('\n')
+  const { board, pcb, warnings } = parseKicadPcb(source)
+  assert.deepEqual(warnings, [])
+  assert.equal(board.stats.pads, 2)
+  assert.equal(board.stats.drillCount, 2)
+  assert.deepEqual(pcb.nets, [{ id: 1, name: 'GND', padCount: 1 }])
+  assert.deepEqual(pcb.pins.map((p) => [p.pin, p.net]), [['1', 'GND'], ['2', null]])
+  const pads = pcb.items.filter((item) => item.t === 'pad')
+  assert.equal(pads.length, 4)
+  assert.deepEqual(rules(inspect(pads)), ['copper-unassigned'])
+  for (const hole of pads.slice(2)) {
+    assert.equal(hole.plated, false)
+    assert.equal(hole.through, true)
+    assert.equal(hole.drill, 1)
+    assert.deepEqual(rules(inspect([hole, line('A', 5, 2, 9, 2, 'In1.Cu')])), ['copper-hole'])
+  }
+  const malformed = parseKicadPcb(source.replace('(layers "F.Paste")', '(layers "F.Paste") (net "GND")'))
+  assert.deepEqual(malformed.pcb.nets, pcb.nets)
+  assert.match(malformed.warnings.join(' '), /无铜层/)
+  for (const [variant, warning] of [
+    [source.replace('20260206', '20240108'), /没有网络表/],
+    [source.replace('(footprint', '(net 1 "VDD") (footprint'), /未声明的网络 GND/],
+    [source.replace('(footprint', '(net 1 "GND") (net 1 "VDD") (footprint'), /网络记录重复/],
+    [source.replace('(net "GND")', '(net 7)'), /编号 7 未声明/],
+    [source.replace('(net "GND")', '(net 7 "GND")'), /编号 7 未声明/],
+    [source.replace('(net "GND")', '(net 1 "GND")').replace('(footprint', '(net 1 "VDD") (footprint'), /编号与名称不一致/],
+  ]) assert.match(parseKicadPcb(variant).warnings.join(' '), warning)
+}
+
 function verifyUnassignedPads() {
   const missing = pad('', 2, 3)
   const mounting = { ...pad('', 8, 3), through: true, plated: false, drill: 0.5 }
@@ -167,6 +209,7 @@ function verifyZoneRouting() {
 }
 
 export function verifyCopper() {
+  verifyPadRecords()
   verifyUnassignedPads()
   verifyZones()
   verifyZoneRouting()

@@ -1,4 +1,4 @@
-# planb-pcb · PCB 工程 0.10.0（本地开发版）
+# planb-pcb · PCB 工程 0.11.1（本地开发版）
 
 把 KiCad 原生工程（`.kicad_pro` / `.kicad_sch` / `.kicad_pcb`）与立创EDA 专业版 `.eprj3` 工程接进 iuniva：工作区里点击这些文件，右侧预览面板
 打开 PCB 工作台，可浏览布局、原理图、3D、层叠、BOM 和网络，还可进行图板核对、检查、报价和电气测试。
@@ -198,7 +198,7 @@ KiCad CLI 可通过便携运行时使用，不需要在系统中安装 KiCad。�
 
 插件还内置了一份 17 块 KiCad demo 板的行业画像：其中 15 块使用 GND 铺铜，线宽中位数约 0.43 mm，过孔外径/钻孔中位数约 0.889/0.6 mm。画像用于校准提示口径，不作为强制限值；手焊/返修仍采用更保守的间距。
 
-多层生成：`pcb_circuit_generate` 的 `board.layers` 接受 2–32；10 层以上先按 tscircuit 支持的 10 层生成，再把 `In9.Cu`… 扩进 KiCad 铜层表。默认堆叠：4 层为 In1 GND / In2 PWR；6 层以上为 In1/InN GND、中心层 PWR。默认 `autoPlanes:true` 会在有 GND 网络的 4 层以上板自动加入内层 GND/PWR zone，并用 KiCad 重新填铜；如果原生 DRC 错误/未连接数变差，会自动回退原板。缝合过孔暂不自动生成（自动摆放容易产生 via_dangling/短路，需后续专用放置器）。
+多层生成：`pcb_circuit_generate` 的 `board.layers` 接受 2–32；10 层以上先按 tscircuit 支持的 10 层生成，再把 `In9.Cu`… 扩进 KiCad 铜层表。默认堆叠：4 层为 In1 GND / In2 PWR；6 层以上为 In1/InN GND、中心层 PWR。`autoPlanes` 默认尝试给新生成的闭合矩形板铺铜。双层板仅在存在唯一明确 GND 网络时铺 B.Cu，多层板按叠层尝试 GND/PWR 内层。要求 KiCad 10 或更高版本，铺铜前后都会检查原生 DRC、ERC、连通、图板一致性和插件覆盖范围，失败自动回退，不补缝合过孔。已有铜区、差分/等长、射频或隔离/高压特征、非矩形板会跳过并说明原因。
 
 叠层与回流：`stackup-checks.js` 从内层 zone 网络推断 GND/PWR/signal 角色，检查 `reference-plane-missing`、`return-path-uncontrolled-<layer>`、`blind-via-aspect-ratio-*`、`blind-via-stackup-undefined`；报告显示叠层角色与盲/埋/微/通孔数量。当前没有 UI 叠层编辑器。
 
@@ -293,7 +293,7 @@ KiCad 和符合条件的立创 EDA 工程支持手工补线和贯通过孔换层
 不含外壳干涉、热/EMC、SI/PI 或结构仿真，也不提供 JLCEDA 的完整编辑、DRC/DFM 与在线模型库能力。
 
 
-## 0.10.0 新增质量门和知识库
+## 0.11.1 新增质量门和知识库
 
 - 生成流程回读最终工程，使用同一版本的原生 ERC、DRC 和图板一致性报告。错误、飞线、关键规则警告、排除项、规则禁用和检查不完整都会阻止交付。`strict: true` 会继续阻止全部警告。
 - 新生成工程建立工程专属符号库、封装库及库表，避免临时 `tscircuit` 库在另一台机器上产生库缺失问题。

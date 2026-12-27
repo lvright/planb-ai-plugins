@@ -2,6 +2,7 @@
 // 不依赖 KiCad DRC/ERC；所有判定都是可复跑的规则，阈值集中在 options
 import { checkCopper } from './copper-checks.js'
 import { checkDfm } from './dfm-checks.js'
+import { isolatedPads } from './schematic-nets.js'
 
 const DEFAULT_MIN_TRACE_WIDTH_MM = 0.15
 const DEFAULT_MIN_DRILL_MM = 0.2
@@ -86,7 +87,19 @@ export function checkPcb(model, options = {}) {
   if (!nets.length) {
     items.push({ id: 'no-net', level: 'error', title: 'PCB 没有网络', detail: 'PCB 没有任何网络记录，无法核对电气连接与铺铜。', refs: [] })
   } else {
-    const suspectNets = nets.filter((net) => net && Number(net.padCount) < 2)
+    const { confirmed, routed } = isolatedPads(model)
+    if (confirmed.size) items.push({
+      id: 'confirmed-unused', level: 'info', title: '已核对的未使用脚', count: confirmed.size,
+      detail: confirmed.size + ' 个焊盘与原理图留空标记一致，未接入其他铜线。请按器件手册确认允许悬空。',
+      refs: [],
+    })
+    if (routed.size) items.push({
+      id: 'unused-copper', level: 'error', title: '未使用脚接入铜线或铜区', count: routed.size,
+      detail: summarizeNames([...routed.values()]) + ' 标为留空，但 PCB 上仍有同网走线、过孔或铺铜。请复查网络和铜连接。',
+      refs: [...new Set([...routed.values()].map((id) => id.split('.')[0]))].slice(0, 20),
+    })
+    const suspectNets = nets.filter((net) => net && Number(net.padCount) < 2 &&
+      !(Number(net.padCount) === 1 && (confirmed.has(net.name) || routed.has(net.name))))
     if (suspectNets.length) {
       const names = suspectNets.map((net) => String(net.name || '未命名网络'))
       items.push({

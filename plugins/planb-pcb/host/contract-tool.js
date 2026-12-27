@@ -79,7 +79,7 @@ export async function runContractGenerate(args, runCtx, settings = {}) {
   if (!partEvidence.ok) throw new Error('选型证据门禁未通过：' + partEvidence.errors.join('；'))
 
   const spec = contractToCircuitSpec(contract, args.name)
-  if (args.compactLayout === true) spec.compactLayout = true
+  if (typeof args.compactLayout === 'boolean') spec.compactLayout = args.compactLayout
   spec.strict = args.strict === true || contract.acceptance?.strict === true || contract.acceptance?.maxWarnings === 0
   let audit, model
   const generated = await runCircuitGenerate(spec, runCtx, settings, (checked) => {

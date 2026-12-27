@@ -1,3 +1,5 @@
+import { isolatedPads } from './schematic-nets.js'
+
 // 从 0 生成的合同模型：需求/接口/预期网络先写清楚，再让生成器执行，最后逐网核对。
 export const ZERO_CONTRACT_SCHEMA = 'planb-pcb/zero-contract@1'
 export const ZERO_SOURCE_POLICY = 'from-scratch-public-specs-only'
@@ -73,7 +75,7 @@ export function contractToCircuitSpec(contract, nameOverride) {
     components: (contract.components || []).map((component) => ({ ...component })),
     connections: (contract.connections || []).map((connection) => ({ ...connection })),
     notes: contract.notes || contract.goal,
-    compactLayout: contract.compactLayout === true,
+    ...(typeof contract.compactLayout === 'boolean' ? { compactLayout: contract.compactLayout } : {}),
     ...(contract.router ? { router: contract.router } : {}),
   }
 }
@@ -113,9 +115,17 @@ export function verifyContractResult(model, contract) {
       else if (actualSet.length !== expectedSet.length) errors.push(netName + ' 实际网络多出/缺少焊盘：' + actualSet.filter((key) => !expectedSet.includes(key)).join('、'))
     }
   }
+  const { confirmed } = isolatedPads(model)
+  const declared = new Set()
+  for (const part of contract.components || []) {
+    for (const [pin, reason] of Object.entries(part.noConnect || {})) {
+      if (text(reason)) declared.add(part.name + '.' + pin)
+    }
+  }
   for (const pad of pads) {
     const key = padKey(pad)
     const net = String(pad.net || '').trim()
+    if (declared.has(key) && confirmed.get(net) === key) continue
     if (net && !expectedKeys.has(key)) errors.push('合同外焊盘被接入网络：' + key + ' → ' + net)
   }
   const actualComponents = (model.pcb && model.pcb.footprints || []).map((fp) => String(fp.ref || ''))

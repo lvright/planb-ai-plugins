@@ -492,11 +492,11 @@ function renderCircuit(spec, rules, circuit, geometry, validateIntent) {
   })
   const nets = connectionNets(connections)
   const intent = validateIntent ? pinIntent(parts, connections, nets) : null
+  const compact = spec.compactLayout ?? (components.length >= 8)
   const { layout, width, height, metrics } = planPlacement(parts, connections, nets, board, {
     margin: Math.max(1, limits.minBoardEdgeClearance),
-    // 默认采用紧凑间距，仍由铜距、焊盘距和器件返修空间取最大值。
-    // 只有明确传 compactLayout=false 时才使用较宽的普通间距。
-    gap: Math.max(spec.compactLayout === false ? 1.4 : 0.9, clearance * 2 + widthMm, tracePadClearance * 2 + widthMm),
+    // 紧凑模式也要满足铜距和返修空间，不能靠降低规则阈值缩板。
+    gap: Math.max(compact ? 0.9 : 1.4, clearance * 2 + widthMm, tracePadClearance * 2 + widthMm),
   })
   const attrs = Object.entries(limits).map(([key, value]) => key + '={' + value + '}').join(' ')
   const lines = ['export default () => (', '  <board width="' + width + 'mm" height="' + height + 'mm"' + ([1, 2, 4, 6, 8, 10].includes(tscLayers) ? ' layers={' + tscLayers + '}' : '') + ' ' + attrs + ' defaultViaTenting="both_sides" isViaInPadAllowed={false} defaultTraceWidth={' + widthMm + '}>']
@@ -518,7 +518,7 @@ function renderCircuit(spec, rules, circuit, geometry, validateIntent) {
     lines.push('    <trace name=' + JSON.stringify(name) + ' from=' + JSON.stringify('.' + from.replace('.', ' > .')) + ' to=' + JSON.stringify('.' + to.replace('.', ' > .')) + thickness + ' />')
   })
   lines.push('  </board>', ')', '')
-  return { code: lines.join('\n'), board: { width, height, layers }, intent, metrics }
+  return { code: lines.join('\n'), board: { width, height, layers }, intent, metrics, hasRf: parts.some((part) => part.rf) }
 }
 
 function countTypes(circuitJson) {

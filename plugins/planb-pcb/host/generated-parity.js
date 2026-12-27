@@ -19,6 +19,36 @@ function byRef(nodes) {
   return result
 }
 
+const connectorTypes = new Set(['connector', 'usb', 'usbc', 'usb-c', 'typec', 'type-c', 'terminal', 'screwterminal', 'screw-terminal'])
+
+// 标准接口转换后有时一侧留空、一侧写入位号。仅从输入恢复实例值，不能用标准名推断型号或改动库定义。
+function connectorValues(components) {
+  const values = new Map()
+  for (const part of components) {
+    if (!connectorTypes.has(String(part.type || '').trim().toLowerCase()) || typeof part.value !== 'string') continue
+    const ref = String(part.name || '').trim()
+    const value = part.value.trim()
+    if (!ref || !value || value === ref || value === '?') continue
+    if (value.length > 128 || /[\u0000-\u001f\u007f]|\$\{/.test(value) || values.has(ref)) {
+      throw new Error('连接器 ' + ref + ' 的器件值无效或重复，请核对输入。')
+    }
+    values.set(ref, value)
+  }
+  return values
+}
+
+function applyEdits(text, edits) {
+  if (!edits.length) return text
+  const chunks = []
+  let cursor = 0
+  const offset = Number(text.startsWith('\uFEFF'))
+  for (const { start, end, value } of edits.sort((a, b) => a.start - b.start)) {
+    chunks.push(text.slice(cursor, start + offset), JSON.stringify(value))
+    cursor = end + offset
+  }
+  return chunks.join('') + text.slice(cursor)
+}
+
 // 文字按最终字号和笔画估计包围盒。只在矩形板、可识别图元和居中位号上做局部避让。
 function placeReferences({ board, pcb }, footprints, positions, edits) {
   const edges = pcb.items.filter((item) => item.layer === 'Edge.Cuts')
@@ -29,7 +59,7 @@ function placeReferences({ board, pcb }, footprints, positions, edits) {
   const parts = new Map(pcb.footprints.map((fp) => [fp.ref, fp]))
   for (const fp of pcb.footprints) {
     for (const b of [fp.bbox, fp.silkBBox]) {
-      if (b) obstacles.push({ minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h })
+      if (b) obstacles.push({ minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h, owner: fp.ref })
     }
   }
   for (const item of pcb.items) {
@@ -57,40 +87,79 @@ function placeReferences({ board, pcb }, footprints, positions, edits) {
     if (visible.length !== 1 || child(visible[0], 'effects', 'justify')) continue
     const coords = positions.get(child(visible[0], 'at')?.items)
     if (!coords || coords.length < 2) continue
+    // 位号原本在封装上、下方时可沿水平方向滑到边角，左右两侧同理。
+    // 法向最多移动 1.5 mm，较远的切向移动还要保证原封装是最近的主体。
+    const body = part.bbox || part.silkBBox
+    if (!body) continue
+    const limitX = item.y < body.y || item.y > body.y + body.h ? 5 : 1.5
+    const limitY = item.x < body.x || item.x > body.x + body.w ? 5 : 1.5
+    const gap = 0.2
+    const left = box.x + gap - label.minX, right = box.x + box.w - gap - label.maxX
+    const top = box.y + gap - label.minY, bottom = box.y + box.h - gap - label.maxY
+    const nearby = []
+    for (const other of obstacles) {
+      if (--budget < 0) return
+      if (other !== label && other.minX < label.maxX + limitX + 1.5 && other.maxX > label.minX - limitX - 1.5 &&
+          other.minY < label.maxY + limitY + 1.5 && other.maxY > label.minY - limitY - 1.5) nearby.push(other)
+    }
     const fits = (dx, dy) => {
-      const x = label.minX + dx, y = label.minY + dy, right = label.maxX + dx, bottom = label.maxY + dy
-      if (x < box.x + 0.2 || y < box.y + 0.2 || right > box.x + box.w - 0.2 || bottom > box.y + box.h - 0.2) return false
-      for (const other of obstacles) {
+      if (dx < left || dx > right || dy < top || dy > bottom) return false
+      const x = label.minX + dx, y = label.minY + dy, x2 = label.maxX + dx, y2 = label.maxY + dy
+      let own = Infinity, neighbor = Infinity
+      for (const other of nearby) {
         if (--budget < 0) return false
-        if (other !== label && other.minX < right + 0.2 && other.maxX > x - 0.2 &&
-            other.minY < bottom + 0.2 && other.maxY > y - 0.2) return false
+        const gx = Math.max(other.minX - x2, x - other.maxX, 0)
+        const gy = Math.max(other.minY - y2, y - other.maxY, 0)
+        if (gx < gap && gy < gap) return false
+        if (other.owner === item.ref) own = Math.min(own, Math.hypot(gx, gy))
+        else if (other.owner) neighbor = Math.min(neighbor, Math.hypot(gx, gy))
       }
-      return true
+      return Math.hypot(dx, dy) <= 1.5 || (own <= 1.5 && own < neighbor)
     }
     if (fits(0, 0)) continue
-    // 原位置附近无安全落点则保留并交由原生检查提示，不改内容、字号、方向或可见性。
-    search: for (let n = 1; n <= 30; n++) {
-      const d = n * 0.05
-      for (const [dx, dy] of [[0, -d], [0, d], [-d, 0], [d, 0]]) {
-        if (budget <= 0) return
-        if (!fits(dx, dy)) continue
-        const angle = part.angle * Math.PI / 180
-        const local = [dx * Math.cos(angle) - dy * Math.sin(angle), dx * Math.sin(angle) + dy * Math.cos(angle)]
-        local.forEach((delta, index) => {
-          if (Math.abs(delta) > 1e-8) edits.push({ ...coords[index], value: Number((coords[index].value + delta).toFixed(6)) })
-        })
-        label.minX += dx
-        label.maxX += dx
-        label.minY += dy
-        label.maxY += dy
-        break search
+
+    // 最近空位在原位的投影或障碍物边缘的交点上。以 0.05 mm 向外取整，避免逐点遍历整片网格。
+    const xs = new Set([0, Math.ceil(left * 20), Math.floor(right * 20)])
+    const ys = new Set([0, Math.ceil(top * 20), Math.floor(bottom * 20)])
+    for (const other of nearby) {
+      xs.add(Math.floor((other.minX - gap - label.maxX) * 20))
+      xs.add(Math.ceil((other.maxX + gap - label.minX) * 20))
+      ys.add(Math.floor((other.minY - gap - label.maxY) * 20))
+      ys.add(Math.ceil((other.maxY + gap - label.minY) * 20))
+    }
+    const axis = (set, limit) => [...set].filter((d) => Math.abs(d) <= limit * 20)
+      .sort((a, b) => Math.abs(a) - Math.abs(b) || a - b).map((d) => d / 20)
+    const rows = axis(ys, limitY)
+    let best = null
+    for (const dx of axis(xs, limitX)) {
+      for (const dy of rows) {
+        if (--budget < 0) return
+        const distance = Math.hypot(dx, dy)
+        if (distance > 5 || (best && distance >= best.distance)) break
+        if (distance && fits(dx, dy)) {
+          best = { dx, dy, distance }
+          break
+        }
       }
     }
+    // 无安全落点时保留原文并交由原生检查提示，不改内容、字号、方向或可见性。
+    if (!best) continue
+    const { dx, dy } = best
+    const angle = part.angle * Math.PI / 180
+    const local = [dx * Math.cos(angle) - dy * Math.sin(angle), dx * Math.sin(angle) + dy * Math.cos(angle)]
+    local.forEach((delta, index) => {
+      if (Math.abs(delta) > 1e-8) edits.push({ ...coords[index], value: Number((coords[index].value + delta).toFixed(6)) })
+    })
+    label.minX += dx
+    label.maxX += dx
+    label.minY += dy
+    label.maxY += dy
   }
 }
 
 // 仅处理新生成的工程。转换器用端点选择器作匿名网络名，原生软件会按引脚另取名称。
-export function alignGeneratedProject(sch, pcb) {
+export function alignGeneratedProject(sch, pcb, components = []) {
+  const values = connectorValues(components)
   const spans = new WeakMap()
   const dimensions = new WeakMap()
   const positions = new WeakMap()
@@ -107,13 +176,28 @@ export function alignGeneratedProject(sch, pcb) {
     }
     if (name === 'net' && items.length === 2 && typeof items[1] === 'string') netFields.push({ start, end, name: items[1] })
   })
-  const symbols = byRef(children(parseSexpr(sch), 'symbol'))
+  const symbols = byRef(children(parseSexpr(sch, (name, items, start, end) => {
+    if (name === 'property' && items.length === 2 && items[0] === 'Value') spans.set(items, { start, end })
+  }), 'symbol'))
   const footprints = byRef(children(board, 'footprint'))
-  const edits = [], refs = new Set()
+  const edits = [], schematicEdits = [], refs = new Set()
   for (const [ref, fp] of footprints) {
     const symbol = symbols.get(ref)
     if (!fp || !symbol) continue
     refs.add(ref)
+    const value = values.get(ref)
+    if (value) {
+      for (const [instance, changes] of [[symbol, schematicEdits], [fp, edits]]) {
+        const property = field(instance, 'Value')
+        const current = atom(property, 1)
+        const location = spans.get(property?.items)
+        if (current === value) continue
+        if (!location || typeof current !== 'string' || (current.trim() && current.trim() !== ref)) {
+          throw new Error('连接器 ' + ref + ' 的器件值无法唯一确认或与输入冲突，请核对原理图和 PCB。')
+        }
+        changes.push({ ...location, value })
+      }
+    }
     const from = atom(field(symbol, 'Description'), 1)
     const target = field(fp, 'Description')
     const span = spans.get(target?.items)
@@ -156,13 +240,8 @@ export function alignGeneratedProject(sch, pcb) {
     }
     for (const net of netFields) if (names.has(net.name)) edits.push({ ...net, value: names.get(net.name) })
   }
-  const chunks = []
-  let cursor = 0
-  for (const { start, end, value } of edits.sort((a, b) => a.start - b.start)) {
-    chunks.push(pcb.slice(cursor, start), JSON.stringify(value))
-    cursor = end
-  }
+  sch = applyEdits(sch, schematicEdits)
   const close = sch.lastIndexOf(')')
   return { sch: labels.length ? sch.slice(0, close) + labels.join('\n') + '\n' + sch.slice(close) : sch,
-    pcb: chunks.join('') + pcb.slice(cursor) }
+    pcb: applyEdits(pcb, edits) }
 }

@@ -12,7 +12,7 @@ import { runNativeDrc } from '../../host/native-drc.js'
 function board() {
   return [
     '(kicad_pcb (version 20240108) (generator "planb-test") (general (thickness 1.6))',
-    '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))',
+    '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user "F.Silkscreen") (44 "Edge.Cuts" user))',
     '  (net 0 "") (net 1 "USB_P") (net 2 "USB_N")',
     '  (gr_rect (start 0 0) (end 42 22) (stroke (width 0.05) (type solid)) (fill none) (layer "Edge.Cuts"))',
     ...[1, 2].flatMap((n) => [
@@ -55,12 +55,70 @@ function schematic(version) {
   ].join('\n')
 }
 
+function verifyConnectorValues(version) {
+  const sch = schematic(version).replace('"Value" "Test" (at 50.8', '"Value" "" (at 50.8')
+  const pcb = board().replace('"Value" "Test"', '"Value" "J1"')
+  const part = { name: 'J1', type: 'usb', value: 'USB-C' }
+  const baseline = alignGeneratedProject(sch, pcb)
+  const restored = alignGeneratedProject(sch, pcb, [part])
+  assert.equal(restored.sch, sch.replace('"Value" ""', '"Value" "USB-C"'))
+  assert.equal(restored.pcb, baseline.pcb.replace('"Value" "J1"', '"Value" "USB-C"'))
+  assert.deepEqual(alignGeneratedProject(restored.sch, restored.pcb, [part]), restored)
+  assert.deepEqual(alignGeneratedProject(sch, pcb, [{ ...part, type: 'connector' }]), restored)
+  for (const patch of [{ value: '' }, { value: 'J1' }, { type: 'chip' }, { type: 'pinheader', value: 2 }]) {
+    assert.deepEqual(alignGeneratedProject(sch, pcb, [{ ...part, ...patch }]), baseline)
+  }
+  assert.throws(() => alignGeneratedProject(schematic(version), pcb, [part]), /J1.*冲突/)
+  assert.throws(() => alignGeneratedProject(sch, board(), [part]), /J1.*冲突/)
+  assert.throws(() => alignGeneratedProject(sch, pcb, [part, part]), /J1.*重复/)
+  return restored
+}
+
+async function verifyEdgeReferences(dir, major) {
+  const sch = schematic(20260306)
+  const edge = board().replace('(start 0 0)', '(start 0 5)').replaceAll('    (property "Value"', [
+    '    (fp_line (start -1.5 -2.6) (end -1.5 0) (stroke (width 0.1) (type default)) (layer "F.SilkS"))',
+    '    (property "Value"',
+  ].join('\n'))
+  const moved = alignGeneratedProject(sch, edge)
+  assert.equal(moved.pcb, edge.replaceAll('(at 0 -3)', '(at -2.75 -3)'))
+  assert.deepEqual(alignGeneratedProject(moved.sch, moved.pcb), moved)
+  const tight = edge.replaceAll('(at 0 -3)', '(at 0 -3.5)')
+  const diagonal = alignGeneratedProject(sch, tight)
+  assert.equal(diagonal.pcb, edge.replaceAll('(at 0 -3)', '(at -2.75 -3.3)'))
+  assert.deepEqual(alignGeneratedProject(diagonal.sch, diagonal.pcb), diagonal)
+  // 宽封装的角落超过滑动上限，保留原位以便原生检查指出冲突。
+  const full = edge.replaceAll('(start -1.5 -2.6) (end 1.5 -2.6)', '(start -4 -2.6) (end 4 -2.6)')
+  assert.equal(alignGeneratedProject(sch, full).pcb, full)
+  if (!(major >= 10)) return
+  fs.mkdirSync(dir)
+  const boardFile = path.join(dir, 'pair.kicad_pcb')
+  const schematicRoot = path.join(dir, 'pair.kicad_sch')
+  fs.writeFileSync(boardFile, edge)
+  fs.writeFileSync(schematicRoot, sch)
+  fs.writeFileSync(path.join(dir, 'pair.kicad_pro'), '{}')
+  prepareGeneratedLibraries(boardFile, schematicRoot)
+  const check = (candidate) => runNativeDrc({ workspace: dir, boardFile, candidate })
+  const before = await check(edge)
+  assert.ok(before.summary?.byType.silk_overlap > 0, before.error)
+  const nearEdge = await check(tight)
+  assert.ok(nearEdge.summary?.byType.silk_edge_clearance > 0, nearEdge.error)
+  for (const result of [moved, diagonal]) {
+    const after = await check(result.pcb)
+    assert.deepEqual(after.report?.violations, [], after.error)
+    assert.equal(after.summary.unconnected, 0)
+    assert.equal(after.summary.parity, 0)
+  }
+  assert.equal(fs.readFileSync(boardFile, 'utf8'), edge)
+}
+
 export async function verifyGeneratedLibraries() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'planb-generated-libraries-'))
   try {
     const cli = findKicadCli(root)
     const version = cli ? await invoke(cli, ['version'], root) : ''
     const major = Number(version.split('.')[0])
+    await verifyEdgeReferences(path.join(root, 'edge'), major)
     const verified = []
     for (const [generation, sch, sym] of [[9, 20250114, 20241209], [10, 20260306, 20251024]]) {
       const dir = path.join(root, String(generation))
@@ -70,8 +128,9 @@ export async function verifyGeneratedLibraries() {
       const moved = alignGeneratedProject(schematic(sch), board())
       assert.equal(moved.pcb, board().replaceAll('(at 0 -3)', '(at 0 -3.35)'))
       assert.equal(alignGeneratedProject(moved.sch, moved.pcb).pcb, moved.pcb)
-      fs.writeFileSync(boardFile, moved.pcb)
-      fs.writeFileSync(schematicRoot, moved.sch)
+      const restored = verifyConnectorValues(sch)
+      fs.writeFileSync(boardFile, restored.pcb)
+      fs.writeFileSync(schematicRoot, restored.sch)
       // 必须有同名工程文件，原生检查才会加载工程本地库表。
       fs.writeFileSync(path.join(dir, 'pair.kicad_pro'), '{}')
       const prepared = prepareGeneratedLibraries(boardFile, schematicRoot)
@@ -81,7 +140,7 @@ export async function verifyGeneratedLibraries() {
       assert.ok(prepared.files.every((file) => path.isAbsolute(file)))
       assert.ok(fs.readFileSync(path.join(dir, '工程符号.kicad_sym'), 'utf8').includes('(version ' + sym + ')'))
       assert.ok(fs.readFileSync(schematicRoot, 'utf8').includes('(version ' + sch + ')'))
-      assert.equal(fs.readFileSync(boardFile, 'utf8'), moved.pcb)
+      assert.equal(fs.readFileSync(boardFile, 'utf8'), restored.pcb)
       if (!(major >= generation)) continue
       const erc = await nativeErc({ dir, schematicRoot, boardFile })
       assert.ok(!erc.ignored.includes('lib_symbol_issues'))

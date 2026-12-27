@@ -5,9 +5,58 @@ import os from 'node:os'
 import { Readable } from 'node:stream'
 import { loadProjectModel, resolveProjectTarget } from '../../host/model.js'
 import { comparePins } from '../../host/schematic-nets.js'
+import { checkPcb } from '../../host/pcb-checks.js'
+import { pinIntent, verifyPinIntent } from '../../host/pin-intent.js'
+import { validateChipPins } from '../../host/device-pins.js'
+import { contractToCircuitSpec } from '../../host/zero-contract.js'
+
+function verifyPinChecks(pins) {
+  const pads = pins.map((p) => ({ ...p, net: 'unconnected-(J1-Pad' + p.pin + ')' }))
+  const run = (extra = {}, items = [], files = 1) => {
+    const result = checkPcb({
+      project: { schematicFiles: Array(files).fill('demo.kicad_sch') },
+      board: { bbox: { x: 0, y: 0, w: 10, h: 10 }, copperLayerCount: 2 },
+      schematic: { symbols: [{ ref: 'J1' }], items: pins, noConnects: pins, ...extra },
+      pcb: { pins: pads, nets: pads.map((p) => ({ name: p.net, padCount: 1 })), items, footprints: [] },
+    })
+    return Object.fromEntries(result.items.map((item) => [item.id, item]))
+  }
+  assert.equal(run()['confirmed-unused'].count, 2)
+  assert.equal(run()['single-pin-net'], undefined)
+  for (const change of [{ noConnects: [] }, { hasBus: true }, { sheets: [{ file: 'part' }] }]) {
+    assert.equal(run(change)['single-pin-net'].count, 2)
+  }
+  assert.equal(run({}, [], 2)['single-pin-net'].count, 2)
+  assert.equal(run({ items: [...pins, { t: 'label', x: 1, y: 1, text: 'IN' }] })['single-pin-net'].count, 1)
+  const conflict = run({}, [{ t: 'via', net: pads[0].net, x: 1, y: 1, drill: 0.3, size: 0.6, layers: ['F.Cu', 'B.Cu'] }])
+  assert.equal(conflict['unused-copper'].level, 'error')
+  assert.equal(conflict['confirmed-unused'].count, 1)
+  const make = (noConnect, label = 'GPIO') => pinIntent([
+    { component: { name: 'U1', pinLabels: { 1: 'IN', 2: label }, noConnect } },
+  ], [{ a: { ref: 'U1', id: 'U1.1', pin: 1 }, b: { ref: 'J1', id: 'J1.1', pin: 1 } }], [{ name: 'IN' }])
+  assert.throws(() => make({}), /缺少连接定义/)
+  assert.throws(() => make({ 1: '预留' }), /已连接/)
+  assert.throws(() => make({ 2: ' ' }), /依据/)
+  for (const name of ['GND', 'VDD', 'VSS', 'VBUS']) assert.throws(() => make({ 2: '预留' }, name), /供电或接地脚/)
+  const intent = make({ 2: '测试输入未启用' })
+  const connected = [{ ref: 'U1', pin: '1', net: 'IN' }, { ref: 'J1', pin: '1', net: 'IN' }]
+  const ncPad = { ref: 'U1', pin: '2', net: 'unconnected-(U1-GPIO-Pad2)' }
+  verifyPinIntent(intent, { pins: [...connected, ncPad] }, true)
+  for (const pins of [connected, [...connected, ncPad, ncPad], [...connected, { ...ncPad, net: 'IN' }],
+    [connected[0], { ...connected[1], net: 'OUT' }, ncPad]]) {
+    assert.throws(() => verifyPinIntent(intent, { pins }, true), /封装焊盘/)
+  }
+  const chip = (labels) => validateChipPins('U2', 'CH32V003F4P6', labels)
+  assert.throws(() => chip({ 3: 'VSS', 19: 'VDD' }), /3 脚标为 VSS.*19 脚标为 VDD/)
+  chip({ 7: 'VSS', 9: 'VDD' })
+  for (const compactLayout of [undefined, true, false]) {
+    assert.equal(contractToCircuitSpec({ board: {}, compactLayout }).compactLayout, compactLayout)
+  }
+}
 
 export async function verifySync(routes, model) {
   const pins = [1, 2].map((n) => ({ t: 'pin', ref: 'J1', pin: String(n), x: n, y: 1 }))
+  verifyPinChecks(pins)
   const nc = (connected, short) => comparePins({
     schematic: { symbols: [], items: connected ? [...pins, { t: 'line', layer: 'sch-wire', x1: 1, y1: 1, x2: 2, y2: 1 }] : pins, noConnects: pins },
     pcb: { pins: pins.map((p) => ({ ...p, net: 'unconnected-(J1-Pad' + (short ? '1' : p.pin) + ')' })) },

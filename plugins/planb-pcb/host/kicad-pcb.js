@@ -571,7 +571,8 @@ function readNetTable(root, sink) {
   const byName = new Map()
   const byId = new Map()
   let nextId = 1
-  for (const node of children(root, 'net')) {
+  const declarations = children(root, 'net')
+  for (const node of declarations) {
     const id = num(node, 0)
     const name = atom(node, 1)
     if (id === 0 && name === '') continue
@@ -589,17 +590,18 @@ function readNetTable(root, sink) {
     byId.set(id, name)
     if (id >= nextId) nextId = id + 1
   }
-  return { nets, byName, byId, nextId, implicitNotice: false }
+  // 新格式可直接以名称引用网络。只要文件提供了编号表，仍按表核对所有引用。
+  const nameOnly = !declarations.length && num(child(root, 'version'), 0) >= 20260000
+  return { nets, byName, byId, nextId, nameOnly, implicitNotice: false }
 }
 
-// 部分原生文件不写网络表，只靠焊盘/过孔的 net 名称引用；此时按引用隐式建网
 function ensureNet(netTable, name, sink) {
   const existing = netTable.byName.get(name)
   if (existing) return existing
-  if (!netTable.implicitNotice && netTable.nets.length === 0) {
+  if (!netTable.nameOnly && !netTable.implicitNotice && netTable.nets.length === 0) {
     netTable.implicitNotice = true
     sink.add('net', '文件没有网络表记录，网络按焊盘与过孔的引用建立')
-  } else if (!netTable.implicitNotice) {
+  } else if (!netTable.nameOnly && !netTable.implicitNotice) {
     sink.add('net', '引用了未声明的网络 ' + name + '，已补充网络记录')
   }
   const record = { id: netTable.nextId, name, padCount: 0 }
@@ -609,15 +611,19 @@ function ensureNet(netTable, name, sink) {
   return record
 }
 
-function readNetName(netNode, netTable) {
+function readNetName(netNode, { netTable, sink }) {
   if (!isNode(netNode)) return null
-  for (const item of netNode.items) {
-    if (typeof item === 'string' && item) return item
+  const [id, label] = netNode.items
+  if (typeof id === 'string' && netNode.items.length === 1) return id || null
+  if (Number.isSafeInteger(id) && netNode.items.length <= 2) {
+    const name = id === 0 ? '' : netTable.byId.get(id)
+    if (name === undefined) {
+      sink.add('net', '网络编号 ' + id + ' 未声明，已跳过编号映射')
+      return typeof label === 'string' && label ? label : null
+    }
+    if (label === undefined || label === name) return name || null
   }
-  for (const item of netNode.items) {
-    if (typeof item !== 'number') continue
-    if (netTable.byId.has(item)) return netTable.byId.get(item)
-  }
+  sink.add('net', '网络引用格式或编号与名称不一致，已跳过该引用')
   return null
 }
 
@@ -670,10 +676,11 @@ function readZones(root, context) {
     if (child(zone, 'keepout')) context.stats.keepouts += 1
     else context.stats.zones += 1
     const zoneLayers = zoneLayersOf(zone, context.copperLayerNames)
-    const netName = readNetName(child(zone, 'net'), context.netTable) || atom(child(zone, 'net_name'), 0)
+    const netName = readNetName(child(zone, 'net'), context) || atom(child(zone, 'net_name'), 0)
     const fills = children(zone, 'filled_polygon')
     const keepouts = children(zone, 'keepout')
     const keepout = keepouts.length === 1 ? keepoutRules(keepouts[0]) : null
+    if (netName && !keepouts.length) ensureNet(context.netTable, netName, context.sink)
     const contours = children(zone, 'polygon').map(zonePath)
     if (!zoneLayers.length || contours.some((points) => !points) || (!contours.length && !fills.length) ||
         (keepouts.length && (!keepout || fills.length || child(zone, 'placement')))) {
@@ -723,7 +730,7 @@ function readTracks(root, context) {
       continue
     }
     context.markLayer(layer)
-    const netName = readNetName(child(segment, 'net'), context.netTable)
+    const netName = readNetName(child(segment, 'net'), context)
     if (netName) ensureNet(context.netTable, netName, context.sink)
     context.stats.trackLengthMm += Math.hypot(end[0] - start[0], end[1] - start[1])
     context.buckets.tracks.push({
@@ -749,11 +756,13 @@ function readTracks(root, context) {
       continue
     }
     context.markLayer(layer)
-    const netName = readNetName(child(arcNode, 'net'), context.netTable)
+    const netName = readNetName(child(arcNode, 'net'), context)
     if (netName) ensureNet(context.netTable, netName, context.sink)
-    context.stats.trackLengthMm += arcLengthMm(readArcGeometry(start, mid, end))
+    const lengthMm = arcLengthMm(readArcGeometry(start, mid, end))
+    context.stats.trackLengthMm += lengthMm
     context.buckets.tracks.push({
       t: 'arc',
+      lengthMm,
       layer,
       sx: roundTo(start[0], 4),
       sy: roundTo(start[1], 4),
@@ -778,7 +787,7 @@ function readVias(root, context) {
       continue
     }
     if (drill > 0) context.stats.drillCount += 1
-    const netName = readNetName(child(viaNode, 'net'), context.netTable)
+    const netName = readNetName(child(viaNode, 'net'), context)
     if (netName) ensureNet(context.netTable, netName, context.sink)
     const item = { t: 'via', layer: 'via', x: roundTo(at.x, 4), y: roundTo(at.y, 4), size: roundTo(size, 4), drill: roundTo(drill, 4) }
     if (netName) item.net = netName
@@ -1045,7 +1054,7 @@ function processPad(node, footprint, transform, context) {
   const pinRaw = atom(node, 0)
   const pin = pinRaw === null ? '' : String(pinRaw)
   const padType = String(atom(node, 1) === null ? '' : atom(node, 1))
-  if (padType !== 'np_thru_hole') context.stats.pads += 1
+  const mechanical = padType === 'np_thru_hole'
   const shape = String(atom(node, 2) === null ? 'rect' : atom(node, 2))
   const at = readAt(node)
   if (!at) {
@@ -1068,15 +1077,23 @@ function processPad(node, footprint, transform, context) {
   footprint.bbox.minY = Math.min(footprint.bbox.minY, y - extent)
   footprint.bbox.maxX = Math.max(footprint.bbox.maxX, x + extent)
   footprint.bbox.maxY = Math.max(footprint.bbox.maxY, y + extent)
-  const netName = readNetName(child(node, 'net'), context.netTable)
+  const netName = readNetName(child(node, 'net'), context)
   const drill = readDrillMm(node)
   if ((padType === 'thru_hole' || padType === 'np_thru_hole') && drill !== null && drill > 0) {
     context.stats.drillCount += 1
   }
+  // 钢网开口不参与电气统计，非金属化孔即使没有声明铜层也必须保留为贯穿障碍物。
+  const copperLayers = expandPadCopperLayers(mechanical ? ['*.Cu'] : readPadLayers(node), context)
+  if (!copperLayers.length) {
+    if (pin || netName) context.sink.add('pad', '无铜层的焊盘带有引脚或网络，已跳过该电气记录')
+    return
+  }
   const normalizedShape = normalizePadShape(shape, context)
-  const copperLayers = expandPadCopperLayers(readPadLayers(node), context)
-  if (netName) ensureNet(context.netTable, netName, context.sink).padCount += 1
-  if (pin && copperLayers.length) {
+  if (!mechanical) {
+    context.stats.pads += 1
+    if (netName) ensureNet(context.netTable, netName, context.sink).padCount += 1
+  }
+  if (pin && !mechanical) {
     context.pins.push({
       ref: footprint.ref,
       pin,
@@ -1088,8 +1105,7 @@ function processPad(node, footprint, transform, context) {
     })
   }
   for (const layer of copperLayers) context.markLayer(layer)
-  if (!copperLayers.length) return
-  const through = padType === 'thru_hole' || padType === 'np_thru_hole'
+  const through = padType === 'thru_hole' || mechanical
   const rx = normalizedShape === 'roundrect' ? roundTo(Math.min(width, height) * readRoundrectRatio(node), 4) : null
   // 通孔焊盘只输出一个图元（避免客户端按层重复绘制），层锚定在 F.Cu，外观由 through 标记贯通
   const primaryLayer = copperLayers.includes('F.Cu') ? 'F.Cu' : copperLayers[0]
@@ -1103,15 +1119,15 @@ function processPad(node, footprint, transform, context) {
     shape: normalizedShape,
   }
   if (through) item.through = true
-  if (padType === 'np_thru_hole') item.plated = false
+  if (mechanical) item.plated = false
   if (atom(child(node, 'drill'), 0) === 'oval') item.drillSlot = true
   if (child(node, 'drill', 'offset')) item.drillOffset = true
   if (child(node, 'padstack')) item.customStack = true
   if (at.angle) item.angle = roundTo(-at.angle, 4)
   if (rx !== null) item.rx = rx
   if (drill !== null) item.drill = drill
-  if (netName) item.net = netName
-  if (pin) item.pin = pin
+  if (netName && !mechanical) item.net = netName
+  if (pin && !mechanical) item.pin = pin
   if (footprint.ref) item.ref = footprint.ref
   context.buckets.pads.push(item)
 }

@@ -456,12 +456,24 @@ export function planPlacement(parts, connections, netNames, board, limits) {
     return Number(value)
   }
   const fixedWidth = axis(board.width), fixedHeight = axis(board.height)
+  const anchors = []
   for (const part of parts) {
     if (part.x == null || part.y == null) continue
     if ((fixedWidth && Math.abs(part.x) + part.w / 2 > fixedWidth / 2 - limits.margin + 1e-6) ||
         (fixedHeight && Math.abs(part.y) + part.h / 2 > fixedHeight / 2 - limits.margin + 1e-6)) {
       throw new Error('固定器件 ' + part.component.name + ' 超出板框布局空间或边缘间距要求，请调整坐标或板框。')
     }
+    // 两个坐标均锁定时不会进入自动避让。只拦截同点或双方实测、标准贴片包络的明显重叠，
+    // 去掉估算边余量，避免把接近放置误判成器件碰撞。
+    const known = (p) => (p.measured || passivePitch[p.footprint] || p.pinrow || p.rf) && p.angle % 90 === 0
+    for (const other of anchors) {
+      const dx = Math.abs(part.x - other.x), dy = Math.abs(part.y - other.y)
+      if ((dx < 1e-6 && dy < 1e-6) || (known(part) && known(other) &&
+          dx < (part.w + other.w) / 2 - 0.8 && dy < (part.h + other.h) / 2 - 0.8)) {
+        throw new Error('固定器件 ' + part.component.name + ' 与 ' + other.component.name + ' 的封装位置重叠，请调整坐标或解除定位。')
+      }
+    }
+    anchors.push(part)
   }
   // 给走线预留通道，失败时只扩大未指定的维度。板框或坐标有机械约束时不自行改动。
   const targetArea = area * 1.22

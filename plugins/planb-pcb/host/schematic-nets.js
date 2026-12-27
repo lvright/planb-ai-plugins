@@ -1,5 +1,5 @@
 // 仅核对单页可见引脚。没有节点的交叉线互不连接，标签与电源按作用域合并。
-export function comparePins({ schematic, pcb }, refs) {
+export function comparePins({ schematic, pcb }, refs, onIsolated) {
   const key = (p) => p.x + ',' + p.y
   const parent = new Map()
   const root = (id) => {
@@ -90,7 +90,10 @@ export function comparePins({ schematic, pcb }, refs) {
       else if (ids.some((id) => isolated.has(id))) {
         if (names.has(node) || wired.has(node) || pinCounts.get(node) > 1 ||
             (nets[0] && (!nets[0].startsWith('unconnected-(') || padCounts.get(nets[0]) > 1))) row.issue = '未连接标记与网络冲突'
-        else checked++
+        else {
+          checked++
+          if (nets[0] && ids.length === 1) onIsolated?.(row)
+        }
       } else {
         if (!groups.has(node)) groups.set(node, [])
         groups.get(node).push(row)
@@ -116,4 +119,24 @@ export function comparePins({ schematic, pcb }, refs) {
     }
   }
   return { pins: rows, checked, note: '仅核对匹配器件的可见引脚，隐藏引脚与完整网络请用原生 DRC 复核。' }
+}
+
+// 不能仅凭网络名前缀认定可以留空。逐脚核对原理图标记，并分开记录仍有铜线、过孔或铺铜的冲突。
+export function isolatedPads(model) {
+  const { schematic, pcb, project } = model
+  const confirmed = new Map(), routed = new Map()
+  if (!schematic?.noConnects?.length || schematic.hasBus || schematic.sheets?.some((sheet) => 'file' in sheet) ||
+      project?.schematicFiles?.length !== 1 || model.schematicPages?.length > 1 || pcb?.truncated ||
+      !pcb?.pins?.length || !schematic.symbols?.length || !schematic.items?.length) return { confirmed, routed }
+  const attached = new Set()
+  for (const item of pcb.items || []) {
+    if (item.net && ['line', 'arc', 'via', 'zone'].includes(item.t)) attached.add(item.net)
+  }
+  const refs = new Set(schematic.symbols.map((s) => s.ref).filter((ref) => ref && !ref.startsWith('#')))
+  comparePins(model, refs, ({ ref, pin, board }) => {
+    if (!board.startsWith('unconnected-(' + ref + '-') || !board.endsWith('-Pad' + pin + ')')) return
+    const target = attached.has(board) ? routed : confirmed
+    target.set(board, ref + '.' + pin)
+  })
+  return { confirmed, routed }
 }

@@ -22,7 +22,7 @@ import { inspectLayer } from '../../client/render/layer-inspector.js'
 import { buildPcb3DScene } from '../../client/render/pcb3d-scene.js'
 import { verifyCopper } from './copper-cases.mjs'
 import { verifyFab } from './fab-cases.mjs'
-import { verifyNativeZones } from './zone-native.mjs'
+import { verifyNativeZones, verifyPlaneSelection } from './zone-native.mjs'
 import { verifyPair, verifyRoute, verifyEprjRouting } from './route-cases.mjs'
 import { verifyEprjLayers } from './eprj-layers.mjs'
 import { verifySchematic } from './schematic-cases.mjs'
@@ -93,12 +93,13 @@ const fixtureRoot = path.join(pluginRoot, 'benchmark', 'fixtures', 'demo-buck')
     assert.equal(custom.minViaPadClearanceMm, 0.22, '手动覆盖的阈值应优先于 profile')
   }
   {
-    const fake = { board: { copperLayerCount: 4, bbox: { x: 0, y: 0, w: 20, h: 20 }, stats: { zones: 0 } }, pcb: { nets: [{ id: 1, name: 'GND', padCount: 10 }], items: [] } }
-    const result = synthesizePlanes('(kicad_pcb\n  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n)', fake, { stitching: false })
+    const source = fs.readFileSync(new URL('../fixtures/route/pair.kicad_pcb', import.meta.url), 'utf8').replaceAll('USB_P', 'GND')
+    const result = synthesizePlanes(source, parseKicadPcb(source), { stitching: false })
     assert.equal(result.added.length, 1, '4 层板应自动生成一个 GND 内电层')
     assert.equal(result.added[0].layer, 'In1.Cu', '4 层板 GND 应放在 In1.Cu')
     assert.ok(result.text.includes('(zone') && result.text.includes('(net 1)'), '应追加 GND zone 记录')
-    assert.equal(synthesizePlanes(result.text, fake).added.length, 0, '已有铜区时不应重复叠加内电层')
+    assert.equal(synthesizePlanes(result.text, parseKicadPcb(result.text)).added.length, 0, '已有铜区时不应重复叠加内电层')
+    verifyPlaneSelection(source.replaceAll('USB_N', 'VDD'))
   }
   {
     const baseBoard = {

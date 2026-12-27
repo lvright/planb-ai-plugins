@@ -375,7 +375,10 @@ function powerWidthChecks(items) {
     if (!target) continue
     const width = Number(item.width)
     if (!Number.isFinite(width) || width <= 0) continue
-    const group = groups.get(item.net) || { target, min: width, count: 0, item }
+    if (width >= target - EPS) continue
+    const group = groups.get(item.net) || { target, min: width, count: 0, length: 0, item }
+    const length = item.t === 'line' ? Math.hypot(item.x2 - item.x1, item.y2 - item.y1) : item.lengthMm
+    group.length += length > 0 ? length : NaN
     if (width < group.min) {
       group.min = width
       group.item = item
@@ -385,14 +388,15 @@ function powerWidthChecks(items) {
   }
   const findings = []
   for (const [net, group] of groups) {
-    if (group.min >= group.target - EPS) continue
     const item = group.item
+    const distance = Number.isFinite(group.length) ? '，合计 ' + round(group.length) + ' mm' : ''
     findings.push(finding(
       'power-trace-width',
       'warn',
       '电源线宽不足',
-      '电源网络 ' + net + ' 的最窄走线为 ' + round(group.min) + ' mm，低于建议的 ' + group.target + ' mm。USB 5V / VBUS 或主电源入口建议至少 0.8 mm，3.3 V 主电源建议至少 0.6 mm；具体线宽还要按实际电流、铜厚和允许温升复核。',
-      [], { x: item.x ?? item.x1, y: item.y ?? item.y1, layer: item.layer, net },
+      '电源网络 ' + net + ' 有 ' + group.count + ' 段低于建议线宽 ' + group.target + ' mm' + distance +
+        '，最窄处 ' + round(group.min) + ' mm。请按实际电流、铜厚和允许温升核对缩颈，在异网净距允许处加宽。',
+      [], { x: item.x1 ?? item.sx, y: item.y1 ?? item.sy, layer: item.layer, net },
       group.count,
     ))
   }
@@ -466,7 +470,7 @@ function stackupChecks(items, board, footprints) {
   const findings = []
   const copperLayers = Number(board?.copperLayerCount) || (board?.layers || []).filter((layer) => layer && (layer.kind === 'copper' || String(layer.name).endsWith('.Cu'))).length
   const zones = items.filter((item) => item && item.t === 'zone' && !item.keepout)
-  const groundZones = zones.filter((item) => GROUND_RE.test(String(item.net || '')))
+  const groundZones = zones.filter((item) => item.fill === true && GROUND_RE.test(String(item.net || '')))
   const sensitive = footprints.some((footprint) => {
     const text = [footprint.ref, footprint.value, footprint.libId].filter(Boolean).join(' ')
     return IC_RE.test(text) || CRYSTAL_RE.test(text) || EXTERNAL_CONNECTOR_RE.test(text)

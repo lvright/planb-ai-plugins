@@ -9,6 +9,14 @@ const hash = (data) => createHash('sha256').update(data).digest('hex')
 const pinKey = (ref, pin) => JSON.stringify([ref, pin])
 const copperTypes = new Set(['segment', 'via', 'arc', 'zone'])
 
+// 只排除明确的无引脚钢网开口，缺少图层信息或包含铜层的记录仍须参与核对。
+function isPasteAperture(pad) {
+  if (atom(pad, 1) !== 'smd' || child(pad, 'drill') || child(pad, 'padstack')) return false
+  const layers = children(pad, 'layers')
+  return layers.length === 1 && layers[0].items.length > 0 &&
+    layers[0].items.every((layer) => layer === 'F.Paste' || layer === 'B.Paste')
+}
+
 function boardRecords(text) {
   const spans = new WeakMap()
   const offset = Number(text.startsWith('\ufeff'))
@@ -63,7 +71,7 @@ function boardRecords(text) {
     for (const pad of children(fp, 'pad')) {
       const pin = String(atom(pad, 0) ?? '')
       const item = net(pad)
-      if (!pin && !item.name && atom(pad, 1) === 'np_thru_hole') continue
+      if (!pin && !item.name && (atom(pad, 1) === 'np_thru_hole' || isPasteAperture(pad))) continue
       const key = pinKey(ref, pin)
       if (!pin || pads.has(key)) blockers.push('PCB 焊盘号缺失或重复 ' + ref + '.' + pin)
       pads.set(key, { ...item, ref, pin })

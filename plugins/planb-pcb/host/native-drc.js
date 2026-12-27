@@ -6,7 +6,7 @@ import { findKicadCli, invoke, schematicSources } from './fab-kicad.js'
 import { drcCheckItems, drcSummary, parseKiCadDrcReport } from './drc-report.js'
 import { generatedLibraryFiles } from './generated-libraries.js'
 
-export async function runNativeDrc({ workspace, boardFile, refillBoard = false }) {
+export async function runNativeDrc({ workspace, boardFile, refillBoard = false, candidate }) {
   const cli = findKicadCli(workspace)
   if (!cli) return { available: false, reason: '未找到 KiCad 命令行工具，本次只运行插件内置检查。' }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'planb-native-drc-'))
@@ -27,6 +27,8 @@ export async function runNativeDrc({ workspace, boardFile, refillBoard = false }
     }
     const copiedBoard = path.join(root, path.basename(boardFile))
     if (!fs.existsSync(copiedBoard)) return { available: true, error: '没有把板文件复制到临时检查目录。' }
+    // 候选铜区仅写入检查目录，调用方通过原生检查和几何回读后再决定是否采用。
+    if (candidate !== undefined) fs.writeFileSync(copiedBoard, candidate)
     const version = await invoke(cli, ['version'], root)
     const major = Number(version.match(/^(\d+)\./)?.[1])
     if (!(major >= 9)) throw new Error('请使用 KiCad 9 或更新版本。')
@@ -42,7 +44,7 @@ export async function runNativeDrc({ workspace, boardFile, refillBoard = false }
         (report.included_severities && !['error', 'warning', 'exclusion'].every((level) => report.included_severities.includes(level))) ||
         (hasSchematic && !Array.isArray(report.schematic_parity))) throw new Error('原生 DRC 报告与当前工程、版本或检查范围不符。')
     let refilled = false
-    if (refillBoard && major >= 10) {
+    if (candidate === undefined && refillBoard && major >= 10) {
       const filled = fs.readFileSync(copiedBoard)
       if (!filled.equals(originalBoard)) {
         if (!fs.readFileSync(boardFile).equals(originalBoard)) throw new Error('原生 DRC 期间板文件发生变化，未回写铺铜结果。')
@@ -59,6 +61,7 @@ export async function runNativeDrc({ workspace, boardFile, refillBoard = false }
       summary: drcSummary(report),
       items: drcCheckItems(report, { boardFile }),
       reportText: fs.readFileSync(reportFile, 'utf8'),
+      ...(candidate !== undefined && major >= 10 ? { filledText: fs.readFileSync(copiedBoard, 'utf8') } : {}),
       refilled,
     }
   } catch (error) {

@@ -142,6 +142,11 @@ export function verifyLayout() {
   // 相同输入在此前最大封装等距网格的器件中心曼哈顿距离总计 546 mm。
   const distance = placement(spec)
   assert.ok(distance < 546 * 0.5)
+  assert.equal(specToTscircuitCode(spec), specToTscircuitCode({ ...spec, compactLayout: true }))
+  const fixed = structuredClone(spec)
+  Object.assign(fixed.components[2], { pcbX: 5, pcbY: 5 })
+  Object.assign(fixed.components[3], { pcbX: 6, pcbY: 5 })
+  assert.throws(() => specToTscircuitCode(fixed), /R2 与 R1 的封装位置重叠/)
   assert.ok(placement({ ...spec, compactLayout: true }) < 546 * 0.5)
   const partial = structuredClone(spec)
   partial.components[3].pcbX = -11
@@ -157,6 +162,7 @@ export function verifyLayout() {
     { name: 'C3', type: 'capacitor', value: '1uF' },
   ], connections: [{ from: 'J3.3', to: 'C3.1' }] }
   const constrainedCode = specToTscircuitCode(constrained, { connectorReworkClearanceMm: 4 })
+  assert.equal(specToTscircuitCode(constrained), specToTscircuitCode({ ...constrained, compactLayout: false }))
   const [, boardHeight] = /width="28mm" height="([\d.]+)mm"/.exec(constrainedCode)
   assert.ok(Number(boardHeight) >= 19.24, '旋转排针的纵向尺寸及边距参与板高估算')
   assert.match(constrainedCode, /pcbX=\{-11\} pcbY=\{[\d.-]+\} pcbRotation=\{90\}/)

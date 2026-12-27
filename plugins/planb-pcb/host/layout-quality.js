@@ -1,4 +1,5 @@
-// 布局质量检查：只读模型，识别板面过空、走线过碎、去耦电容离 IC 过远等“能连通但不好看/不专业”的问题。
+import { measureRouting } from './routing-quality.js'
+
 const IC_REF = /^(?:U|IC|Q)\d+/i
 const CAP_REF = /^C\d+/i
 const GROUND_NET = /(?:^|[^A-Z0-9])(?:GND|AGND|DGND|PGND|VSS)(?:\d*)(?:$|[^A-Z0-9])/i
@@ -35,15 +36,22 @@ export function measureLayout(model) {
   let occupied = 0
   for (const row of grid) for (const value of row) occupied += value
   let largestEmpty = 0
+  let emptyBox = null
   // 逐行累积空白高度，单调栈求最大空矩形，避免大板按行数平方扫描。
   const heights = new Uint16Array(cols + 1)
-  for (const row of grid) {
+  for (const [y, row] of grid.entries()) {
     const stack = []
     for (let x = 0; x <= cols; x++) {
       heights[x] = row[x] || x === cols ? 0 : heights[x] + 1
       while (stack.length && heights[stack.at(-1)] > heights[x]) {
         const h = heights[stack.pop()]
-        largestEmpty = Math.max(largestEmpty, h * (x - (stack.at(-1) ?? -1) - 1) * cell * cell)
+        const start = (stack.at(-1) ?? -1) + 1
+        const width = Math.min(x * cell, bbox.w) - start * cell
+        const height = Math.min((y + 1) * cell, bbox.h) - (y + 1 - h) * cell
+        if (width * height > largestEmpty) {
+          largestEmpty = width * height
+          emptyBox = { x: bbox.x + start * cell, y: bbox.y + (y + 1 - h) * cell, w: width, h: height }
+        }
       }
       stack.push(x)
     }
@@ -70,6 +78,8 @@ export function measureLayout(model) {
   return {
     utilization: occupied / (cols * rows),
     largestEmptyAreaMm2: largestEmpty,
+    emptyBox,
+    routing: measureRouting(model),
     routedNets: routedNets.length,
     segments,
     netSegments: round(netSegments, 1),
@@ -113,18 +123,23 @@ export function layoutQualityChecks(model) {
   if (!model.pcb || !model.board || !model.board.bbox) return { items, meta: null }
   const metrics = measureLayout(model)
   if (!metrics) return { items, meta: metrics }
-  if (metrics.boxes >= 8 && metrics.utilization < 0.25) {
+  const box = metrics.emptyBox
+  const fraction = metrics.largestEmptyAreaMm2 / (model.board.bbox.w * model.board.bbox.h)
+  if (metrics.boxes >= 8 && (metrics.utilization < 0.25 || fraction > 0.3)) {
     items.push({
       id: 'layout-sparse', level: 'warn', title: '板面布局偏空',
-      detail: '器件外框只覆盖约 ' + round(metrics.utilization * 100) + '% 的板面，最大连续空区约 ' + round(metrics.largestEmptyAreaMm2) + ' mm²。' +
-        '若没有机械/天线净空要求，建议缩小板框或改用更紧凑的功能分区布局，避免走线被拉长。',
+      detail: '器件外框覆盖约 ' + round(metrics.utilization * 100) + '%，最大未放器件的矩形约 ' +
+        (box ? round(box.w) + ' × ' + round(box.h) + ' mm，' : '') + '占外接板框 ' + round(fraction * 100) + '%。' +
+        '请先核对安装孔、天线净空和插拔空间。无机械约束时可缩小板框，固定尺寸时可调整功能分区。',
       refs: [],
+      ...(box ? { location: { x: box.x + box.w / 2, y: box.y + box.h / 2, layer: 'Edge.Cuts' } } : {}),
     })
   }
-  if (metrics.routedNets >= 8 && metrics.segments >= 100 && metrics.netSegments > 12) {
+  if (metrics.routing.fragmented) {
     items.push({
       id: 'layout-routing-complexity', level: 'warn', title: '走线碎段偏多',
-      detail: '已布线 ' + metrics.routedNets + ' 个网络共 ' + metrics.segments + ' 段，平均每网络 ' + metrics.netSegments + ' 段。走线拐弯/碎段偏多，说明布局拉长了路径；建议先优化布局，再重新自动布线。',
+      detail: '普通网络的分段或短段偏多。全板共 ' + metrics.routing.segments + ' 段联网直线，其中 ' +
+        metrics.routing.shortSegments + ' 段短于自身线宽。请检查绕行、折返和过孔，在保留焊盘、分支和净距的前提下简化路径。',
       refs: [],
     })
   }

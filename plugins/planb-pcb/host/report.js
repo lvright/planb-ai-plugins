@@ -162,6 +162,22 @@ export function checksMarkdown(model) {
     const e = checks.erc
     lines.push((e.native ? '原生 ERC' : '基础电气检查（原生 ERC 未运行）') + ' · ' + e.sheets + ' 页，错误 ' + e.error + ' 项，警告 ' + e.warn + ' 项，排除 ' + e.excluded + ' 项。', '')
   }
+  if (checks.layout?.routing) {
+    const { utilization, largestEmptyAreaMm2, routing } = checks.layout
+    const stats = model.board.stats
+    lines.push('器件外框约覆盖 ' + fmt(utilization * 100, 1) + '%，最大未放器件的矩形约 ' +
+      fmt(largestEmptyAreaMm2, 1) + ' mm²。按板框外接矩形与封装外框估算，仍需核对开槽和机械净空。', '')
+    lines.push('实铜总长约 ' + fmt(stats.trackLengthMm, 3) + ' mm，过孔 ' + stats.vias + ' 个。联网直线共 ' +
+      routing.segments + ' 段，其中短于自身线宽 ' + routing.shortSegments + ' 段，偏离水平、垂直或 45° 方向 ' +
+      routing.oblique + ' 段。', '')
+    if (routing.detours) {
+      lines.push('有 ' + routing.detours + ' 个两端网络的线路长度超过两倍直线距离且多出 8 mm 以上，请结合避障和等长要求复核。', '')
+      for (const row of routing.worstDetours) {
+        lines.push('- ' + row.net + ' 走线 ' + row.lengthMm + ' mm，焊盘直距 ' + row.directMm + ' mm，过孔 ' + row.viaCount + ' 个')
+      }
+      lines.push('')
+    }
+  }
   if (checks.rules) {
     const r = checks.rules
     lines.push('装配 profile：' + (r.assemblyProfile === 'machine' ? '机器贴装 / 高密度' : '手焊 / 返修'), '')
@@ -178,7 +194,8 @@ export function checksMarkdown(model) {
   }
   if (checks.drc) {
     const d = checks.drc
-    lines.push('KiCad 原生 DRC：' + (d.violations || 0) + ' 个违规（错误 ' + (d.errors || 0) + ' / 警告 ' + (d.warnings || 0) + '）、' + (d.unconnected || 0) + ' 个未连接，图板差异 ' + d.parity + ' 处' + (d.kicadVersion ? '（KiCad ' + d.kicadVersion + '）' : '') + '；按类型：' + Object.entries(d.byType || {}).map(([type, count]) => type + ' ' + count).join('、') + '。', '')
+    const types = Object.entries(d.byType || {}).map(([type, count]) => type + ' ' + count).join('、')
+    lines.push('KiCad 原生 DRC 共 ' + (d.violations || 0) + ' 个违规（错误 ' + (d.errors || 0) + ' / 警告 ' + (d.warnings || 0) + '）、' + (d.unconnected || 0) + ' 个未连接，图板差异 ' + d.parity + ' 处' + (d.kicadVersion ? '（KiCad ' + d.kicadVersion + '）' : '') + (types ? '。违规分类为 ' + types : '') + '。', '')
   }
   for (const item of items) {
     const badge = item.level === 'error' ? '错误' : item.level === 'warn' ? '警告' : '提示'

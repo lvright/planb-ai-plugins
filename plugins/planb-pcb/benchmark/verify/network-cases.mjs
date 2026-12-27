@@ -22,7 +22,7 @@ const mockNetlist = [
   '    (net (code "3") (name "' + r2 + '") (node (ref "R2") (pin "2")))))',
 ].join('\n')
 
-function board({ nets, copper, named, missing, plane }) {
+function board({ nets, copper, named, missing, plane, extraPads }) {
   const names = [...new Set(nets)]
   const id = (name) => names.indexOf(name) + 1
   const net = (name) => '(net ' + (named ? '' : id(name) + ' ') + JSON.stringify(name) + ')'
@@ -34,6 +34,7 @@ function board({ nets, copper, named, missing, plane }) {
     '    (pad "1" smd rect (at 0 0) (size 0.9 0.9) (layers "F.Cu" "F.Paste" "F.Mask") ' + net(a) + ')',
     missing && ref === 'R2' ? '' :
       '    (pad "2" smd rect (at 0 2) (size 0.9 0.9) (layers "F.Cu" "F.Paste" "F.Mask") ' + net(b) + ')',
+    ...(ref === 'R1' && extraPads ? extraPads : []),
     '  )',
   ].join('\n')
   return [
@@ -96,6 +97,8 @@ async function checkCopy(root, options) {
     assert.deepEqual(fs.readFileSync(dest), fs.readFileSync(file))
   }
   assert.equal(copy.pcb.pins.length, 4)
+  assert.equal(copy.board.stats.pads, 4)
+  for (const pad of options.extraPads || []) assert.ok(fs.readFileSync(copy.project.boardFile, 'utf8').includes(pad))
   assert.deepEqual(Object.fromEntries(copy.pcb.pins.map((pin) => [pin.ref + '.' + pin.pin, pin.net])), target)
   const copper = (pcb) => pcb.items.filter((item) => ['via', 'zone'].includes(item.t) || item.t === 'line' && item.layer === 'F.Cu')
   assert.deepEqual(copper(copy.pcb).map((item) => item.t).sort(), options.plane ? ['line', 'via', 'zone'] : options.copper ? ['line'] : [])
@@ -122,7 +125,10 @@ export async function verifyNetworks() {
     process.env.PLANB_KICAD_CLI = cli
     // 旧名与目标名互换，逐个字符串替换会错误地把两条网络合并。
     await checkCopy(path.join(root, 'swap'), { nets: [r1, 'SHARED', r1, 'OLD'], copper: true, plane: true })
-    await checkCopy(path.join(root, 'rename'), { nets: ['BUS', r1, 'BUS', r2], copper: true, plane: true, named: true })
+    const front = '(pad "" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Paste"))'
+    const back = '(pad "" smd rect (at 0 2) (size 0.5 0.5) (layers "B.Paste"))'
+    const named = { nets: ['BUS', r1, 'BUS', r2], copper: true, plane: true, named: true }
+    await checkCopy(path.join(root, 'rename'), { ...named, extraPads: [front, back] })
     const split = { nets: ['A', 'A', 'B', 'B'] }
     await checkCopy(path.join(root, 'regroup'), split)
     // 拆网后有焊盘保留旧名，仍须回读其编号以防引用已被删除的声明。
@@ -131,6 +137,11 @@ export async function verifyNetworks() {
       ['split', { nets: ['A', 'A', 'A', r2], copper: true }],
       ['merge', { nets: ['A', r1, 'B', r2], copper: true }],
       ['missing', { nets: ['BUS', r1, 'BUS', r2], missing: true }],
+      ['unnumbered', { ...named, extraPads: [front.replace('"F.Paste"', '"F.Cu" "F.Paste"')] }],
+      ['duplicate', { ...named, extraPads: [front.replace('""', '"1"').replace('"F.Paste"', '"F.Cu"')] }],
+      ['paste-net', { ...named, extraPads: [back.replace('(layers', '(net "BUS") (layers')] }],
+      ['paste-drill', { ...named, extraPads: [front.replace('(layers', '(drill 0.2) (layers')] }],
+      ['no-layers', { ...named, extraPads: [front.replace('(layers "F.Paste")', '')] }],
     ]) {
       const { sync, untouched } = fixture(path.join(root, name), options)
       const { report } = await sync(true)

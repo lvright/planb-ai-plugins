@@ -4,6 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { runFabExport } from '../../host/fab-export.js'
+import { parseKicadPcb } from '../../host/kicad-pcb.js'
+import { aggregateChecks, loadProjectModel, resolveProjectTarget } from '../../host/model.js'
+import { runNativeDrc } from '../../host/native-drc.js'
+import { synthesizePlanes } from '../../host/plane-synthesis.js'
 
 const hash = (source) => createHash('sha256').update(source).digest('hex')
 
@@ -53,6 +57,79 @@ function makeSchematic() {
     wire('USB_P', 57.46), wire('USB_N', 62.54),
     '  (sheet_instances (path "/" (page "1"))))',
   ].join('\n')
+}
+
+export function verifyPlaneSelection(source) {
+  const plan = (text) => synthesizePlanes(text, parseKicadPcb(text))
+  assert.match(plan(source).text, /\(net 1\)\s*\(net_name "GND"\)/)
+  for (const name of ['AGND', 'GND_SENSE', 'unconnected-(U1-GND-Pad3)']) {
+    assert.deepEqual(plan(source.replaceAll('GND', name)).added, [])
+  }
+  for (const name of ['DGND', 'VSS', 'GND2', 'ANT', 'ISO_5V']) {
+    assert.deepEqual(plan(source.replaceAll('VDD', name)).added, [])
+  }
+  for (const name of ['VDD_EN', 'unconnected-(U1-VDD-Pad4)', 'unconnected-(U1-GND-Pad4)']) {
+    assert.deepEqual(plan(source.replaceAll('VDD', name)).added.map((z) => z.net), ['GND'])
+  }
+  assert.deepEqual(plan(source.replaceAll('TestPoint:Pair', 'ESP32-WROOM')).added, [])
+  const old = parseKicadPcb(source)
+  assert.deepEqual(plan(source.replace('(version 20240108)', '')).added, [])
+  assert.deepEqual(synthesizePlanes(source, { ...old, pcb: { ...old.pcb, truncated: true } }).added, [])
+  assert.deepEqual(synthesizePlanes(source, { ...old, pcb: { ...old.pcb, zoneIncomplete: true } }).added, [])
+  assert.deepEqual(synthesizePlanes(source, { ...old, checks: { coverage: { complete: false } } }).added, [])
+  assert.deepEqual(synthesizePlanes(source.replace('(1 "In1.Cu" signal)', ''), old).added, [])
+  assert.deepEqual(synthesizePlanes(source.replace('(net 1 "GND")', '(net 7 "GND")'), old).added, [])
+  const model = { ...old, checks: { rules: { minClearanceMm: 0.4, minEdgeClearanceMm: 0.75, minTraceWidthMm: 0.35 } } }
+  const custom = synthesizePlanes(source, model)
+  assert.match(custom.text, /\(clearance 0\.4\)/)
+  assert.match(custom.text, /\(min_thickness 0\.35\)/)
+  assert.match(custom.text, /\(xy 0\.750000 0\.750000\)/)
+}
+
+async function checkSynthesis(workspace, twoLayer) {
+  const boardFile = path.join(workspace, 'planes.kicad_pcb')
+  const rename = (text) => text.replaceAll('USB_P', 'GND').replaceAll('USB_N', 'VDD')
+  let source = rename(fs.readFileSync(new URL('../fixtures/route/pair.kicad_pcb', import.meta.url), 'utf8'))
+  if (twoLayer) {
+    source = source.replace('(1 "In1.Cu" signal) (2 "In2.Cu" signal)', '')
+    source = source.slice(0, source.lastIndexOf(')')) + '  (segment (start 5 12) (end 36 12) (width 0.5) (layer "F.Cu") (net 2)))'
+    const plan = (text) => synthesizePlanes(text, parseKicadPcb(text), { twoLayer })
+    assert.deepEqual(synthesizePlanes(source, parseKicadPcb(source)).added, [])
+    assert.deepEqual(plan(source.replaceAll('thru_hole', 'smd').replaceAll('*.Cu', 'F.Cu')).added, [])
+    assert.deepEqual(plan(source.replace('(gr_rect', '(gr_line')).added, [])
+    assert.deepEqual(plan(source.replace('(gr_rect', '(gr_circle (center 10 10) (end 12 10) (layer "Edge.Cuts")) (gr_rect')).added, [])
+    assert.deepEqual(plan(source.replace('(gr_rect', '(zone (layer "B.Cu") (keepout (copperpour not_allowed))) (gr_rect')).added, [])
+  }
+  fs.writeFileSync(boardFile, source)
+  fs.writeFileSync(path.join(workspace, 'planes.kicad_sch'), rename(makeSchematic()))
+  // 在临时夹具中用原生保存切换到名称格式，特意留出未接网络，以便独立证明填充铜具备电气连通性。
+  const before = await runNativeDrc({ workspace, boardFile, refillBoard: true })
+  assert.ok(before.refilled, before.error)
+  assert.equal(before.summary.unconnected, twoLayer ? 1 : 2)
+  const original = fs.readFileSync(boardFile, 'utf8')
+  const model = loadProjectModel(resolveProjectTarget(workspace, boardFile))
+  const plan = synthesizePlanes(original, model, { twoLayer })
+  const expected = twoLayer ? ['B.Cu GND'] : ['In1.Cu GND', 'In2.Cu VDD']
+  assert.deepEqual(plan.added.map((z) => z.layer + ' ' + z.net), expected, plan.reason)
+  assert.deepEqual(plan.stitching, [])
+  assert.match(plan.text, /\(zone\s*\(net "GND"\)/)
+  assert.doesNotMatch(plan.text, /\(net_name\s/)
+  assert.deepEqual(synthesizePlanes(original.replaceAll('GND', 'GND_EN'), model, { twoLayer }).added, [])
+  assert.deepEqual(synthesizePlanes(plan.text, model, { twoLayer }).added, [])
+  const filled = await runNativeDrc({ workspace, boardFile, candidate: plan.text })
+  assert.equal(fs.readFileSync(boardFile, 'utf8'), original)
+  assert.ok(filled.parityChecked && filled.filledText, filled.error)
+  assert.equal(filled.summary.errors, 0)
+  assert.equal(filled.summary.unconnected, 0)
+  assert.equal(filled.summary.parity, 0)
+  assert.ok(filled.summary.warnings <= before.summary.warnings)
+  const parsed = parseKicadPcb(filled.filledText)
+  const zones = parsed.pcb.items.filter((i) => i.t === 'zone' && i.fill && !i.keepout)
+  assert.deepEqual(zones.map((z) => z.layer + ' ' + z.net).sort(), expected)
+  const checks = aggregateChecks({ ...model, ...parsed }, model.checks.rules)
+  assert.equal(checks.coverage.complete, true)
+  assert.equal(checks.airwires.length, 0)
+  assert.equal(checks.summary.error, 0)
 }
 
 // 仅核对该夹具的毫米制直线填充区，排除独立焊盘闪绘，避免把焊盘本体误认为热桥。
@@ -124,6 +201,8 @@ export async function verifyNativeZones() {
     fs.writeFileSync(schematic, matched.replace('USB_P', 'USB_BAD'))
     await assert.rejects(run(), /原理图与 PCB 不一致.*net_conflict/)
     assert.equal(fs.readFileSync(manifestFile, 'utf8'), checked)
+    await checkSynthesis(workspacePath, false)
+    await checkSynthesis(workspacePath, true)
     return { version: manifest.version, zones: manifest.zones, drc: manifest.drc }
   } finally {
     fs.rmSync(workspacePath, { recursive: true, force: true })

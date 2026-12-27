@@ -45,6 +45,7 @@ export function verifyDfm() {
     pad('R3', '1', 'VBUS', 40, 60),
     { t: 'via', x: 30.05, y: 40, size: 0.6, drill: 0.3, net: 'SIG', layers: ['F.Cu', 'B.Cu'] },
     { t: 'line', x1: 35, y1: 40, x2: 65, y2: 40, width: 0.2, layer: 'F.Cu', net: 'VBUS' },
+    { t: 'line', x1: 65, y1: 40, x2: 75, y2: 40, width: 0.8, layer: 'F.Cu', net: 'VBUS' },
     { t: 'line', x1: 35, y1: 33, x2: 65, y2: 33, width: 0.2, layer: 'F.Cu', net: 'SIG' },
     { t: 'line', x1: 38, y1: 60.73, x2: 42, y2: 60.73, width: 0.2, layer: 'F.Cu', net: 'SIG' },
     label('U1', 50, 40),
@@ -56,7 +57,9 @@ export function verifyDfm() {
     assert.ok(rules.has(rule), '应检出 ' + rule + '，实际 ' + [...rules].join(','))
   }
   assert.ok(result.items.some((item) => item.rule === 'via-pad-solder-wicking' && item.refs.includes('R1')))
-  assert.ok(result.items.some((item) => item.rule === 'power-trace-width' && item.location.net === 'VBUS'))
+  const narrow = result.items.find((item) => item.rule === 'power-trace-width' && item.location.net === 'VBUS')
+  assert.equal(narrow.count, 1)
+  assert.match(narrow.detail, /合计 30 mm/)
   assert.ok(result.items.some((item) => item.rule === 'connector-rework-clearance' && item.refs.includes('J1') && item.refs.includes('C1')))
 
   const clean = checkDfm({
