@@ -1,0 +1,33 @@
+{
+  "name": "planb-sculta",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Sculta 结构建模与分析：管道语言生成结构方案，导出 STEP/GLB/STL/OBJ/3MF/PNG/SVG，检查装配关系和网格特征。",
+  "type": "module",
+  "main": "host/index.js",
+  "files": [
+    "host/*.js",
+    "client/index.js",
+    "plugin.json",
+    "README.md",
+    "NOTICE.md",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "planb",
+    "sculta",
+    "forma",
+    "mesh",
+    "polyhedral",
+    "cad",
+    "agent",
+    "pipe-language"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "verify": "node benchmark/verify/verify-sculta.mjs"
+  }
+}

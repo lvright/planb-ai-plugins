@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-sculta",
+  "name": "Sculta 结构建模与分析",
+  "version": "0.2.0",
+  "description": "接入 Sculta（原 Forma，纯 Rust 无头建模引擎，GPL-3.0）：按毫米快速生成结构方案，导出 STEP/GLB/STL/OBJ/3MF 与预览图，检查装配接触和网格特征。结果用于结构探索，不替代 CADQuery 制造级建模；上位机二进制由用户自行安装。",
+  "author": "iuniva",
+  "icon": "box",
+  "accent": "amber",
+  "category": "CAD",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "configFields": [
+    {
+      "key": "scultaPath",
+      "label": "Sculta 可执行文件",
+      "type": "text",
+      "default": "",
+      "description": "留空则依次尝试环境变量 PLANB_SCULTA_BIN 与 PATH 中的 sculta/forma。二进制需用户自行安装，来源为 github.com/wrong-nebula/sculta 的官方 Release。"
+    },
+    {
+      "key": "timeoutSec",
+      "label": "单次执行超时",
+      "type": "number",
+      "default": 180,
+      "min": 5,
+      "max": 600,
+      "unit": "秒"
+    },
+    {
+      "key": "unit",
+      "label": "默认单位",
+      "type": "select",
+      "default": "mm",
+      "options": [
+        {
+          "label": "毫米 (mm)",
+          "value": "mm"
+        },
+        {
+          "label": "米 (m)",
+          "value": "m"
+        }
+      ],
+      "description": "结构方案默认按毫米解析；制造级设计仍使用 CADQuery / OCCT。"
+    }
+  ],
+  "scopes": [
+    "global"
+  ],
+  "market": {
+    "categories": [
+      "CAD",
+      "几何"
+    ],
+    "minHostVersion": "0.2.0"
+  },
+  "homepage": "https://github.com/lvright/planb-ai-plugins/tree/main/plugins/planb-sculta"
+}
