@@ -2222,8 +2222,10 @@ def cut_molding_face(blank, tools, halves, plan, part_id, label, warnings, bosse
                     or not math.isclose(added, boss.Volume(), rel_tol=1e-6)):
                 raise AssemblyError(label + " 型芯与底座未连成完整实体")
             blank = candidate
+            bounds = boss.BoundingBox()
             checks.append({"partId": part_id, "cavity": index + 1, "targetMm3": round(boss.Volume(), 6),
-                           "depthMm": round(boss.BoundingBox().zlen, 6), "addedMm3": round(added, 6)})
+                           "spanXMm": round(bounds.xlen, 6), "spanYMm": round(bounds.ylen, 6),
+                           "depthMm": round(bounds.zlen, 6), "addedMm3": round(added, 6)})
         result = cut_solids(blank, tools, warnings, label)
         for record, (_, product) in zip(checks[-len(bosses):], bosses):
             residual = shape_volume(result.intersect(product))
@@ -2247,8 +2249,10 @@ def cut_molding_face(blank, tools, halves, plan, part_id, label, warnings, bosse
             raise AssemblyError("%s 腔位 %d 未完整切入，目标 %.4f mm³，实切 %.4f mm³。请检查排位、分型面和钢料余量"
                                 % (label, index + 1, volume, removed))
         current = candidate
+        bounds = half.BoundingBox()
         checks.append({"partId": part_id, "cavity": index + 1, "targetMm3": round(volume, 6),
-                       "depthMm": round(half.BoundingBox().zlen, 6),
+                       "spanXMm": round(bounds.xlen, 6), "spanYMm": round(bounds.ylen, 6),
+                       "depthMm": round(bounds.zlen, 6),
                        "removedMm3": round(removed, 6)})
     shape = cut_solids(current, [tool for tool in tools if all(tool is not h for h in halves)], warnings, label)
     for record, half in zip(checks[-len(halves):], halves):
@@ -3475,7 +3479,7 @@ def build_cooling_accessory_components(cq, plan, warnings):
         shape = cut_solids(shape, tools, warnings, "集水块")
         components.append(component_part(
             "cooling-junction-block",
-            "集水块/水排 " + str(junction.get("ports")) + " 接口",
+            "集水块 " + str(len(junction.get("ports", []))) + " 路接口",
             "cooling", MACHINING_PART_COLORS["cooling"], shape, standard=True, opacity=0.95,
             explode={"xMm": 0.0, "yMm": round_number(-80.0, 2), "zMm": 0.0},
         ))

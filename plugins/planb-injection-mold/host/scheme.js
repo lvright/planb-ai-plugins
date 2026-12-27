@@ -1646,7 +1646,17 @@ function buildGating({ gateType, options, material, layout, count, weightG, cavi
     Object.assign(gate, { kind: '圆锥主流道直接进胶', location: '外底面中央', angleDeg: 2,
       inletMm: inlet, depthMm: outlet, widthMm: outlet, landMm: 0, lengthMm: round(length, 5) })
     Object.assign(runner, { lengthMm: 0, diameterMm: 0, sectionAreaMm2: 0, layout: '单腔直进，无分流道' })
-    notes.push('按单侧 2° 估算锥孔，须复核喷嘴内径、外观面浇口痕与凝料脱出，浇口套按实际长度修配。')
+    // 目录成品孔可能大于设计入口，必须改用未钻孔毛坯，不能靠截短原浇口套缩孔。
+    sprue.spec = '定制锥孔 Φ' + inlet + '→Φ' + outlet + '，成品长 ' + gate.lengthMm + ' mm'
+    if (spruePart) {
+      spruePart.spec = sprue.spec
+      spruePart.source = '按设计锥孔定制，价格参照同类目录件，须另询价'
+      spruePart.standard = '定制，待核'
+      spruePart.estimated = true
+      spruePart.dataQuality = 'estimated'
+      spruePart.geometry = { ...spruePart.geometry, smallDiaMm: inlet, bigDiaMm: outlet, finishedLengthMm: gate.lengthMm }
+    }
+    notes.push('按单侧 2° 估算锥孔。采用未钻孔毛坯配作，须复核喷嘴内径、外观面浇口痕与凝料脱出，浇口套需单独询价。')
   }
   if (gateType === 'side') notes.push('侧浇口从产品长边进胶，浇口凝料需要人工修剪')
   if (gateType === 'pin-point') notes.push('点浇口需要三板模架，开模时自动拉断点浇口')

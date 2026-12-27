@@ -72,12 +72,17 @@ export function equipmentChecks(design, assembly) {
   const limits = design.machineLimits || {}
   const base = design.moldBase || {}
   const envelope = assembly?.bbox
+  // 取件时制品底面必须越过动模型芯。口沿分型的壳件还要让出凸起型芯高度。
+  const height = design.product?.heightMm
+  const boss = design.parting?.rim ? design.parting.bossHeightMm : 0
+  const opening = height > 0 && (!design.parting?.rim || boss > 0) ? height + boss : null
   const checks = [
     capacity('锁模力', machine.clampForceT, design.machineLimits ? limits.tonnageT : machine.tonnageT, 't'),
     capacity('单次射胶', machine.shotWeightG, limits.shotWeightG, 'g'),
     capacity('拉杆内净宽与闭模外廓', envelope?.xMm, limits.widthMm, 'mm'),
     capacity('拉杆内净长与闭模外廓', envelope?.yMm, limits.lengthMm, 'mm'),
     heightRange(base.heightMm, limits.minHeightMm, limits.maxHeightMm),
+    capacity('制品脱件最低开距（未含料把和取件工具）', opening, limits.strokeMm, 'mm'),
   ]
   const drives = assembly?.machining?.mechanism?.motion || []
   for (const slide of design.sliders || []) {

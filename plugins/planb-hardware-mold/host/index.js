@@ -32,7 +32,7 @@ import { businessText, businessError, thicknessSourceLabel, flatPatternModeLabel
 
 const DEFAULT_SUBDIR = 'hardware-mold'
 const REPORT_SCHEMA = 'planb-hardware-mold/report/v1'
-const PLUGIN_VERSION = '0.2.0'
+const PLUGIN_VERSION = '0.2.1'
 const DEFAULT_TIMEOUT_SECONDS = 600
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '五金模具方案.hmold'

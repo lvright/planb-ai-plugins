@@ -35,7 +35,7 @@ import { MOLD_TOOL_DEFINITIONS, REFERENCE } from './tool-definitions.js'
 const DEFAULT_SUBDIR = 'mold'
 const SCENE_SCHEMA = 'planb-mold/scene/v1'
 const REPORT_SCHEMA = 'planb-mold/report/v1'
-const PLUGIN_VERSION = '2.5.0'
+const PLUGIN_VERSION = '2.5.1'
 const DEFAULT_TIMEOUT_SECONDS = 240
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '模具方案.mold'

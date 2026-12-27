@@ -76,12 +76,18 @@ export function equipmentChecks(design, assembly) {
   const rotate = !supplied && press.rotateForTable
   const allowance = supplied ? 0 : press.tableClearanceMm || 0
   const prefix = supplied ? '按现场装模方向的模座' : (rotate ? '转向 90° 后' : '') + '模座及装夹'
+  const opening = capacity('随动前最低开距（未含取件空间）', assembly?.motion?.releaseMm, limits.strokeMm, 'mm')
+  // 刚触及限位时，卸料板或压边圈仍压在料面上。
+  if (opening.margin === 0) {
+    opening.status = 'fail'
+    opening.detail = '行程仅达到随动起点 ' + opening.demand + ' mm，卸料板或压边圈无抬升空间'
+  }
   const checks = [
     capacity('压力机额定吨位（含利用率）', press.requiredWithLoadT, limits.tonnageT, 't'),
     capacity(prefix + '宽度', (rotate ? base.lMm : base.wMm) + allowance, limits.widthMm, 'mm'),
     capacity(prefix + '长度', (rotate ? base.wMm : base.lMm) + allowance, limits.lengthMm, 'mm'),
     heightRange(height > 0 ? height + pad : null, limits.minHeightMm, limits.maxHeightMm),
-    capacity('随动前最低开距（未含取件空间）', assembly?.motion?.releaseMm, limits.strokeMm, 'mm'),
+    opening,
   ]
   if (rotate) checks.push({ label: '安装方向', status: 'warn', detail: '目录工作台需转向 90° 装模，须核对送料、排废与夹紧方向。' })
   if (pad) checks.push({ label: '装模垫板', status: 'warn', detail: '目录闭高计入建议垫板 ' + pad + ' mm，需校核支承、固定与排废。' })

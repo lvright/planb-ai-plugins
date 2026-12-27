@@ -758,7 +758,7 @@ def build_screws(design, layout, inserts, warnings):
     内六角螺钉：规格/头径/螺纹长度优先取设计数据，缺失时按公称尺寸规则推导
 
     设计数据按板叠分组给出（fromPlate/toPlate），与默认三组一一对应时覆盖默认值，
-    出现新板叠组时追加；线程孔深受镶件沉台限制，不足时写 warnings 但仍满足 1D 啮合
+    按实际孔位核对沉台与剩余钢料，啮合不足保留实值供审图
     """
     mold_base = design.get("moldBase") if isinstance(design.get("moldBase"), dict) else {}
     spec = text_of(mold_base.get("screwSpec"), "M10")
@@ -894,21 +894,7 @@ def build_screws(design, layout, inserts, warnings):
                          max(3.0, from_plate["thicknessMm"] - 2.0))
         thread_depth_base = max(thread_dia, finite(group.get("threadLength"), thread_dia * 1.5))
         downward = (to_plate["zBottomMm"] + to_plate["zTopMm"]) < (from_plate["zBottomMm"] + from_plate["zTopMm"])
-        thread_depth = thread_depth_base
         pocket = pocket_by_plate.get(to_plate["id"])
-        if pocket is not None:
-            entry_face = "top" if downward else "bottom"
-            if entry_face != pocket["opening"]:
-                available = to_plate["thicknessMm"] - pocket["sizeZ"]
-                thread_depth = round_n(min(thread_depth_base, max(4.0, available - 1.0)), 2)
-            else:
-                warnings.append("螺钉从镶件沉台开口侧进入 " + to_plate["name"] + "，螺纹深度受限")
-                thread_depth = round_n(max(4.0, thread_depth_base * 0.5), 2)
-        if thread_depth < thread_dia:
-            warnings.append("螺钉 " + group["key"] + " 螺纹啮合 " + str(round_n(thread_depth, 1))
-                            + " mm 小于 1D（" + str(round_n(thread_dia, 1)) + " mm），需复核板厚或沉台")
-            thread_depth = max(thread_depth, thread_dia)
-        length = round_n(head_depth + (from_plate["thicknessMm"] - head_depth) + thread_depth, 2)
         library_length = first_data_number(next((entry for entry in source_rows
                                                  if isinstance(entry, dict)
                                                  and text_of(entry.get("fromPlate")) == from_plate["id"]
@@ -928,6 +914,24 @@ def build_screws(design, layout, inserts, warnings):
                 if abs(x) + screw_radius > layout["widthMm"] / 2.0 - 2.0 or abs(y) + screw_radius > layout["lengthMm"] / 2.0 - 2.0:
                     warnings.append("螺钉 " + group["key"] + " 位置受镶件沉台限制超出模板边界，已跳过")
                     continue
+            # 仅螺孔与沉台投影相交时扣除沉台深度，孔底保留 1 mm，不能将不足值向上取整。
+            available = to_plate["thicknessMm"]
+            if pocket:
+                dx = max(0, abs(x) - pocket["halfX"] - 0.01)
+                dy = max(0, abs(y) - pocket["halfY"] - 0.01)
+                if math.hypot(dx, dy) <= thread_dia / 2:
+                    if ("top" if downward else "bottom") == pocket["opening"]:
+                        warnings.append("螺钉 " + group["key"] + " 从沉台开口侧进入，须重新布孔，已跳过")
+                        continue
+                    available -= pocket["sizeZ"]
+            thread_depth = round_n(min(thread_depth_base, available - 1.0), 2)
+            if thread_depth < 3:
+                warnings.append("螺钉 " + group["key"] + " 孔底余厚不足，已跳过，须重新布孔")
+                continue
+            if thread_depth < thread_dia:
+                warnings.append("螺钉 " + group["key"] + " 螺纹啮合 " + str(thread_depth)
+                                + " mm 小于 1D（" + str(thread_dia) + " mm），需复核板厚或沉台")
+            length = round_n(from_plate["thicknessMm"] + thread_depth, 2)
             index += 1
             screws.append({
                 "id": "SC-" + group["key"] + "-" + str(index).zfill(2),
@@ -1357,11 +1361,11 @@ def build_sprue_bushing(design, layout, sprue, warnings):
     library_length = first_data_number(data, ("lengthMm",)) or first_geometry_number(geometry, ("lengthMm",))
     length = available
     if library_length is not None:
-        if library_length > available + 0.5:
+        if library_length > available + 0.5 and (design.get("gating") or {}).get("type") != "direct":
             warnings.append("浇口套设计长度 " + str(round_n(library_length, 1)) + " mm 超过面板顶面到分型面可用长度 "
                             + str(round_n(available, 1)) + " mm，按板叠可用长度建模（标准件规格保留）")
         elif library_length >= 10.0:
-            length = library_length
+            length = min(available, library_length)
     big_radius = finite(sprue.get("bigRadiusMm"), 4.0)
     bore = round_n(max(outer_dia * 0.2, big_radius * 2.0 + 1.0), 2)
     small_dia = first_data_number(data, ("smallDiaMm",)) or first_geometry_number(geometry, ("smallDiaMm",))

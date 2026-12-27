@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-injection-mold",
   "name": "注塑模具工程",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "由产品图纸（STEP/IGES/STL/DXF/DWG/PDF）生成注塑模具方案：分型、排腔、模架、浇注、冷却与顶出设计，标准件物料清单、模具工艺、报价、二维模具图纸与三维装配；加工级可输出模板开框、孔系、冷却钻孔、浇注切除、标准件实体、命名装配模型、真实投影加工图与干涉/间隙检查，以及交互方案预览。",
   "author": "iuniva",
   "icon": "boxes",

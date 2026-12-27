@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { checkMotionPreview } from './check-motion-preview.mjs'
 import { auditDrawingFolder } from '../../../planb-cadquery/benchmark/verify/layout-audit.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -889,6 +890,7 @@ async function main() {
     const decodeModule = state.decodeModule
     assert.ok(decodeModule, '客户端 decode.js 未加载')
     const decoded = decodeModule.decodeScene(readText(sceneFile))
+    checkMotionPreview(decoded, readJson(path.join(folder, '3d', 'assembly-report.json')))
     assert.equal(decoded.product.openingStats.total, 8, '客户端解码开口数应为 8')
     assert.equal(decoded.product.openingStats.profile, 4, '客户端解码异形开口数应为 4')
     assert.ok(decoded.stats.profilePunchCount >= 1, '客户端统计缺少 profile 冲头')
@@ -933,6 +935,7 @@ async function main() {
     const decode = await import(pathToFileURL(path.join(clientDir, 'decode.js')).href)
     const scene = decode.decodeScene(readText(path.join(state.folder, '五金模具方案.hmold')))
     assert.equal(scene.detail, 'machining', '客户端解码 detail')
+    checkMotionPreview(scene, state.assembly)
     assert.equal(scene.stats.renderableParts, state.scene.parts.length, '可渲染零件数')
     assert.equal(scene.stats.meshErrors, 0, '存在缺网格零件：' + scene.stats.meshErrors)
     assert.ok(scene.stats.triangleCount >= 3000 && scene.stats.triangleCount <= 90000, '客户端三角面数异常：' + scene.stats.triangleCount)

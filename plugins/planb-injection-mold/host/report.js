@@ -378,9 +378,9 @@ function gatingSection(data) {
   const rows = [
       ['浇注类型', labelOf(GATE_TEXT, gating.type)],
     ['浇口', gating.type === 'direct'
-      ? '外底中央，入口 Φ' + dim(gate.inletMm) + '，出口 Φ' + dim(gate.widthMm) + '，单侧锥角 2°'
+      ? '外底中央，入口 Φ' + num(gate.inletMm, 2) + ' mm，出口 Φ' + num(gate.widthMm, 2) + ' mm，单侧锥角 2°'
       : textOf(gate.kind) + ' · 深 ' + dim(gate.depthMm) + ' × 宽 ' + dim(gate.widthMm) + ' · 浇口长度 ' + dim(gate.landMm) + ' · ' + integer(gate.count) + ' 处 · ' + dim(gate.angleDeg) + '° · ' + textOf(gate.location)],
-    ['流道', gating.type === 'direct' ? '无分流道，主流道长 ' + dim(gate.lengthMm) : labelOf(RUNNER_TEXT, runner.type) + ' · Φ' + dim(runner.diameterMm) + ' · 长 ' + dim(runner.lengthMm) + ' · 截面 ' + num(runner.sectionAreaMm2, 2) + ' mm² · ' + textOf(runner.layout)],
+    ['流道', gating.type === 'direct' ? '无分流道，主流道长 ' + num(gate.lengthMm, 4) + ' mm' : labelOf(RUNNER_TEXT, runner.type) + ' · Φ' + dim(runner.diameterMm) + ' · 长 ' + dim(runner.lengthMm) + ' · 截面 ' + num(runner.sectionAreaMm2, 2) + ' mm² · ' + textOf(runner.layout)],
     ['浇口套', textOf(sprue.type) + ' · ' + textOf(sprue.spec) + ' · ' + amount(sprue.priceCny) + ' 元']
   ]
   if (hotRunner) {

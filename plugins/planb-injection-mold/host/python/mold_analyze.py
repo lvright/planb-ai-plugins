@@ -589,16 +589,17 @@ def detect_undercuts(holes, metrics, features=None):
     return undercuts
 
 
-def wall_thickness_by_rays(shape, faces, metrics, bbox_mm):
+def wall_thickness_by_rays(shape, faces, metrics, bbox_mm, verified_shell=False):
     """
-    壁厚射线采样：从平面面心沿法向正反两个方向打射线，取最近交点到对侧的距离
+    已确认的直壁壳只朝材料内部测量，其余形状保留双向采样
     """
     from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepClass import BRepClass_FaceClassifier
     from OCP.BRepGProp import BRepGProp
     from OCP.BRepLProp import BRepLProp_SLProps
     from OCP.GProp import GProp_GProps
     from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-    from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
     from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
 
     candidates = []
@@ -624,6 +625,9 @@ def wall_thickness_by_rays(shape, faces, metrics, bbox_mm):
             props = GProp_GProps()
             BRepGProp.SurfaceProperties_s(face, props)
             center = props.CentreOfMass()
+            # 环形口沿的面心可能落在空腔中，向外射线还可能跨过空腔击中另一侧内壁。
+            if verified_shell and BRepClass_FaceClassifier(face, center, 1e-6).State() != TopAbs_IN:
+                continue
             u = (surface.FirstUParameter() + surface.LastUParameter()) / 2.0
             v = (surface.FirstVParameter() + surface.LastVParameter()) / 2.0
             local = BRepLProp_SLProps(surface, u, v, 1, 1e-9)
@@ -632,7 +636,7 @@ def wall_thickness_by_rays(shape, faces, metrics, bbox_mm):
             outward = [normal.X() * flip, normal.Y() * flip, normal.Z() * flip]
             origin = [center.X(), center.Y(), center.Z()]
             face_values = []
-            for sign in (1.0, -1.0):
+            for sign in ((-1.0,) if verified_shell else (1.0, -1.0)):
                 direction = [sign * outward[0], sign * outward[1], sign * outward[2]]
                 start = [origin[0] + direction[0] * 0.01, origin[1] + direction[1] * 0.01,
                          origin[2] + direction[2] * 0.01]
@@ -755,7 +759,7 @@ def analyze_solid_product(source_path, ext, workdir, options):
     projected = shell["projectedAreaMm2"] if shell else convex_hull_area(collect_vertex_projection(shape))
     holes = detect_holes(metrics, bbox)
     undercuts = detect_undercuts(holes, metrics, features)
-    samples, face_limits = wall_thickness_by_rays(shape, faces, metrics, bbox)
+    samples, face_limits = wall_thickness_by_rays(shape, faces, metrics, bbox, verified_shell=bool(shell))
     thickness = summarize_wall_thickness(samples, volume, surface_area)
     draft_raw = draft_statistics(metrics, faces)
     draft = {

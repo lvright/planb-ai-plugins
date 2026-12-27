@@ -10,15 +10,20 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
+import { childEnv, resolvePython } from '../../host/python.js'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '../..')
-const defaultRoot = path.join('/tmp', 'planb-injection-mold-p1-verify')
 const args = process.argv.slice(2)
 const reuseIndex = args.indexOf('--reuse')
 const reuseFolder = reuseIndex >= 0 ? path.resolve(args[reuseIndex + 1] || '') : ''
+const motionOnly = args.includes('--motion')
+const defaultRoot = motionOnly && !reuseFolder
+  ? fs.mkdtempSync(path.join(os.tmpdir(), 'planb-injection-motion-'))
+  : path.join('/tmp', 'planb-injection-mold-p1-verify')
 const outRoot = reuseFolder ? path.dirname(path.dirname(reuseFolder)) : defaultRoot
 const results = []
 const metrics = {}
@@ -55,29 +60,9 @@ function rounds(value, digits = 2) {
   return Math.round(number * factor) / factor
 }
 
-function pythonEnv() {
-  const env = {
-    PATH: process.env.PATH || '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin',
-    HOME: process.env.HOME || '/tmp',
-    LANG: process.env.LANG || 'en_US.UTF-8',
-    PYTHONIOENCODING: 'utf-8',
-    MPLCONFIGDIR: path.join(outRoot, 'mpl'),
-  }
-  fs.mkdirSync(env.MPLCONFIGDIR, { recursive: true })
-  return env
-}
-
 function runPython(command, scriptArgs, timeout = 300000) {
-  return spawnSync(command, scriptArgs, { encoding: 'utf8', timeout, env: pythonEnv(), windowsHide: true })
-}
-
-function resolvePython() {
-  for (const candidate of [process.env.PLANB_MOLD_PYTHON, 'python3', '/opt/anaconda3/bin/python3', '/opt/homebrew/bin/python3', '/usr/local/bin/python3']) {
-    if (!candidate) continue
-    const probe = runPython(candidate, ['-c', 'import cadquery, OCP, ezdxf, numpy; print("ok")'], 60000)
-    if (probe.status === 0) return candidate
-  }
-  return ''
+  const env = childEnv({ PYTHONDONTWRITEBYTECODE: '1' })
+  return spawnSync(command, scriptArgs, { encoding: 'utf8', timeout, env, windowsHide: true })
 }
 
 function logger() {
@@ -125,7 +110,7 @@ function writeFixtureScript() {
 async function generateScheme(python) {
   const workspace = path.join(defaultRoot, 'workspace')
   const fixtures = path.join(workspace, 'fixtures')
-  fs.rmSync(defaultRoot, { recursive: true, force: true })
+  if (!motionOnly) fs.rmSync(defaultRoot, { recursive: true, force: true })
   fs.mkdirSync(fixtures, { recursive: true })
   const fixtureScript = writeFixtureScript()
   const fixtureRun = runPython(python, [fixtureScript, fixtures], 240000)
@@ -233,10 +218,11 @@ function partNames(parts) {
 
 async function main() {
   console.log('planb-injection-mold P1 验收' + (reuseFolder ? '（复用 ' + reuseFolder + '）' : ' · 输出目录 ' + defaultRoot))
-  const python = resolvePython()
+  const { command: python } = resolvePython()
   if (!python) {
     console.error('[mold-p1] 缺少 Python 几何依赖（cadquery / OCP / ezdxf / numpy），退出码 2')
-    process.exit(2)
+    process.exitCode = 2
+    return
   }
   console.log('[mold-p1] Python: ' + python)
   let folder = reuseFolder
@@ -245,6 +231,14 @@ async function main() {
     const generated = await generateScheme(python)
     folder = generated.folder
     scheme = generated.scheme
+  }
+  if (motionOnly) {
+    const result = runPython(python, [path.join(here, 'verify-injection-motion.py'), path.join(folder, '3d')])
+    if (result.error) throw result.error
+    process.stdout.write(result.stdout)
+    process.stderr.write(result.stderr)
+    process.exitCode = result.status ?? 1
+    return
   }
   const reportFile = path.join(folder, 'report.json')
   const sceneFile = path.join(folder, '模具方案.mold')
@@ -657,5 +651,7 @@ async function main() {
 
 main().catch((error) => {
   console.error('[mold-p1] 未捕获失败：' + (error && error.stack ? error.stack : error))
-  process.exit(1)
+  process.exitCode = 1
+}).finally(() => {
+  if (motionOnly && !reuseFolder) fs.rmSync(defaultRoot, { recursive: true, force: true })
 })

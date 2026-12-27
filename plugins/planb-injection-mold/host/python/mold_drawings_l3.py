@@ -1546,7 +1546,10 @@ class Sheet:
             if spec["angle"] == 90:
                 bx -= 3.0
             else:
-                by += 2.2
+                # 下端孔径文字置于尺寸线外侧，避开窄孔的两条尺寸界线与中心线。
+                span = abs(spec["p2"][0] - spec["p1"][0])
+                outside = 3.8 if span < text_width(record["text"], record["size"]) + 2 else 2.2
+                by += 2.2 if by >= spec["p1"][1] else -outside
             record.update({"fixed": True, "x": bx, "y": by})
             self.set_text_position(record["text_index"], bx, by)
 
@@ -2709,7 +2712,7 @@ class DrawingsContext:
         gating = self.plan.get("gating") if isinstance(self.plan.get("gating"), dict) else {}
         segments = gating.get("runnerSegments")
         result = []
-        if isinstance(segments, list) and segments:
+        if isinstance(segments, list):
             for segment in segments:
                 if not isinstance(segment, dict):
                     continue
@@ -2736,6 +2739,7 @@ class DrawingsContext:
                     continue
                 result.append({
                     "cavityLabel": str(item.get("cavityLabel") or "C1"),
+                    "type": str(item.get("type") or gating.get("type") or ""),
                     "xMm": finite(item.get("xMm")),
                     "yMm": finite(item.get("yMm")),
                     "widthMm": finite(item.get("widthMm"), 6.0),
@@ -2747,6 +2751,7 @@ class DrawingsContext:
         point = self.default_gate_point()
         return [{
             "cavityLabel": "C1", "xMm": point[0], "yMm": point[1],
+            "type": str(self.design.get("gating", {}).get("type") or ""),
             "widthMm": finite(gate.get("widthMm"), 6.0),
             "depthMm": finite(gate.get("depthMm"), 2.5),
             "landMm": finite(gate.get("landMm"), 1.5),
@@ -2757,19 +2762,9 @@ class DrawingsContext:
         return (footprint[0] / 2.0, 0.0)
 
     def product_footprint(self):
+        # 排位先把短边对齐 X，再对各腔位施加旋转和平移。腔距不能计入单腔尺寸。
         product = self.design.get("product", {})
-        length = finite(product.get("lengthMm"), 100.0)
-        width = finite(product.get("widthMm"), 80.0)
-        instances = self.design.get("cavity", {}).get("instances") or []
-        if instances:
-            max_x = 0.0
-            max_y = 0.0
-            for item in instances:
-                max_x = max(max_x, abs(finite(item.get("cxMm"))))
-                max_y = max(max_y, abs(finite(item.get("cyMm"))))
-            length = max(length, 2.0 * max_x + length * 0.5)
-            width = max(width, 2.0 * max_y + width * 0.5)
-        return (length, width)
+        return finite(product.get("widthMm"), 80.0), finite(product.get("lengthMm"), 100.0)
 
     def cavity_instances(self):
         instances = self.design.get("cavity", {}).get("instances") or []
@@ -4188,6 +4183,9 @@ def draw_top_view_overlay(sheet, ctx, mapper, show_cooling=True, show_pins=True,
             sheet.line("GATE", *map_point(mapper, x1 - radius, y1), *map_point(mapper, x2 - radius, y2))
         for gate in ctx.gates():
             center = map_point(mapper, gate["xMm"], gate["yMm"])
+            if gate["type"] == "direct":
+                sheet.circle("GATE", *center, gate["widthMm"] * mapper["s"] / 2)
+                continue
             half_w = max(0.6, gate["widthMm"] * mapper["s"] / 2.0)
             half_d = max(0.6, gate["depthMm"] * mapper["s"] / 2.0)
             sheet.rect("GATE", center[0] - half_w, center[1] - half_d, half_w * 2.0, half_d * 2.0)
@@ -4992,7 +4990,8 @@ def build_sheet_assembly(ctx, sheet_index):
                                          format_mm(ctx.design.get("product", {}).get("shrinkagePct"), 2))],
         ["腔数 / 排位", "%d（%s）" % (int(finite(ctx.design.get("cavity", {}).get("count"), 1)),
                                     str(ctx.design.get("cavity", {}).get("layout") or "1x1"))],
-        ["浇注", "%s，流道 Φ%s，浇口 %s×%s mm" % (
+        ["浇注", "直浇口 Φ%s mm，外底面中央，无分流道" % format_mm(ctx.gates()[0]["widthMm"], 4)
+            if ctx.gates()[0]["type"] == "direct" else "%s，流道 Φ%s，浇口 %s×%s mm" % (
             str(ctx.design.get("gating", {}).get("gate", {}).get("kind") or "侧浇口"),
             format_mm(ctx.runner_radius() * 2.0),
             format_mm(ctx.gates()[0]["widthMm"]) if ctx.gates() else "—",
@@ -5026,10 +5025,17 @@ def build_sheet_insert(ctx, kind, sheet_index):
     if not insert:
         raise DrawingsError("设计里没有" + ("型腔" if kind == "cavity" else "型芯") + "镶件，无法生成镶件加工图")
     size = insert["size"]
-    blank_size = insert.get("blankSize") if isinstance(insert.get("blankSize"), dict) else {}
-    full_size = {key: finite(blank_size.get(key), finite(size.get(key))) for key in ("xMm", "yMm", "zMm")}
     center = insert["center"]
     is_cavity = kind == "cavity"
+    checks = [record for record in (ctx.plan.get("cavityVerification") or {}).get("checks", [])
+              if record.get("partId") == "insert-" + kind]
+    pocket_depth = max((finite(record.get("depthMm")) for record in checks), default=0)
+    boss_height = 0
+    if not is_cavity and ctx.plan.get("rimParting"):
+        boss_height = max((finite(record.get("depthMm")) for record in checks if record.get("addedMm3")), default=0)
+    z_bottom = center["zMm"] - size["zMm"] / 2
+    z_top = center["zMm"] + size["zMm"] / 2 + boss_height
+    full_height = z_top - z_bottom
     title = "型腔镶件加工图" if is_cavity else "型芯镶件加工图"
     sheet_id = "02-型腔镶件图" if is_cavity else "03-型芯镶件图"
     sheet_suffix = "02" if is_cavity else "03"
@@ -5037,14 +5043,12 @@ def build_sheet_insert(ctx, kind, sheet_index):
     full_x = finite(flange.get("xMm"), size["xMm"])
     full_y = finite(flange.get("yMm"), size["yMm"])
     view_box_width = 150.0
-    view_scale, view_scale_label = fit_scale(max(full_x, full_y), max(full_y, full_size["zMm"] * 3),
+    view_scale, view_scale_label = fit_scale(max(full_x, full_y), max(full_y, full_height * 3),
                                              view_box_width, 157.0)
     sheet = Sheet(sheet_id, title, "A2", "MD-%s-%s" % (ctx.drawing_prefix, sheet_suffix),
                   sheet_index, 5, view_scale_label)
     draw_furniture(ctx, sheet, title, material=ctx.insert_material_label(kind))
     solid = ctx.insert_solid(insert)
-    z_bottom = center["zMm"] - full_size["zMm"] / 2.0
-    z_top = center["zMm"] + full_size["zMm"] / 2.0
 
     front_x = 30.0 + (view_box_width - full_x * view_scale) / 2.0
     top_x = front_x
@@ -5075,33 +5079,46 @@ def build_sheet_insert(ctx, kind, sheet_index):
         sheet.stats["views"] += 3
 
     footprint = ctx.product_footprint()
-    for instance in ctx.cavity_instances():
-        cx = instance["cxMm"]
-        cy = instance["cyMm"]
-        radians = math.radians(instance["rotationDeg"])
+    for index, instance in enumerate(ctx.cavity_instances()):
+        cx, cy = instance["cxMm"], instance["cyMm"]
+        measurement = next((row for row in checks if row.get("cavity") == index + 1), {})
+        # 实体的包络已含排位旋转、收缩与实际应用的拔模量。
+        span_x = finite(measurement.get("spanXMm"))
+        span_y = finite(measurement.get("spanYMm"))
+        verified = span_x > 0 and span_y > 0
+        angle = 0 if verified else math.radians(instance["rotationDeg"])
+        if not verified:
+            span_x, span_y = footprint
         points = []
-        for px, py in ((-footprint[0] / 2.0, -footprint[1] / 2.0), (footprint[0] / 2.0, -footprint[1] / 2.0),
-                       (footprint[0] / 2.0, footprint[1] / 2.0), (-footprint[0] / 2.0, footprint[1] / 2.0)):
-            rx = px * math.cos(radians) - py * math.sin(radians)
-            ry = px * math.sin(radians) + py * math.cos(radians)
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            px, py = sx * span_x / 2, sy * span_y / 2
+            rx = px * math.cos(angle) - py * math.sin(angle)
+            ry = px * math.sin(angle) + py * math.cos(angle)
             points.append(map_point(top_mapper, cx + rx, cy + ry))
-        sheet.polyline("CENTER", points, True)
-        end = max(points, key=lambda p: (p[0], p[1]))
-        label_x = top_mapper["x"] + top_mapper["widthMm"] + 10
-        sheet.leader(end, (label_x - 3, end[1] + 4), (label_x, end[1] + 4),
-                     instance["label"] + " 腔位", size=2.6)
+        if not verified or solid is None:
+            sheet.polyline("CENTER", points, True)
+        end = map_point(top_mapper, cx + span_x / 2, cy) if verified else max(points)
+        label_x = top_mapper["x"] + top_mapper["widthMm"] + 20
+        label = instance["label"] + (" 型芯凸台" if boss_height else " 型腔" if is_cavity else " 型芯")
+        label += ("包络 " if verified else "参考 ") + "%s×%s" % (format_mm(span_x, 4), format_mm(span_y, 4))
+        sheet.leader(end, (label_x - 3, end[1] + 4), (label_x, end[1] + 4), label, size=2.2)
 
-    gate = ctx.gates()[0] if ctx.gates() else None
-    if gate and abs(finite(gate["xMm"])) <= size["xMm"] / 2.0 + 6.0 \
-            and abs(finite(gate["yMm"])) <= size["yMm"] / 2.0 + 6.0:
-        point = map_point(top_mapper, gate["xMm"], gate["yMm"])
-        sheet.circle("GATE", point[0], point[1], 1.6)
-        sheet.leader(point, (point[0] + 8.0, point[1] + 10.0), (point[0] + 24.0, point[1] + 12.0),
-                     "浇口 %s×%s" % (format_mm(gate["widthMm"]), format_mm(gate["depthMm"])), size=2.2)
-    contour_anchor = map_point(top_mapper, footprint[0] / 2.0, footprint[1] / 2.0)
-    sheet.leader(contour_anchor, (contour_anchor[0] + 6.0, contour_anchor[1] + 8.0),
-                 (contour_anchor[0] + 10.0, contour_anchor[1] + 10.0),
-                 "型腔轮廓 %s×%s（含收缩）" % (format_mm(footprint[0]), format_mm(footprint[1])), size=2.2)
+    gates = ctx.gates()
+    gate = gates[0] if gates else None
+    for entry in gates:
+        direct = entry["type"] == "direct"
+        if direct and not is_cavity:
+            continue
+        if abs(entry["xMm"]) > size["xMm"] / 2.0 + 6 or abs(entry["yMm"]) > size["yMm"] / 2.0 + 6:
+            continue
+        point = map_point(top_mapper, entry["xMm"], entry["yMm"])
+        if direct:
+            sheet.circle("GATE", *point, entry["widthMm"] * view_scale / 2)
+            label = "直浇口 Φ%s" % format_mm(entry["widthMm"], 4)
+        else:
+            label = "浇口 %s×%s" % (format_mm(entry["widthMm"], 3), format_mm(entry["depthMm"], 3))
+        sheet.leader(point, (point[0] - 8, point[1] + 10), (top_mapper["x"] - 10, point[1] + 12),
+                     label, size=2.2)
 
     sheet.view_label(front_mapper["x"] + front_mapper["widthMm"] / 2.0, 356.0,
                      "主视（第一角法）", "比例 %s" % view_scale_label)
@@ -5119,9 +5136,9 @@ def build_sheet_insert(ctx, kind, sheet_index):
     if solid is not None:
         result = ctx.hlr("insert-" + kind + "-iso", [solid], "iso-bottom" if is_cavity else "iso")
         half_w = (full_x + full_y) / math.sqrt(8)
-        half_h = (full_x + full_y + 2 * full_size["zMm"]) / math.sqrt(24)
+        half_h = (full_x + full_y + 2 * full_height) / math.sqrt(24)
         ratio, label = fit_scale(2 * half_w, 2 * half_h, 126, 121)
-        z_center = center["zMm"] * math.sqrt(2 / 3)
+        z_center = (z_top + z_bottom) / 2 * math.sqrt(2 / 3)
         iso_mapper = make_mapper((-half_w, z_center - half_h), (half_w, z_center + half_h),
                                  283 - half_w * ratio, 208 - half_h * ratio, ratio)
         counts = draw_hlr(sheet, result, iso_mapper, include_hidden=False)
@@ -5134,7 +5151,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
                 body_base + (8 if is_cavity else -8), body_base, size["xMm"], size=2.5)
     sheet.dim_v(front_mapper["y"], front_mapper["y"] + front_mapper["heightMm"],
                 front_mapper["x"] + front_mapper["widthMm"] + 10.0,
-                front_mapper["x"] + front_mapper["widthMm"], full_size["zMm"], size=2.8)
+                front_mapper["x"] + front_mapper["widthMm"], full_height, text=format_mm(full_height, 4), size=2.8)
     sheet.dim_h(top_mapper["x"], top_mapper["x"] + top_mapper["widthMm"],
                 top_mapper["y"] - 10.0, top_mapper["y"], full_x, text=format_mm(full_x, 3), size=3.0)
     sheet.dim_v(top_mapper["y"], top_mapper["y"] + top_mapper["heightMm"],
@@ -5142,17 +5159,18 @@ def build_sheet_insert(ctx, kind, sheet_index):
                 top_mapper["x"] + top_mapper["widthMm"], full_y, text=format_mm(full_y, 3), size=3.0)
     sheet.dim_h(map_point(side_mapper, -size["yMm"] / 2, 0)[0], map_point(side_mapper, size["yMm"] / 2, 0)[0],
                 body_base + (8 if is_cavity else -8), body_base, size["yMm"], size=2.5)
-    measured = [finite(record.get("depthMm")) for record in (ctx.plan.get("cavityVerification") or {}).get("checks", [])
-                if record.get("partId") == "insert-" + kind]
-    pocket_depth = max(measured, default=0)
     if pocket_depth > 0:
-        end_z = pocket_depth if is_cavity else -pocket_depth
+        end_z = pocket_depth if is_cavity or boss_height else -pocket_depth
         sheet.dim_v(map_point(front_mapper, 0, 0)[1], map_point(front_mapper, 0, end_z)[1],
                     base_x=front_mapper["x"] - 10, ref_x=front_mapper["x"], value=pocket_depth,
-                    text="深%s" % format_mm(pocket_depth, 3), size=2.2)
+                    text=("凸高" if boss_height else "深") + format_mm(pocket_depth, 4), size=2.2)
+        if boss_height:
+            sheet.dim_v(map_point(side_mapper, 0, z_bottom)[1], map_point(side_mapper, 0, 0)[1],
+                        base_x=side_mapper["x"] - 10, ref_x=side_mapper["x"], value=size["zMm"],
+                        text="基体" + format_mm(size["zMm"], 4), size=2.2)
     else:
         ctx.warnings.append(title + " 缺少产品分型实测深度，未标注估算值")
-    depth_text = format_mm(pocket_depth, 3) + " mm" if pocket_depth else "待复核"
+    depth_text = format_mm(pocket_depth, 4) + " mm" if pocket_depth else "待复核"
 
     columns = [
         {"title": "项目", "width": 62.0},
@@ -5166,17 +5184,15 @@ def build_sheet_insert(ctx, kind, sheet_index):
         ["材料", ctx.insert_material_label(kind)],
         ["硬度", "%s HRC" % ctx.insert_hardness_label(kind)],
         ["法兰外形 × 总厚", "%s×%s×%s mm" % (format_mm(full_x), format_mm(full_y),
-                                     format_mm(full_size["zMm"]))],
+                                     format_mm(full_height, 4))],
         ["型腔数", "%d（%s）" % (int(finite(ctx.design.get("cavity", {}).get("count"), 1)),
                                 str(ctx.design.get("cavity", {}).get("layout") or "1x1"))],
-        ["分型面最大切深", depth_text],
-        ["浇口", ("%s / Φ%s（仅型腔顶部）" % (
-            str(gate.get("type") or "direct"),
-            format_mm(gate.get("depthMm") or gate.get("diameterMm") or gate.get("widthMm")))
-            if gate and str(gate.get("type") or "").lower() == "direct" else "%s / %s×%s mm" % (
-            str(ctx.design.get("gating", {}).get("gate", {}).get("kind") or "侧浇口"),
-            format_mm(gate["widthMm"]) if gate else "—",
-            format_mm(gate["depthMm"]) if gate else "—"))],
+        ["型芯凸高" if boss_height else "分型面最大切深", depth_text],
+        ["浇口", ("直浇口 Φ%s mm（仅型腔顶部）" % format_mm(gate["widthMm"], 4)
+                if gate and gate["type"] == "direct" else "%s / %s×%s mm" % (
+                    str(ctx.design.get("gating", {}).get("gate", {}).get("kind") or "侧浇口"),
+                    format_mm(gate["widthMm"], 3) if gate else "—",
+                    format_mm(gate["depthMm"], 3) if gate else "—"))],
         ["热处理", heat_text],
         ["精度等级", ctx.tolerance["label"]],
     ]
@@ -5224,7 +5240,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
                  for index, record in enumerate(shown_records)]
     plate = ctx.plate_by_id(plate_id)
     plate_label = plate_short_name(plate) if plate else "镶件配合板"
-    hole_heading = "孔表 / HOLE TABLE（%s，坐标自模具中心）" % plate_label
+    hole_heading = "配合板孔表 / HOLE TABLE（%s，非镶件钻孔，坐标自模具中心）" % plate_label
     if len(hole_records) > hole_row_limit:
         hole_heading += " 共 %d 行，图示前 %d 行" % (len(hole_records), hole_row_limit)
     if hole_rows:
@@ -5249,13 +5265,13 @@ def build_sheet_insert(ctx, kind, sheet_index):
             format_mm(draft_record.get("angleDeg"), 2),
             int(finite(draft_record.get("facesAdded"), 0)),
             format_mm(draft_record.get("volumeDeltaPct"), 3))
-    elif draft_record.get("enabled") is False:
+    elif draft_record.get("enabled") is False and draft_record.get("mode") == "rim":
         draft_note = "未采用拔模补偿，当前按口沿分型保留直壁；内外壁拔模与顶出条件须复核"
     else:
         draft_note = "拔模补偿未应用（%s），加工前须按 DFM 补拔模斜度" % str(
             draft_record.get("reason") or "实体拔模失败")
     notes = [
-        "型腔 / 型芯轮廓按产品 %s×%s mm 并计入 %s%% 收缩（uniform，×%s）加工；%s。试模后按样件修配。" % (
+        "单腔排位参考尺寸 %s×%s mm，已含 %s%% 收缩（×%s），型面以三维实体为准；%s。试模后按样件修配。" % (
             format_mm(footprint[0]), format_mm(footprint[1]),
             format_mm(shrink_pct, 2), round(scale_factor, 4), draft_note),
         "镶件装入 A/B 板沉台后一起精加工型面，避免二次装夹误差。",

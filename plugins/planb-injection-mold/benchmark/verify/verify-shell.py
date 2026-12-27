@@ -1,0 +1,87 @@
+"""
+通过合成 STEP 独立核对直壁壳的开口方向、壁厚、口沿投影与导出的实体
+"""
+import math
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+import cadquery as cq
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "host" / "python"))
+from mold_analyze import run_analysis
+
+
+def rounded_block(width, length, height, radius):
+    return (cq.Workplane("XY").box(width, length, height, centered=(True, True, False))
+            .edges("|Z").fillet(radius).val())
+
+
+def analyze(folder, key, shape, orientation="auto"):
+    source = folder / (key + ".step")
+    cq.exporters.export(shape, str(source))
+    original = source.read_bytes()
+    result = run_analysis({"path": str(source), "workDir": str(folder / key),
+                           "options": {"orientation": orientation}})
+    assert source.read_bytes() == original, key
+    analysis = result["analysis"]
+    exported = cq.importers.importStep(analysis["productStepPath"]).val()
+    assert len(exported.Solids()) == 1 and exported.isValid(), key
+    assert math.isclose(exported.Volume(), shape.Volume(), rel_tol=1e-7), key
+    return analysis["product"], exported
+
+
+def check():
+    width, length, height, radius, wall = 86, 32, 14, 4.5, 1.5
+    depth = height - wall
+    outside = rounded_block(width, length, height, radius)
+    inside = rounded_block(width - 2 * wall, length - 2 * wall, depth, radius - wall)
+    shell = outside.cut(inside)
+    area = width * length - (4 - math.pi) * radius ** 2
+    orientations = {
+        "-Z": ((1, 0, 0), 0), "+Z": ((1, 0, 0), 180),
+        "-X": ((0, 1, 0), 90), "+X": ((0, 1, 0), -90),
+        "-Y": ((1, 0, 0), -90), "+Y": ((1, 0, 0), 90),
+    }
+    with TemporaryDirectory() as work:
+        folder = Path(work)
+        # 宽度小于射线长度上限，错误的外向采样会把内腔跨度也计入壁厚。
+        for opening, (axis, angle) in orientations.items():
+            posed = shell.rotate((0, 0, 0), axis, angle)
+            product, exported = analyze(folder, "shell" + opening, posed)
+            record = product["openShell"]
+            assert record and record["sourceOpening"] == opening and record["opening"] == "-Z", opening
+            assert record["depthMm"] == depth
+            assert product["bboxMm"] == {"x": width, "y": length, "z": height}
+            assert math.isclose(record["projectedAreaMm2"], area, abs_tol=1e-6)
+            assert product["projectedAreaMm2"] == round(area, 1)
+            assert product["wallThicknessMm"] == {"min": wall, "mean": wall, "method": "ray-sample"}
+            assert not product["undercuts"] and not product["holes"]
+            assert exported.cut(shell).Volume() < 1e-5, opening
+            kept, original = analyze(folder, "keep" + opening, posed, "keep")
+            assert kept["openShell"] is None and original.cut(posed).Volume() < 1e-5, opening
+        print(f"六向开口定向及保留原朝向均通过，壁厚 {wall} mm，圆角投影 {area:.6f} mm²")
+
+        # 底面穿孔和侧孔都破坏等截面条件，不能靠口沿相似就推定直壁壳。
+        floor_hole = cq.Solid.makeCylinder(2, height + 2, (0, 0, -1))
+        side_hole = cq.Solid.makeCylinder(2, length, (0, 0, depth / 2), (0, 1, 0))
+        negatives = {
+            "solid": outside,
+            "plate-hole": outside.cut(floor_hole),
+            "bottom-hole": shell.cut(floor_hole),
+            "side-hole": shell.cut(side_hole),
+        }
+        for key, shape in negatives.items():
+            product, exported = analyze(folder, key, shape)
+            assert product["openShell"] is None and exported.cut(shape).Volume() < 1e-5, key
+            if key == "side-hole":
+                assert any(item["kind"] == "side-hole" for item in product["undercuts"])
+            if key == "plate-hole":
+                assert any(item["through"] for item in product["holes"])
+            if key == "solid":
+                assert product["wallThicknessMm"]["min"] == height
+        print("实心件、通孔板、底面穿孔壳和侧孔壳均保留原始朝向，侧孔倒扣已识别")
+
+
+if __name__ == "__main__":
+    check()
