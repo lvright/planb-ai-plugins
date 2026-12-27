@@ -140,6 +140,28 @@ function runtimeEnv(runtime, base) {
   return env
 }
 
+function systemRuntime() {
+  const names = process.platform === 'win32' ? ['kicad-cli.exe', 'kicad-cli-nightly.exe'] : ['kicad-cli', 'kicad-cli-nightly']
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean)
+  if (process.platform === 'darwin') dirs.push('/Applications/KiCad/KiCad.app/Contents/MacOS', '/Applications/KiCad.app/Contents/MacOS')
+  if (process.platform === 'win32') dirs.push(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'KiCad', '10.0', 'bin'), path.join(process.env.ProgramFiles || 'C:\\Program Files', 'KiCad', '9.0', 'bin'))
+  if (process.platform === 'linux') dirs.push('/usr/bin', '/usr/local/bin')
+  for (const dir of dirs) {
+    for (const name of names) {
+      const cli = path.join(dir, name)
+      if (!isFile(cli)) continue
+      try { if (process.platform !== 'win32') fs.accessSync(cli, fs.constants.X_OK) } catch { continue }
+      let version = 'unknown'
+      if (process.platform === 'darwin') {
+        const plist = path.join(path.dirname(path.dirname(cli)), 'Info.plist')
+        try { version = String(fs.readFileSync(plist, 'utf8').match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)?.[1] || 'unknown') } catch {}
+      }
+      return { cli, root: path.dirname(cli), manifest: { version, source: 'system' }, source: 'system' }
+    }
+  }
+  return null
+}
+
 function resolveKicadRuntime(workspace = '') {
   const explicit = explicitRuntime()
   if (explicit) return { ...explicit, source: 'explicit' }
@@ -147,7 +169,7 @@ function resolveKicadRuntime(workspace = '') {
   if (bundled) return { ...bundled, source: 'bundled' }
   const cached = cachedRuntime()
   if (cached) return { ...cached, source: 'cache' }
-  return null
+  return systemRuntime()
 }
 
 export function resolveKicadCli(workspace = '') {

@@ -2,19 +2,21 @@ import { useEffect, useMemo, useState } from 'react'
 import * as api from './api.js'
 import { Icon } from './icons.jsx'
 import { ElectricalPanel } from './electrical.jsx'
+import { PdnPanel } from './pdn.jsx'
 import { electricalStyles } from './electrical.css.js'
 
 export function SimPanel(props) {
-  const [spice, setSpice] = useState(false)
+  const [mode, setMode] = useState('dc')
   if (props.blocked) return <div className="fpcb-sim-empty">存在未保存的编辑，请先保存并重新加载工程再测试。</div>
   return (
     <div className="fpcb-electrical">
       <style>{electricalStyles}</style>
       <div className="fpcb-sim-analysis" role="group" aria-label="电气测试方式">
-        <button type="button" aria-pressed={!spice} onClick={() => setSpice(false)} className={'fpcb-sim-tab' + (!spice ? ' is-on' : '')}>直流压降</button>
-        <button type="button" aria-pressed={spice} onClick={() => setSpice(true)} className={'fpcb-sim-tab' + (spice ? ' is-on' : '')}>SPICE 分析</button>
+        <button type="button" aria-pressed={mode === 'dc'} onClick={() => setMode('dc')} className={'fpcb-sim-tab' + (mode === 'dc' ? ' is-on' : '')}>直流压降</button>
+        <button type="button" aria-pressed={mode === 'pdn'} onClick={() => setMode('pdn')} className={'fpcb-sim-tab' + (mode === 'pdn' ? ' is-on' : '')}>PDN 阻抗</button>
+        <button type="button" aria-pressed={mode === 'spice'} onClick={() => setMode('spice')} className={'fpcb-sim-tab' + (mode === 'spice' ? ' is-on' : '')}>SPICE 分析</button>
       </div>
-      {spice ? <SpicePanel {...props} /> : <ElectricalPanel model={props.model} />}
+      {mode === 'spice' ? <SpicePanel {...props} /> : mode === 'pdn' ? <PdnPanel model={props.model} /> : <ElectricalPanel model={props.model} />}
     </div>
   )
 }

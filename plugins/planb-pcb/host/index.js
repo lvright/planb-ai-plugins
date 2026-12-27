@@ -27,6 +27,7 @@ import { SEARCH_DEFINITION, IMPORT_DEFINITION, EXPORT_DEFINITION, runPartSearch,
 import { BOM_HEALTH_DEFINITION, runBomHealth } from './bom-tool.js'
 import { SIMULATE_DEFINITION, MODEL_IMPORT_DEFINITION, runSimulate, runSimulation, runSimModelImport, importModelFile, deleteModelFile, simulationInfo } from './simulation.js'
 import { kicadRuntimeInfo } from './kicad-runtime.js'
+import { ensureKicadRuntime, kicadInstallInfo } from './kicad-install.js'
 import { inspectProject, strictField } from './acceptance.js'
 import { KNOWLEDGE_DEFINITION, queryDesignKnowledge } from './design-knowledge.js'
 import { drcCheckItems, readKiCadDrcReport } from './drc-report.js'
@@ -260,7 +261,12 @@ function createApi(settings) {
     try {
       const query = queryOf(req)
       if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.9.6' })
-      if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: kicadRuntimeInfo(query.get('workspace') || '') })
+      if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: { ...kicadRuntimeInfo(query.get('workspace') || ''), install: kicadInstallInfo() } })
+      if (kind === 'kicad-runtime-prepare') {
+        if (req.method !== 'POST') throw new Error('KiCad 运行时准备请求未正确处理。')
+        const body = await readBody(req)
+        return jsonResponse(res, 200, { ok: true, runtime: await ensureKicadRuntime({ force: body?.force === true }) })
+      }
       if (kind === 'pingjs') {
         // 渲染层只对注入过脚本的宿主插件重写回环路径；这段脚本负责让 /pcb/api 前缀进入映射表。
         res.statusCode = 200
@@ -290,6 +296,8 @@ function createApi(settings) {
         if (typeof body?.path !== 'string' || !path.isAbsolute(body.path) || !ext.test(body.path)) throw new Error('工程路径无效。')
         const source = modelFor(path.dirname(body.path), body.path, settings)
         if (!source.project.nativeRevision || source.project.nativeRevision !== body.nativeRevision) throw new Error('工程已变化或子图不完整，请重新解析。')
+        // 原生检查依赖 KiCad CLI。准备过程可下载到用户目录，不改系统安装，也不会阻塞插件初始化。
+        await ensureKicadRuntime()
         let result
         if (kind === 'erc') {
           try {
@@ -717,6 +725,10 @@ export function apply(ctx, config) {
   const settings = settingsOf(config)
   const logger = loggerOf(ctx)
   const disposers = []
+  // 启用插件时后台准备 KiCad CLI。已有系统或缓存运行时会立即返回，缺失时不阻塞宿主启动。
+  void ensureKicadRuntime().then((status) => {
+    if (status.status === 'failed' || status.status === 'unsupported') logger.warn('KiCad CLI 未能自动准备：' + status.message)
+  }).catch((error) => logger.warn('KiCad CLI 准备异常：' + String(error?.message || error)))
   const registerTool = (item) => {
     // 工具定义里 run 返回真正的处理函数；宿主只接受 (args, runCtx) 形态。
     const run = async (args, runCtx) => {
@@ -734,6 +746,7 @@ export function apply(ctx, config) {
       '/pcb/api/ping': 'ping',
       '/pcb/api/ping.js': 'pingjs',
       '/pcb/api/kicad-runtime': 'kicad-runtime',
+      '/pcb/api/kicad-runtime-prepare': 'kicad-runtime-prepare',
       '/pcb/api/projects': 'projects',
       '/pcb/api/project': 'project',
       '/pcb/api/route-copy': 'route-copy',

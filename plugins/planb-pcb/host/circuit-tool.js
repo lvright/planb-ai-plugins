@@ -17,7 +17,7 @@ import { parseKicadPcb } from './kicad-pcb.js'
 import { exportFabrication, fabDeliverables } from './fab-export.js'
 import { canAutoRoute, cleanGeneratedRouting, hasLocalRouter, measureRouting, routeProject } from './freerouting.js'
 import { getPart, importParts, footprintFromPackage } from './parts.js'
-import { ensureCopperLayers } from './layer-stackup.js'
+import { ensureCopperLayers, writePhysicalStackup } from './layer-stackup.js'
 import { runNativeDrc } from './native-drc.js'
 import { inspectProject, strictField } from './acceptance.js'
 import { prepareGeneratedLibraries } from './generated-libraries.js'
@@ -28,6 +28,49 @@ import { alignGeneratedProjectRules } from './project-rules.js'
 import { checksMarkdown } from './report.js'
 
 const OUTPUT_ROOT = 'pcb'
+
+function pcbNodeEnd(text, start) {
+  let depth = 0
+  let quoted = false
+  let escaped = false
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    if (quoted) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') quoted = false
+      continue
+    }
+    if (char === '"') { quoted = true; continue }
+    if (char === '(') depth += 1
+    else if (char === ')' && --depth === 0) return index + 1
+  }
+  return -1
+}
+
+function removeGeneratedPinSilkscreen(pcbText) {
+  // tscircuit 的测试排针会把 pinN 文本逐个放到丝印，密集排针必然触发丝印重叠。
+  // 这些文字不是装配标识，删除后保留焊盘编号和原理图信息，避免把可修复的生成噪声带入制造检查。
+  let text = String(pcbText)
+  const ranges = []
+  const pattern = /\(fp_text user "pin\d+"/g
+  let match
+  while ((match = pattern.exec(text))) {
+    const end = pcbNodeEnd(text, match.index)
+    if (end > match.index) {
+      let start = match.index
+      while (start > 0 && (text[start - 1] === ' ' || text[start - 1] === '\t')) start -= 1
+      if (start > 0 && text[start - 1] === '\n') start -= 1
+      ranges.push([start, end])
+    }
+    pattern.lastIndex = end > match.index ? end : match.index + 1
+  }
+  for (let index = ranges.length - 1; index >= 0; index -= 1) {
+    const [start, end] = ranges[index]
+    text = text.slice(0, start) + text.slice(end)
+  }
+  return text
+}
 
 export const CIRCUIT_DEFINITION = {
   name: 'pcb_circuit_generate',
@@ -389,7 +432,12 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   const requestedLayers = Number(spec.board.layers) || 2
   if (requestedLayers > 10 && requestedLayers <= 32) {
     result.kicad.pcb = ensureCopperLayers(result.kicad.pcb, requestedLayers).text
+    result.kicad.pcb = writePhysicalStackup(result.kicad.pcb, requestedLayers, {
+      boardThicknessMm: Number(spec.board.thicknessMm) > 0 ? Number(spec.board.thicknessMm) : 3.2,
+      er: Number(spec.board.er) > 0 ? Number(spec.board.er) : 4.1,
+    }).text
   }
+  result.kicad.pcb = removeGeneratedPinSilkscreen(result.kicad.pcb)
   const dir = createProjectDirectory(workspace, name)
   const proPath = writeFile(dir, name + '.kicad_pro', result.kicad.pro)
   alignGeneratedProjectRules(proPath, settings)
@@ -421,6 +469,11 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   }
   let generatedLibraries = null
   if (!builtWithCode) generatedLibraries = prepareGeneratedLibraries(pcbPath, schPath)
+  // 格式升级可能重写封装文本，最后再清理自动生成的 pinN 丝印并回读。
+  const cleanedPinSilkscreen = removeGeneratedPinSilkscreen(fs.readFileSync(pcbPath, 'utf8'))
+  if (cleanedPinSilkscreen !== fs.readFileSync(pcbPath, 'utf8')) {
+    fs.writeFileSync(pcbPath, cleanedPinSilkscreen)
+  }
   const readModel = () => loadProjectModel(resolveProjectTarget(dir, proPath), settings)
   model = readModel()
   if (planned?.intent.unused.size && input.nativeDrc !== false && findKicadCli(workspace)) {

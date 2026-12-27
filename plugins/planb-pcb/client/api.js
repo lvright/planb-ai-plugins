@@ -125,6 +125,12 @@ export async function kicadRuntimeInfo(workspace) {
   return data.runtime || null
 }
 
+/** 查询并按需准备用户目录中的 KiCad CLI。不会修改系统 KiCad。 */
+export async function prepareKicadRuntime(force = false) {
+  const data = await request('/kicad-runtime-prepare', { method: 'POST', body: { force: Boolean(force) } })
+  return data.runtime || null
+}
+
 /** 解析单个工程；返回 PcbProjectModel。没有工作区时退回工程所在目录，便于手动输入绝对路径。 */
 export async function project(projectPath, workspace) {
   const target = requireText(projectPath, '缺少工程路径。')
@@ -230,5 +236,5 @@ export async function deleteSimModel(projectPath, workspace, filename) {
   return { models: Array.isArray(data.models) ? data.models : [], bindings: data.bindings || {} }
 }
 
-export const api = { projects, project, kicadRuntimeInfo, routeCopy, pairRoute, quote, simInfo, simulate, importSimModel, deleteSimModel, waitHost, resetHost, describeError }
+export const api = { projects, project, kicadRuntimeInfo, prepareKicadRuntime, routeCopy, pairRoute, quote, simInfo, simulate, importSimModel, deleteSimModel, waitHost, resetHost, describeError }
 export default api

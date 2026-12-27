@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { dcDrop, testNetworks } from '../../client/electrical.js'
+import { parseEngineeringValue, pdnSweep, pdnCapacitors, pdnCsv } from '../../client/pdn.js'
 import { buildSpiceNetlist, ngspiceInfo, parseSiValue, parseSubckts, runSimulation, simulationInfo } from '../../host/simulation.js'
 
 const net = 'VIN'
@@ -59,6 +60,27 @@ function verifySpice() {
 export function verifyElectrical() {
   const a = pad(0, 0), b = pad(10, 0), trace = line(0, 0, 10, 0)
   const simple = board([a, b, trace])
+  const pdnModel = board([
+    a, b, trace,
+    pad(5, 1), { t: 'pad', net: 'GND', layer: 'F.Cu', x: 5, y: 2, ref: 'C1', pin: '2', shape: 'rect', w: 1, h: 1 },
+    { t: 'line', net, layer: 'F.Cu', x1: 5, y1: 0, x2: 5, y2: 1, width: 1 },
+  ])
+  pdnModel.pcb.items[3] = { ...pdnModel.pcb.items[3], ref: 'C1', pin: '1' }
+  pdnModel.pcb.footprints = [{ ref: 'C1', value: '100nF' }]
+  pdnModel.bom = { rows: [{ refs: ['C1'], value: '100nF' }] }
+  near(pdnCapacitors(pdnModel, net)[0].farad, 100e-9)
+  near(parseEngineeringValue(100, 'nF'), 100e-9)
+  near(parseEngineeringValue('1MEGΩ'), 1e6)
+  near(parseEngineeringValue('1mΩ'), 1e-3)
+  const pdn = pdnSweep(pdnModel, { net, currentA: 2, rippleMv: 50, tempC: 20, esrOhm: 0.01, eslNh: 0.5, pathLNh: 1, fStart: 10, fStop: 1e6, points: 24 })
+  assert.equal(pdn.ok, true, pdn.message)
+  assert.equal(pdn.caps.length, 1)
+  assert.equal(pdn.rows.length, 24)
+  assert.match(pdnCsv(pdn), /频率（Hz）/)
+  assert.equal(pdnSweep(pdnModel, { net, currentA: 2, rippleMv: 50, tempC: 20, esrOhm: 0.01, eslNh: 0.5, fStart: 10, fStop: 1e6, points: 24 }).ok, true)
+  const noReturn = structuredClone(pdnModel)
+  noReturn.pcb.items[4] = { ...noReturn.pcb.items[4], net: 'NC' }
+  assert.match(pdnSweep(noReturn, { net, currentA: 2, rippleMv: 50, tempC: 20, esrOhm: 0.01, eslNh: 0.5, platingUm: 20, fStart: 10, fStop: 1e6, points: 24 }).message, /回流网络/)
   assert.equal(testNetworks(simple)[0].pads.length, 2)
   const series = dcDrop(simple, options)
   const r = 17.24 * 10 / 35

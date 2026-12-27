@@ -1,4 +1,4 @@
-# planb-pcb · PCB 工程 0.11.1（本地开发版）
+# planb-pcb · PCB 工程 0.12.0（本地开发版）
 
 把 KiCad 原生工程（`.kicad_pro` / `.kicad_sch` / `.kicad_pcb`）与立创EDA 专业版 `.eprj3` 工程接进 iuniva：工作区里点击这些文件，右侧预览面板
 打开 PCB 工作台，可浏览布局、原理图、3D、层叠、BOM 和网络，还可进行图板核对、检查、报价和电气测试。
@@ -77,6 +77,17 @@ node plugins/planb/planb-pcb/scripts/build-client.mjs
 - 产物：`sim/仿真报告.md`（内部计算文件 `sim/netlist.cir`、`sim/sim-result.raw`、`sim/ngspice.log` 与 `sim/models/` 保留在工程内，不作为交付物）
 - 边界：只做原理图级 SPICE，不做 PCB 走线寄生、SI/PI/EMC、热仿真；IC 需要厂商子电路模型，绑定按引脚顺序映射，不保证与厂商封装引脚定义一致（需人工核对）
 
+## 企业级电气测试边界
+
+电气测试页分为四类。
+
+- **板级直流压降**。按走线、过孔和铜厚计算网络电阻、压降、铜损和分支电流。铺铜二维电流分布、温升和孔壁参数不完整时会拒绝计算。
+- **PDN 阻抗预检**。识别电源网络和去耦电容值，输入 ESR、ESL、路径 ESL、负载电流和允许纹波后做集中参数扫频，可导出 CSV。缺少有效电容值、回流网络、网络连通性或金属化孔孔壁铜厚时会拒绝计算。结果标注为 PI 预检，不能替代 2D/3D 电磁场、VRM 控制环路、封装寄生、热、EMC 或板厂实测。
+- **差分阻抗约束**。根据板文件中的真实叠层厚度、介电常数和铜厚进行几何估算，差分等长与阻抗结果需要板厂压合结构和 TDR 实测确认。
+- **SPICE 电路分析**。支持工作点、瞬态、AC 与 DC 扫描。缺少厂商模型时只覆盖可识别的无源片段，并列出跳过器件。
+
+任何一项缺少必要输入或存在未连通、短路、叠层不完整时均不输出“通过”结论。企业签核仍需完整原理图、器件数据手册、板厂叠层、实验室测试和安全评审。
+
 ## 立创元件库（可选）
 
 器件库放在运行时 `PLANB_HOME` 下（开发环境是 `.planb-dsh-runtime/home/plugins/planb-pcb/data/parts`，
@@ -109,7 +120,9 @@ DSN 规则按 0.25 mm 线宽、0.2 mm 间距、0.8 mm 过孔外径写出。焊�
 | `kicad` | 使用当前板与同名工程规则。需要 KiCad CLI 9 或更新版本，含铺铜时需要 10 或更新版本以重填。通过便携运行时目录、PATH、常见安装目录或 `PLANB_KICAD_CLI` 绝对路径查找。 |
 | `prototype` | 用 `circuit.json` 回算板文件并比对，拒绝导出已改线的旧铜层。未执行原生 DRC。`pcb_circuit_generate` 默认尝试此路径，传 `fabrication=false` 可关闭。 |
 
-KiCad CLI 可通过便携运行时使用，不需要在系统中安装 KiCad。运行时必须是完整目录，包含 `kicad-cli`、动态库和 `share/kicad` 资源，并在目录根放置 `runtime.json`。插件会按当前平台和架构依次查找 `native/kicad/<平台>-<架构>/`、`PLANB_HOME/tools/kicad/<版本>/<平台>-<架构>/`、`PLANB_HOME/cache/kicad/<版本>/<平台>-<架构>/`，最后才查找系统 PATH。使用 `node scripts/prepare-kicad-runtime.mjs` 可为已解包的官方运行时生成清单和 SHA-256。完整目录格式与许可证要求见 `native/kicad/README.md` 和 `THIRD_PARTY_NOTICES.md`。
+KiCad CLI 可通过便携运行时使用，不需要在系统中安装 KiCad。插件启用时会在后台从 KiCad 官方发布页下载当前平台的 10.0.9 运行时，校验官方 SHA-256 后解包到 `PLANB_HOME/tools/kicad/10.0.9/<平台>-<架构>/`，不会修改系统 KiCad。下载和解包期间宿主可以继续打开，原生 ERC 或制造导出会等待同一准备任务完成。检查页会显示准备状态，也可以手动重试。若用户已在系统中安装 KiCad，插件优先使用可执行的系统 CLI。
+
+运行时必须是完整目录，包含 `kicad-cli`、动态库和 `share/kicad` 资源，并在目录根放置 `runtime.json`。插件会按当前平台和架构依次查找 `native/kicad/<平台>-<架构>/`、`PLANB_HOME/tools/kicad/<版本>/<平台>-<架构>/`、`PLANB_HOME/cache/kicad/<版本>/<平台>-<架构>/`，最后才查找系统 PATH。使用 `node scripts/prepare-kicad-runtime.mjs` 可为已解包的官方运行时生成清单和 SHA-256。完整目录格式与许可证要求见 `native/kicad/README.md` 和 `THIRD_PARTY_NOTICES.md`。首次准备需要网络连接，若下载被阻断，页面会明确标记原生检查未执行，不会把内置检查冒充成原生 ERC。
 
 原生导出检查设计规则检查结果，发现错误、关键警告、排除项、未连接或关键规则被禁用时停止。普通警告见 `设计规则检查.json`。物料清单取自板上封装并排除不贴装和禁止加入物料清单的器件，坐标为双面毫米制、绝对原点。原生 `板级模型.step` 仅含裸板，原型板级模型使用简化器件。
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { describeError, nativeCheck, projectSync } from '../api.js'
+import { describeError, kicadRuntimeInfo, nativeCheck, prepareKicadRuntime, projectSync } from '../api.js'
 import { Icon } from '../icons.jsx'
 
 // 状态归工程页持有。切到 PCB 不丢报告，重载同一路径也按新模型和新请求隔离。
@@ -32,6 +32,7 @@ export function NativeChecks({ project, check, onLocate, onApply, saving, blocke
   const error = check.error || saveError
   const report = loading || check.error ? null : check.report
   const missingCli = /未找到 KiCad 命令行工具|没有找到可用的 KiCad 命令行工具/.test(error)
+  const [runtime, setRuntime] = useState(null)
   const builtin = erc && report?.native === false
   const [limit, setLimit] = useState(60)
   const [filter, setFilter] = useState('all')
@@ -40,6 +41,16 @@ export function NativeChecks({ project, check, onLocate, onApply, saving, blocke
     setFilter('all')
     setLimit(60)
     void check.run()
+  }
+  useEffect(() => {
+    let active = true
+    if (!project) return () => { active = false }
+    kicadRuntimeInfo(project.workspace || '').then((value) => { if (active) setRuntime(value) }).catch(() => {})
+    return () => { active = false }
+  }, [project])
+  const prepare = async () => {
+    setSaveError('')
+    try { setRuntime(await prepareKicadRuntime(true)) } catch (e) { setSaveError(describeError(e)) }
   }
   const save = async () => {
     setSaveError('')
@@ -55,6 +66,8 @@ export function NativeChecks({ project, check, onLocate, onApply, saving, blocke
       <button className="fpcb-btn" type="button" onClick={run} disabled={saving || loading}>
         <Icon name={erc ? 'shield' : 'compare'} size={14} />{loading ? '检查中…' : erc ? '运行 ERC' : '预览网络变更'}</button>
       {report && <span className="fpcb-hint">{builtin ? '内置连线检查（原生 ERC 未执行）' : 'KiCad ' + report.version}</span>}
+      {runtime?.install && <span className="fpcb-hint">KiCad CLI：{runtime.install.status === 'ready' ? '已就绪' : runtime.install.status === 'downloading' || runtime.install.status === 'installing' ? '正在准备' : runtime.install.status === 'failed' ? '准备失败' : '待准备'}</span>}
+      {runtime?.install && runtime.install.status !== 'ready' && <button className="fpcb-btn" type="button" onClick={prepare} disabled={saving || loading || runtime.install.status === 'downloading' || runtime.install.status === 'installing'}>准备 KiCad CLI</button>}
       {report && !erc && <button type="button" className="fpcb-btn fpcb-btn--primary" onClick={save}
         disabled={saving || !items.length || report.blockers.length > 0}>
         <Icon name="save" size={14} />{saving ? '正在另存…' : '另存网络副本（' + items.length + '）'}</button>}
@@ -65,7 +78,7 @@ export function NativeChecks({ project, check, onLocate, onApply, saving, blocke
       <div>
         <strong>{missingCli ? erc ? '原生 ERC 未执行' : '网络核对未执行' : '检查失败'}</strong>
         <span>{error}</span>
-        {missingCli && <span>导入对应平台的完整 KiCad 9 便携运行时，或设置环境变量 <code>PLANB_KICAD_CLI</code> 指向可执行文件后重试。</span>}
+        {missingCli && <span>可点击“准备 KiCad CLI”下载经校验的官方运行时到用户目录，也可设置环境变量 <code>PLANB_KICAD_CLI</code> 指向已有可执行文件后重试。</span>}
       </div>
     </div>}
     {builtin && <div role="status" className="fpcb-warning-item fpcb-native-cli-missing">
@@ -73,7 +86,7 @@ export function NativeChecks({ project, check, onLocate, onApply, saving, blocke
       <div>
         <strong>内置连线检查，原生 ERC 未执行</strong>
         <span>{report.note || '当前未找到 KiCad 命令行工具，结果仅覆盖文件可确定的基础检查。'}</span>
-        <span>导入对应平台的完整 KiCad 9 便携运行时，或设置环境变量 <code>PLANB_KICAD_CLI</code> 指向可执行文件，再运行原生 ERC。</span>
+        <span>当前结果不能作为签收依据。准备 KiCad CLI 后重新运行原生 ERC。</span>
       </div>
     </div>}
     {report && erc && <div className="fpcb-panel-tools">
