@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { planCircuitLayout, specToTscircuitCode } from '../../host/tscircuit.js'
+import { measureLayout, planPlacement } from '../../host/layout-planner.js'
 import { ensureCopperLayers, stackupFor } from '../../host/layer-stackup.js'
 
 function placement(spec) {
@@ -29,7 +30,103 @@ function placement(spec) {
   }, 0)
 }
 
+// 固定显示窗，左右接口和八路串阻。只回归布局，不能把此网络样本当作可投板电路。
+function verifyPanelLayout() {
+  const grid = (n, pitch, side) => Array.from({ length: n * 2 }, (_, i) => {
+    const y = (n / 2 - 0.5 - i % n) * pitch
+    return i < n ? [-side, y] : [side, -y]
+  })
+  const part = (name, w, h, pads = [], extra = {}) => {
+    const edge = name.startsWith('J')
+    const type = name.startsWith('R') ? 'resistor' : name.startsWith('C') ? 'capacitor' : edge ? 'connector' : 'chip'
+    const offsets = new Map(pads.map(([x, y], i) => [i + 1, { x, y }]))
+    return {
+      component: { name, type }, w, h, angle: 0, edge, ic: type === 'chip', clearance: edge ? 2.35 : 0,
+      measured: { offsets }, ...extra,
+    }
+  }
+  const usb = part('J1', 10.45, 11.31, [
+    [-4.325, 1.575], [4.325, 1.575], ...[-3.2, -2.4, -1.25, 1.75, 2.4, 3.2].map((x) => [x, 2.125]),
+  ])
+  usb.measured.insertion = { x: 0, y: -5.85 }
+  const input = part('J2', 7.08, 3.2, [[-1.98, 0], [1.98, 0]])
+  const display = part('D1', 15.4, 9.82, grid(6, 2.54, 3.81).map(([x, y]) => [-y, x]), { x: 0, y: -3 })
+  const parts = [
+    usb, input, part('R1', 7.6, 5.32, [], { footprint: '2512' }),
+    part('U1', 5.03, 4.86, [[-1.1375, 0.95], [-1.1375, 0], [-1.1375, -0.95], [1.1375, -0.95], [1.1375, 0.95]]),
+    part('U2', 6.5, 5.75, grid(10, 0.5, 2.225)), part('U3', 5.9, 13.37, grid(10, 1.27, 2.15)), display,
+    ...Array.from({ length: 13 }, (_, i) => part(i < 10 ? 'R' + (i + 2) : 'C' + (i - 9), 2.8, 1.96, [], { footprint: '0603' })),
+  ]
+  const endpoints = (id) => ({ id, ref: id.split('.')[0], pin: Number(id.split('.')[1]) })
+  const connections = [], nets = []
+  const net = (pairs, ground = false) => {
+    const info = { ground }
+    for (const pair of pairs) {
+      const [a, b] = pair.split(' ').map(endpoints)
+      connections.push({ a, b })
+      nets.push(info)
+    }
+  }
+  net(['J2.1 R1.1', 'R1.1 U1.3'])
+  net(['R1.2 J2.2', 'R1.2 U1.4'])
+  net(['U1.1 U2.1'])
+  net(['U1.5 C3.1', 'U2.19 C1.1', 'U3.15 C1.1', 'J1.4 C2.1', 'J1.7 C2.1', 'C2.1 U2.19', 'C2.1 U1.5'])
+  net(['U1.2 C3.2', 'U2.3 C1.2', 'U3.16 C1.2', 'J1.3 C2.2', 'J1.8 C2.2', 'J1.1 C2.2', 'J1.2 C2.2',
+    'C2.2 U2.3', 'C2.2 U1.2', 'R10.2 C2.2', 'R11.2 C2.2'], true)
+  for (const pair of ['U2.13 U3.17', 'U2.14 U3.18', 'U3.14 D1.6', 'U3.13 D1.8', 'U3.12 D1.9', 'J1.5 R10.1', 'J1.6 R11.1']) net([pair])
+  for (const [i, pin] of [11, 7, 4, 2, 1, 10, 5, 3].entries()) {
+    net(['U3.' + (i + 1) + ' R' + (i + 2) + '.1'])
+    net(['R' + (i + 2) + '.2 D1.' + pin])
+  }
+  const limits = { margin: 1, gap: 1.4 }
+  const plan = (board) => planPlacement(parts.map((p) => ({ ...p })), connections, nets, board, limits)
+  const { width, height, layout, metrics } = plan({ width: 65, height: 32 })
+  assert.deepEqual([width, height, layout.size], [65, 32, 20])
+  assert.deepEqual([layout.get(display.component).x, layout.get(display.component).y], [0, -3])
+  const a = layout.get(usb.component), b = layout.get(input.component)
+  assert.ok(Math.abs(a.y + height / 2 - a.h / 2 - limits.margin) < 0.201, '保持实测接口插拔方向')
+  assert.ok(a.x * b.x < 0 && Math.abs(a.x - b.x) > 30, '分开电源与采样接口')
+  assert.ok(Math.abs(metrics.offsetX) < 2 && Math.abs(metrics.offsetY) < 2, '维持整板平衡')
+  assert.ok(metrics.emptyFraction < 0.18, '避免大块空区')
+  assert.ok(metrics.crossings < 120 && metrics.length < 620, '限制飞线交叉与绕行')
+  const auto = plan({})
+  assert.ok(auto.width * auto.height < 1500, '没有板框约束时缩减占板面积')
+  // 机械版固定两端插座和显示窗。旋转使用实测的焊盘方向，不能随试排变化。
+  const rotateSocket = (socket) => {
+    socket.angle = 90
+    for (const [pin, offset] of socket.measured.offsets) socket.measured.offsets.set(pin, { x: -offset.y, y: offset.x })
+  }
+  rotateSocket(usb)
+  rotateSocket(input)
+  Object.assign(usb, { x: 25.7, y: 0 })
+  usb.measured.insertion = { x: 5.85, y: 0 }
+  Object.assign(input, { x: -27.5, y: 0, w: 6.06, h: 2.1 })
+  Object.assign(display, { y: 3, angle: 90, w: 9.82, h: 15.4 })
+  const locked = plan({ width: 65, height: 32 })
+  for (const anchor of [usb, input, display]) {
+    const pos = locked.layout.get(anchor.component)
+    assert.deepEqual([pos.x, pos.y, pos.angle], [anchor.x, anchor.y, 90])
+  }
+  assert.ok(locked.metrics.emptyFraction < 0.2 && Math.abs(locked.metrics.offsetY) < 2, '三件固定时仍应利用下半板')
+  assert.ok(locked.metrics.crossings < 80 && locked.metrics.length < 525, '固定机械位置后仍需比较飞线')
+  assert.ok(locked.metrics.pairedLength < 24, '采样电阻应留在采样放大器附近')
+  for (const sample of [layout, auto.layout, locked.layout]) {
+    const done = []
+    for (const p of sample.values()) {
+      for (const q of done) {
+        const gap = Math.max(limits.gap, p.clearance, q.clearance)
+        assert.ok(Math.abs(p.x - q.x) >= (p.w + q.w) / 2 + gap - 1e-6 ||
+          Math.abs(p.y - q.y) >= (p.h + q.h) / 2 + gap - 1e-6, '优化后仍保留返修空间')
+      }
+      done.push(p)
+    }
+  }
+  const gap = measureLayout([{ x: -4, y: 0, w: 1, h: 6 }, { x: 4, y: 0, w: 1, h: 6 }], 10, 8)
+  assert.equal(gap.empty.area, 56, '最大空白区域也可能位于器件之间')
+}
+
 export function verifyLayout() {
+  verifyPanelLayout()
   const spec = {
     board: { width: 90, height: 60, layers: 4 },
     components: [

@@ -11,15 +11,25 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import https from 'node:https'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { parseKicadPcb } from './kicad-pcb.js'
 import { atom, children, child, nodes, parseSexpr } from './sexpr.js'
 import { checkCopper } from './copper-checks.js'
 import { powerWidthFor } from './dfm-checks.js'
+import { hasProtectedNets, measureRouting, simplifyGeneratedTracks } from './routing-quality.js'
 import { aggregateChecks, loadProjectModel, resolveProjectTarget } from './model.js'
 
+export { measureRouting }
+
 const here = path.dirname(fileURLToPath(import.meta.url))
+const runFile = promisify(execFile)
+
+function routerEnvironment() {
+  const names = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATH', 'LANG', 'LC_ALL']
+  return Object.fromEntries(names.filter((key) => process.env[key]).map((key) => [key, process.env[key]]))
+}
 
 const FREEROUTING_VERSION = '2.6.0'
 const RELEASE_BASE = 'https://github.com/freerouting/freerouting/releases/download/v' + FREEROUTING_VERSION
@@ -80,11 +90,21 @@ function download(url, dest, redirects = 0) {
   })
 }
 
-/** 确保本机有可用的 FreeRouting CLI，返回可执行文件路径。 */
-export async function ensureFreerouting(logger) {
+// 同一缓存目录只允许一个会话准备运行时，防止另一个会话启动刚解压到一半的程序。
+const pendingRouters = new Map()
+
+export function ensureFreerouting(logger) {
+  const root = cacheRoot()
+  if (!pendingRouters.has(root)) {
+    pendingRouters.set(root, prepareRouter(root, logger).finally(() => pendingRouters.delete(root)))
+  }
+  return pendingRouters.get(root)
+}
+
+async function prepareRouter(root, logger) {
   const asset = platformAsset()
   if (!asset) throw new Error('当前平台没有可用的布线组件')
-  const dir = path.join(cacheRoot(), FREEROUTING_VERSION, process.platform + '-' + process.arch)
+  const dir = path.join(root, FREEROUTING_VERSION, process.platform + '-' + process.arch)
   const binary = path.join(dir, process.platform === 'win32' ? 'freerouting-cli.exe' : 'freerouting-cli')
   if (fs.existsSync(binary)) return binary
   fs.mkdirSync(dir, { recursive: true })
@@ -100,7 +120,7 @@ export async function ensureFreerouting(logger) {
       await download(RELEASE_BASE + '/' + asset, archive)
     }
   }
-  execFileSync('tar', ['-xf', archive, '-C', dir], { stdio: 'ignore' })
+  await runFile('tar', ['-xf', archive, '-C', dir], { env: routerEnvironment(), timeout: 60000, windowsHide: true })
   if (!fs.existsSync(binary)) throw new Error('布线组件解压后未找到可执行文件')
   fs.chmodSync(binary, 0o755)
   return binary
@@ -578,19 +598,19 @@ export function verifyBoardModel(model, state = connectivity(model)) {
     }
   }
   let minWidth = Infinity
-  let shortSegments = 0
+  const quality = measureRouting(model)
   for (const item of model.pcb.items) {
     if (item.net && (item.t === 'line' || item.t === 'arc')) minWidth = Math.min(minWidth, item.width)
-    if (item.net && item.t === 'line' && Math.hypot(item.x2 - item.x1, item.y2 - item.y1) < item.width) shortSegments++
   }
   const findings = model.checks?.items || []
   return {
+    ...quality,
     openPins, openNets, openPinsDetail,
     errors: findings.filter((i) => i.level === 'error' && i.rule !== 'net-open').length,
     viaPad: findings.filter((i) => ['via-pad-solder-wicking', 'via-in-pad'].includes(i.rule)).length,
-    copperWarnings: findings.filter((i) => i.level === 'warn' && ['power-trace-width', 'trace-pad-solder-clearance'].includes(i.rule)).length,
-    fragmented: findings.some((i) => i.id === 'layout-routing-complexity'),
-    shortSegments,
+    copperWarnings: findings.filter((i) => i.level === 'warn' && (i.id === 'thin-track' ||
+      ['power-trace-width', 'trace-pad-solder-clearance', 'module-copper-under-body'].includes(i.rule))).length,
+    fragmented: quality.fragmented || findings.some((i) => i.id === 'layout-routing-complexity'),
     segments: model.board.stats.segments,
     vias: model.board.stats.vias,
     totalLength: model.board.stats.trackLengthMm,
@@ -629,7 +649,8 @@ export function reviewReplacement(model, applied, before = connectivity(model)) 
 }
 
 function scoreRouting(checked) {
-  return checked.vias * 5 + checked.totalLength * 0.5 + checked.segments + checked.shortSegments * 2
+  return checked.vias * 5 + checked.totalLength * 0.5 + checked.segments + checked.shortSegments * 2 +
+    (checked.oblique || 0) + (checked.detourMm || 0) + (checked.excessiveVias || 0) * 8
 }
 
 // 连通性与工艺问题逐项排序，不能让长板减少的线长抵消一个未接引脚。
@@ -637,6 +658,51 @@ export function compareRouting(a, b) {
   return a.errors - b.errors || a.openPins - b.openPins || a.openNets.length - b.openNets.length ||
     a.viaPad - b.viaPad || a.copperWarnings - b.copperWarnings || Number(a.fragmented) - Number(b.fragmented) ||
     scoreRouting(a) - scoreRouting(b)
+}
+
+// 自动重布只能用于没有既定等长、差分、铺铜或特殊孔约束的新板。显式重布仍单独检查源文件。
+export function canAutoRoute(model) {
+  if (!model?.project?.boardFile || !model.checks?.coverage?.complete || !model.pcb?.items ||
+      model.project.warnings?.some((w) => /^PCB .*跳过|^PCB net：网络记录重复/.test(w)) ||
+      hasProtectedNets(model) || fs.existsSync(model.project.boardFile.replace(/\.kicad_pcb$/i, '.kicad_dru'))) return false
+  return !model.pcb.items.some((item) => {
+    if (item.t === 'pad') return item.plated !== false && !item.net?.trim()
+    if (item.t === 'via') return item.viaType !== 'through' || !item.net?.trim()
+    if (item.t === 'zone') return true
+    if (!item.layer?.endsWith('.Cu')) return false
+    return item.t !== 'line' || !item.net?.trim()
+  })
+}
+
+function simplifiedCandidate(model, pcbText, source, state, before) {
+  const routing = simplifyGeneratedTracks(model, powerWidthFor)
+  if (!routing) return null
+  try {
+    const applied = applyRouting(pcbText, routing, {}, source)
+    const checked = reviewReplacement(model, applied, state)
+    if (checked.viaPad > before.viaPad || checked.copperWarnings > before.copperWarnings ||
+        checked.totalLength > before.totalLength + 0.001 || compareRouting(checked, before) >= 0) return null
+    return { applied, checked }
+  } catch {
+    // 接在走线中段的焊盘或分支可能不在端点图中。回读发现断线或间距违规时整批放弃。
+    return null
+  }
+}
+
+// 仅供本次生成的新板使用。保持原始文件不动，调用方写入选定方案后还需重新验收。
+export function cleanGeneratedRouting(model) {
+  if (!canAutoRoute(model) || !model.board.stats.segments) return null
+  const pcbText = assertBoard(model.project.boardFile, model.project.boardRevision)
+  let source
+  try {
+    source = routingSource(pcbText)
+  } catch {
+    return null
+  }
+  const state = connectivity(model)
+  const before = verifyBoardModel(model, state)
+  const result = simplifiedCandidate(model, pcbText, source, state, before)
+  return result ? { text: result.applied.text, checked: result.checked, before } : null
 }
 
 export async function routeProject(input) {
@@ -675,17 +741,24 @@ export async function routeProject(input) {
     if (index && !input.compare) {
       const first = runs[0]
       if (first.durationMs >= 300000 || (first.ok && !first.checked.openPins && !first.checked.viaPad &&
-        !first.checked.copperWarnings && !first.checked.fragmented)) break
+        !first.checked.copperWarnings && !first.checked.fragmented && !first.checked.needsOptimization)) break
     }
     const strategy = strategies[index]
     const sesPath = path.join(routingDir, name + '-s' + (index + 1) + '.ses')
     const started = Date.now()
-    const run = spawnSync(binary, ['-de', dsnPath, '-do', sesPath, '-l', 'en',
-      '--router.autorouter.max_passes=' + strategy.passes, '--router.fanout.enabled=' + strategy.fanout,
-      '--router.optimizer.item_selection_strategy=' + (strategy.fanout ? 'prioritized' : 'sequential')],
-    { encoding: 'utf8', timeout: 300000, maxBuffer: 32 * 1024 * 1024 })
+    // 多轮优化可能持续数分钟，等待期间仍允许宿主响应预览、检查和其他会话。
+    try {
+      await runFile(binary, ['-de', dsnPath, '-do', sesPath, '-l', 'en',
+        '--router.autorouter.max_passes=' + strategy.passes, '--router.fanout.enabled=' + strategy.fanout,
+        '--router.optimizer.item_selection_strategy=' + (strategy.fanout ? 'prioritized' : 'sequential')],
+      { cwd: routingDir, env: routerEnvironment(), timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true })
+    } catch (error) {
+      runs.push({ passes: strategy.passes, ok: false, durationMs: Date.now() - started,
+        error: error.killed ? '布线器运行超时' : '布线器未正常完成，请检查运行时。', score: Infinity })
+      continue
+    }
     const durationMs = Date.now() - started
-    if (run.status !== 0 || !fs.lstatSync(sesPath, { throwIfNoEntry: false })?.isFile()) {
+    if (!fs.lstatSync(sesPath, { throwIfNoEntry: false })?.isFile()) {
       runs.push({ passes: strategy.passes, ok: false, durationMs, error: '布线器没有产出结果', score: Infinity })
       continue
     }
@@ -697,9 +770,15 @@ export async function routeProject(input) {
       parsed.vias = parsed.vias.filter((via) => !dummyNet(via.netName))
       const clip = clipRoutingToBoard(parsed, input.model.board.bbox)
       const routing = clip.routing
-      const applied = applyRouting(pcbText, routing, { map: dsn.netMap }, source)
-      const checked = reviewReplacement(input.model, applied, before)
-      runs.push({ passes: strategy.passes, ok: true, durationMs, applied, checked, sesPath, clip, score: scoreRouting(checked) })
+      let applied = applyRouting(pcbText, routing, { map: dsn.netMap }, source)
+      let checked = reviewReplacement(input.model, applied, before)
+      const candidate = { ...input.model, ...parseKicadPcb(applied.text) }
+      const simplified = canAutoRoute(candidate) && simplifiedCandidate(candidate, pcbText, source, connectivity(candidate), checked)
+      if (simplified) {
+        applied = simplified.applied
+        checked = simplified.checked
+      }
+      runs.push({ passes: strategy.passes, ok: true, durationMs, applied, checked, simplified: Boolean(simplified), sesPath, clip, score: scoreRouting(checked) })
     } catch (error) {
       runs.push({ passes: strategy.passes, ok: false, durationMs, error: error.message, score: Infinity })
     }
@@ -725,9 +804,14 @@ export async function routeProject(input) {
     keepExisting ? '- 保留原布线，候选方案未改善综合结果。' : '- 已采用 ' + best.passes + ' 轮优化的布线方案。',
     '- 走线 ' + baseline.segments + ' → ' + final.segments + ' 段，过孔 ' + baseline.vias + ' → ' + final.vias + ' 个，过孔贴盘 ' + baseline.viaPad + ' → ' + final.viaPad + ' 处。',
     '- 走线总长 ' + final.totalLength + ' mm，最小线宽 ' + final.minWidth + ' mm，短于线宽的线段 ' + final.shortSegments + ' 段。',
+    '- 非水平、垂直或 45° 的直线段 ' + baseline.oblique + ' → ' + final.oblique + ' 段。疑似绕行的两端网络 ' + baseline.detours + ' → ' + final.detours + ' 个，使用至少 4 个过孔的两端网络 ' + final.excessiveVias + ' 个。',
     '- 连接检查发现 ' + final.openPins + ' 个未连通引脚，涉及 ' + final.openNets.length + ' 个网络。',
-    '- 电源线宽和走线距焊盘过近警告合计 ' + final.copperWarnings + ' 项，其他检查错误 ' + final.errors + ' 项。',
+    '- 线宽、走线到焊盘净距与射频模组下方走线警告合计 ' + final.copperWarnings + ' 项，其他检查错误 ' + final.errors + ' 项。',
   ]
+  if (final.detours) {
+    reportLines.push('- 以下两端网络的线长超过焊盘中心距两倍且多出 8 mm 以上。请结合障碍物和等长要求复核。')
+    for (const row of final.worstDetours) reportLines.push('- ' + row.net + ' 走线 ' + row.lengthMm + ' mm，焊盘中心距 ' + row.directMm + ' mm，' + row.viaCount + ' 个过孔。')
+  }
   if (blocked) {
     reportLines.push('- 仍存在错误或未连接引脚，禁止投板。请修复后重新检查。')
     for (const issue of input.model.checks.items) {
@@ -737,12 +821,13 @@ export async function routeProject(input) {
   if (!keepExisting && (best.clip.clippedWires || best.clip.droppedVias)) {
     reportLines.push('- 裁剪越界走线 ' + best.clip.clippedWires + ' 段，丢弃板外过孔 ' + best.clip.droppedVias + ' 个。')
   }
+  if (!keepExisting && best.simplified) reportLines.push('- 已在原始布线结果上整理走线与线宽，经回读复核未拆分原有连接。')
   if (final.openPinsDetail.length) {
     reportLines.push('', '## 未连通引脚', '', '| 网络 | 器件.引脚 | 层 | 坐标 |', '| --- | --- | --- | --- |')
     for (const pin of final.openPinsDetail) reportLines.push('| ' + pin.net + ' | ' + pin.ref + '.' + pin.pin + ' | ' + pin.layer + ' | ' + pin.x + ', ' + pin.y + ' |')
   }
   if (runs.length > 1 || keepExisting) {
-    reportLines.push('', '## 候选方案对比', '', '先复核连接、焊盘间距、电源线宽和碎段告警，再按过孔、线长和线段数量择优。')
+    reportLines.push('', '## 候选方案对比', '', '先复核连接、焊盘间距、电源线宽和碎段告警，再比较过孔、绕行、线长和折线数量。')
     reportLines.push('', '| 优化轮数 | 未连引脚 | 过孔贴盘 | 线段 | 过孔 | 总长 mm | 结果 |', '| --- | --- | --- | --- | --- | --- | --- |')
     for (const item of runs) {
       if (!item.ok) { reportLines.push('| ' + item.passes + ' | - | - | - | - | - | 失败 |'); continue }

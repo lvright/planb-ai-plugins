@@ -6,6 +6,8 @@ const symbolFile = '工程符号.kicad_sym'
 const footprintDir = '工程封装.pretty'
 const symbolName = 'iUniva'
 const footprintName = 'tscircuit'
+// 同一代原理图和独立符号库使用不同的格式版本。沿用原理图日期会让原生检查拒绝整库。
+const symbolVersions = new Map([[20250114, 20241209], [20260306, 20251024]])
 const maxModules = 512
 const maxSymbolBytes = 8 * 1024 * 1024
 const maxModuleBytes = 2 * 1024 * 1024
@@ -97,6 +99,8 @@ function source(file, expected) {
 }
 
 function symbolLibrary(sch) {
+  const version = symbolVersions.get(sch.version)
+  if (!version) throw new Error('尚未确认原理图格式 ' + sch.version + ' 对应的符号库版本，请检查生成器和原生工具版本。')
   const definitions = children(child(sch.root, 'lib_symbols'), 'symbol')
   const names = new Map(), used = new Set(), library = [], edits = []
   for (const def of definitions) {
@@ -115,7 +119,7 @@ function symbolLibrary(sch) {
     if (!names.has(id)) throw new Error('原理图内未找到符号定义。' + id)
     edits.push(sch.replace(lib, names.get(id)))
   }
-  const data = '(kicad_symbol_lib\n\t(version ' + sch.version + ')\n\t(generator "iUniva")\n' + library.join('\n') + '\n)\n'
+  const data = '(kicad_symbol_lib\n\t(version ' + version + ')\n\t(generator "iUniva")\n' + library.join('\n') + '\n)\n'
   return { data, schematic: sch.rewrite(sch.root, edits) + '\n', count: library.length }
 }
 

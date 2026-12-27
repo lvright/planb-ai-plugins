@@ -17,7 +17,7 @@ const OUTPUT_ROOT = 'pcb'
 
 export const GENERATE_DEFINITION = {
   name: 'pcb_project_generate',
-  description: '生成可预览的 PCB 工程骨架：按参数写出 KiCad 工程（板框、铜层数、板厚、占位器件、安装孔、分区框图、网络），产物写到工作区 pcb/<名字>/。文件点击后可在右侧预览 PCB 布局、原理图、层叠、BOM、网络、检查与报价。生成的是骨架（占位封装、未布线、原理图未连网络），正式设计需在 EDA 工具里补全。用户要求生成 PCB / 画原理图 / 建工程 / 出板框时优先用本工具，不要只给图片或 DXF 示意图。',
+  description: '生成可预览的 PCB 工程骨架：按参数写出 KiCad 工程（板框、铜层数、板厚、占位器件、安装孔、分区框图、网络），产物写到工作区 pcb/<名字>/。文件点击后可在右侧预览 PCB 布局、原理图、层叠、BOM、网络、检查与报价。生成的是骨架（占位封装、未布线、原理图未连网络），正式设计需在 EDA 工具里补全。仅在用户明确要求板框或占位骨架时使用。需要真实连线和自动布局布线时请用 pcb_circuit_generate。',
   parameters: {
     type: 'object',
     properties: {

@@ -46,15 +46,16 @@ function issue(rule, title, detail, nodes, layer, x, y, level = 'error') {
   const refs = [...new Set(nodes.map((n) => n.item.ref).filter(Boolean))]
   const itemIndices = nodes.map((n) => n.index)
   const net = nodes.find((n) => n.net)?.net || ''
-  return { id: rule + '-' + itemIndices.join('-'), rule, title, detail, refs, itemIndices, level, location: { x: mm(x), y: mm(y), layer, net } }
+  const location = Number.isFinite(x) && Number.isFinite(y) ? { x: mm(x), y: mm(y), layer, net } : undefined
+  return { id: rule + '-' + itemIndices.join('-'), rule, title, detail, refs, itemIndices, level, location }
 }
 
 function inspectObject(node, layer, coverage, add) {
   const { item, geometry, net } = node
   const [x, y] = geometry.points[0]
   if (item.plated === false) return
-  if (!net && item.t !== 'zone') {
-    const detail = label(node) + ' 未指定网络，请在原理图中核对连接或确认保留悬空。'
+  if (!net && item.t !== 'zone' && item.t !== 'pad') {
+    const detail = label(node) + ' 未指定网络，请核对铜图元的网络归属。'
     add(issue('copper-unassigned', '铜图元没有网络', detail, [node], layer, item.x ?? x, item.y ?? y, 'warn'))
   }
   if (item.t !== 'via' && !(item.t === 'pad' && item.through)) return
@@ -212,6 +213,8 @@ function findOpens(nodes, layers, airwires, uncertain, add) {
 /** 对已解析的物理铜图元做局部规则检查，不推断原理图的电气意图。 */
 export function checkCopper(model, options = {}, onPad) {
   const source = model?.pcb?.items || []
+  const hasSchematic = Boolean(model?.project?.schematicRoot || model?.schematic?.symbols?.length ||
+    model?.schematicPages?.some((page) => page.schematic?.symbols?.length))
   const layers = layerOrder(model?.board)
   const nodes = [], items = [], airwires = []
   const uncertain = new Set(), skipped = new Set()
@@ -237,8 +240,16 @@ export function checkCopper(model, options = {}, onPad) {
       coverage.truncated = true
       break
     }
-    const net = String(item.net || '')
+    const name = String(item.net || '')
+    const net = name.trim() ? name : ''
     const span = layerSpan(item, layers)
+    // 无网焊盘不产生飞线，需在跳过异形几何之前独立核对。保留悬空也应先在原理图确认并同步网表。
+    if (item.t === 'pad' && item.plated !== false && !net) {
+      const node = { item, index, net }
+      const detail = label(node) + '。请核对引脚连接。仅在手册允许悬空时标记为未连接，再同步 PCB 网络。'
+      const level = hasSchematic ? 'error' : 'warn'
+      add(issue('copper-unassigned', '焊盘未分配网络', detail, [node], item.layer, item.x, item.y, level))
+    }
     const noWidth = (item.t === 'line' || item.t === 'arc') && !(item.width > 0)
     const geometry = !span || noWidth ? null : copperGeometry(item)
     if (!geometry) {

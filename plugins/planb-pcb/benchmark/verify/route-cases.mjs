@@ -10,7 +10,10 @@ import { loadProjectModel, resolveProjectTarget } from '../../host/model.js'
 import { exportFabrication } from '../../host/fab-export.js'
 import { schematicSources } from '../../host/fab-kicad.js'
 import { pairStack } from '../../host/impedance.js'
-import { applyRouting, buildDsn, compareRouting, parseSes, reviewReplacement, routeProject, verifyBoardModel } from '../../host/freerouting.js'
+import {
+  applyRouting, buildDsn, canAutoRoute, cleanGeneratedRouting, compareRouting, measureRouting, parseSes,
+  reviewReplacement, routeProject, verifyBoardModel,
+} from '../../host/freerouting.js'
 
 function transition(x, y, layer, size = 0.6, drill = 0.3) {
   return { x, y, via: { layer, size, drill } }
@@ -242,6 +245,83 @@ function verifyRotatedPads(source) {
   assert.deepEqual(shapes, [horizontal, vertical, vertical, vertical, horizontal, diagonal])
 }
 
+function verifyCleanup(dir, source) {
+  const file = path.join(dir, 'cleanup.kicad_pcb')
+  const load = (text) => {
+    fs.writeFileSync(file, text)
+    return loadProjectModel(resolveProjectTarget(dir, file))
+  }
+  const wire = (netName, points, layer = 'F.Cu') => ({ netName, layer, width: 0.25, points: points.map(([x, y]) => ({ x, y })) })
+  const pair = [
+    wire('USB_P', [[5, 9], [6, 8], [7, 9.2], [11, 5], [31, 5], [37, 9]]),
+    wire('USB_N', [[5, 12], [36, 12]]),
+  ]
+  const paired = applyRouting(source, { wires: pair, vias: [] }).text
+  for (const [a, b] of [['USB_P', 'USB_N'], ['D+', 'D-'], ['USB_DP', 'USB_DM'], ['CANH', 'CANL']]) {
+    const differential = load(paired.replaceAll('USB_P', a).replaceAll('USB_N', b))
+    assert.equal(canAutoRoute(differential), false)
+    assert.equal(cleanGeneratedRouting(differential), null, '不裁减成对信号')
+  }
+  const text = paired.replaceAll('USB_P', 'SDA').replaceAll('USB_N', 'SCL')
+  const model = load(text)
+  assert.equal(canAutoRoute(model), true)
+  for (const item of [{ t: 'zone' }, { t: 'arc', layer: 'F.Cu', net: 'SDA' }, { t: 'via', net: 'SDA', viaType: 'blind' }]) {
+    assert.equal(canAutoRoute({ ...model, pcb: { ...model.pcb, items: [...model.pcb.items, item] } }), false)
+  }
+  const constraints = path.join(dir, 'cleanup.kicad_dru')
+  fs.writeFileSync(constraints, '(version 1)')
+  assert.equal(canAutoRoute(model), false)
+  fs.unlinkSync(constraints)
+  const cleaned = cleanGeneratedRouting(model)
+  assert.ok(cleaned)
+  assert.equal(cleaned.before.segments, 6)
+  assert.equal(cleaned.before.oblique, 3)
+  assert.equal(cleaned.checked.oblique, 0)
+  assert.equal(cleaned.checked.segments, 2)
+  assert.equal(cleaned.checked.openPins + cleaned.checked.errors, 0)
+  assert.ok(cleaned.checked.totalLength < cleaned.before.totalLength)
+  assert.equal(fs.readFileSync(file, 'utf8'), text)
+  assert.equal(cleanGeneratedRouting(load(cleaned.text)), null)
+  assert.equal(cleanGeneratedRouting(load(text.replace('(segment ', '(segment (locked yes) '))), null)
+  assert.equal(cleanGeneratedRouting(load(text.replace('(net 1 "SDA"))\n    (pad "2"', ')\n    (pad "2"'))), null)
+  assert.throws(() => cleanGeneratedRouting(model), /源板已变化/)
+  const hole = '(footprint "Hole" (layer "F.Cu") (at 20 9) (property "Reference" "H1" (at 0 -3) (layer "F.SilkS")) (pad "" np_thru_hole circle (at 0 0) (size 2 2) (drill 2) (layers "*.Cu" "*.Mask")))'
+  const guarded = cleanGeneratedRouting(load(text.trim().slice(0, -1) + hole + ')'))
+  assert.ok(guarded && guarded.checked.segments > 2 && guarded.checked.segments < guarded.before.segments)
+  assert.equal(guarded.checked.openPins + guarded.checked.errors, 0)
+  const power = cleaned.text.replaceAll('SDA', 'VBUS')
+  const widened = cleanGeneratedRouting(load(power))
+  assert.equal(widened.before.copperWarnings, 1)
+  assert.equal(widened.checked.copperWarnings, 0)
+  assert.equal(parseKicadPcb(widened.text).pcb.items.find((i) => i.t === 'line' && i.net === 'VBUS').width, 0.8)
+  const crowded = power.trim().slice(0, -1) + hole.replace('(at 20 9)', '(at 20 10.5)') + ')'
+  assert.equal(cleanGeneratedRouting(load(crowded)), null, '加宽后会违反净距时保留警告和原布线')
+  const via = { netName: 'USB_P', x: 20, y: 9, size: 0.8, drill: 0.4 }
+  const crossed = applyRouting(source, { vias: [via], wires: [
+    wire('USB_P', [[5, 9], [7, 7], [18, 7], [20, 9]]),
+    wire('USB_P', [[20, 9], [22, 7], [35, 7], [37, 9]], 'B.Cu'), pair[1],
+  ] }).text.replaceAll('USB_P', 'SDA').replaceAll('USB_N', 'SCL')
+  const changed = cleanGeneratedRouting(load(crossed))
+  assert.ok(changed)
+  assert.equal(changed.checked.segments, 3)
+  assert.equal(changed.checked.vias, 1)
+  assert.equal(changed.checked.openPins + changed.checked.errors, 0)
+  const pad = (x, y) => ({ t: 'pad', net: 'A', x, y })
+  const track = { t: 'line', net: 'A', width: 0.25, x1: 0, y1: 0, x2: 10, y2: 0 }
+  const items = [pad(0, 0), pad(10, 0), track, { ...track, y1: 1 }, { ...track, y1: 2 }]
+  const quality = (extra) => measureRouting({ pcb: { items: [...items, ...extra] } })
+  assert.equal(quality([]).detours, 1)
+  assert.equal(quality([]).worstDetours[0].net, 'A')
+  assert.equal(quality(Array(4).fill({ t: 'via', net: 'A' })).excessiveVias, 1)
+  for (const extra of [pad(4, 0), { t: 'arc', net: 'A' }, { t: 'zone', net: 'A' }]) assert.equal(quality([extra]).detours, 0)
+  const short = Array.from({ length: 28 }, (_, i) => ({ ...track, x1: i / 10, x2: (i + 1) / 10 }))
+  assert.equal(quality(short).fragmented, true)
+  assert.equal(quality(short).shortSegments, 28)
+  const fanout = Array.from({ length: 80 }, (_, i) => [pad(i + 1, 5), { ...track, x1: i, x2: i + 1 }]).flat()
+  assert.equal(quality(fanout).needsOptimization, false)
+  fs.unlinkSync(file)
+}
+
 function verifyReplacement(model, source) {
   verifyRotatedPads(source)
   const protectedBoard = parseKicadPcb(source.replaceAll('USB_P', 'VBUS').trim().slice(0, -1) +
@@ -376,6 +456,7 @@ export async function verifyPair(routes) {
     fs.writeFileSync(file, source)
     const model = loadProjectModel(resolveProjectTarget(dir, file))
     assert.equal(model.board.copperLayerCount, 4)
+    verifyCleanup(dir, source)
     verifyReplacement(model, source)
     const dsn = buildDsn(model).text
     assert.ok(dsn.includes(' 2 -1000.000 -3000.000)'))

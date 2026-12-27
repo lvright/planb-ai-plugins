@@ -8,6 +8,7 @@ import { parseKicadPcb } from '../../host/kicad-pcb.js'
 import { checkBoardEdges } from '../../host/edge-checks.js'
 import { loadProjectModel, resolveProjectTarget } from '../../host/model.js'
 import { routeCopy } from '../../host/route-copy.js'
+import { routingStatus } from '../../client/util.js'
 
 const layers = ['F.Cu', 'B.Cu', 'In2.Cu', 'In1.Cu'].map((name) => ({ name, kind: 'copper' }))
 const inspect = (items, options) => checkCopper({ board: { layers }, pcb: { items } }, options)
@@ -15,6 +16,55 @@ const line = (net, x1, y1, x2, y2, layer = 'F.Cu') => ({ t: 'line', x1, y1, x2, 
 const pad = (net, x, y, layer = 'F.Cu') => ({ t: 'pad', x, y, w: 1, h: 1, shape: 'circle', ref: 'J' + x, pin: '1', net, layer })
 const via = { t: 'via', x: 5, y: 0, net: 'A', layer: 'via', size: 0.6, drill: 0.3 }
 const rules = (result) => result.items.map((row) => row.rule || row.id)
+
+function verifyUnassignedPads() {
+  const missing = pad('', 2, 3)
+  const mounting = { ...pad('', 8, 3), through: true, plated: false, drill: 0.5 }
+  const synced = pad('unconnected-(J5-Pad1)', 5, 3)
+  const schematic = { symbols: [{ ref: 'J2' }], items: [{ t: 'pin', ref: 'J2', pin: '1', name: 'NC' }] }
+  const board = { layers }
+  const pcb = { items: [missing, mounting, synced] }
+  const inspect = (extras) => checkCopper({ board, pcb, ...extras })
+  assert.equal(inspect({}).items[0].level, 'warn')
+  for (const data of [{ schematic }, { schematicPages: [{ schematic }] }, { project: { schematicRoot: 'main.kicad_sch' } }]) {
+    const checks = inspect(data)
+    assert.deepEqual(checks.airwires, [])
+    assert.deepEqual(rules(checks), ['copper-unassigned'])
+    assert.equal(checks.items[0].level, 'error')
+    assert.match(checks.items[0].detail, /J2\.1/)
+    assert.deepEqual(checks.items[0].location, { x: 2, y: 3, layer: 'F.Cu', net: '' })
+    assert.equal(routingStatus({ pcb, checks }).blocked, true)
+  }
+  const special = inspect({ schematic, pcb: { items: [{ ...missing, customStack: true }] } })
+  assert.deepEqual(rules(special), ['copper-unassigned', 'copper-incomplete'])
+  assert.equal(special.items[0].level, 'error')
+  const ordinary = { board, schematic, pcb: { items: [mounting, synced, pad('A', 12, 3), pad('A', 15, 3)] } }
+  const checks = checkCopper(ordinary)
+  assert.deepEqual(rules(checks), ['net-open'])
+  assert.equal(checks.airwires.length, 1)
+  const model = { ...ordinary, checks: { ...checks, summary: { error: 1 } } }
+  assert.equal(routingStatus(model).blocked, false)
+  assert.equal(routingStatus({ ...model, checks: { ...model.checks, summary: { error: 2 } } }).blocked, true)
+  assert.equal(routingStatus({ ...model, checks: { drc: { parity: 1 } } }).blocked, true)
+  for (const key of ['erc', 'parts', 'nets']) assert.equal(routingStatus(model, { [key]: { loading: true } }).blocked, true)
+  for (const native of [true, false]) {
+    const status = routingStatus(model, { erc: { report: { native, summary: { error: 27, warn: 35 } } } })
+    assert.equal(status.blocked, true)
+    assert.equal(status.view, 'erc')
+    assert.equal(status.ercCount, 62)
+    assert.match(status.text, native ? /ERC 27 错误/ : /内置检查 27 错误/)
+  }
+  assert.equal(routingStatus(model, { erc: { report: { native: true, summary: { error: 0, warn: 2 } } } }).blocked, false)
+  for (const test of [
+    { parts: { report: { pins: [{ ref: 'J1', issue: '网络名不一致' }] } } },
+    { parts: { report: { rows: [{ ref: 'J1', issue: '封装缺失或不一致' }] } } },
+    { nets: { report: { changes: [{ ref: 'J1', from: 'A', to: 'B' }] } } },
+    { nets: { report: { blockers: ['已有铜，不能自动拆网。'] } } },
+  ]) {
+    assert.equal(routingStatus(model, test).blocked, true)
+    assert.equal(routingStatus(model, test).view, 'sync')
+  }
+}
 
 function verifyZones() {
   const outline = '(polygon (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10)))'
@@ -117,6 +167,7 @@ function verifyZoneRouting() {
 }
 
 export function verifyCopper() {
+  verifyUnassignedPads()
   verifyZones()
   verifyZoneRouting()
   const multilayer = parseKicadPcb([

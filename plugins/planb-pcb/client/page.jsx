@@ -12,7 +12,7 @@ import { PcbCanvas } from './render/pcb.jsx'
 import { useRouting } from './render/route.jsx'
 import { SchCanvas } from './render/sch.jsx'
 import { ProjectSync } from './render/project-sync.jsx'
-import { NativeChecks } from './render/native-checks.jsx'
+import { NativeChecks, useProjectCheck } from './render/native-checks.jsx'
 import { SchematicEditor, useSchematicDraft } from './render/schematic-editor.jsx'
 import { Pcb3DCanvas } from './render/pcb3d.jsx'
 import { SimPanel, SimSide } from './sim.jsx'
@@ -30,7 +30,8 @@ import {
   fmtBytes,
   fmtNumber,
   isAbsolutePath,
-  isPathInside
+  isPathInside,
+  routingStatus
 } from './util.js'
 import mockModel from '../benchmark/fixtures/model.mock.json'
 
@@ -198,6 +199,15 @@ export function PcbPage(props) {
   const dirty = route.dirty || schDraft.dirty
   const [syncSaving, setSyncSaving] = useState(false)
   const locked = dirty || route.saving || schDraft.saving || syncSaving
+  const currentModel = modelState === 'ready' ? model : null
+  const project = currentModel?.project
+  const erc = useProjectCheck(project, 'erc')
+  const nets = useProjectCheck(project, 'network-sync')
+  const parts = useProjectCheck(project, 'parts', Boolean(view === 'sync' && !locked && !model?.schematicPages &&
+    project?.boardRevision && project.schematicRevision))
+  const health = useMemo(() => routingStatus(currentModel, { erc, nets, parts }), [currentModel, erc, nets, parts])
+  const canRoute = route.available && !schDraft.dirty && !health.blocked
+  const routeLabel = !route.available ? '只读解析' : health.blocked ? '布线暂停' : '可手动布线'
   const saveSync = async (selection) => {
     if (locked) return
     setSyncSaving(true)
@@ -581,7 +591,8 @@ export function PcbPage(props) {
       : <SchCanvas model={model} />
     if (view === '3d') return <Pcb3DCanvas model={model} layerFocus={layerFocus} onLayerFocus={setLayerFocus} highlightNet={highlightNet} onHighlightNet={setHighlightNet} />
     if (view === 'sim') return <SimPanel model={model} blocked={Boolean(dirty)} key={activePath + ':' + (model.project?.boardRevision || '')} projectPath={activePath} workspace={workspace} />
-    return <PcbCanvas key={activePath} model={model} route={schDraft.dirty ? { ...route, available: false } : route} issue={issue}
+    return <PcbCanvas key={activePath} model={model} route={{ ...route, available: canRoute,
+      blockReason: route.available && health.blocked ? health.text : '' }} issue={issue}
       layerFocus={layerFocus} onLayerFocus={setLayerFocus} onClear={clear} onReturn={review} onReview={review} onHighlightNet={setHighlightNet}
       highlightNet={highlightNet} highlightRefs={highlightRefs} />
   }
@@ -612,7 +623,7 @@ export function PcbPage(props) {
       setLayerFocus(name)
       setView('pcb')
     }} />
-    if (view === 'erc') return <NativeChecks key={activePath} erc project={model.project} blocked={locked} onLocate={(item) => {
+    if (view === 'erc') return <NativeChecks key={activePath} erc check={erc} project={model.project} blocked={locked} onLocate={(item) => {
       const page = Math.max(0, model.schematicPages?.findIndex((entry) => entry.relative === item.file) ?? 0)
       schDraft.choosePage(page)
       setErcMarker({ ...item, page })
@@ -620,8 +631,8 @@ export function PcbPage(props) {
     }} />
     if (view === 'sync') return <>
       {model.project?.boardRevision && model.project?.nativeRevision && <NativeChecks key={'nets-' + activePath}
-        project={model.project} blocked={dirty || route.saving || schDraft.saving} saving={syncSaving} onApply={() => saveSync()} />}
-      {!model.schematicPages && <ProjectSync key={activePath} project={model.project} blocked={dirty || route.saving || schDraft.saving}
+        check={nets} project={model.project} blocked={dirty || route.saving || schDraft.saving} saving={syncSaving} onApply={() => saveSync()} />}
+      {!model.schematicPages && <ProjectSync key={activePath} check={parts} project={model.project} blocked={dirty || route.saving || schDraft.saving}
       saving={syncSaving} onSave={saveSync} onReload={handleReload} onLocate={(row) => {
         setLayerFocus('')
         setHighlightRefs([row.ref])
@@ -651,6 +662,7 @@ export function PcbPage(props) {
   if (modelStats.nets !== undefined) metaItems.push({ icon: 'waypoints', text: fmtNumber(modelStats.nets, 0) + ' 网络' })
   if (modelStats.trackLengthMm !== undefined) metaItems.push({ icon: 'route', text: fmtNumber(modelStats.trackLengthMm, 1) + ' mm 走线' })
   const tabCounts = {
+    erc: health.ercCount,
     stackup: modelBoard && Array.isArray(modelBoard.layers) ? modelBoard.layers.length : 0,
     bom: (model && model.bom && model.bom.totals && model.bom.totals.lines) || 0,
     nets: model && Array.isArray(model.nets) ? model.nets.length : 0,
@@ -659,14 +671,13 @@ export function PcbPage(props) {
   }
   const tabItems = VIEWS.map((item) => ({ ...item, count: tabCounts[item.id] || 0 }))
   const reportMode = view !== 'pcb' && view !== 'sch' && view !== '3d'
-  const checksTone = !model ? 'idle' : (checksSummary.error || 0) > 0 ? 'error' : (checksSummary.warn || 0) > 0 ? 'warn' : 'ok'
-  const checksText = !model
-    ? (modelState === 'loading' ? '解析中' : '等待工程')
-    : (checksSummary.error || 0) > 0
-      ? '检查 ' + fmtNumber(checksSummary.error, 0) + ' 错误'
-      : (checksSummary.warn || 0) > 0
-        ? '检查 ' + fmtNumber(checksSummary.warn, 0) + ' 警告'
-        : '未发现异常'
+  const checksTone = !currentModel ? 'idle' : route.result?.checks ? checksSummary.error ? 'error' : checksSummary.warn ? 'warn' : 'idle' : health.tone
+  const checksText = !currentModel ? modelState === 'loading' ? '解析中' : '等待工程'
+    : route.result?.checks ? '草稿 ' + fmtNumber(checksSummary.error, 0) + ' 错误' : health.text
+  const openStatus = () => {
+    clear()
+    setView(dirty ? 'checks' : health.view)
+  }
 
   return (
     <div className="fpcb-root" onKeyDown={handleKeyDown}>
@@ -677,7 +688,7 @@ export function PcbPage(props) {
             <h1 className="fpcb-name">{fileTitle}</h1>
             {fileChip ? <span className="fpcb-file-chip">{fileChip}</span> : null}
             {mockActive ? <span className="fpcb-tag is-mock">开发预览 mock</span> : null}
-            {model && <span className="fpcb-tag">{dirty ? '草稿未保存' : view === 'sch' ? (model.project?.schematicRevision || schDraft.page?.editable) ? '可编辑' : '只读解析' : route.available ? '可布线' : '只读解析'}</span>}
+            {currentModel && <span className={'fpcb-tag' + (health.blocked ? ' is-blocked' : '')}>{dirty ? '草稿未保存' : view === 'sch' ? (model.project?.schematicRevision || schDraft.page?.editable) ? '可编辑' : '只读解析' : routeLabel}</span>}
           </div>
           <div className="fpcb-head-meta">
             {metaItems.map((item, index) => (
@@ -691,7 +702,7 @@ export function PcbPage(props) {
           </div>
         </div>
         <div className="fpcb-head-side">
-          <button type="button" className={'fpcb-status is-' + checksTone} disabled={!model || syncSaving} onClick={review}>
+          <button type="button" className={'fpcb-status is-' + checksTone} disabled={!currentModel || syncSaving} onClick={openStatus} aria-live="polite">
             <span className="fpcb-status-dot" />
             {checksText}
           </button>
@@ -729,7 +740,7 @@ export function PcbPage(props) {
             </button>
           ))}
         </div>
-        <span className="fpcb-tabs-hint">{view === 'sync' ? '图板核对' : view === 'erc' ? '原生电气检查' : view === 'sim' ? '直流压降估算与 SPICE 分析' : view === 'sch' ? schDraft.page ? model.schematicPages.length + ' 页' : model?.project?.schematicRevision ? '原理图另存副本' : '只读解析' : route.available ? '布线另存副本' : '只读解析'}</span>
+        <span className="fpcb-tabs-hint">{view === 'sync' ? '图板核对' : view === 'erc' ? '原理图电气检查' : view === 'sim' ? '直流压降估算与 SPICE 分析' : view === 'sch' ? schDraft.page ? model.schematicPages.length + ' 页' : model?.project?.schematicRevision ? '原理图另存副本' : '只读解析' : canRoute ? '布线另存副本' : '只读解析'}</span>
       </nav>
       {savedPath && <div role="status" className="fpcb-board-detail">
         <Icon name="check-circle" size={15} />

@@ -63,8 +63,9 @@ export function BoardToolbar({ route, mode, changeMode, airwires, showWires, tog
   ]
   return (
     <div className="fpcb-board-row fpcb-board-tools" role="group" aria-label="PCB 工具">
-      {tools.map(([id, label, title]) => id === 'route' && !route.available ? null : (
-        <button key={id} type="button" className="fpcb-board-tool" aria-label={label} title={title} aria-pressed={mode === id}
+      {tools.map(([id, label, title]) => id === 'route' && !route.available && !route.blockReason ? null : (
+        <button key={id} type="button" className="fpcb-board-tool" aria-label={label}
+          disabled={id === 'route' && !route.available} title={id === 'route' && route.blockReason ? route.blockReason : title} aria-pressed={mode === id}
           onClick={() => changeMode(id)}>
           <Icon name={id} size={15} /><span>{label}</span>
         </button>

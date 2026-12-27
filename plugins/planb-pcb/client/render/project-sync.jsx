@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { describeError, projectSync } from '../api.js'
+import { useState } from 'react'
+import { describeError } from '../api.js'
 import { Icon } from '../icons.jsx'
 
 function DiffTable({ rows, pins, selected, onToggle, saving, onLocate }) {
@@ -31,21 +31,14 @@ function DiffTable({ rows, pins, selected, onToggle, saving, onLocate }) {
   </>
 }
 
-export function ProjectSync({ project, blocked, saving, onSave, onReload, onLocate }) {
-  const [report, setReport] = useState(null)
+export function ProjectSync({ project, check, blocked, saving, onSave, onReload, onLocate }) {
+  const { report } = check
   const [selected, select] = useState([])
   const [direction, setDirection] = useState('toBoard')
-  const [error, setError] = useState('')
+  const [saveError, setError] = useState('')
+  const error = check.error || saveError
   const [search, setSearch] = useState('')
   const available = project.boardRevision && project.schematicRevision
-  useEffect(() => {
-    if (!available || blocked) return
-    let active = true
-    projectSync(project).then((data) => {
-      if (active) setReport(data.report)
-    }).catch((e) => { if (active) setError(describeError(e)) })
-    return () => { active = false }
-  }, [project, available, blocked])
   if (blocked || !available) return <div className="fpcb-empty-panel">
     <Icon name="compare" size={22} /><strong>{blocked ? '当前工程有草稿或正在保存' : '无法核对当前工程'}</strong>
     <span>{blocked ? '请先保存或撤销草稿。' : '请打开包含同名 PCB 与单页原理图的 KiCad 工程。'}</span>

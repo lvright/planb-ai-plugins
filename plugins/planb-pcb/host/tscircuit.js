@@ -10,6 +10,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { pinIntent } from './pin-intent.js'
 import { validateChipPins } from './device-pins.js'
 import { footprintGeometry, planPlacement } from './layout-planner.js'
 
@@ -148,7 +149,8 @@ function isRfModule(component) {
 
 function isConnectorComponent(component) {
   const text = [component?.name, component?.value, component?.type, component?.standard, component?.footprint].filter(Boolean).join(' ')
-  return ['connector', 'pinheader'].includes(TYPE_ALIASES[component.type]) || CONNECTOR_RE.test(text)
+  return ['connector', 'pinheader'].includes(TYPE_ALIASES[component.type]) || /^J\d+$/i.test(component.name) ||
+    /接线端子|连接器/.test(component.manufacturerPartNumber || '') || CONNECTOR_RE.test(text)
 }
 
 function moduleBodySize(component) {
@@ -416,10 +418,10 @@ function basicFootprint(component) {
 }
 
 // 以未布线的封装样本读取端口坐标。等效封装只渲染一次，通用贴片和排针直接按已知尺寸计算。
-export async function planCircuitLayout(spec, rules = {}) {
+export async function planCircuitLayout(spec, rules = {}, validateIntent = false) {
   const circuit = normalizedCircuit(spec)
   const samples = new Map(), names = new Map(), measured = new Map()
-  if (circuit.components.some((p) => coordinate(p.pcbX) == null || coordinate(p.pcbY) == null)) {
+  if (validateIntent || circuit.components.some((p) => coordinate(p.pcbX) == null || coordinate(p.pcbY) == null)) {
     for (const component of circuit.components) {
       const { footprint, passive, pinrow } = basicFootprint(component)
       if (passive || pinrow) continue
@@ -438,14 +440,14 @@ export async function planCircuitLayout(spec, rules = {}) {
     const geometry = footprintGeometry(elements)
     for (const [part, name] of names) measured.set(part, geometry.get(name))
   }
-  return renderCircuit(spec, rules, circuit, measured)
+  return renderCircuit(spec, rules, circuit, measured, validateIntent)
 }
 
 export function specToTscircuitCode(spec, rules = {}) {
   return renderCircuit(spec, rules, normalizedCircuit(spec), new Map()).code
 }
 
-function renderCircuit(spec, rules, circuit, geometry) {
+function renderCircuit(spec, rules, circuit, geometry, validateIntent) {
   const { board, layers, tscLayers, components, connections } = circuit
   // 走线搜索前确定过孔外径，避免布线后增大孔环侵占邻网间距。
   const mm = (value, fallback) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback
@@ -489,9 +491,12 @@ function renderCircuit(spec, rules, circuit, geometry) {
     }
   })
   const nets = connectionNets(connections)
-  const { layout, width, height } = planPlacement(parts, connections, nets, board, {
+  const intent = validateIntent ? pinIntent(parts, connections, nets) : null
+  const { layout, width, height, metrics } = planPlacement(parts, connections, nets, board, {
     margin: Math.max(1, limits.minBoardEdgeClearance),
-    gap: Math.max(spec.compactLayout ? 0.9 : 1.4, clearance * 2 + widthMm, tracePadClearance * 2 + widthMm),
+    // 默认采用紧凑间距，仍由铜距、焊盘距和器件返修空间取最大值。
+    // 只有明确传 compactLayout=false 时才使用较宽的普通间距。
+    gap: Math.max(spec.compactLayout === false ? 1.4 : 0.9, clearance * 2 + widthMm, tracePadClearance * 2 + widthMm),
   })
   const attrs = Object.entries(limits).map(([key, value]) => key + '={' + value + '}').join(' ')
   const lines = ['export default () => (', '  <board width="' + width + 'mm" height="' + height + 'mm"' + ([1, 2, 4, 6, 8, 10].includes(tscLayers) ? ' layers={' + tscLayers + '}' : '') + ' ' + attrs + ' defaultViaTenting="both_sides" isViaInPadAllowed={false} defaultTraceWidth={' + widthMm + '}>']
@@ -513,7 +518,7 @@ function renderCircuit(spec, rules, circuit, geometry) {
     lines.push('    <trace name=' + JSON.stringify(name) + ' from=' + JSON.stringify('.' + from.replace('.', ' > .')) + ' to=' + JSON.stringify('.' + to.replace('.', ' > .')) + thickness + ' />')
   })
   lines.push('  </board>', ')', '')
-  return { code: lines.join('\n'), board: { width, height, layers } }
+  return { code: lines.join('\n'), board: { width, height, layers }, intent, metrics }
 }
 
 function countTypes(circuitJson) {

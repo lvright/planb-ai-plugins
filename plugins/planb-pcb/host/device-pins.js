@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import { parseKicadSchematic } from './kicad-schematic.js'
 
-// 脚序取自具体型号手册。相近料号或同系列其他封装不能套用这一表。
+// 按具体型号手册与标准符号库核对。相近料号或同系列其他封装不能套用这一表。
 const devices = [
+  { name: 'CH32V003F4P6', match: /^CH32V003F4P6$/, footprint: /TSSOP20/,
+    roles: ['PD4', 'PD5', 'PD6', 'PD7', 'PA1', 'PA2', 'VSS', 'PD0', 'VDD', 'PC0', 'PC1', 'PC2', 'PC3', 'PC4', 'PC5', 'PC6', 'PC7', 'PD1', 'PD2', 'PD3'],
+    note: '仅适用 TSSOP-20。请核对 7 脚 VSS 和 9 脚 VDD。' },
   { name: 'TJA1050', match: /^TJA1050(?:T(?:,11[28]|,51[58])?)?$/,
     roles: ['TXD', 'GND', 'VCC', 'RXD', 'VREF', 'CANL', 'CANH', 'S'], footprint: /SOIC8|SO8/ },
   { name: 'AMS1117-5.0', match: /^AMS1117-5\.0$/, roles: ['GND', 'VOUT', 'VIN'], footprint: /SOT223/,

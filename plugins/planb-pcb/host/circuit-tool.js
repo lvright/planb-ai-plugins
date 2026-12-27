@@ -8,11 +8,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { atom, children, parseSexpr } from './sexpr.js'
+import { prepareConnections, syncIsolatedPads, verifyPinIntent } from './pin-intent.js'
+import { nativeNetlist } from './native-erc.js'
 import { alignGeneratedProject } from './generated-parity.js'
 import { planCircuitLayout, buildCircuit } from './tscircuit.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { exportFabrication, fabDeliverables } from './fab-export.js'
-import { routeProject } from './freerouting.js'
+import { canAutoRoute, cleanGeneratedRouting, hasLocalRouter, measureRouting, routeProject } from './freerouting.js'
 import { getPart, importParts, footprintFromPackage } from './parts.js'
 import { ensureCopperLayers } from './layer-stackup.js'
 import { runNativeDrc } from './native-drc.js'
@@ -28,7 +30,7 @@ const OUTPUT_ROOT = 'pcb'
 
 export const CIRCUIT_DEFINITION = {
   name: 'pcb_circuit_generate',
-  description: '从电路描述生成真正连通的 PCB 工程：给器件与连接关系，自动完成器件布局、原理图与 PCB 连线，并写出 KiCad 工程文件（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。生成后回读最终工程，执行原生 ERC、DRC 和图板核对，未通过只留草稿与检查报告，必须修正后复查。要求消除全部问题时传 strict=true，禁止关闭检查或自动标注悬空来绕过。选型前用 pcb_design_knowledge 查芯片与布局规则。器件没给坐标时会按网表关系自动布局（相连器件相邻），用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接提交电路描述代码做更复杂的设计。',
+  description: '从电路描述生成真正连通的 PCB 工程：给器件与连接关系，自动完成器件布局、原理图与 PCB 连线，并写出 KiCad 工程文件（原理图有导线、PCB 有走线），可直接点开右侧预览 PCB/原理图/层叠/BOM/网络/检查/报价。生成后回读最终工程，执行原生 ERC、DRC 和图板核对，未通过只留草稿与检查报告，必须修正后复查。要求消除全部问题时传 strict=true，禁止关闭检查或自动标注悬空来绕过。选型前用 pcb_design_knowledge 查芯片与布局规则。无机械约束时省略板框宽高和器件坐标，自动比较布局与布线。每个物理脚必须有连接或提供明确的留空依据，用户要求“画电路/生成 PCB/做充电器板”时优先用本工具；也可以直接提交电路描述代码做更复杂的设计。',
   parameters: {
     type: 'object',
     properties: {
@@ -56,6 +58,7 @@ export const CIRCUIT_DEFINITION = {
             lcscId: { type: 'string', description: '可选：立创商城料号（如 C25744），用本地器件库的封装/料号信息生成物料清单。' },
             pins: { type: 'array', description: '可选：芯片/连接器引脚名数组（按引脚号顺序），如 ["VIN","GND","EN","FB","SW","VOUT"]；用于 chip 连线。', items: { type: 'string' } },
             pinLabels: { type: 'object', description: '可选：引脚号→引脚名的映射（chip 高级用法），与 pins 二选一。', additionalProperties: { type: 'string' } },
+            noConnect: { type: 'object', description: '仅限已核实允许悬空的引脚。键为物理脚号，值为逐脚留空依据。禁止凭未布线、名称或报错批量推断。', additionalProperties: { type: 'string', minLength: 1 } },
             standard: { type: 'string', description: '连接器标准：usb_c / m2 / jst_sh / jst_gh / jst_zh / jst_ph / jst_xh / jst_vh；type=usb 时自动 usb_c。' },
             manufacturerPartNumber: { type: 'string', description: '可选：芯片厂商料号。' },
           },
@@ -78,8 +81,8 @@ export const CIRCUIT_DEFINITION = {
       allowMissingComponents: { type: 'boolean', description: '默认 false：如果有器件未被创建会直接报错；确认要忽略时才传 true。' },
       allowMissingFootprints: { type: 'boolean', description: '默认 false：如果有器件没有封装/焊盘（无法上板布线）会直接报错；只要原理图时才传 true。' },
       allowConnectionErrors: { type: 'boolean', description: '默认 false：引脚选择器不存在、端口不通或自动布线被跳过时会报错；确认忽略时才传 true。' },
-      compactLayout: { type: 'boolean', description: '减小自动布局的器件间距，按封装和连接就近排列。保留所有已指定的坐标。' },
-      router: { type: 'string', description: '布线方式：内置自动布线（默认）或优化布线（走线更规整；首次使用需联网下载约 23MB 组件）。' },
+      compactLayout: { type: 'boolean', description: '自动布局紧凑模式。密集板默认开启，按封装、铜距和连接就近排列。传 true 可在小板开启，传 false 关闭。保留所有已指定的坐标。' },
+      router: { type: 'string', description: '默认自动清理碎段，必要时用已就绪的本地布线器比较方案。builtin 仅使用内置布线，freerouting 显式调用优化布线，首次可能需联网下载组件。' },
       exportStep: { type: 'boolean', description: '可选：额外导出板级 STEP（CAD/结构用，简化几何，和预览 3D 页签不同）；默认不导出。' },
       strict: strictField,
       fabrication: { type: 'boolean', description: '通过验收后导出原生制造文件，默认开启。关闭仅跳过制造导出。' },
@@ -270,7 +273,9 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   const spec = {
     board: { width: board.width, height: board.height, layers: Number(board.layers) || 2 },
     components: components.map((component) => ({ ...component })),
-    compactLayout: input.compactLayout === true,
+    // 小型三器件样板保留原有布线基线，密集板默认启用紧凑布局。
+    // 用户显式传 false 时始终关闭，显式传 true 时即使小板也开启。
+    compactLayout: input.compactLayout === true || (input.compactLayout === undefined && components.length >= 8),
     connections,
   }
   // 带 lcscId 的器件：本地库优先，缺失时尝试联网导入；用库里的封装补全 footprint，并准备 BOM 料号表。
@@ -315,7 +320,7 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
       throw new Error('连接器 ' + ref + ' 没有声明引脚。请为连接器补充引脚名称（例如 VBUS、GND、CC1、CC2），再用 ' + ref + '.VBUS 这类名字连线。')
     }
   }
-  const planned = typeof input.code === 'string' && input.code.trim() ? null : await planCircuitLayout(spec, settings)
+  const planned = typeof input.code === 'string' && input.code.trim() ? null : await planCircuitLayout(spec, settings, true)
   const code = planned?.code ?? input.code
   if (planned) Object.assign(spec.board, planned.board)
   const name = safeName(input.name, '电路板')
@@ -348,6 +353,7 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   if (!builtWithCode) {
     const aligned = fillGeneratedFootprints(result.kicad)
     Object.assign(result.kicad, alignGeneratedProject(aligned, result.kicad.pcb))
+    result.kicad.sch = prepareConnections(result.kicad, planned.intent)
   }
   assertGeneratedParity(result.kicad.sch, result.kicad.pcb)
   const requestedLayers = Number(spec.board.layers) || 2
@@ -364,6 +370,10 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
     ...input,
     notes: input.notes,
   }))
+  if (planned?.intent.unused.size) {
+    const notes = [...planned.intent.unused].map(([pin, reason]) => '- ' + pin + ' · ' + reason)
+    fs.appendFileSync(readmePath, ['', '## 设计中明确留空的引脚', '', ...notes, ''].join('\n'))
+  }
   let lcscBomPath = null
   if (lcscParts.size) {
     const rows = [['位号', '立创料号', '名称', '封装', '品牌', '单价（元）', '库存']]
@@ -383,18 +393,36 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   if (!builtWithCode) generatedLibraries = prepareGeneratedLibraries(pcbPath, schPath)
   const readModel = () => loadProjectModel(resolveProjectTarget(dir, proPath), settings)
   model = readModel()
+  if (planned?.intent.unused.size && input.nativeDrc !== false && findKicadCli(workspace)) {
+    const list = await nativeNetlist({ ...model.project, workspace })
+    const updated = syncIsolatedPads(fs.readFileSync(pcbPath, 'utf8'), planned.intent.unused, list)
+    fs.writeFileSync(pcbPath, updated)
+    model = readModel()
+  }
   let routing = null
-  let routingError = ''
-  if (String(input.router || '').toLowerCase() === 'freerouting') {
-    try {
-      routing = await routeProject({ projectDir: dir, model, passes: input.routePasses, logger: runCtx && runCtx.logger })
-      // 布线回灌后重新解析，让摘要里的走线/检查数据反映最终结果。
-      model = readModel()
-    } catch (error) {
-      routingError = error && error.message ? error.message : String(error)
-      reasons.push('指定的优化布线未完成。' + routingError)
+  let routingNote = ''
+  const originalStats = model.board?.stats
+  const mode = String(input.router || 'auto').toLowerCase()
+  if (planned && model.board && !model.pcb.pins.some((p) => !p.net)) {
+    const cleaned = cleanGeneratedRouting(model)
+    if (cleaned) {
+      fs.writeFileSync(pcbPath, cleaned.text)
       model = readModel()
     }
+  }
+  const needsRoute = planned && mode === 'auto' && model.board && canAutoRoute(model) && hasLocalRouter() &&
+    !model.pcb.pins.some((p) => !p.net) && (measureRouting(model).needsOptimization ||
+      model.checks.airwires.length || model.checks.items.some((i) => ['via-in-pad', 'via-pad-solder-wicking',
+        'power-trace-width', 'trace-pad-solder-clearance', 'copper-clearance', 'copper-short'].includes(i.rule)))
+  if (mode === 'freerouting' || needsRoute) {
+    try {
+      routing = await routeProject({ projectDir: dir, model, passes: input.routePasses || (needsRoute ? 5 : 10),
+        compare: Boolean(needsRoute), logger: runCtx?.logger })
+    } catch (error) {
+      routingNote = '优化布线未完成。' + error.message
+      if (mode === 'freerouting') reasons.push(routingNote)
+    }
+    model = readModel()
   }
   let planeSynthesis = null
   let beforePlaneText = null
@@ -428,6 +456,9 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   if (!builtWithCode && (!box || Math.abs(box.w - spec.board.width) > 0.05 || Math.abs(box.h - spec.board.height) > 0.05 ||
     model.board.copperLayerCount !== spec.board.layers)) reasons.push('回读的板框或铜层数与输入不一致')
   if (!model.pcb.pins.some((pin) => pin.net)) reasons.push('未发现有效联网焊盘')
+  if (planned) {
+    try { verifyPinIntent(planned.intent, model.pcb, true) } catch (error) { reasons.push(error.message) }
+  }
   const strict = settings.strict === true || input.strict === true
   if (strict && result.warnings.length) reasons.push('生成器报告 ' + result.warnings.length + ' 项警告，需先排查')
   const acceptance = await inspectProject(model, { workspace, dir, strict, enabled: input.nativeDrc !== false, reasons })
@@ -446,11 +477,18 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
     '- 原生 DRC ' + (checks.drc ? '错误 ' + checks.drc.errors + ' 项，警告 ' + checks.drc.warnings + ' 项，未连接 ' + checks.drc.unconnected + ' 处，图板差异 ' + checks.drc.parity + ' 处' : '未完成'),
     '- 文件检查合计 ' + checks.summary.error + ' 项错误，' + checks.summary.warn + ' 项警告',
   ]
-  if (routing) summary.push('- 优化布线共 ' + routing.vias + ' 个过孔')
+  if (originalStats && model.board && originalStats !== model.board.stats) {
+    const final = model.board.stats
+    if (originalStats.segments !== final.segments || originalStats.vias !== final.vias) {
+      summary.push('- 优化前后走线 ' + originalStats.segments + ' → ' + final.segments + ' 段，过孔 ' + originalStats.vias +
+        ' → ' + final.vias + ' 个，线长 ' + originalStats.trackLengthMm + ' → ' + final.trackLengthMm + ' mm')
+    }
+  }
+  if (routingNote) summary.push('- ' + routingNote)
   if (planeSynthesis?.applied) summary.push('- 已重填内电层 ' + planeSynthesis.added.map((zone) => zone.layer + ' ' + zone.net).join('、'))
   if (planeSynthesis?.rejected || planeSynthesis?.error) summary.push('- ' + (planeSynthesis.rejected || planeSynthesis.error))
   const report = deliverable(reportPath, '设计检查报告')
-  const resultMeta = { ...acceptance, ...checks.summary, erc: checks.erc, drc: checks.drc, boardPath: pcbPath }
+  const resultMeta = { ...acceptance, ...checks.summary, erc: checks.erc, drc: checks.drc, boardPath: pcbPath, layout: checks.layout, placement: planned?.metrics }
   if (!acceptance.accepted) {
     const problems = checks.items.filter((i) => i.level !== 'info').slice(0, 6).map((i) => '- ' + i.title + '。' + i.detail)
     const output = ['## 验收未通过，已保留排查草稿', ...summary, '', ...acceptance.blockers.map((text) => '- ' + text),

@@ -29,6 +29,43 @@ export function fmtNumber(value, digits = 0) {
   }
 }
 
+// 布线许可只取源板和当前工程的核对结果。草稿本身有冲突时仍要允许撤销和修改。
+export function routingStatus(model, { erc = {}, nets = {}, parts = {} } = {}) {
+  const checks = model?.checks || {}
+  const issues = checks.items || []
+  const summary = checks.summary || {}
+  const electrical = erc.report?.summary || checks.erc
+  const builtin = (erc.report || checks.erc)?.native === false
+  const ercTitle = builtin ? '内置检查' : 'ERC'
+  const ercCount = (electrical?.error || 0) + (electrical?.warn || 0)
+  const status = (view, text, tone, blocked = false) => ({ view, text, tone, blocked, ercCount })
+  if (erc.loading) return status('erc', '电气检查中', 'idle', true)
+  if (parts.loading || nets.loading) return status('sync', '图板核对中', 'idle', true)
+  if (erc.error) return status('erc', 'ERC 未完成', 'warn', true)
+  if (electrical?.error) return status('erc', ercTitle + ' ' + fmtNumber(electrical.error) + ' 错误', 'error', true)
+  const unassigned = (model?.pcb?.items || []).filter((item) =>
+    item.t === 'pad' && item.plated !== false && !String(item.net || '').trim()).length
+  if (unassigned) return status('checks', fmtNumber(unassigned) + ' 个焊盘无网络', 'error', true)
+  if (checks.drc?.parity || issues.some((row) => row.rule === 'kicad-drc:schematic_parity')) {
+    return status('checks', '图板不一致', 'error', true)
+  }
+  if (nets.report?.changes?.length || nets.report?.blockers?.length || parts.report?.pins?.length ||
+      parts.report?.rows?.some((row) => row.issue || row.editable)) {
+    return status('sync', '图板待核对', 'error', true)
+  }
+  if (summary.error) {
+    const opens = issues.filter((row) => row.level === 'error' &&
+      (row.rule === 'net-open' || row.rule === 'kicad-drc:unconnected_items')).length
+    return status('checks', '检查 ' + fmtNumber(summary.error) + ' 错误', 'error', opens !== summary.error)
+  }
+  if (parts.error || nets.error) return status('sync', '图板核对未完成', 'warn')
+  if (electrical?.warn) return status('erc', ercTitle + ' ' + fmtNumber(electrical.warn) + ' 警告', 'warn')
+  if (summary.warn) return status('checks', '检查 ' + fmtNumber(summary.warn) + ' 警告', 'warn')
+  if (builtin) return status('erc', '原生 ERC 未执行', 'warn')
+  if (model?.project?.nativeRevision && !electrical) return status('erc', 'ERC 待检查', 'idle')
+  return status('checks', '源文件检查 0 错误', 'ok')
+}
+
 export function fmtMm(value, digits = 2) {
   const n = Number(value)
   if (!Number.isFinite(n)) return '—'

@@ -1,28 +1,49 @@
-import { useState } from 'react'
-import { describeError, nativeCheck } from '../api.js'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { describeError, nativeCheck, projectSync } from '../api.js'
 import { Icon } from '../icons.jsx'
 
-export function NativeChecks({ project, onLocate, onApply, saving, blocked, erc = false }) {
-  const [report, setReport] = useState(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+// 状态归工程页持有。切到 PCB 不丢报告，重载同一路径也按新模型和新请求隔离。
+export function useProjectCheck(project, kind, auto = false) {
+  const [state, setState] = useState(null)
+  const current = project && state?.project === project ? state : null
+  const run = useCallback(async () => {
+    if (!project) return
+    const request = {}
+    setState((prev) => ({ project, request, loading: true, report: prev?.project === project ? prev.report : null }))
+    const finish = (result) => setState((prev) => prev?.request === request ? { ...prev, ...result, loading: false } : prev)
+    try {
+      const { report } = kind === 'parts' ? await projectSync(project) : await nativeCheck(project, kind)
+      if (kind === 'erc' && report.revision !== project.nativeRevision) throw new Error('电气检查对应的工程版本已变化，请重新解析。')
+      finish({ report })
+    } catch (e) {
+      // 刷新失败不能清掉上次发现的冲突。
+      finish({ error: describeError(e) })
+    }
+  }, [project, kind])
+  useEffect(() => {
+    if (auto && !current) void run()
+  }, [auto, current, run])
+  return useMemo(() => ({ ...current, run }), [current, run])
+}
+
+export function NativeChecks({ project, check, onLocate, onApply, saving, blocked, erc = false }) {
+  const [saveError, setSaveError] = useState('')
+  const { loading } = check
+  const error = check.error || saveError
+  const report = loading || check.error ? null : check.report
   const missingCli = /未找到 KiCad 命令行工具|没有找到可用的 KiCad 命令行工具/.test(error)
   const builtin = erc && report?.native === false
   const [limit, setLimit] = useState(60)
   const [filter, setFilter] = useState('all')
-  const run = async () => {
-    setReport(null)
-    setError('')
-    setLoading(true)
-    try {
-      const data = await nativeCheck(project, erc ? 'erc' : 'network-sync')
-      setReport(data.report)
-    } catch (e) { setError(describeError(e)) }
-    finally { setLoading(false) }
+  const run = () => {
+    setSaveError('')
+    setFilter('all')
+    setLimit(60)
+    void check.run()
   }
   const save = async () => {
-    setError('')
-    try { await onApply() } catch (e) { setError(describeError(e)) }
+    setSaveError('')
+    try { await onApply() } catch (e) { setSaveError(describeError(e)) }
   }
   if (blocked || !project.nativeRevision || (!erc && !project.boardRevision)) {
     return <div className="fpcb-empty-panel">{blocked ? '请先保存或撤销草稿。' : '请打开含完整主图及子图的 KiCad 工程。'}</div>
@@ -42,7 +63,7 @@ export function NativeChecks({ project, onLocate, onApply, saving, blocked, erc 
     {error && <div role="alert" className={'fpcb-warning-item' + (missingCli ? ' fpcb-native-cli-missing' : '')}>
       <Icon name="alert-circle" size={14} />
       <div>
-        <strong>{missingCli ? '原生 ERC 未执行' : '检查失败'}</strong>
+        <strong>{missingCli ? erc ? '原生 ERC 未执行' : '网络核对未执行' : '检查失败'}</strong>
         <span>{error}</span>
         {missingCli && <span>导入对应平台的完整 KiCad 9 便携运行时，或设置环境变量 <code>PLANB_KICAD_CLI</code> 指向可执行文件后重试。</span>}
       </div>
