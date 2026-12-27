@@ -144,7 +144,7 @@ export function businessError(value, fallback) {
 
 /** 板厚来源的业务叫法 */
 export function thicknessSourceLabel(value) {
-  const labels = { input: '输入参数', drawing: '图纸标注', 'material-default': '材料默认值', '3d': '三维模型' }
+  const labels = { input: '输入参数', drawing: '图纸标注', 'material-default': '材料默认值', '3d': '三维模型', '3d-floor': '三维底部配对面实测' }
   const key = String(value || '').trim()
   if (!key) return '未标注'
   return labels[key] || businessText(key)
@@ -152,7 +152,7 @@ export function thicknessSourceLabel(value) {
 
 /** 展开方式的业务叫法 */
 export function flatPatternModeLabel(value, fallback) {
-  const labels = { 'bent-flat-pattern': '弯曲展开（中面展开）', 'flat-view': '平板视图' }
+  const labels = { 'formed-shell-blank': '成形件按面积估算毛坯', 'bent-flat-pattern': '弯曲展开（中面展开）', 'flat-view': '平板视图' }
   const key = String(value || '').trim()
   if (labels[key]) return labels[key]
   return businessText(key || fallback || '平板视图')

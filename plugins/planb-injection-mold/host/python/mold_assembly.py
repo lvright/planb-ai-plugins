@@ -22,7 +22,7 @@ import time
 import traceback
 
 import vendor_step
-from mold_shell import shell_tools
+from mold_shell import profiled_rim, shell_tools, split_profiled_steel
 from mold_marking import mark_components, projection_record
 
 try:
@@ -1520,8 +1520,9 @@ def mechanism_meta(plan, design):
         register(key + "-stop", code + "-stop", "stop-block", slider.get("stopBlock"))
         core = slider.get("insert") or {}
         if core.get("modeled", True) and core.get("diaMm"):
+            diameter = " / ".join(f"Φ{s['diaMm']:g}" for s in core.get("segments", [])) or f"Φ{core['diaMm']}"
             register(key + "-insert", core["insertId"], "side-core", core,
-                     f"Φ{core['diaMm']}×{core['lengthMm']} mm")
+                     f"{diameter}×{core['lengthMm']} mm")
         for number, screw in enumerate(slider.get("screws") or [], 1):
             register(f"{key}-screw-{number}", screw["id"], "slider-screw", screw,
                      f"M{screw['threadDiaMm']:g}×15 mm")
@@ -1801,7 +1802,7 @@ def collect_plate_cuts(cq, plan, layout, integral_product_cuts, warnings):
             continue
         head_bottom = head_plate["zBottomMm"]
         pin_top = head_bottom + finite_number(pin["lengthMm"], 0.0)
-        if integral_product_cuts and integral_product_cuts.get("bosses") and pin_top > 0:
+        if integral_product_cuts and plan.get("rimParting") and pin_top > 0:
             core = layout_plate_by_role(layout, "core")
             add(core["id"], solid_cylinder_between(cq, (pin["xMm"], pin["yMm"], -0.5),
                                                    (pin["xMm"], pin["yMm"], pin_top + 0.5),
@@ -2031,7 +2032,13 @@ def collect_plate_cuts(cq, plan, layout, integral_product_cuts, warnings):
         if side_core.get("startMm") and side_core.get("endMm"):
             start = tuple(side_core["startMm"][k] for k in ("xMm", "yMm", "zMm"))
             end = tuple(side_core["endMm"][k] for k in ("xMm", "yMm", "zMm"))
-            add(plate["id"], solid_cylinder_between(cq, start, end, side_core["diaMm"] / 2 + 0.02))
+            if side_core.get("segments"):
+                add(plate["id"], side_core_shape(cq, side_core, 0.02))
+                if integral_product_cuts:
+                    opposite = layout_plate_by_role(layout, "core" if side_core["side"] == "cavity" else "cavity")
+                    add(opposite["id"], side_core_shape(cq, side_core, 0.02))
+            else:
+                add(plate["id"], solid_cylinder_between(cq, start, end, side_core["diaMm"] / 2 + 0.02))
         angle_pin = slider.get("anglePin") or {}
         line = angle_pin_line(angle_pin, direction)
         hole_plate_ids = angle_pin.get("holePlateIds") if isinstance(angle_pin.get("holePlateIds"), list) else []
@@ -2267,10 +2274,16 @@ def build_plate_components(cq, plan, layout, integral_product_cuts, warnings, ti
     started = time.time()
     tools = collect_plate_cuts(cq, plan, layout, integral_product_cuts, warnings)
     components = []
+    blanks = {}
     for plate in layout["plates"]:
         base = solid_box_xyz(cq, -plate["widthMm"] / 2.0, -plate["lengthMm"] / 2.0, plate["zBottomMm"],
                              plate["widthMm"] / 2.0, plate["lengthMm"] / 2.0, plate["zTopMm"])
+        key = plate["role"] if plate.get("role") in ("cavity", "core") else plate["id"]
+        blanks[key] = ("plate-" + plate["id"], base)
+    split_profiled_steel(cq, blanks, (integral_product_cuts or {}).get("profiles"), plan["cavityVerification"])
+    for plate in layout["plates"]:
         side = {"cavity": "upper", "core": "lower"}.get(plate.get("role"))
+        base = blanks[plate["role"] if side else plate["id"]][1]
         halves = (integral_product_cuts or {}).get(side, [])
         shape = cut_molding_face(base, tools.get(plate["id"], []), halves, plan, "plate-" + plate["id"],
                                  plate["name"], warnings,
@@ -2340,6 +2353,9 @@ def collect_insert_cuts(cq, plan, layout, product_halves, warnings):
                 start = insert_geo.get("startMm") if isinstance(insert_geo.get("startMm"), dict) else None
                 end = insert_geo.get("endMm") if isinstance(insert_geo.get("endMm"), dict) else None
                 if not start or not end:
+                    continue
+                if insert_geo.get("segments"):
+                    insert_tools.append(side_core_shape(cq, insert_geo, 0.02))
                     continue
                 radius = finite_number(insert_geo.get("diaMm"), 8.0) / 2.0 + 0.02
                 start_point = (finite_number(start.get("xMm")), finite_number(start.get("yMm")),
@@ -2414,11 +2430,14 @@ def collect_insert_cuts(cq, plan, layout, product_halves, warnings):
         if side == "cavity":
             for slider in plan.get("sliders", []):
                 insert_geo = slider.get("insert") if isinstance(slider.get("insert"), dict) else {}
-                if str(insert_geo.get("side") or "core") != "cavity":
+                if not insert_geo.get("segments") and str(insert_geo.get("side") or "core") != "cavity":
                     continue
                 start = insert_geo.get("startMm") if isinstance(insert_geo.get("startMm"), dict) else None
                 end = insert_geo.get("endMm") if isinstance(insert_geo.get("endMm"), dict) else None
                 if not start or not end:
+                    continue
+                if insert_geo.get("segments"):
+                    insert_tools.append(side_core_shape(cq, insert_geo, 0.02))
                     continue
                 radius = finite_number(insert_geo.get("diaMm"), 8.0) / 2.0 + 0.02
                 insert_tools.append(solid_cylinder_between(
@@ -2466,7 +2485,19 @@ def collect_insert_cuts(cq, plan, layout, product_halves, warnings):
             sprue_top_z = finite_number(sprue.get("topZmm"), 0.0)
             product_upper = finite_number((plan.get("product") or {}).get("upperHeightMm"), 0.0)
             sprue_cut_low = max(insert_bottom, product_upper - 0.2)
-            if sprue_cut_low < insert_top - 0.01:
+            extension = plan.get("gating", {}).get("extension")
+            if extension:
+                # 浇口套端面停在型腔背部，余段按相同锥度延伸至实际进胶面。
+                start, end = extension["bottomZmm"], extension["topZmm"]
+                if not 0 < start < end < insert_top:
+                    raise AssemblyError("浇口套座深与定模镶件厚度不匹配")
+                insert_tools.append(solid_cylinder_between(
+                    cq, (0, 0, end), (0, 0, insert_top + 0.5), sprue_bushing["mountDiaMm"] / 2))
+                slope = (extension["bottomRadiusMm"] - extension["topRadiusMm"]) / (end - start)
+                insert_tools.append(solid_cone_between(
+                    cq, (0, 0, start - 0.01), (0, 0, end + 0.01),
+                    extension["bottomRadiusMm"] + slope * 0.01, extension["topRadiusMm"] - slope * 0.01))
+            elif sprue_cut_low < insert_top - 0.01:
                 insert_tools.append(solid_cylinder_between(
                     cq, (0.0, 0.0, sprue_cut_low - 0.5), (0.0, 0.0, insert_top + 0.5),
                     finite_number(sprue_bushing.get("outerDiaMm"), 24.0) / 2.0 + HOLE_CLEARANCE_MM / 2.0))
@@ -2488,6 +2519,7 @@ def build_insert_components(cq, plan, layout, product_halves, warnings, timings)
     started = time.time()
     tools = collect_insert_cuts(cq, plan, layout, product_halves, warnings)
     components = []
+    blanks = {}
     for insert in plan.get("inserts", []):
         size = insert["size"]
         flange = insert["flange"]
@@ -2503,6 +2535,10 @@ def build_insert_components(cq, plan, layout, product_halves, warnings, timings)
             body_shape = solid_box_xyz(cq, -body["xMm"] / 2.0, -body["yMm"] / 2.0, -size["zMm"],
                                        body["xMm"] / 2.0, body["yMm"] / 2.0, -flange["zMm"])
         blank = fuse_solids(cq, [flange_shape, body_shape], warnings, insert["name"] + "毛坯")
+        blanks[insert["kind"]] = ("insert-" + insert["id"], blank)
+    split_profiled_steel(cq, blanks, product_halves.get("profiles"), plan["cavityVerification"])
+    for insert in plan.get("inserts", []):
+        blank = blanks[insert["kind"]][1]
         halves = product_halves.get("upper" if insert["kind"] == "cavity" else "lower", [])
         shape = cut_molding_face(blank, tools.get(insert["id"], []), halves, plan, "insert-" + insert["id"],
                                  insert["name"], warnings,
@@ -2549,6 +2585,11 @@ def place_product_solids(cq, base_shape, design, warnings):
     box = base_shape.BoundingBox()
     offset = cq.Vector(-(box.xmin + box.xmax) / 2.0, -(box.ymin + box.ymax) / 2.0,
                        -parting_position - box.zmin)
+    if parting.get("profiled"):
+        profile = profiled_rim(cq, base_shape)
+        if not profile or abs(profile[0].Center().z - box.zmin - parting_position) > 1e-4:
+            raise AssemblyError("实际制品的分型环带与分析不一致，请核对原始实体")
+        offset = cq.Vector(offset.x, offset.y, -profile[0].Center().z)
     centered = base_shape.translate(offset)
     # 排位按「产品长边沿模架 Y」布置，模型长边在 X 时旋转 90° 对齐排位坐标
     base_rotation = 90.0 if box.xlen > box.ylen else 0.0
@@ -2577,7 +2618,7 @@ def split_product_half(cq, shape, plane_z, upper):
     return None
 
 
-def build_product_components(cq, placed_products, warnings, rim=False):
+def build_product_components(cq, placed_products, warnings, rim=False, profiled=False):
     components = []
     halves = {"upper": [], "lower": []}
     for item in placed_products:
@@ -2590,6 +2631,9 @@ def build_product_components(cq, placed_products, warnings, rim=False):
             MACHINING_PART_COLORS["product"],
             shape,
         ))
+        if profiled:
+            halves.setdefault("profiles", []).append(shape)
+            continue
         if rim:
             tools = shell_tools(cq, shape)
             if not tools:
@@ -2647,7 +2691,9 @@ def resolve_ejector_pin_tops(cq, plan, placed_products, warnings):
         x_mm = finite_number(pin.get("xMm"))
         y_mm = finite_number(pin.get("yMm"))
         radius = max(0.15, finite_number(pin.get("diaMm"), 4.0) * 0.25)
-        surface = find_product_surface_z(cq, compound, x_mm, y_mm, low - 1.0, high + 1.0, radius)
+        surface = pin.get("seatZmm")
+        if surface is None:
+            surface = find_product_surface_z(cq, compound, x_mm, y_mm, low - 1.0, high + 1.0, radius)
         if surface is None:
             stats["unreachable"] += 1
             pin["topSource"] = "no-product-material"
@@ -2887,7 +2933,7 @@ def apply_product_draft_compensation(cq, placed_products, design, warnings, timi
         info["note"] = "没有产品实体，未做拔模补偿"
         return placed_products, info
     if (design.get("parting") or {}).get("rim"):
-        info.update(enabled=False, mode="rim", note="以口沿分型，保留原始直壁。确认内外壁拔模与顶出条件前禁止开模。")
+        info.update(enabled=False, mode="rim", note="按分型环带保留原始型面。确认内外壁拔模与顶出条件前禁止开模。")
         warnings.append(info["note"])
         return placed_products, info
     if not enabled:
@@ -3298,8 +3344,11 @@ def build_mechanism_components(cq, plan, layout, warnings):
                            finite_number(start.get("zMm")))
             end_point = (finite_number(end.get("xMm")), finite_number(end.get("yMm")),
                          finite_number(end.get("zMm")))
-            insert_shape = solid_cylinder_between(cq, start_point, end_point,
-                                                  finite_number(insert_geo.get("diaMm"), 8.0) / 2.0)
+            if insert_geo.get("segments"):
+                insert_shape = side_core_shape(cq, insert_geo)
+            else:
+                insert_shape = solid_cylinder_between(cq, start_point, end_point,
+                                                      finite_number(insert_geo.get("diaMm"), 8.0) / 2.0)
             components.append(component_part(
                 "slider-" + str(index + 1) + "-insert",
                 "滑块镶件 " + str(slider.get("id")) + " Φ" + str(round_number(finite_number(insert_geo.get("diaMm"), 8.0), 1)),
@@ -3969,12 +4018,16 @@ def export_parts_and_manifest(cq, components, parts_dir, warnings, compensation=
                     warnings.append("零件 " + component["name"] + " 的逐件模型为空，已跳过文件登记")
         bbox = shape_bbox(component["shape"])
         volume = shape_volume(component["shape"])
+        # 重读装配时零件顺序可能改变，用精确六界区分同名件及核实装配位置。
+        bounds = component["shape"].BoundingBox()
         manifest_parts.append({
             "id": component["id"],
             "name": component["name"],
             "category": component["category"],
             "color": component["color"],
             "file": ("parts/" + file_name) if written else None,
+            "boundsMm": [round_number(value, 4) for value in (bounds.xmin, bounds.ymin, bounds.zmin,
+                                                                bounds.xmax, bounds.ymax, bounds.zmax)],
             "bbox": {
                 "xMm": round_number(bbox["xMm"], 2),
                 "yMm": round_number(bbox["yMm"], 2),
@@ -4752,8 +4805,9 @@ def build_interference_pairs(plan, layout, design):
                         and max(finite_number(start.get("xMm")), finite_number(end.get("xMm"))) >= footprint["xMin"]
                         and min(finite_number(start.get("yMm")), finite_number(end.get("yMm"))) <= footprint["yMax"]
                         and max(finite_number(start.get("yMm")), finite_number(end.get("yMm"))) >= footprint["yMin"]):
-                    # 侧型芯穿过产品侧孔，按设计间隙判定（孔位坐标近似需人工复核）
-                    add(part_id + "-insert", "product-" + footprint["label"], "clear")
+                    # 阶梯型芯采用产品实测孔径，工作面须贴合；预留配合间隙的普通芯另查净距。
+                    intent = "product" if insert_geometry.get("segments") else "clear"
+                    add(part_id + "-insert", "product-" + footprint["label"], intent)
     for index, lifter in enumerate(plan.get("lifters", [])):
         rod_id = "lifter-" + str(index + 1) + "-rod"
         guide_slot = lifter.get("guideSlot") if isinstance(lifter.get("guideSlot"), dict) else {}
@@ -5172,6 +5226,90 @@ def build_mesh_fallback_components(cq, design, product_mesh_path, warnings):
     return components
 
 
+def stepped_side_core(plan, products, slider, along, across, side):
+    """
+    将被分割的半圆柱面沿同轴同径合并。只允许外大内小、轴向连续的完整圆孔作为阶梯芯
+    """
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.TopAbs import TopAbs_REVERSED
+
+    core = slider["insert"]
+    keys = ("xMm", "yMm", "zMm")
+    key = keys[along]
+    target = slider["undercut"].get("centerMm")
+    if not target:
+        return False
+    groups = {}
+    for product in products:
+        for face in product["shape"].Faces():
+            if face.geomType() != "CYLINDER" or face.wrapped.Orientation() != TopAbs_REVERSED:
+                continue
+            surface = BRepAdaptor_Surface(face.wrapped)
+            cylinder = surface.Cylinder()
+            origin = cylinder.Location().Coord()
+            if (abs(cylinder.Axis().Direction().Coord()[along]) < 0.99999999
+                    or abs(origin[across] - target[keys[across]]) > 0.02 or abs(origin[2] - target["zMm"]) > 0.02):
+                continue
+            box = face.BoundingBox()
+            low, high = [(box.xmin, box.xmax), (box.ymin, box.ymax)][along]
+            near, far = (high, low) if side > 0 else (low, high)
+            radius = cylinder.Radius()
+            group = groups.setdefault((round(radius, 6), round(far, 4)),
+                                      {"near": near, "far": far, "radius": radius, "origin": origin, "sweep": 0.0})
+            if side * (near - group["near"]) > 0:
+                group["near"] = near
+            group["sweep"] += surface.LastUParameter() - surface.FirstUParameter()
+    bores = sorted([group for group in groups.values() if abs(group["sweep"] - math.tau) < 1e-4],
+                   key=lambda b: -side * b["near"])
+    # 只保留分析中当前外口相接的孔段，避免跨越材料连到另一侧盲孔。
+    if not bores or abs(bores[0]["radius"] * 2 - core["diaMm"]) > 0.5:
+        return False
+    segments = []
+    first = bores[0]
+    origin = first["origin"]
+    if (abs(origin[across] - slider["center"][keys[across]]) + first["radius"] + 2
+            >= slider["bodySize"][keys[across]] / 2):
+        return False
+    last = core["startMm"][key]
+    for bore in bores:
+        if segments and abs(last - bore["near"]) > 0.01:
+            break
+        diameter = round(2 * bore["radius"], 8)
+        if (segments and diameter > segments[-1]["diaMm"]) or side * (last - bore["far"]) <= 0:
+            return False
+        segments.append({"startMm": last, "endMm": bore["far"], "diaMm": diameter})
+        last = bore["far"]
+    for point in (core["startMm"], core["center"], core["endMm"]):
+        point[keys[across]], point["zMm"] = origin[across], origin[2]
+    start = segments[0]["startMm"]
+    core["endMm"][key] = last
+    core["center"][key] = (start + last) / 2
+    core["lengthMm"] = core[key] = round(abs(start - last), 6)
+    core["diaMm"] = core[keys[across]] = core["zMm"] = segments[0]["diaMm"]
+    core["shape"] = "stepped-cylinder" if len(segments) > 1 else "cylinder"
+    core["segments"] = segments
+    core["axisVerified"] = True
+    core["modeled"] = True
+    core["engagementMm"] = round(abs(first["near"] - last), 5)
+    core["strokeInsufficient"] = slider["strokeMm"] < core["engagementMm"]
+    return True
+
+
+def side_core_shape(cq, core, clearance=0.0):
+    keys = ("xMm", "yMm", "zMm")
+    along = 0 if core["axis"][0] else 1
+    sections = []
+    for segment in core["segments"]:
+        start = [core["startMm"][key] for key in keys]
+        end = start[:]
+        start[along], end[along] = segment["startMm"], segment["endMm"]
+        sections.append(solid_cylinder_between(cq, tuple(start), tuple(end), segment["diaMm"] / 2 + clearance))
+    shape = sections[0] if len(sections) == 1 else sections[0].fuse(*sections[1:])
+    if not valid_body(shape) or len(shape.Solids()) != 1:
+        raise AssemblyError("侧向型芯台阶不连续，请复核侧孔轮廓")
+    return shape
+
+
 def align_side_cores(plan, products, warnings):
     """
     按收缩、旋转及排位后的圆柱孔面定位侧型芯，多个相近候选不作自动认定
@@ -5195,6 +5333,12 @@ def align_side_cores(plan, products, warnings):
         across = 1 - along
         keys = ("xMm", "yMm", "zMm")
         side = slider["axis"][along]
+        if plan.get("profiled"):
+            if not stepped_side_core(plan, products, slider, along, across, side):
+                omit_core("无法匹配完整、同轴且可退出的孔段")
+            elif core["strokeInsufficient"]:
+                warnings.append(slider["id"] + " 抽芯行程不足，须重新设计抽芯机构")
+            continue
         candidates = []
         for product in products:
             for face in product["shape"].Faces():
@@ -5266,7 +5410,27 @@ def run_machining_assembly(request):
     base_shape = load_product_base_solid(cq, product_step_path if isinstance(product_step_path, str) else None,
                                          scale_factor, warnings)
     placed_products = place_product_solids(cq, base_shape, design, warnings) if base_shape is not None else []
+    if (design.get("parting") or {}).get("profiled") and len(placed_products) == 1:
+        from mold_seats import seat_pins, FlatSeats
+        placed = placed_products[0]["shape"]
+        if plan["gating"].get("extension"):
+            gate = plan["gating"]["gates"][0]
+            match = FlatSeats(cq, placed, 1).match(0, 0, gate["widthMm"] / 2)
+            if not match or abs(match[0] - gate["zMm"]) > 0.001:
+                raise AssemblyError("进胶面与实际制品不符，请复核浇口位置")
+        positions = seat_pins(cq, placed, plan, design)
+        plan = build_plan(design, {})
+        layout = plan["layout"]
+        for note in plan.get("warnings", []):
+            if note not in warnings:
+                warnings.append(note)
+        for pin in plan["ejectorPins"]:
+            x, y, z = positions[pin["id"]]
+            if math.hypot(pin["xMm"] - x, pin["yMm"] - y) > 0.001:
+                raise AssemblyError("顶针位置与模板障碍物冲突，请重新排位")
+            pin["seatZmm"] = z
     plan["rimParting"] = bool((design.get("parting") or {}).get("rim"))
+    plan["profiled"] = bool((design.get("parting") or {}).get("profiled"))
     placed_products, draft_info = apply_product_draft_compensation(cq, placed_products, design, warnings, timings)
     align_side_cores(plan, placed_products, warnings)
     # 顶针长度必须对应完成收缩和拔模补偿后的最终型面。
@@ -5274,7 +5438,8 @@ def run_machining_assembly(request):
     compensation = build_compensation_payload(design, plan, scale_factor, ejector_stats, draft_info)
     plan["compensation"] = compensation
     plan["cavityVerification"] = {"status": "unverified", "cavities": len(placed_products), "checks": []}
-    product_components, product_halves = build_product_components(cq, placed_products, warnings, plan.get("rimParting"))
+    product_components, product_halves = build_product_components(
+        cq, placed_products, warnings, plan.get("rimParting"), (design.get("parting") or {}).get("profiled"))
     if not product_components:
         product_components = build_mesh_fallback_components(cq, design, request.get("productMeshPath"), warnings)
     integral = not plan.get("inserts")
@@ -5383,6 +5548,13 @@ def run_machining_assembly(request):
         row["spec"] = row.get("spec") or detail.get("spec")
         row["dataQuality"] = detail.get("dataQuality") or row.get("dataQuality")
     report["stepVerification"] = step_check
+    if request.get("verifyTransfer"):
+        from mold_contact import verify_transfer
+        try:
+            report["transfer"] = verify_transfer(cq, parts_dir, product_components, product_step_path, scale_factor,
+                                                 not draft_info.get("applied"), part_files)
+        except Exception as exc:
+            raise AssemblyError("逐件成型面校核失败，请复核制品及镶件。" + str(exc)[:160]) from exc
     report["springSelectionReview"] = [s["id"] for s in plan.get("springs", []) if s.get("selectionRequired")]
     report["springTravelReview"] = [{k: s[k] for k in ("id", "travelToSolidMm", "requiredTravelMm")}
                                     for s in plan.get("springs", []) if s.get("travelInsufficient")]
@@ -5390,7 +5562,7 @@ def run_machining_assembly(request):
                                 if not s["insert"].get("axisVerified") or s["insert"].get("strokeInsufficient")
                                 or s["anglePin"]["driveInsufficient"] or s["motion"]["status"] != "clear"]
     report["lifterReview"] = [l["id"] for l in plan.get("lifters", []) if l["motion"]["status"] != "clear"]
-    report["degraded"] = bool(report["lifterReview"] or not step_check["valid"] or interference.get("unexpected") or
+    report["degraded"] = bool(report.get("transfer", {}).get("review") or report["lifterReview"] or not step_check["valid"] or interference.get("unexpected") or
                               interference.get("needsReview") or step_check.get("multiSolidComponents") or
                               verification["status"] != "verified" or report["sideCoreReview"] or
                               report["springSelectionReview"])

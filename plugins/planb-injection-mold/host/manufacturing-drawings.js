@@ -6,6 +6,7 @@
  * 并把结果整理成冻结契约里的结构。Python 缺失、超时或渲染失败一律返回 ok:false + 中文错误。
  */
 import fs from 'node:fs'
+import { needsPrecisionSheets } from './design-review.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePython, runPythonHelper } from './python.js'
@@ -22,6 +23,8 @@ export const MANUFACTURING_SHEETS = [
   { id: '04-顶针布置图', title: '顶针布置图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
   { id: '05-冷却水路图', title: '冷却水路图', sheetSize: 'A3', widthMm: 420, heightMm: 297 },
 ]
+
+const PRECISION_IDS = ['06-制品精密结构图', '07-型芯精密结构图', '08-型腔精密结构图']
 
 const SHEET_SIZES = { A1: 594, A2: 420, A3: 297 }
 const PAGE_MM = { A1: [841, 594], A2: [594, 420], A3: [420, 297] }
@@ -258,7 +261,8 @@ async function renderSheets(env) {
   if (!modules.matplotlib) {
     warnings.push('缺少打印版生成组件，只生成二维图纸与矢量预览图，打印版不生成')
   }
-  const timeoutMs = clampNumber(options.timeoutMs, 30000, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
+  const timeoutMs = clampNumber(options.timeoutMs, needsPrecisionSheets(options.analysis, options.design) ? 420000 : 30000,
+    MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
   const machiningPlanPath = resolvePathValue(options, options.machiningPlanPath)
   const partsDir = resolvePathValue(options, options.partsDir)
   const assemblyStepPath = resolvePathValue(options, options.assemblyStepPath)
@@ -269,6 +273,7 @@ async function renderSheets(env) {
     warnings.push('没有可用的逐件三维模型目录，图纸将用设计尺寸合成板件与镶件轮廓')
   }
   const request = {
+    precisionSheets: needsPrecisionSheets(options.analysis, options.design),
     name: sanitiseName(options.name || (options.design.product && options.design.product.name) || 'mold'),
     design: options.design,
     analysis: options.analysis && typeof options.analysis === 'object' ? options.analysis : {},
@@ -321,7 +326,9 @@ async function renderSheets(env) {
   if (sheets.length < MANUFACTURING_SHEETS.length) {
     warnings.push('只生成了 ' + sheets.length + ' / ' + MANUFACTURING_SHEETS.length + ' 张加工图')
   }
-  if (MANUFACTURING_SHEETS.some((spec) => !presentIds.has(spec.id)) || sheets.length !== MANUFACTURING_SHEETS.length ||
+  const expectedIds = MANUFACTURING_SHEETS.map(spec => spec.id)
+  if (request.precisionSheets) expectedIds.push(...PRECISION_IDS)
+  if (expectedIds.some(id => !presentIds.has(id)) || sheets.length !== expectedIds.length ||
       sheets.some((sheet) => !sheet.svg || !sheet.dxf)) {
     return { ok: false, sheets: [], report: null, warnings, error: '加工图缺页或缺少图纸文件，请检查几何与绘图环境。' }
   }

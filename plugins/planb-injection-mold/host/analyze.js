@@ -97,6 +97,7 @@ function normalizeUndercut(undercut, index) {
     kind,
     axis: normalizeAxis(item.axis),
     sizeMm: roundNumber(item.sizeMm, 3),
+    ...(item.holeId ? { holeId: String(item.holeId), holeIds: (item.holeIds || []).map(String) } : {}),
     note: String(item.note || ''),
   }
 }
@@ -144,6 +145,12 @@ function normalizeAnalysis(rawAnalysis, context) {
   const bbox = rawProduct.bboxMm && typeof rawProduct.bboxMm === 'object' ? rawProduct.bboxMm : {}
   const wall = rawProduct.wallThicknessMm && typeof rawProduct.wallThicknessMm === 'object' ? rawProduct.wallThicknessMm : {}
   const draft = rawProduct.draftDeg && typeof rawProduct.draftDeg === 'object' ? rawProduct.draftDeg : {}
+  const rawGeometry = rawProduct.geometry && typeof rawProduct.geometry === 'object' ? rawProduct.geometry : {}
+  const surfaceTypes = rawGeometry.surfaceTypes && typeof rawGeometry.surfaceTypes === 'object'
+    ? Object.fromEntries(Object.entries(rawGeometry.surfaceTypes)
+      .filter(([key, value]) => typeof key === 'string' && Number.isFinite(Number(value)))
+      .map(([key, value]) => [key, Math.max(0, Math.round(Number(value)))]))
+    : {}
   const features = {}
   for (const key of FEATURE_KEYS) {
     features[key] = Math.max(0, Math.round(finiteNumber(rawProduct.features && rawProduct.features[key])))
@@ -188,6 +195,18 @@ function normalizeAnalysis(rawAnalysis, context) {
       holes,
       undercuts,
       features,
+      geometry: rawGeometry.representation === 'BREP' ? {
+        representation: 'BREP',
+        originMm: Array.isArray(rawGeometry.originMm) ? rawGeometry.originMm.map(x => roundNumber(x, 6)) : null,
+        sourceFaceCount: Math.max(0, Math.round(finiteNumber(rawGeometry.sourceFaceCount, rawProduct.faceCount))),
+        sourceEdgeCount: Math.max(0, Math.round(finiteNumber(rawGeometry.sourceEdgeCount))),
+        faceCount: Math.max(0, Math.round(finiteNumber(rawGeometry.faceCount, rawProduct.faceCount))),
+        edgeCount: Math.max(0, Math.round(finiteNumber(rawGeometry.edgeCount))),
+        surfaceTypes,
+        featureInstanceCount: Math.max(0, Math.round(finiteNumber(rawGeometry.featureInstanceCount))),
+        healingAccepted: rawGeometry.healingAccepted !== false,
+        volumeDeltaPct: roundNumber(rawGeometry.volumeDeltaPct, 4),
+      } : null,
       materialHint: rawProduct.materialHint ? normalizeMaterialId(rawProduct.materialHint) : null,
       thicknessHintMm: thicknessHint && thicknessHint > 0 ? thicknessHint : null,
     },
@@ -329,6 +348,19 @@ function markdownTable(headers, rows) {
   for (const row of rows) lines.push('| ' + row.join(' | ') + ' |')
   return lines.join('\n')
 }
+export function geometryRows(geometry) {
+  if (geometry?.representation !== 'BREP') return []
+  const labels = { plane: '平面', cylinder: '圆柱面', cone: '锥面', torus: '环面', sphere: '球面',
+    bspline: '样条曲面', bezier: '贝塞尔曲面', other: '其他曲面' }
+  const summary = Object.entries(geometry.surfaceTypes || {}).filter(([, count]) => count > 0)
+    .map(([key, count]) => (labels[key] || '其他曲面') + ' ' + count).join(' · ')
+  return [
+    ['原始实体', geometry.sourceFaceCount + ' 面，' + geometry.sourceEdgeCount + ' 条边'],
+    ['分析用几何', geometry.faceCount + ' 面，' + geometry.edgeCount + ' 条边，识别 ' + geometry.featureInstanceCount + ' 组特征'],
+    ['分析用曲面分类', summary],
+  ]
+}
+
 function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
   const product = analysis.product
   const source = analysis.source
@@ -361,6 +393,7 @@ function buildInputReportMarkdown({ name, analysis, risks, files, warnings }) {
     ['拔模角', '最小 ' + formatNumber(product.draftDeg.min, 1) + '° / 平均 ' + formatNumber(product.draftDeg.mean, 1)
       + '° / 加权 ' + formatNumber(product.draftDeg.weightedMean, 1) + '°'],
     ['实体数 / 面数', String(product.solidCount) + ' / ' + String(product.faceCount)],
+    ...geometryRows(product.geometry),
     ['材料提示', product.materialHint || '未识别'],
     ['厚度提示', product.thicknessHintMm == null ? '未识别' : formatNumber(product.thicknessHintMm, 2) + ' mm'],
   ]))

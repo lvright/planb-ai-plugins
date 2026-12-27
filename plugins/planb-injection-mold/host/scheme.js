@@ -1534,7 +1534,7 @@ function runnerDiameter(weightG, count, rules) {
   return roundTo(clamp(target, finite(gating.minRunnerDiameterMm, 5), finite(gating.maxRunnerDiameterMm, 12)), 0.5)
 }
 
-function buildGating({ gateType, options, material, layout, count, weightG, cavityDepthMm, wallThicknessMm, moldBase, catalog, rules, warnings }) {
+function buildGating({ gateType, entry, options, material, layout, count, weightG, cavityDepthMm, wallThicknessMm, moldBase, catalog, rules, warnings }) {
   const gatingRules = rules.gating || RULES_FALLBACK.gating
   const depthMm = round2(clamp(wallThicknessMm * finite(gatingRules.gateDepthFactor, 0.6), 0.6, 2.5))
   const widthMm = round2(clamp(depthMm * (gateType === 'side' ? 2.5 : 3), 1.5, 8))
@@ -1640,13 +1640,22 @@ function buildGating({ gateType, options, material, layout, count, weightG, cavi
   const notes = []
   if (gateType === 'direct') {
     // 直壁壳的动模凸台占满内腔，中心主流道不能沿分型面横穿凸台。
-    const length = moldBase.plateStack.topClampMm + moldBase.plateStack.cavityPlateMm - (cavityDepthMm - 2)
+    const upper = cavityDepthMm - 2
+    const length = moldBase.plateStack.topClampMm + moldBase.plateStack.cavityPlateMm - (entry ? upper + 5 : upper)
     const inlet = round2(clamp(3 + Math.sqrt(weightG) / 10, 3, 5))
-    const outlet = round2(inlet + 2 * length * Math.tan(Math.PI / 90))
+    const angle = entry ? 1.2 : 2
+    const outlet = round(inlet + 2 * length * Math.tan(angle * Math.PI / 180), entry ? 5 : 2)
     Object.assign(gate, { kind: '圆锥主流道直接进胶', location: '外底面中央', angleDeg: 2,
       inletMm: inlet, depthMm: outlet, widthMm: outlet, landMm: 0, lengthMm: round(length, 5) })
     Object.assign(runner, { lengthMm: 0, diameterMm: 0, sectionAreaMm2: 0, layout: '单腔直进，无分流道' })
     // 目录成品孔可能大于设计入口，必须改用未钻孔毛坯，不能靠截短原浇口套缩孔。
+    if (entry) {
+      const feedLength = upper + 5 - entry.zMm
+      const opening = round(outlet + 2 * feedLength * Math.tan(angle * Math.PI / 180), 5)
+      if (opening / 2 + 0.12 > entry.radiusMm) throw new Error('进胶直径超出制品平面可用区域，请重新选择进胶方式。')
+      Object.assign(gate, { heightMm: entry.zMm, location: '避开孔窗的外壁平面，模架中心进胶', angleDeg: angle,
+        bushingOutletMm: outlet, widthMm: opening, depthMm: opening, extensionMm: round(feedLength, 6) })
+    }
     sprue.spec = '定制锥孔 Φ' + inlet + '→Φ' + outlet + '，成品长 ' + gate.lengthMm + ' mm'
     if (spruePart) {
       spruePart.spec = sprue.spec
@@ -1655,8 +1664,13 @@ function buildGating({ gateType, options, material, layout, count, weightG, cavi
       spruePart.estimated = true
       spruePart.dataQuality = 'estimated'
       spruePart.geometry = { ...spruePart.geometry, smallDiaMm: inlet, bigDiaMm: outlet, finishedLengthMm: gate.lengthMm }
+      if (entry) {
+        // 滑块加厚 A 板后重算未钻孔毛坯，不能沿用目录成品的长度。
+        spruePart.geometry.lengthMm = roundUp(gate.lengthMm + 2, 5)
+        spruePart.spec = sprue.spec += '，未钻孔毛坯长 ' + spruePart.geometry.lengthMm + ' mm'
+      }
     }
-    notes.push('按单侧 2° 估算锥孔。采用未钻孔毛坯配作，须复核喷嘴内径、外观面浇口痕与凝料脱出，浇口套需单独询价。')
+    notes.push('按单侧 ' + angle + '° 估算锥孔。' + (entry ? '镶件内延伸 ' + gate.extensionMm + ' mm 至进胶平面，复核接缝台阶与凝料脱出。' : '') + '采用未钻孔毛坯配作，须复核喷嘴内径、外观面浇口痕与凝料脱出，浇口套需单独询价。')
   }
   if (gateType === 'side') notes.push('侧浇口从产品长边进胶，浇口凝料需要人工修剪')
   if (gateType === 'pin-point') notes.push('点浇口需要三板模架，开模时自动拉断点浇口')
@@ -1976,17 +1990,17 @@ function undercutCenterInMold({ analysis, undercut, scaleFactor, partingPosition
   if (String(undercut.kind || '') !== 'side-hole' || sizeMm <= 0) return null
   const match = holes.find((hole) => {
     if (!hole || typeof hole !== 'object' || hole.mode !== 'side') return false
+    if (undercut.holeId && hole.id !== undercut.holeId) return false
     if (Math.abs(finite(hole.diameterMm, 0) - sizeMm) > 0.5) return false
     const holeAxis = normalizeAxisVector(hole.axis)
     return Math.abs(Math.abs(holeAxis[0] * axis[0] + holeAxis[1] * axis[1] + holeAxis[2] * axis[2]) - 1) < 1e-3
   })
   if (!match) return null
   const scale = finite(scaleFactor, 1)
-  // 分析孔坐标按模型坐标输出；3D 装配会把产品包围盒中心平移到排位坐标原点。
-  // 这里按“模型 XY 原点即包围盒中心、底面 z=0”的常见导出约定换算，并在 quality 中如实标注假设。
-  const rawX = finite(match.xMm, 0) * scale
-  const rawY = finite(match.yMm, 0) * scale
-  const rawZ = finite(match.zMm, 0) * scale
+  const origin = product.geometry?.originMm || [0, 0, 0]
+  const rawX = (finite(match.xMm, 0) - origin[0]) * scale
+  const rawY = (finite(match.yMm, 0) - origin[1]) * scale
+  const rawZ = (finite(match.zMm, 0) - origin[2]) * scale
   const rotated = rotationDeg === 90
     ? { xMm: round2(-rawY), yMm: round2(rawX) }
     : { xMm: round2(rawX), yMm: round2(rawY) }
@@ -1995,7 +2009,7 @@ function undercutCenterInMold({ analysis, undercut, scaleFactor, partingPosition
     xMm: rotated.xMm,
     yMm: rotated.yMm,
     zMm: round2(rawZ - finite(partingPositionMm, zBase * 0.6)),
-    quality: '按分析孔坐标 + 产品包围盒原点/底面 z=0 假设换算到模架中心与分型面，需按实际排位复核',
+    quality: product.geometry?.originMm ? '按产品包围盒中心和底面定位，已计收缩率与排位转角' : '按产品中心与底面原点假设换算，需按实际排位复核',
   }
 }
 
@@ -2026,6 +2040,10 @@ function buildSliders({ analysis, options, steelSlider, rules, heightMm, catalog
     const axisPlan = rotateAxisForLayout(undercut.axis, rotationDeg)
     const direction = directionFromAxis(axisPlan)
     let center = undercutCenterInMold({ analysis, undercut, scaleFactor, partingPositionMm, rotationDeg })
+    if (center && layout.instances?.length === 1) {
+      center.xMm = round2(center.xMm + layout.instances[0].cxMm)
+      center.yMm = round2(center.yMm + layout.instances[0].cyMm)
+    }
     if (!center && isLifter) {
       // 横向凸台/内部倒扣没有孔位可回填时，按抽芯方向在镶件半幅内偏置推定斜顶位置，跨镶件中心仍可顶出
       const halfX = finite(insertSize && insertSize.xMm, 160) / 2
@@ -2906,7 +2924,7 @@ function applyActualsToMoldBase({ moldBase, ejectionResult, coolingResult, stand
     const geometry = sprueLine.geometry && typeof sprueLine.geometry === 'object' ? sprueLine.geometry : null
     if (geometry) {
       for (const key of ['outerDiaMm', 'flangeDiaMm', 'flangeThicknessMm', 'lengthMm', 'smallDiaMm', 'bigDiaMm']) {
-        if (finite(geometry[key], 0) > 0) bushing[key] = round1(finite(geometry[key], 0))
+        if (finite(geometry[key], 0) > 0) bushing[key] = round(finite(geometry[key], 0), 5)
       }
       if (toText(geometry.type)) bushing.type = toText(geometry.type, bushing.type)
     }
@@ -3038,7 +3056,7 @@ function buildAssumptions(context) {
     ? round2(options.draftAngleDeg)
     : round2(finite(material.minDraftDeg, finite(geometry.draftMinDeg, 1)))
   if (geometry.openShell) {
-    list.push('按口沿分型，保留原直壁。需根据树脂、皮纹及外观面要求确认内外壁拔模后再开模。')
+    list.push('按口沿分型，保留原始型面。需根据树脂、皮纹及外观面要求确认内外壁拔模后再开模。')
   } else {
     list.push('拔模补偿：按材料最小拔模角 ' + draftAngleForNote + '° 对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；'
       + '实际应用角度、失败面数与回退情况记录在加工级装配的加工计划与装配记录中')
@@ -3344,9 +3362,9 @@ export function buildScheme(input) {
   const heightMm = analysis.product?.openShell ? round(geometry.heightMm * scaleFactor, 6) : round1(geometry.heightMm * scaleFactor)
   const projectedAreaCm2 = round2((geometry.projectedAreaMm2 * scaleFactor * scaleFactor) / 100)
   const shell = analysis.product?.openShell
-  const partingPositionMm = shell ? 0 : round1(heightMm * 0.6)
-  const cavityDepthMm = shell ? heightMm + 2 : round1(heightMm - partingPositionMm + 2)
-  const coreHeightMm = round1((shell ? shell.depthMm * scaleFactor : partingPositionMm) + 2)
+  const partingPositionMm = shell ? round(finite(shell.partingPositionMm, 0) * scaleFactor, 6) : round1(heightMm * 0.6)
+  const cavityDepthMm = shell ? heightMm - partingPositionMm + 2 : round1(heightMm - partingPositionMm + 2)
+  const coreHeightMm = round1(Math.max((shell?.steelHeightMm || shell?.depthMm || 0) * scaleFactor, partingPositionMm) + 2)
   // 拔模角：优先用调用方覆盖值，否则取材料最小拔模角；实际应用结果由加工级装配记录
   const draftAngleSource = options.draftAngleDeg > 0 ? 'options' : 'material'
   const draftAngleDeg = round2(options.draftAngleDeg > 0
@@ -3368,8 +3386,30 @@ export function buildScheme(input) {
   const selectedGate = decideGateType({ options, count: countChoice.count, quantity: options.quantity, widthMm, lengthMm })
   const gateType = shell && options.gateType === 'auto' && selectedGate === 'side' && countChoice.count === 1
     ? 'direct' : selectedGate
+  const seat = shell?.method === 'profiled' && gateType === 'direct' ? shell.gateSeat : null
+  if (gateType === 'direct' && shell?.method === 'profiled') {
+    if (!seat) throw new Error('多层壳体没有足够平整的直进胶区域，请另选进胶方式。')
+    const origin = layout.instances[0]
+    origin.cxMm = round(-seat.xMm * scaleFactor, 5)
+    origin.cyMm = round(-seat.yMm * scaleFactor, 5)
+    layout.footprintXMm = round(layout.footprintXMm + Math.abs(origin.cxMm) * 2, 4)
+    layout.footprintYMm = round(layout.footprintYMm + Math.abs(origin.cyMm) * 2, 4)
+    warnings.push('避让窗口和台阶，腔位相对模架偏置 X ' + origin.cxMm + ' mm、Y ' + origin.cyMm + ' mm。须校核偏载及进胶痕。')
+  }
   const seriesId = resolveSeriesId(options, gateType, warnings)
   const depths = insertDepths(cavityDepthMm, coreHeightMm, rules)
+  if (shell?.method === 'profiled' && options.slider !== 'none') {
+    for (const feature of analysis.product.undercuts || []) {
+      if (feature.kind !== 'side-hole') continue
+      const hole = analysis.product.holes.find(h => h.id === feature.holeId)
+      if (!hole) continue
+      const stroke = clamp(Math.ceil((feature.sizeMm + 4) / 5) * 5, 10, 150)
+      const height = stroke / Math.tan(15 * Math.PI / 180) + 8
+      const key = (hole.zMm - analysis.product.geometry.originMm[2]) * scaleFactor > partingPositionMm
+        ? 'requiredAMm' : 'requiredBMm'
+      depths[key] = Math.max(depths[key], roundUp(Math.max(height + 15, 1.35 * height + 5), 5))
+    }
+  }
   const baseLayout = sliderBaseEnvelope({ analysis, layout, options, depths, rules, warnings })
   const baseSelection = selectBase({
     catalog,
@@ -3420,6 +3460,7 @@ export function buildScheme(input) {
   }
   const gatingResult = buildGating({
     gateType,
+    entry: seat ? { zMm: round(seat.zMm * scaleFactor, 6), radiusMm: seat.radiusMm * scaleFactor } : null,
     options,
     material,
     layout,
@@ -3529,8 +3570,11 @@ export function buildScheme(input) {
       direction: '+Z',
       planeMm: partingPositionMm,
       rim: Boolean(shell),
-      bossHeightMm: shell ? round(shell.depthMm * scaleFactor, 6) : 0,
-      reason: shell ? '原开口 ' + shell.sourceOpening + ' 对准动模侧 −Z，以口沿分型，型芯伸入内腔，内腔深度（收缩前）' + shell.depthMm + ' mm' : '按产品包络高度 60% 分型，型芯侧包胶较深，开模后产品留在型芯侧便于顶出',
+      profiled: shell?.method === 'profiled',
+      bossHeightMm: shell ? round((shell.steelHeightMm || shell.depthMm) * scaleFactor, 6) : 0,
+      reason: shell?.method === 'profiled'
+        ? '原开口 ' + shell.sourceOpening + ' 对准动模侧 −Z，以最宽环带分型。分型面距产品最低面 ' + partingPositionMm + ' mm（收缩后），内筋、孔口与台阶由原始实体成型。'
+        : shell ? '原开口 ' + shell.sourceOpening + ' 对准动模侧 −Z，以口沿分型，型芯伸入内腔，内腔深度（收缩前）' + shell.depthMm + ' mm' : '按产品包络高度 60% 分型，型芯侧包胶较深，开模后产品留在型芯侧便于顶出',
       notes: ['分型面位置以实体分析与模流校核为准'],
     },
     cavity: {
@@ -3554,7 +3598,7 @@ export function buildScheme(input) {
       draftSource: draftAngleSource,
       draftEnabled: !shell && options.draftCompensation !== false,
       note: '型腔/型芯按 1 + 收缩率整体放大；齿轮、异形件与玻纤取向件还需非均匀收缩专项补偿，不能只靠整体放大',
-      draftNote: shell ? '按口沿分型，保留原直壁，须确认内外侧拔模后再开模' : '按材料最小拔模角对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；实体拔模由加工级装配执行，失败会回退未拔模并写入警告',
+      draftNote: shell ? '按口沿分型，保留原始型面，须确认内外侧拔模后再开模' : '按材料最小拔模角对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；实体拔模由加工级装配执行，失败会回退未拔模并写入警告',
     },
     moldBase,
     inserts: insertResult.inserts,

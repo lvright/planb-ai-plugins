@@ -6,6 +6,8 @@
  * 小端 int16 三连（mm × scale），indices 为 uint16（宽网格用 uint32）。
  */
 
+import { inflateSync } from 'three/addons/libs/fflate.module.js'
+
 export const SCENE_SCHEMA = 'planb-mold/scene/v1'
 
 /** 3D 零件类别中文名；契约固定这 8 类。 */
@@ -637,6 +639,8 @@ function normalizeManufacturing(rawManufacturing, sceneDetail) {
   if (!hasData) return null
   return {
     detail: text(manufacturing.detail, sceneDetail),
+    opening: manufacturing.opening || null,
+    degraded: Boolean(manufacturing.degraded),
     partsCount,
     solidCount,
     holes,
@@ -832,6 +836,22 @@ function normalizeSummary(rawSummary, scene) {
 }
 
 function normalizeDrawings(rawDrawings) {
+  let remaining = 24 * 1024 * 1024
+  function restore(sheet) {
+    if (!sheet.svgDeflate) return typeof sheet.svg === 'string' ? sheet.svg : ''
+    const length = sheet.svgBytes
+    if (!Number.isSafeInteger(length) || length < 1 || length > Math.min(remaining, 6 * 1024 * 1024)) {
+      throw new MoldSceneError('内嵌图纸大小异常', '请打开单独导出的图纸。', 'drawing')
+    }
+    remaining -= length
+    try {
+      const bytes = inflateSync(base64ToBytes(sheet.svgDeflate), { out: new Uint8Array(length + 1) })
+      if (bytes.length === length) return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {
+      // 破损文件不能绕过图纸安全过滤器或显示不完整的图形。
+    }
+    throw new MoldSceneError('内嵌图纸数据损坏', '请重新生成图纸。', 'drawing')
+  }
   return array(rawDrawings)
     .map((rawSheet, index) => {
       const sheet = object(rawSheet)
@@ -841,7 +861,7 @@ function normalizeDrawings(rawDrawings) {
         sheetSize: text(sheet.sheetSize),
         widthMm: number(sheet.widthMm),
         heightMm: number(sheet.heightMm),
-        svg: typeof sheet.svg === 'string' ? sheet.svg : '',
+        svg: restore(sheet),
       }
     })
     .filter((sheet) => sheet.id !== '')
@@ -920,6 +940,7 @@ function normalizeDesign(rawDesign) {
   const summarySpecs = textList(object(design.summary).keySpecs)
   return {
     design,
+    parting: object(design.parting),
     summary: object(design.summary),
     inserts: array(design.inserts).map((rawInsert) => {
       const insert = object(rawInsert)

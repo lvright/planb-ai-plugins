@@ -668,7 +668,7 @@ def center_outline(points):
     ys = [float(point[1]) for point in points]
     center_x = (min(xs) + max(xs)) / 2.0
     center_y = (min(ys) + max(ys)) / 2.0
-    return [(round_number(float(point[0]) - center_x, 3), round_number(float(point[1]) - center_y, 3))
+    return [(round_number(float(point[0]) - center_x, 4), round_number(float(point[1]) - center_y, 4))
             for point in points], center_x, center_y
 
 
@@ -770,7 +770,7 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
     """
     钣金识别结果 -> 五金模具分析 schema：展开轮廓、全部开口、折弯与产品 STEP
     """
-    outline = [[round_number(point[0], 3), round_number(point[1], 3)] for point in (flat.get("outline") or [])]
+    outline = [[round_number(point[0], 4), round_number(point[1], 4)] for point in (flat.get("outline") or [])]
     if len(outline) < 3:
         return None
     openings = []
@@ -779,7 +779,7 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
             continue
         opening = dict(item)
         opening["id"] = str(opening.get("id") or ("O" + str(index + 1)))
-        points = [[round_number(point[0], 3), round_number(point[1], 3)]
+        points = [[round_number(point[0], 4), round_number(point[1], 4)]
                   for point in (opening.get("pointsMm") or []) if isinstance(point, (list, tuple)) and len(point) >= 2]
         opening["pointsMm"] = points if len(points) >= 3 else None
         openings.append(opening)
@@ -854,7 +854,7 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
         },
         "product": {
             "name": title,
-            "bboxMm": {"x": round_number(bbox[0], 2), "y": round_number(bbox[1], 2), "z": round_number(thickness, 3)},
+            "bboxMm": {"x": round_number(bbox[0], 4), "y": round_number(bbox[1], 4), "z": round_number(thickness, 4)},
             "volumeMm3": round_number(volume, 1),
             "surfaceAreaMm2": round_number(surface_area, 1),
             "weightG": round_number(weight, 1),
@@ -865,7 +865,7 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
             "openingPerimeterMm": opening_perimeter,
             "blankLengthMm": round_number(float(flat.get("lengthMm") or bbox[0]), 2),
             "blankWidthMm": round_number(float(flat.get("widthMm") or bbox[1]), 2),
-            "outline": [[round_number(point[0], 3), round_number(point[1], 3)] for point in outline],
+            "outline": [[round_number(point[0], 4), round_number(point[1], 4)] for point in outline],
             "holes": product_holes,
             "openings": openings,
             "bends": bends,
@@ -896,9 +896,9 @@ def build_flat_pattern_result(cq, workdir, source_path, ext, flat, options, warn
                 "heightMm": round_number(float(flat.get("widthMm") or bbox[1]), 2),
                 "scale": 1.0,
             },
-            "outline": [[round_number(point[0], 3), round_number(point[1], 3)] for point in outline],
-            "holes": [{"xMm": round_number(hole["xMm"], 3), "yMm": round_number(hole["yMm"], 3),
-                       "diameterMm": round_number(hole["diameterMm"], 3)} for hole in product_holes],
+            "outline": [[round_number(point[0], 4), round_number(point[1], 4)] for point in outline],
+            "holes": [{"xMm": round_number(hole["xMm"], 4), "yMm": round_number(hole["yMm"], 4),
+                       "diameterMm": round_number(hole["diameterMm"], 4)} for hole in product_holes],
             "thicknessMm": round_number(thickness, 3),
             "texts": texts[:80],
             "title": title,
@@ -1024,7 +1024,7 @@ def analyze_drawing(source_path, ext, workdir, options):
                 calibration = payload.get("calibration") or {}
                 scale_value = round_number(calibration.get("scaleRatio") or 1.0, 3)
         view = drawing_dxf.model_profile(view)
-        outline = [(round_number(point[0], 3), round_number(point[1], 3))
+        outline = [(round_number(point[0], 4), round_number(point[1], 4))
                    for point in (view.get("profilePointsMm") or [])]
         if len(outline) < 3:
             raise AnalysisError("主视图外轮廓点数不足，无法拉伸成产品实体；请提供带闭合轮廓的 DXF/DWG/PDF")
@@ -1053,10 +1053,10 @@ def analyze_drawing(source_path, ext, workdir, options):
     openings = []
     for item in raw_openings:
         opening = dict(item)
-        opening["xMm"] = round_number(float(item.get("xMm") or 0.0) - center_x, 3)
-        opening["yMm"] = round_number(float(item.get("yMm") or 0.0) - center_y, 3)
+        opening["xMm"] = round_number(float(item.get("xMm") or 0.0) - center_x, 4)
+        opening["yMm"] = round_number(float(item.get("yMm") or 0.0) - center_y, 4)
         opening["pointsMm"] = [
-            [round_number(float(point[0]) - center_x, 3), round_number(float(point[1]) - center_y, 3)]
+            [round_number(float(point[0]) - center_x, 4), round_number(float(point[1]) - center_y, 4)]
             for point in (item.get("pointsMm") or [])
         ]
         openings.append(opening)
@@ -1129,7 +1129,7 @@ def analyze_drawing(source_path, ext, workdir, options):
         },
         "product": {
             "name": title_value or os.path.splitext(file_label(source_path))[0],
-            "bboxMm": {"x": round_number(bbox[0], 2), "y": round_number(bbox[1], 2), "z": round_number(thickness, 3)},
+            "bboxMm": {"x": round_number(bbox[0], 4), "y": round_number(bbox[1], 4), "z": round_number(thickness, 4)},
             "volumeMm3": round_number(volume, 1),
             "surfaceAreaMm2": round_number(surface_area, 1),
             "weightG": round_number(weight, 1),
@@ -1399,8 +1399,8 @@ def analyze_solid(source_path, ext, workdir, options):
             holes.append({
                 "id": "H" + str(index + 1),
                 "diameterMm": round_number(hole["diameterMm"], 2),
-                "xMm": round_number(hole["xMm"] - center_x, 2),
-                "yMm": round_number(hole["yMm"] - center_y, 2),
+            "xMm": round_number(hole["xMm"] - center_x, 4),
+            "yMm": round_number(hole["yMm"] - center_y, 4),
                 "depthMm": round_number(hole["depthMm"], 2),
                 "through": bool(hole["through"]),
                 "mode": "z",
@@ -1420,10 +1420,10 @@ def analyze_solid(source_path, ext, workdir, options):
         width = bbox[axes[0]]
         height = bbox[axes[1]]
     outline = [
-        [round_number(-width / 2.0, 2), round_number(-height / 2.0, 2)],
-        [round_number(width / 2.0, 2), round_number(-height / 2.0, 2)],
-        [round_number(width / 2.0, 2), round_number(height / 2.0, 2)],
-        [round_number(-width / 2.0, 2), round_number(height / 2.0, 2)],
+        [round_number(-width / 2.0, 4), round_number(-height / 2.0, 4)],
+        [round_number(width / 2.0, 4), round_number(-height / 2.0, 4)],
+        [round_number(width / 2.0, 4), round_number(height / 2.0, 4)],
+        [round_number(-width / 2.0, 4), round_number(height / 2.0, 4)],
     ]
     if thickness_axis == 2:
         warning_text = "三维输入按包围盒矩形近似展开轮廓，展开面积取 体积 / 板厚"
@@ -1471,8 +1471,8 @@ def analyze_solid(source_path, ext, workdir, options):
         },
         "product": {
             "name": os.path.splitext(file_label(source_path))[0],
-            "bboxMm": {"x": round_number(bbox[0], 2), "y": round_number(bbox[1], 2),
-                       "z": round_number(bbox[2], 2)},
+            "bboxMm": {"x": round_number(bbox[0], 4), "y": round_number(bbox[1], 4),
+                       "z": round_number(bbox[2], 4)},
             "volumeMm3": round_number(volume, 1),
             "surfaceAreaMm2": round_number(surface_area, 1),
             "weightG": round_number(weight, 1),
@@ -1910,6 +1910,8 @@ def run_analysis(request):
         if hmold_forming is not None:
             try:
                 result = hmold_forming.analyze_formed_step(source_path, ext, workdir, options)
+            except hmold_forming.faces.FormingError as exc:
+                raise AnalysisError(str(exc)) from exc
             except Exception as exc:
                 forming_error = "成形件解析失败，回退薄板 STEP 路径：" + str(exc)[:180]
                 result = None

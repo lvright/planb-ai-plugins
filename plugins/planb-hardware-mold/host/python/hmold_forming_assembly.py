@@ -11,6 +11,7 @@ import time
 
 import hmold_detail as detail_lib
 import vendor_step
+import hmold_forming_faces as faces
 from hmold_marking import mark_components
 from hmold_motion import inspect_motion
 
@@ -28,7 +29,7 @@ def finite(value, fallback=0.0):
     return number if math.isfinite(number) else fallback
 
 
-def round_number(value, digits=3):
+def round_number(value, digits=4):
     return round(finite(value), digits)
 
 
@@ -45,20 +46,11 @@ def product_shell_path(request, analysis):
     return ""
 
 
-def section_profile(base, cq, shape, clearance):
+def section_profile(base, cq, rim, clearance):
     """
-    取产品中部的闭合外环，内偏等距形成凸模直壁。多轮廓、分裂或自交不作矩形替换
+    口沿外环保留解析边，内偏等距形成凸模直壁，分裂或自交时停止建模
     """
-    box = shape.BoundingBox()
-    z = (box.zmin + box.zmax) / 2.0
-    loops = cq.Workplane("XY").add(shape).section(z).wires().vals()
-    faces = [cq.Face.makeFromWires(w) for w in loops if w.IsClosed() and w.isValid()]
-    if not faces:
-        raise base.AssemblyError("拉深件中部没有闭合截面，请提供独立外壳和拉深方向。")
-    outer = max(faces, key=lambda face: face.Area()).outerWire().translate((0, 0, -z))
-    bound = outer.BoundingBox()
-    if bound.xlen < 0.75 * box.xlen or bound.ylen < 0.75 * box.ylen:
-        raise base.AssemblyError("中部截面未覆盖主要外形，请复核分步拉深方案与冲压方向。")
+    outer = rim.outerWire().translate((0, 0, -rim.Center().z))
 
     def offset(amount):
         wires = outer.offset2D(amount, kind="intersection")
@@ -94,6 +86,11 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
     part = design.get("part") or {}
     die_base = design.get("dieBase") or {}
     clearance = design.get("clearance") or {}
+    if len(product_shape.Solids()) != 1:
+        raise base.AssemblyError("拉深工位需要单一制品实体。")
+    product_shape = faces.orient_shell(cq, product_shape)
+    if product_shape is None:
+        raise base.AssemblyError("未找到单一闭合口沿，须确认拉深轴向、翻边和分工序方案。")
     box = product_shape.BoundingBox()
     cx, cy = (box.xmin + box.xmax) / 2, (box.ymin + box.ymax) / 2
     centered = product_shape.translate((-cx, -cy, 0))
@@ -102,7 +99,19 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
     gap = finite(clearance.get("drawingMm"), 1.1 * t)
     if min(depth, t, gap) <= 0 or 2 * gap >= min(box.xlen, box.ylen):
         raise base.AssemblyError("拉深深度、材料厚度或单边间隙不可用，请复核工艺。")
-    outer, inner, ejector_profile, holder_profile = section_profile(base, cq, centered, gap)
+    planes = faces.shell_planes(cq, centered)
+    if not planes or abs(planes[3]-t) > 1e-4 or abs(depth+t-box.zlen) > 2e-4:
+        raise base.AssemblyError("制品底部缺少配对平面，或实测料厚、深度与方案不符，请确认拉深基准。")
+    faces.check_sidewalls(centered)
+    formed, piercings = faces.close_piercings(cq, centered, planes)
+    rim_face = planes[0]
+    outer, inner, ejector_profile, holder_profile = section_profile(base, cq, rim_face, gap)
+    # 只有平底且侧壁为口沿直挤的壳体才允许采用工艺圆角。复杂面按实物分离，保留原有圆角。
+    detailed = bool(piercings or len(centered.Faces()) > len(rim_face.Edges()) + 3)
+    if not detailed:
+        slab = cq.Solid.extrudeLinear(outer.translate((0, 0, box.zmin)), [], (0, 0, t))
+        wall = cq.Solid.extrudeLinear(rim_face.outerWire(), rim_face.innerWires(), (0, 0, -depth))
+        detailed = abs(centered.Volume()-slab.Volume()-wall.Volume()) > 1e-4 or centered.cut(slab, wall).Volume() > 1e-5
     width, length = outer.BoundingBox().xlen, outer.BoundingBox().ylen
     w = finite(die_base.get("wMm"), max(250, math.ceil(box.xlen + 200)))
     l = finite(die_base.get("lMm"), max(250, math.ceil(box.ylen + 200)))
@@ -145,7 +154,9 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
         raise base.AssemblyError("单次拉深超出压边弹簧预压或卸料螺钉行程，请分工序拉深或另配长行程压边装置。")
     die_z = die["z1Mm"]
     punch_z = die_z - depth
-    ejector_z = punch_z - t
+    ejector_z = die_z - box.zlen
+    shift = (0, 0, die_z - box.zmax)
+    formed = formed.translate(shift)
     p_height = finite(templates.get("ejector-plate", {}).get("thicknessMm"), 16)
     if ejector_z - p_height < die["z0Mm"]:
         raise base.AssemblyError("顶件块厚度超出凹模下方空间，请加厚凹模或调整顶件。")
@@ -270,10 +281,20 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
            and outer.distance(edge.translate((0, 0, -die_z))) < 1e-4]
     die_part["shape"], die_r = fillet_tool(die_part["shape"], rim,
         finite(clearance.get("dieRadiusMm"), 4*t), "凹模入口", warnings)
-    punch = extrude(inner, punch_z, retainer["z1Mm"])
-    end_edges = [edge for edge in punch.Edges() if abs(edge.BoundingBox().zmax-punch_z) < 1e-4]
-    punch, punch_r = fillet_tool(punch, end_edges,
-        finite(clearance.get("punchRadiusMm"), 3*t), "凸模端部", warnings)
+    if detailed:
+        punch, ejector, surface = faces.separate_tools(
+            formed, extrude(inner, ejector_z-1, retainer["z1Mm"]),
+            extrude(ejector_profile, ejector_z-p_height, die_z+1), die_part["shape"], gap, t)
+        surface["piercings"] = piercings
+        surface["sourceFaces"] = len(centered.Faces())
+        plan["workingFaces"] = surface
+        punch_r = None
+    else:
+        punch = extrude(inner, punch_z, retainer["z1Mm"])
+        end_edges = [edge for edge in punch.Edges() if abs(edge.BoundingBox().zmax-punch_z) < 1e-4]
+        punch, punch_r = fillet_tool(punch, end_edges,
+            finite(clearance.get("punchRadiusMm"), 3*t), "凸模端部", warnings)
+        ejector = extrude(ejector_profile, ejector_z-p_height, ejector_z)
     top = max((f for f in die_part["shape"].Faces() if f.geomType() == "PLANE" and
                abs(f.Center().z - die_z) < 1e-4), key=lambda f: f.Area())
     mouth = min(top.innerWires(), key=lambda wire: math.hypot(wire.Center().x, wire.Center().y)).BoundingBox()
@@ -292,7 +313,7 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
          "punchKind": "draw", "color": "#c08a4a", "shape": punch, "standard": False,
          "visible": True, "explode": {"xMm": 0, "yMm": 0, "zMm": 45}},
         {"id": "ejector", "name": "顶件块", "role": "ejector", "category": "die",
-         "color": "#7a8f9c", "shape": extrude(ejector_profile, ejector_z-p_height, ejector_z),
+         "color": "#7a8f9c", "shape": ejector,
          "standard": False, "visible": True, "explode": {"xMm": 0, "yMm": 0, "zMm": -16}},
         {"id": "ejector-pin-1", "name": "顶杆", "role": "ejector-pin", "category": "guide",
          "color": "#94a3b8", "shape": base.solid_cylinder(cq, 0, 0, 0, ejector_z-p_height, pin_d/2),
@@ -313,10 +334,15 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
     plan["detailFeatureTotal"] = len(features)
     plan["standardParts"] = detail_lib.component_metadata_list([c for c in components if c.get("standard")])
     plan["standardPartCount"] = len(plan["standardParts"])
-    warnings.append("工作件按产品中部截面等距偏置，未还原变截面、倒扣与局部凸台。仅建拉深工位，落料、修边、"
-                    "吊装夹紧、顶件驱动、限位和压边力选型须另行复核。")
+    if detailed:
+        warnings.append("工作面保留产品实面，直壁按单边间隙等距偏置。已抽查刚体轴向脱离，局部圆角、回弹及减薄需试模复核。")
+        if piercings:
+            warnings.append(f"底部 {len(piercings)} 处贯通开口按后冲处理，拉深时封料，后冲模须另行设计。")
+    else:
+        warnings.append("平底直壁壳按口沿等距偏置并施加工艺圆角，实际底角须经试模确认。")
+    warnings.append("仅建拉深工位，落料、修边、吊装夹紧、顶件驱动、限位和压边力选型须另行复核。")
     ghost = {"id": "product-ghost", "name": "产品实体（参考）", "role": "product", "category": "strip",
-             "color": "#d9a441", "shape": centered.translate((0, 0, ejector_z - box.zmin)),
+             "color": "#d9a441", "shape": centered.translate(shift),
              "standard": False, "visible": False, "opacity": 0.45,
              "explode": {"xMm": 0, "yMm": 0, "zMm": 0}, "reference": True}
     return components, plan, ghost
@@ -375,6 +401,7 @@ def build_forming_report(components, plan, interference, warnings, timings):
         "solidCount": sum(len(item["shape"].Solids()) for item in components),
         "totalVolumeMm3": round_number(sum(item["shape"].Volume() for item in components), 2),
         "motion": plan["motion"], "marking": plan["marking"],
+        "workingFaces": plan.get("workingFaces"),
         "bbox": {"xMm": round_number(bounds["xMax"] - bounds["xMin"], 2) if bounds else 0.0,
                  "yMm": round_number(bounds["yMax"] - bounds["yMin"], 2) if bounds else 0.0,
                  "zMm": round_number(bounds["zMax"] - bounds["zMin"], 2) if bounds else 0.0},
@@ -425,7 +452,10 @@ def run_forming_assembly(request):
         raise base.AssemblyError("成形件产品 STEP 读取失败：" + str(exc)[:200])
     if not product_shape.isValid():
         raise base.AssemblyError("成形件产品 STEP 有效性检查失败，请修复几何后重新出图。")
-    components, plan, product_ghost = build_components(base, cq, analysis, product_shape, warnings, request.get("design"))
+    try:
+        components, plan, product_ghost = build_components(base, cq, analysis, product_shape, warnings, request.get("design"))
+    except faces.FormingError as exc:
+        raise base.AssemblyError(str(exc)) from exc
     interference = base.check_interference(cq, components, interference_pairs(plan), warnings)
     plan["motion"] = inspect_motion(plan, request.get("design") or {}, components, warnings)
     plan["marking"] = mark_components(cq, components, warnings)
@@ -436,6 +466,10 @@ def run_forming_assembly(request):
     files = {"step": None, "stl": None, "previewMeshes": None, "assemblyReport": None,
              "formingPlan": None, "machiningPlan": None, "isometricSvg": None,
              "partsManifest": os.path.abspath(manifest_path), "parts": part_files}
+    if plan.get("workingFaces"):
+        reference = os.path.join(out_dir, "成形制品参考.step")
+        cq.exporters.export(product_ghost["shape"], reference)
+        files["formedReference"] = os.path.abspath(reference)
     plan_path = os.path.join(out_dir, "forming-plan.json")
     base.write_json(plan_path, plan)
     files["formingPlan"] = os.path.abspath(plan_path)
@@ -493,7 +527,7 @@ def run_forming_assembly(request):
         "degraded": (not report.get("stepVerification", {}).get("valid") or
                      bool(interference["unexpected"] or interference["needsReview"]) or
                      plan["motion"]["status"] == "fail" or not plan["drawTool"]["dieRadiusMm"] or
-                     not plan["drawTool"]["punchRadiusMm"]),
+                     (not plan.get("workingFaces") and not plan["drawTool"]["punchRadiusMm"])),
         "partCount": len(components),
         "previewTriangles": preview_triangles,
         "report": report,

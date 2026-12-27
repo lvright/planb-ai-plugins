@@ -4,7 +4,8 @@
  * 本模块只消费传入的数据，不读文件、不查目录，因此同一份输入必然得到同一份文本；
  * HTML 自包含（内联样式、无脚本、无外链），可直接在预览里打开或另存。
  */
-import { practiceRows, equipmentChecks } from './design-review.js'
+import { geometryRows } from './analyze.js'
+import { practiceRows, equipmentChecks, contactReview } from './design-review.js'
 
 const REPORT_TITLE = '注塑模具方案说明书'
 const DISCLAIMER = '本报告中的价格、工时、交期与选型均为参考估算，不构成报价或交期承诺；正式报价需工厂核价与排产确认。'
@@ -228,6 +229,7 @@ function productSection(data) {
     ['表面积', num(product.surfaceAreaMm2, 2) + ' mm²'],
     ['投影面积', num(product.projectedAreaMm2 / 100, 2) + ' cm²'],
     ['实体 / 面数', integer(product.solidCount) + ' 个 / ' + integer(product.faceCount) + ' 面'],
+    ...geometryRows(product.geometry),
     ['壁厚（最小 / 平均）', dim(wall.min) + ' / ' + dim(wall.mean) + '（' + labelOf(WALL_METHOD_TEXT, wall.method) + '）'],
     ['拔模角（最小 / 平均 / 加权）', num(draft.min, 2) + '° / ' + num(draft.mean, 2) + '° / ' + num(draft.weightedMean, 2) + '°'],
     ['特征数量', ['hole', 'pocket', 'step', 'passage', 'chamfer', 'fillet'].map((key) => textOf({ hole: '孔', pocket: '型腔', step: '台阶', passage: '通孔', chamfer: '倒角', fillet: '圆角' }[key]) + ' ' + integer(features[key])).join(' · ')],
@@ -238,9 +240,9 @@ function productSection(data) {
     { type: 'p', text: '输入文件：' + textOf(source.file) + '（' + (textOf(source.base, '3d') === '2d' ? '二维图纸，按主视图轮廓拉伸近似' : '三维模型，按实体几何分析') + '）。' },
     kv(rows)
   ]
-  const holes = arrayOf(product.holes).slice(0, 12)
+  const holes = arrayOf(product.holes)
   if (holes.length) {
-    blocks.push({ type: 'h3', text: '孔位清单（前 12 个）' })
+    blocks.push({ type: 'h3', text: '孔位清单' })
     blocks.push(table(['编号', '直径', '深度', '通孔', '位置'], holes.map((hole) => [
       textOf(hole.id),
       dim(hole.diameterMm),
@@ -747,6 +749,31 @@ function manufacturingSection(data) {
     ['耗时', num(finite(timings.totalMs) / 1000, 1) + ' 秒（装配）'],
   ]
   blocks.push(kv(rows))
+  const transfer = assembly.transfer
+  if (transfer?.cavities?.length) {
+    blocks.push({ type: 'h3', text: '成型面贴合与脱模检查' })
+    blocks.push({ type: 'p', text: '基准制品 ' + transfer.referenceFaces + ' 面、' + transfer.referenceEdges +
+      ' 边。模内制品按 ' + transfer.scale + ' 倍计入收缩。回读型芯 ' + transfer.steelFaces.core +
+      ' 面、型腔 ' + transfer.steelFaces.cavity + ' 面。总面数包含安装孔、水路等结构。' })
+    blocks.push(table(['腔位', '回读面 / 边', '已采样面', '型芯接触', '型腔接触', '未见支承', '钢料侵入', '轴向受阻'],
+      transfer.cavities.map(row => [row.id.replace(/^product-/, ''), row.faces + ' / ' + row.edges, row.sampled,
+        row.core, row.cavity, row.unbacked, row.intrusion, row.trapped])))
+    for (const row of transfer.cavities) {
+      blocks.push({ type: 'p', text: row.id.replace(/^product-/, '腔位 ') + ' 另有 ' + row.seam + ' 处位于两镶件交界、' +
+        row.slide + ' 处由侧型芯支承。水平候选方向仅表示局部点沿该方向未碰到制品，须另核整块钢料、抽芯余量和锁紧。' })
+    }
+    for (const note of contactReview(assembly)) blocks.push({ type: 'note', text: note })
+    blocks.push({ type: 'p', text: '每面取一个有效点，沿法线内外各偏移 0.02 mm。检查型腔沿 +Z 开模和制品沿 +Z 顶出时采样点是否进入对侧钢料。受阻点数不代表机构数量，仍须校核全行程、锁紧和让位。坐标以分型面中心为原点，单位 mm。' })
+    for (const row of transfer.cavities) {
+      if (!row.issues?.length) continue
+      const positions = row.issues.map(issue => [
+        issue.face, issue.pointMm?.join(' / ') || '未定位', issue.coreTravelMm ?? '—', issue.cavityTravelMm ?? '—',
+        issue.directions?.join(' / ') || '—', issue.unresolved ? '无法采样' : issue.intrusion ? '钢料侵入' : issue.unbacked ? '支承待核' : '轴向受阻',
+      ])
+      blocks.push({ type: 'h3', text: row.id.replace(/^product-/, '腔位 ') + ' 局部复核清单' })
+      blocks.push(table(['制品面序', 'X / Y / Z', '顶出首次受阻行程', '开模首次受阻行程', '水平候选方向', '复核项'], positions))
+    }
+  }
   if (unexpected > 0) {
     blocks.push({ type: 'table', head: ['A 零件', 'B 零件', '类型', '原因', '最小距离 mm', '重叠体积 mm³', '允许偏差'], rows: arrayOf(interference.unexpected).slice(0, 12).map((item) => {
       const pair = objectOf(item)

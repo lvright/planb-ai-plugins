@@ -1,8 +1,8 @@
 """
 模具加工图 L3：真实 HLR 投影、ezdxf 尺寸实体与 SVG/PDF/PNG 输出
 
-读取 design、machining-plan.json 与逐件 STEP，用 OCC HLRBRep 做真实投影后生成 5 张加工图：
-总装（A1）、型腔镶件（A2）、型芯镶件（A2）、顶针布置（A3）、冷却水路（A3）。
+读取加工计划与逐件实体，生成总装、型腔镶件、型芯镶件、顶针布置和冷却水路图。
+精密件另生成制品、型芯与型腔的工作面结构图。
 每张图同时输出 R2010 DXF（含真实 DIMENSION / LEADER / MTEXT 实体与工程图层）、无脚本 SVG、PDF 与 PNG。
 
 P0-C 制图升级在原有 5 张图基础上追加：A1 BOM 气泡与序号明细表、导柱导套与浇口套定位圈
@@ -12,7 +12,7 @@ P0-C 制图升级在原有 5 张图基础上追加：A1 BOM 气泡与序号明�
 协议
     python3 mold_drawings_l3.py --input request.json --output result.json
     request:  { name, design, analysis, options, machiningPlanPath, partsDir, assemblyStepPath,
-                outDir, formats, timeoutMs }
+                outDir, formats, timeoutMs, precisionSheets }
     result:   { ok, sheets, report, warnings, error }
     退出码 0 成功 / 1 可读错误 / 2 依赖缺失
 """
@@ -384,6 +384,8 @@ def make_axis(view):
         return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, -1.0, 0.0), gp_Dir(1.0, 0.0, 0.0))
     if view == "top":
         return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0), gp_Dir(1.0, 0.0, 0.0))
+    if view == "bottom":
+        return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, -1.0), gp_Dir(-1.0, 0.0, 0.0))
     if view == "side":
         return gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(-1.0, 0.0, 0.0), gp_Dir(0.0, -1.0, 0.0))
     if view == "iso":
@@ -2278,9 +2280,10 @@ class DrawingsContext:
         self.request = request if isinstance(request, dict) else {}
         self.warnings = []
         self.timings = {}
-        self.deadline = time.time() + clamp(
-            finite(self.request.get("timeoutMs"), DEFAULT_TIMEOUT_MS), 20000.0, DEFAULT_TIMEOUT_MS
-        ) / 1000.0
+        self.sheet_total = 8 if self.request.get("precisionSheets") is True else 5
+        maximum = 360000 if self.sheet_total == 8 else DEFAULT_TIMEOUT_MS
+        self.deadline = time.time() + clamp(finite(self.request.get("timeoutMs"), maximum),
+                                           20000.0, maximum) / 1000.0
         self.name = str(self.request.get("name") or "mold")
         self.out_dir = os.path.abspath(str(self.request.get("outDir") or ""))
         if not self.out_dir:
@@ -3952,8 +3955,8 @@ def sheet_meta(ctx, sheet, title, material=None):
     assembly = sheet.id == "01-模具总装图"
     weight = ctx.weight_label() if assembly else "—"
     hardness = "—"
-    if sheet.id in ("02-型腔镶件图", "03-型芯镶件图"):
-        kind = "cavity" if sheet.id.startswith("02") else "core"
+    if sheet.id.startswith(("02-", "03-", "07-", "08-")):
+        kind = "cavity" if sheet.id.startswith(("02-", "08-")) else "core"
         part = ctx.find_part(["insert-" + kind, kind + "-insert"]) or {}
         volume = finite(part.get("volumeMm3"))
         if volume > 0 and re.search(r"P20|1\.2311|718|H13|S136|NAK80|SKD61", material or "", re.I):
@@ -4613,7 +4616,7 @@ def build_sheet_assembly(ctx, sheet_index):
     z_max = plates[-1]["zTopMm"] if plates else height / 2.0
     scale, scale_label = fit_scale(width, z_max - z_min, 150.0, 200.0)
     sheet = Sheet("01-模具总装图", "模具总装图", "A1",
-                  "MD-%s-01" % ctx.drawing_prefix, sheet_index, 5, scale_label)
+                  "MD-%s-01" % ctx.drawing_prefix, sheet_index, ctx.sheet_total, scale_label)
     draw_furniture(ctx, sheet, "模具总装图")
 
     section = build_assembly_section(ctx)
@@ -5046,7 +5049,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
     view_scale, view_scale_label = fit_scale(max(full_x, full_y), max(full_y, full_height * 3),
                                              view_box_width, 157.0)
     sheet = Sheet(sheet_id, title, "A2", "MD-%s-%s" % (ctx.drawing_prefix, sheet_suffix),
-                  sheet_index, 5, view_scale_label)
+                  sheet_index, ctx.sheet_total, view_scale_label)
     draw_furniture(ctx, sheet, title, material=ctx.insert_material_label(kind))
     solid = ctx.insert_solid(insert)
 
@@ -5874,7 +5877,7 @@ def build_sheet_ejector(ctx, sheet_index):
     width, length, _height = ctx.mold_size()
     scale, scale_label = fit_scale(width, length, 108.0, 128.0)
     sheet = Sheet("04-顶针布置图", "顶针布置图", "A3",
-                  "MD-%s-04" % ctx.drawing_prefix, sheet_index, 5, scale_label)
+                  "MD-%s-04" % ctx.drawing_prefix, sheet_index, ctx.sheet_total, scale_label)
     draw_furniture(ctx, sheet, "顶针布置图")
     core_plate = ctx.plate_by_role("core")
     mapper = make_mapper((-width / 2.0, -length / 2.0), (width / 2.0, length / 2.0), 32.0, 112.0, scale)
@@ -6002,7 +6005,7 @@ def build_sheet_cooling(ctx, sheet_index):
     width, length, _height = ctx.mold_size()
     scale, scale_label = fit_scale(width, length, 108.0, 128.0)
     sheet = Sheet("05-冷却水路图", "冷却水路图", "A3",
-                  "MD-%s-05" % ctx.drawing_prefix, sheet_index, 5, scale_label)
+                  "MD-%s-05" % ctx.drawing_prefix, sheet_index, ctx.sheet_total, scale_label)
     draw_furniture(ctx, sheet, "冷却水路图")
     circuits = ctx.cooling_circuits()
     positions = []
@@ -6589,7 +6592,7 @@ def build_report(ctx, entries, details, timings, started_at):
 
 def run_drawings(request):
     """
-    生成 5 张加工图，返回契约结构
+    生成加工图并逐张回读
     """
     started_at = time.time()
     ensure_ocp()
@@ -6604,6 +6607,9 @@ def run_drawings(request):
         ("04-顶针布置图", lambda: build_sheet_ejector(ctx, 4)),
         ("05-冷却水路图", lambda: build_sheet_cooling(ctx, 5)),
     ]
+    if request.get("precisionSheets") is True:
+        from mold_precision_drawings import precision_builders
+        builders.extend(precision_builders(ctx, sys.modules[__name__]))
     build_started = time.time()
     sheets = []
     for sheet_id, builder in builders:
@@ -6618,7 +6624,7 @@ def run_drawings(request):
             ctx.warnings.append("图纸 " + sheet_id + " 生成异常")
     build_ms = (time.time() - build_started) * 1000.0
     if not sheets:
-        raise DrawingsError("5 张加工图全部生成失败，请检查设计方案、加工计划与逐件模型")
+        raise DrawingsError("加工图全部生成失败，请检查设计方案、加工计划与逐件模型")
 
     write_started = time.time()
     entries = []
@@ -6636,7 +6642,7 @@ def run_drawings(request):
         details.append(detail)
     timings["writeMs"] = (time.time() - write_started) * 1000.0
     if not entries:
-        raise DrawingsError("5 张加工图全部保存失败，请检查输出目录权限")
+        raise DrawingsError("加工图全部保存失败，请检查输出目录权限")
 
     if ctx.synthetic_plates:
         ctx.warnings.append("有 %d 块模板没有匹配到逐件模型，轮廓按设计尺寸合成（孔与镶件框不可见）"

@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { boundsFromParts, categoryLabel, roleColor, roleLabel, sortParts } from './decode.js'
+import { buildOpeningMotion, openingPosition, applyOpeningAttachments } from './opening-motion.js'
 
 const WEBGL_FALLBACK = '当前环境不支持三维预览'
 
@@ -107,8 +108,8 @@ export class MoldViewer3D {
     this.sectionPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)
     this.cavityMode = false
     this.sectionBeforeCavity = 'none'
-    this.animationOn = false
-    this.animationStart = 0
+    this.openingMm = 0
+    this.openingMotion = buildOpeningMotion(this.sceneData, this.sceneData.manufacturing && this.sceneData.manufacturing.opening)
     this.animationConfig = (scene && scene.animation) || { durationMs: 5200, holdMs: 600, explodeMax: 1 }
     this.formingConfig = (scene && scene.formingAnimation) || null
     this.productEntries = []
@@ -311,7 +312,6 @@ export class MoldViewer3D {
   tick() {
     this.frame = 0
     if (this.disposed) return
-    if (this.animationOn) this.updateAnimation()
     let changed = false
     if (this.controls) {
       try {
@@ -324,7 +324,7 @@ export class MoldViewer3D {
       this.dirty = false
       this.renderer.render(this.scene, this.camera)
     }
-    if (changed || this.animationOn) this.invalidate()
+    if (changed) this.invalidate()
   }
 
   setTheme(palette) {
@@ -371,10 +371,31 @@ export class MoldViewer3D {
     const value = Math.max(0, Math.min(1, Number(factor) || 0))
     if (value === this.explode) return
     this.explode = value
-    for (const entry of this.parts) {
-      entry.group.position.set(entry.part.explode.xMm * value, entry.part.explode.yMm * value, entry.part.explode.zMm * value)
-    }
+    this.applyTransforms()
     this.invalidate()
+  }
+
+  applyTransforms() {
+    const motion = this.openingMotion || { travel: 0 }
+    const sliders = this.sceneData.manufacturing?.opening?.sliders || []
+    for (const entry of this.parts) {
+      const opening = openingPosition(entry.part.motionAttachment, this.openingMm, sliders)
+      entry.group.position.set(
+        (Number(entry.part.explode?.xMm) || 0) * this.explode + opening.x,
+        (Number(entry.part.explode?.yMm) || 0) * this.explode + opening.y,
+        (Number(entry.part.explode?.zMm) || 0) * this.explode + opening.z,
+      )
+    }
+  }
+
+  setOpening(openingMm) {
+    if (!this.openingMotion?.available) return false
+    const value = Math.max(0, Math.min(this.openingMotion.travel, Number(openingMm) || 0))
+    if (Math.abs(value - this.openingMm) < 1e-6) return true
+    this.openingMm = value
+    this.applyTransforms()
+    this.invalidate()
+    return true
   }
 
   setWireframe(enabled) {
@@ -502,107 +523,18 @@ export class MoldViewer3D {
     this.invalidate()
   }
 
-  /** 注塑成型动画：合模 → 注射填充 → 保压冷却 → 开模 → 顶出，按动模方向移动而不是放射爆炸。 */
+  // 保留旧宿主调用的兼容入口，实际只允许按已校核的开模行程移动。
   setAnimation(enabled) {
-    const value = Boolean(enabled)
-    if (value === this.animationOn) return
-    this.animationOn = value
-    if (value) {
-      this.setExplode(0)
-      this.revealForForming(true)
-      this.applyProductFill(0)
-      this.animationStart = (typeof performance !== 'undefined' ? performance.now() : Date.now())
-      this.tween = null
-      this.invalidate()
-    } else {
-      this.setForming(0)
-      this.applyProductFill(0)
-      this.revealForForming(false)
-      this.invalidate()
-    }
+    if (enabled) this.setOpening(this.openingMotion?.travel || 0)
+    else this.setOpening(0)
   }
 
-  updateAnimation() {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    const elapsed = (now - this.animationStart) % 5400
-    let open = 0
-    let fill = 0
-    if (elapsed < 700) {
-      open = 0
-      fill = 0
-    } else if (elapsed < 1700) {
-      open = 0
-      fill = (elapsed - 700) / 1000
-    } else if (elapsed < 2800) {
-      open = 0
-      fill = 1
-    } else if (elapsed < 4200) {
-      open = (elapsed - 2800) / 1400
-      fill = 1
-    } else {
-      open = 1
-      fill = 1
-    }
-    this.setForming(open)
-    this.applyProductFill(fill)
-  }
-
-  /** 只沿开合模方向移动动模/产品/顶出件。 */
   setForming(openRatio) {
     const value = Math.max(0, Math.min(1, Number(openRatio) || 0))
-    const stroke = Math.max(20, Number(this.formingConfig && this.formingConfig.strokeMm) || 160)
-    this.formingOpen = value
-    for (const entry of this.parts) {
-      const group = entry.part.motionGroup || 'fixed'
-      const move = group === 'moving' || group === 'product' || group === 'ejector'
-      entry.group.position.set(0, 0, move ? -stroke * value : 0)
-    }
-    this.invalidate()
-  }
-
-  revealForForming(enabled) {
-    for (const entry of this.parts) {
-      const isProduct = entry.part.category === 'product'
-      if (enabled && !isProduct) {
-        entry.material.transparent = true
-        entry.material.opacity = 0.24
-        entry.material.depthWrite = false
-      } else if (!enabled) {
-        entry.material.transparent = false
-        entry.material.opacity = entry.baseOpacity
-        entry.material.depthWrite = true
-      } else {
-        entry.material.transparent = false
-        entry.material.opacity = 1
-        entry.material.depthWrite = true
-      }
-      entry.material.needsUpdate = true
-    }
-  }
-
-  applyProductFill(fillRatio) {
-    const value = Math.max(0, Math.min(1, Number(fillRatio) || 0))
-    const molten = new THREE.Color('#f59e0b')
-    const hot = new THREE.Color('#f97316')
-    for (const entry of this.productEntries) {
-      const base = this.productBase.get(entry)
-      if (!base) continue
-      if (value <= 0) {
-        entry.material.color.copy(base.color)
-        entry.material.emissive.copy(base.emissive)
-        entry.material.emissiveIntensity = base.emissiveIntensity
-      } else {
-        entry.material.color.copy(base.color).lerp(molten, Math.min(1, value * 1.2))
-        entry.material.emissive.copy(hot)
-        entry.material.emissiveIntensity = 0.18 + value * 0.5
-      }
-      entry.material.needsUpdate = true
-    }
-    this.invalidate()
+    this.setOpening(value * (this.openingMotion?.travel || 0))
   }
 
   stopAllModes() {
-    this.animationOn = false
     this.cavityMode = false
     this.sectionMode = 'none'
     this.restoreCavityAppearance()
@@ -610,11 +542,9 @@ export class MoldViewer3D {
     this.applyClipPlane(null)
     this.setExplode(0)
     this.setForming(0)
-    this.applyProductFill(0)
-    this.revealForForming(false)
   }
 
-  /** 聚焦成型件+浇注余料：把相机对到这一组零件上。 */
+  /** 聚焦成型件及已由浇注方案确定的凝料。 */
   focusParts(ids) {
     const wanted = new Set(Array.isArray(ids) ? ids : [])
     const entries = this.parts.filter((entry) => wanted.has(entry.part.id))
@@ -760,7 +690,7 @@ export function Viewer3D({ scene, docPath = '' }) {
   const [wireframe, setWireframe] = useState(false)
   const [transparent, setTransparent] = useState(false)
   const [productFocused, setProductFocused] = useState(false)
-  const [animationOn, setAnimationOn] = useState(false)
+  const [openingMm, setOpeningMm] = useState(0)
   const [section, setSection] = useState('none')
   const [cavityMode, setCavityMode] = useState(false)
   const [shotMode, setShotMode] = useState(false)
@@ -778,7 +708,7 @@ export function Viewer3D({ scene, docPath = '' }) {
     setWireframe(false)
     setTransparent(false)
     setProductFocused(false)
-    setAnimationOn(false)
+    setOpeningMm(0)
     setSection('none')
     setCavityMode(false)
     setShotMode(false)
@@ -793,7 +723,7 @@ export function Viewer3D({ scene, docPath = '' }) {
       setIsolated('')
       setSection('none')
       setCavityMode(false)
-      setAnimationOn(false)
+      setOpeningMm(0)
       viewerRef.current.setVisibleMap(map)
       viewerRef.current.setExplode(0)
       viewerRef.current.focusParts(shotModel.partIds)
@@ -846,8 +776,8 @@ export function Viewer3D({ scene, docPath = '' }) {
     if (viewerRef.current) viewerRef.current.setTransparent(transparent)
   }, [transparent])
   useEffect(() => {
-    if (viewerRef.current) viewerRef.current.setAnimation(animationOn)
-  }, [animationOn])
+    if (viewerRef.current) viewerRef.current.setOpening(openingMm)
+  }, [openingMm, ready])
   useEffect(() => {
     if (viewerRef.current) viewerRef.current.setSection(section)
   }, [section])
@@ -875,7 +805,7 @@ export function Viewer3D({ scene, docPath = '' }) {
     setWireframe(false)
     setTransparent(false)
     setProductFocused(false)
-    setAnimationOn(false)
+    setOpeningMm(0)
     setSection('none')
     setCavityMode(false)
     setShotMode(false)
@@ -890,6 +820,8 @@ export function Viewer3D({ scene, docPath = '' }) {
   const stats = (scene && scene.stats) || {}
   const meshErrors = Math.max(0, Number(stats.meshErrors) || 0)
   const manufacturing = (scene && scene.manufacturing) || {}
+  const opening = manufacturing.opening || null
+  const openingMotion = useMemo(() => buildOpeningMotion(scene, opening), [scene, opening])
   const detailCheck = manufacturing.detailCheck || (scene && scene.detailCheck) || null
   const detailFeatures = manufacturing.detailFeatureSummary || (scene && scene.detailFeatureSummary) || null
   const detailSummary = detailCheck && detailCheck.summary ? detailCheck.summary : null
@@ -922,15 +854,32 @@ export function Viewer3D({ scene, docPath = '' }) {
             />
             <span className="fmold-field-value">{Math.round(explode * 100)}%</span>
           </label>
+          {openingMotion.available ? (
+            <label className="fmold-field" title="沿加工级校核的动模与侧芯行程拖动复核">
+              <span className="fmold-field-label">开模</span>
+              <input
+                type="range"
+                className="fmold-slider"
+                min="0"
+                max={openingMotion.travel}
+                step="0.01"
+                value={openingMm}
+                onChange={(event) => setOpeningMm(Number(event.target.value))}
+                aria-label="开模行程复核"
+                disabled={!interactive || shotMode}
+              />
+              <span className="fmold-field-value">{openingMm.toFixed(1)} mm</span>
+            </label>
+          ) : null}
           <ToolButton active={wireframe} disabled={!interactive} title="切换线框显示" onClick={() => setWireframe((value) => !value)}>线框</ToolButton>
           <ToolButton active={transparent} disabled={!interactive} title="半透明显示内部结构" onClick={() => setTransparent((value) => !value)}>透明</ToolButton>
           <ToolButton active={section === 'x'} disabled={!interactive} title="沿 X 方向剖切看内部" onClick={() => setSection(section === 'x' ? 'none' : 'x')}>X 剖</ToolButton>
           <ToolButton active={section === 'y'} disabled={!interactive} title="沿 Y 方向剖切看内部" onClick={() => setSection(section === 'y' ? 'none' : 'y')}>Y 剖</ToolButton>
           <ToolButton active={section === 'z'} disabled={!interactive} title="沿 Z 方向剖切看内部" onClick={() => setSection(section === 'z' ? 'none' : 'z')}>Z 剖</ToolButton>
           <ToolButton active={section === 'none'} disabled={!interactive} title="关闭剖切" onClick={() => setSection('none')}>关</ToolButton>
-          <ToolButton active={cavityMode} disabled={!interactive} title="Z 剖切到产品顶面，俯视产品在型腔/型芯之间的贴合" onClick={() => { setCavityMode((value) => { const next = !value; if (next) { setAnimationOn(false); setSection('none'); setShotMode(false) } return next }) }}>型腔视图</ToolButton>
+          <ToolButton active={cavityMode} disabled={!interactive} title="Z 剖切到产品顶面，俯视产品在型腔/型芯之间的贴合" onClick={() => { setCavityMode((value) => { const next = !value; if (next) { setOpeningMm(0); setSection('none'); setShotMode(false) } return next }) }}>型腔视图</ToolButton>
           {shotModel ? (
-            <ToolButton active={shotMode} disabled={!interactive} title="展示注塑成型后尚未脱模的制件：产品 + 浇口/流道/主流道余料" onClick={() => { setShotMode((value) => { const next = !value; if (next) { setAnimationOn(false); setCavityMode(false); setSection('none') } return next }) }}>成型件（带余料）</ToolButton>
+            <ToolButton active={shotMode} disabled={!interactive} title="展示尚未脱模的制件；只有设计数据明确时才显示直浇口凝料" onClick={() => { setShotMode((value) => { const next = !value; if (next) { setOpeningMm(0); setCavityMode(false); setSection('none') } return next }) }}>成型件</ToolButton>
           ) : null}
           {hasProduct ? (
             <ToolButton active={productFocused} disabled={!interactive} title="相机聚焦产品成型位置并高亮产品实体" onClick={toggleProductFocus}>定位产品</ToolButton>
@@ -956,7 +905,15 @@ export function Viewer3D({ scene, docPath = '' }) {
             {explode > 0 ? <span className="fmold-canvas-chip">分解 {Math.round(explode * 100)}%</span> : null}
             {section !== 'none' ? <span className="fmold-canvas-chip">剖切 {section.toUpperCase()}</span> : null}
             {cavityMode ? <span className="fmold-canvas-chip is-accent">型腔视图 · Z 剖</span> : null}
-            {shotMode ? <span className="fmold-canvas-chip is-accent">成型件 · 带浇口/流道余料</span> : null}
+          {shotMode ? <span className="fmold-canvas-chip is-accent">{shotModel?.label || '成型件 · 仅制品'}</span> : null}
+          {openingMotion.available && openingMotion.warning ? (
+            <span className="fmold-canvas-chip is-warn" title="开模过程存在待复核项，拖动仅用于几何复核，不代表可安全开模">
+              {openingMotion.trapped > 0 ? `发现 ${openingMotion.trapped} 处脱离受阻 · 仅供复核` : '开模机构须复核 · 仅供几何复核'}
+            </span>
+          ) : null}
+          {!openingMotion.available && openingMotion.reason ? (
+            <span className="fmold-canvas-chip is-warn" title={openingMotion.reason}>开模行程不可用</span>
+          ) : null}
             {validation || alignment ? (
               <span className={'fmold-canvas-chip ' + (validationWarn > 0 ? 'is-warn' : 'is-accent')}
                 title="装配校验来自 assembly-check；对齐校验来自模板中心/导柱导套/产品镶件/回针弹簧的中心检查">
@@ -1075,7 +1032,8 @@ function inferStepCategory(name, mode) {
   if (/条料|带料|坯料|料带/.test(text)) return 'strip'
   if (/产品|制件|工件/.test(text)) return 'product'
   if (/凸模|冲头|冲孔|落料|冲裁/.test(text)) return mode === 'injection' ? 'insert' : 'punch'
-  if (/凹模|镶块/.test(text)) return mode === 'injection' ? 'insert' : 'die'
+  if (/凹模|型腔镶件|镶块/.test(text)) return mode === 'injection' ? 'insert' : 'die'
+  if (/型芯镶件|型芯/.test(text)) return mode === 'injection' ? 'insert' : 'punch'
   if (/导柱|导套|导向/.test(text)) return mode === 'injection' ? 'pin' : 'guide'
   if (/弹簧/.test(text)) return mode === 'injection' ? 'pin' : 'spring'
   if (/顶针|顶杆|回针/.test(text)) return mode === 'injection' ? 'pin' : 'other'
@@ -1140,61 +1098,42 @@ function colorFromStep(color, category) {
   return STEP_CATEGORY_COLORS[category] || '#7f8c9b'
 }
 
-function buildShotBox(cx, cy, cz, w, l, h) {
-  const x0 = cx - w / 2, x1 = cx + w / 2
-  const y0 = cy - l / 2, y1 = cy + l / 2
-  const z0 = cz - h / 2, z1 = cz + h / 2
-  const positions = [
-    x0,y0,z0, x1,y0,z0, x1,y1,z0, x0,y1,z0,
-    x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1,
-  ]
-  const indices = [
-    0,2,1, 0,3,2, 4,5,6, 4,6,7,
-    0,1,5, 0,5,4, 1,2,6, 1,6,5,
-    2,3,7, 2,7,6, 3,0,4, 3,4,7,
-  ]
-  return { positions, indices }
-}
-
-function buildShotCylinder(axis, cx, cy, cz, radius, length, segments = 18) {
+function buildTaperedSprue(rings, cx, cy, segments = 24) {
   const positions = []
   const indices = []
-  const half = length / 2
-  const ring = (offset) => {
+  const ring = (z, radius) => {
     const base = positions.length / 3
     for (let index = 0; index < segments; index += 1) {
       const angle = (index / segments) * Math.PI * 2
-      const a = Math.cos(angle) * radius
-      const b = Math.sin(angle) * radius
-      if (axis === 'x') positions.push(offset, a, b)
-      else if (axis === 'y') positions.push(a, offset, b)
-      else positions.push(a, b, offset)
+      positions.push(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, z)
     }
     return base
   }
-  const a = ring(-half)
-  const b = ring(half)
-  for (let index = 0; index < segments; index += 1) {
-    const next = (index + 1) % segments
-    indices.push(a + index, b + index, b + next)
-    indices.push(a + index, b + next, a + next)
+  const bases = (Array.isArray(rings) ? rings : [])
+    .filter((row) => Array.isArray(row) && row.length >= 2 && Number.isFinite(Number(row[0])) && Number(row[1]) > 0)
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map((row) => ring(Number(row[0]), Number(row[1])))
+  for (let layer = 1; layer < bases.length; layer += 1) {
+    const a = bases[layer - 1]
+    const b = bases[layer]
+    for (let index = 0; index < segments; index += 1) {
+      const next = (index + 1) % segments
+      indices.push(a + index, b + index, b + next, a + index, b + next, a + next)
+    }
   }
-  const capA = positions.length / 3
-  positions.push(axis === 'x' ? -half : 0, axis === 'y' ? -half : 0, axis === 'z' ? -half : 0)
-  const capB = positions.length / 3
-  positions.push(axis === 'x' ? half : 0, axis === 'y' ? half : 0, axis === 'z' ? half : 0)
-  for (let index = 0; index < segments; index += 1) {
-    const next = (index + 1) % segments
-    indices.push(capA, a + next, a + index)
-    indices.push(capB, b + index, b + next)
-  }
-  const offsetX = axis === 'x' ? 0 : cx
-  const offsetY = axis === 'y' ? 0 : cy
-  const offsetZ = axis === 'z' ? 0 : cz
-  for (let index = 0; index < positions.length; index += 3) {
-    positions[index] += offsetX
-    positions[index + 1] += offsetY
-    positions[index + 2] += offsetZ
+  if (bases.length) {
+    const first = bases[0]
+    const last = bases[bases.length - 1]
+    const capFirst = positions.length / 3
+    const firstRow = rings.slice().sort((a, b) => Number(a[0]) - Number(b[0]))[0]
+    positions.push(cx, cy, Number(firstRow[0]))
+    const lastRow = rings.slice().sort((a, b) => Number(a[0]) - Number(b[0])).at(-1)
+    const capLast = positions.length / 3
+    positions.push(cx, cy, Number(lastRow[0]))
+    for (let index = 0; index < segments; index += 1) {
+      const next = (index + 1) % segments
+      indices.push(capFirst, first + index, first + next, capLast, last + next, last + index)
+    }
   }
   return { positions, indices }
 }
@@ -1259,11 +1198,13 @@ function buildStepScene(scene, result, mode = 'injection') {
       indices: mesh.indices instanceof Uint32Array ? mesh.indices : new Uint32Array(mesh.indices || []),
     }
   })
+  const opening = scene && scene.manufacturing && scene.manufacturing.opening
+  const openingBinding = opening ? applyOpeningAttachments(parts, opening) : { matched: 0, total: 0, complete: false }
   let shotModel = null
   if (mode === 'injection') {
     let productIndex = parts.findIndex((part) => part.category === 'product')
     // 装配 STEP 的产品实体有时没有名称（OCP 只回传几何），用产品包围盒尺寸兜底识别，
-    // 否则“成型件（带余料）”和“定位产品”都不会出现。
+    // 否则“成型件”和“定位产品”都不会出现。
     const productBox = Array.isArray(scene && scene.product && scene.product.bboxMm) ? scene.product.bboxMm.map(Number).filter((value) => value > 0) : []
     if (productBox.length === 3) {
       const target = productBox.slice().sort((a, b) => a - b)
@@ -1285,12 +1226,6 @@ function buildStepScene(scene, result, mode = 'injection') {
       const box = boxes[productIndex]
       const cx = box.center[0]
       const cy = box.center[1]
-      const cz = box.center[2]
-      const maxX = box.max[0]
-      const gate = buildShotBox(maxX + 2.5, cy, cz, 5, 6.25, 6)
-      const runner = buildShotCylinder('x', maxX + 34, cy, cz + 1.5, 4.25, 60)
-      const sprue = buildShotCylinder('z', maxX + 64, cy, cz + 22, 8, 40)
-      const slug = buildShotCylinder('z', maxX + 64, cy, cz + 44, 10, 8)
       const addShot = (id, name, geometry, color) => {
         const shotPart = {
           id, name, category: 'sprue', color, visible: false, opacity: 1, shotOnly: true,
@@ -1301,14 +1236,19 @@ function buildStepScene(scene, result, mode = 'injection') {
         parts.push(shotPart)
         return shotPart.id
       }
-      const ids = [
-        parts[productIndex].id,
-        addShot('shot-gate', '浇口凝料（侧浇口）', gate, '#f59e0b'),
-        addShot('shot-runner', '流道余料 Φ8.5', runner, '#d97706'),
-        addShot('shot-sprue', '主流道余料/冷料', sprue, '#b45309'),
-        addShot('shot-slug', '冷料井余料', slug, '#fbbf24'),
-      ]
-      shotModel = { partIds: ids, label: '成型件（带浇口/流道余料）' }
+      const opening = scene && scene.manufacturing && scene.manufacturing.opening
+      const rings = Array.isArray(opening && opening.rings) ? opening.rings : null
+      const ids = [parts[productIndex].id]
+      if (rings && rings.length >= 2) {
+        const sprue = buildTaperedSprue(rings, cx, cy)
+        if (sprue.positions.length >= 9 && sprue.indices.length >= 3) {
+          ids.push(addShot('shot-sprue', '直浇口锥形凝料', sprue, STEP_COMPONENT_COLORS.sprue))
+        }
+      }
+      shotModel = {
+        partIds: ids,
+        label: ids.length > 1 ? '成型件（直浇口凝料）' : '成型件（仅制品）',
+      }
     }
   }
   return {
@@ -1324,6 +1264,7 @@ function buildStepScene(scene, result, mode = 'injection') {
       ...(scene && scene.manufacturing ? scene.manufacturing : {}),
       partsCount: parts.length,
       solidCount: parts.length,
+      ...(opening ? { openingBinding } : {}),
     },
     ...(shotModel ? { shotModel } : {}),
     formingAnimation: mode === 'hardware'

@@ -290,7 +290,7 @@ function productSection(data) {
   if (holes.length) {
     blocks.push(subhead('孔位清单'))
     blocks.push(table(['编号', '直径（mm）', 'X（mm）', 'Y（mm）', '贯通', '方向'], holes.map((hole) => [
-      textOf(hole.id), num(hole.diameterMm, 2), num(hole.xMm, 1), num(hole.yMm, 1), hole.through === false ? '否' : '是', hole.mode === 'side' ? '侧向' : '轴向',
+      textOf(hole.id), num(hole.diameterMm, 4), num(hole.xMm, 4), num(hole.yMm, 4), hole.through === false ? '否' : '是', hole.mode === 'side' ? '侧向' : '轴向',
     ])))
   }
   const bends = arrayOf(design.bends)
@@ -404,8 +404,8 @@ function formingSection(data) {
     ['拉深比 / 极限 / 次数', num(force.drawRatio, 3) + ' / ' + num(force.limitingDrawRatio, 2) + ' / ' + integer(force.drawCount) + ' 次'],
     ['毛坯（长 × 宽 × 厚）', num(part.blankLengthMm, 2) + ' × ' + num(part.blankWidthMm, 2) + ' × ' + num(part.thicknessMm, 4) + ' mm'],
     ['毛坯估算', blankMethodLabel(part.blankEstimate && part.blankEstimate.method) + '，置信度 ' + confidenceLabel(part.blankEstimate && part.blankEstimate.confidence) + '，修边余量 ' + dim(part.blankEstimate && part.blankEstimate.allowanceMm) + ' mm'],
-    ['板厚 / 壁厚采样', num(part.thicknessMm, 4) + ' mm（' + thicknessSourceLabel(part.thicknessSource) + '，按体积与表面积折算有效料厚）· ' + num(wall.min, 2) + '–' + num(wall.max, 2) + ' mm ' + (part.uniform === false ? '非等料厚' : '')],
-    ['拉深间隙 / 圆角', dim(clearance.drawClearanceFactor) + '×t（' + dim(clearance.drawingMm) + ' mm）· 凹模 R' + dim(clearance.dieRadiusMm) + ' / 凸模 R' + dim(clearance.punchRadiusMm) + ' mm'],
+    ['板厚 / 壁厚采样', num(part.thicknessMm, 4) + ' mm（' + thicknessSourceLabel(part.thicknessSource) + '）· ' + num(wall.min, 2) + '–' + num(wall.max, 2) + ' mm ' + (part.uniform === false ? '非等料厚' : '')],
+    ['拉深间隙 / 建议圆角', dim(clearance.drawClearanceFactor) + '×t（' + dim(clearance.drawingMm) + ' mm）· 凹模 R' + dim(clearance.dieRadiusMm) + ' / 凸模 R' + dim(clearance.punchRadiusMm) + ' mm'],
   ]))
   blocks.push(table(['力 / 校核项', '计算值', '说明'], [
     ['落料/修边冲裁力', num(force.blankingKn) + ' kN', '落料周长 × 板厚 × 抗剪强度 / 1000'],
@@ -907,6 +907,19 @@ function designReviewSection(data) {
   }
   if (manufacturing.drawingDetail === 'stale') {
     blocks.push({ type: 'note', text: '装配已更新，原图纸已过期，请重新出图。' })
+  }
+  const faces = assembly?.workingFaces
+  if (faces) {
+    blocks.push(subhead('拉深工作面与轴向脱离'))
+    blocks.push(note('制品 ' + faces.sourceFaces + ' 面，实面分离得到凸模 ' + faces.punchFaces + ' 面、顶件块 '
+      + faces.ejectorFaces + ' 面。直壁间隙 ' + num(faces.measuredSideMm, 4) + ' mm，最小型面间隙 '
+      + num(faces.measuredBottomMm, 4) + ' mm。按刚体抽查轴向脱离位置，局部圆角、回弹和减薄需试模确认。'))
+    blocks.push(table(['抬升量（mm）', '最大相交体积（mm³）'], faces.releaseChecks.map(row => [row.liftMm, row.maxOverlapMm3])))
+    if (faces.piercings.length) {
+      blocks.push(note('底部贯通孔按后冲处理。以下坐标以制品外包络中心为原点，异形孔列外包尺寸，后冲模另行设计。'))
+      blocks.push(table(['孔号', 'X（mm）', 'Y（mm）', '尺寸（mm）'], faces.piercings.map(row =>
+        [row.id, row.xMm, row.yMm, row.diameterMm ? 'Φ' + row.diameterMm : row.widthMm + ' × ' + row.heightMm])))
+    }
   }
   const motion = assembly?.motion
   if (motion) {

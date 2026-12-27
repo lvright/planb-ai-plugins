@@ -457,8 +457,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   }
   const materialClass = materialClassOf(materialInfo)
 
-  // 板厚：显式输入 > P0 外壳有效料厚（2V/A，shell.nominalThicknessMm）> product.thicknessMm > 材料默认；
-  // 非均匀壁厚只做风险标注，不改变名义/有效料厚的公式口径
+  // 优先采用指定料厚或制品底部配对平面的间距，缺失时采用等效料厚。
   const inputThickness = finite(optsSafe.thicknessMm, 0)
   const productThickness = finite(product.thicknessMm, 0)
   const shellThickness = finite(shell.nominalThicknessMm, 0)
@@ -468,7 +467,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const thicknessMm = round4(inputThickness > 0 ? inputThickness : effectiveThicknessMm)
   const thicknessSource = inputThickness > 0
     ? 'input'
-    : (['input', 'drawing', 'material-default', '3d'].includes(text(product.thicknessSource)) ? text(product.thicknessSource) : '3d')
+    : (['input', 'drawing', 'material-default', '3d', '3d-floor'].includes(text(product.thicknessSource)) ? text(product.thicknessSource) : '3d')
   const nominalThicknessMm = round4(shellThickness > 0 ? shellThickness : thicknessMm)
   const measuredThicknessMm = round3(finite(shell.measuredThicknessMm, 0))
   const effectiveThicknessFromVolume = round3(2 * finite(shell.volumeMm3, finite(product.volumeMm3, 0)) / Math.max(1, finite(shell.surfaceAreaMm2, finite(product.surfaceAreaMm2, 0))))
@@ -500,7 +499,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const blankWidthMm = round2(finite(blankRaw.widthMm, 0) > 0 ? finite(blankRaw.widthMm, 0) : (blankLengthMm > 0 ? blankAreaMm2 / blankLengthMm : 0))
   const blankEquivalentDiameterMm = round2(2 * Math.sqrt(blankAreaMm2 / Math.PI))
   const blankPerimeterMm = round2(2 * (blankLengthMm + blankWidthMm))
-  const drawDepthMm = round3(finite(shell.drawDepthMm, finite(formingInfo.drawDepthMm, finite(shellBbox.z, 0))) || 0)
+  const drawDepthMm = round4(finite(shell.drawDepthMm, finite(formingInfo.drawDepthMm, finite(shellBbox.z, 0))) || 0)
   const weightG = volumeMm3 > 0 ? round1(volumeMm3 / 1000 * density) : round1(finite(product.weightG, 0))
 
   // 拉深比：毛坯等效圆直径 / 冲头等效圆直径（冲头按外壳 bbox 内缩 2t 的投影面积换算）
@@ -538,7 +537,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const dieRadiusMm = round2(Math.min(dieRadiusTable.dieMaxT * thicknessMm, Math.max(dieRadiusTable.dieMinT * thicknessMm, 4 * thicknessMm)))
   const punchRadiusMm = round2(Math.min(dieRadiusTable.punchMaxT * thicknessMm, Math.max(dieRadiusTable.punchMinT * thicknessMm, 3 * thicknessMm)))
   const drawClearanceFactor = finite(DRAW_CLEARANCE_FACTOR[materialClass], 1.1)
-  const drawClearanceMm = round3(thicknessMm * drawClearanceFactor)
+  const drawClearanceMm = round4(thicknessMm * drawClearanceFactor)
   const clearancePct = finite(materialInfo.clearancePct, finite(rules.force && rules.force.clearancePct, 6))
   const blankingClearanceMm = round3(thicknessMm * clearancePct / 100)
   const energyJ = round1(totalKn * 1000 * drawDepthMm / 1000)
@@ -567,7 +566,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const ejectorPlateMm = 16
   const punchStockMm = round2(Math.max(20, diePlateMm * 0.7))
   const springGapMm = 60
-  const closedHeightMm = round2(
+  const closedHeightMm = round4(
     upperShoeMm + backingPlateMm + punchHolderMm + blankHolderMm
     + diePlateMm + backingPlateMm + lowerShoeMm + springGapMm + thicknessMm,
   )
@@ -588,6 +587,22 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   ]
 
   // 工作件（凸模/落料/修边）：拉深凹模、压边圈、顶件块已在 plates 计价，此处只列凸模类，避免 BOM 重复
+  const piercings = Array.isArray(product.openings) ? product.openings : []
+  const piercingCount = piercings.length
+  const circleCount = piercings.filter(row => row.shape === 'circle').length
+  const openingShapes = [...new Set(piercings.map(row => row.shape))].map(shape => {
+    const rows = piercings.filter(row => row.shape === shape)
+    return {
+      shape, count: rows.length, name: rows[0].name,
+      perimeterMm: round4(rows.reduce((total, row) => total + finite(row.perimeterMm), 0)),
+      areaMm2: round4(rows.reduce((total, row) => total + finite(row.areaMm2), 0)),
+      minWidthMm: Math.min(...rows.map(row => finite(row.widthMm))),
+      minHeightMm: Math.min(...rows.map(row => finite(row.heightMm))),
+    }
+  })
+  const piercingNote = piercingCount
+    ? '成形后冲 ' + piercingCount + ' 处开口，拉深工位封料，后冲模须另行设计'
+    : '底部未检出配对贯通开口，后冲工位预留'
   const punches = []
   const blankPunchWeightKg = round2((blankLengthMm + 20) * (blankWidthMm + 20) * punchStockMm * STEEL_DENSITY_KG_PER_MM3)
   const blankPunchPrice = round2(blankPunchWeightKg * workingSteel.priceCnyPerKg * 1.5 + 180)
@@ -604,12 +619,12 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const drawPunchPrice = round2(drawPunchWeightKg * workingSteel.priceCnyPerKg * 1.5 + 180)
   punches.push({
     id: 'P2', name: '拉深凸模', kind: 'draw', diameterMm: 0,
-    widthMm: round2(shellBbox.x - 2 * drawClearanceMm), heightMm: round2(shellBbox.y - 2 * drawClearanceMm),
-    lengthMm: round2(drawDepthMm + thicknessMm + blankHolderMm + springGapMm + punchHolderMm), quantity: 1,
+    widthMm: round4(shellBbox.x - 2 * drawClearanceMm), heightMm: round4(shellBbox.y - 2 * drawClearanceMm),
+    lengthMm: round4(drawDepthMm + thicknessMm + blankHolderMm + springGapMm + punchHolderMm), quantity: 1,
     materialId: workingSteel.id, materialName: workingSteel.name, hardnessHRC: workingSteel.hardnessHRC,
     unit: '件', unitPriceCny: drawPunchPrice, priceCny: drawPunchPrice, station: 2,
     weightKg: round2(drawPunchWeightKg * 1.35),
-    note: '凸模圆角 R' + punchRadiusMm + ' mm，拉深深度 ' + drawDepthMm + ' mm；工作型面按水平截面等距偏置，曲面和工序须复核',
+    note: '拉深深度 ' + drawDepthMm + ' mm，直壁按口沿等距偏置，局部型面按产品配作，平底直壁件建议凸模圆角 R' + punchRadiusMm + ' mm',
   })
   const trimPunchPrice = round2(40 + blankPerimeterMm * 0.8 + blankAreaMm2 * 0.02)
   punches.push({
@@ -619,7 +634,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
     materialId: workingSteel.id, materialName: workingSteel.name, hardnessHRC: workingSteel.hardnessHRC,
     unit: '件', unitPriceCny: trimPunchPrice, priceCny: trimPunchPrice, station: 2,
     weightKg: round2(blankPunchWeightKg),
-    note: '修边余量 ' + (blankAllowanceMm || 4) + ' mm；冲孔工位按外壳轴向通孔预留，本件未识别到通孔',
+    note: '修边余量 ' + (blankAllowanceMm || 4) + ' mm，' + piercingNote,
   })
 
   // 标准件：模架成套 + 导柱导套 + 压边/顶件弹簧 + 紧固销钉
@@ -692,7 +707,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
       { seq: 1, id: 'blank', name: '落料', station: 1, note: '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm（' + blankMethodText(blankMethod) + '，置信度 ' + confidenceText(blankConfidence) + '）' },
       { seq: 2, id: 'draw', name: '拉深', station: 2, note: '拉深深度 ' + drawDepthMm + ' mm、拉深比 ' + drawRatio + '（极限 ' + limitingDrawRatio + '，' + drawCount + ' 次），压边力 ' + blankHolderKn + ' kN' },
       { seq: 3, id: 'trim', name: '修边', station: 2, note: '修边余量 ' + (blankAllowanceMm || 4) + ' mm，修边凸模与凹模配作' },
-      { seq: 4, id: 'pierce', name: '冲孔', station: 2, note: '工位预留；外壳未识别到整圆轴向通孔，本件不生成冲孔凸模' },
+      { seq: 4, id: 'pierce', name: '冲孔', station: 2, note: piercingNote },
       { seq: 5, id: 'inspect', name: '检验', station: 2, note: '首件拉深高度、壁厚减薄、圆角与外观检查' },
     ],
     companionOperations: [],
@@ -701,19 +716,20 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
 
   const risks = []
   const pushRisk = (severity, code, title, detail, suggestion) => risks.push({ severity, code, title, detail, suggestion })
-  pushRisk('high', 'non-uniform-wall', '壁厚非均匀，不能直接当等料厚钣金',
+  if (!uniform) pushRisk('high', 'non-uniform-wall', '壁厚非均匀，不能直接当等料厚钣金',
     '外壳壁厚采样 ' + wall.min + '–' + wall.max + ' mm（面积加权中位 ' + round2(finite(shell.measuredThicknessMm, wall.median))
-    + ' mm，样本 ' + wall.sampleCount + '），有效料厚按体积与表面积折算为 ' + thicknessMm + ' mm 取用；该三维模型可能是热仿真/装配简化实体，非真实料厚。',
+    + ' mm，样本 ' + wall.sampleCount + '），名义料厚按 ' + thicknessSourceLabel(thicknessSource) + ' ' + thicknessMm + ' mm 取用；该三维模型可能是热仿真/装配简化实体，非真实料厚。',
     '提供实际料厚/展开图；模具结构、拉深力与间隙只按名义板厚 ' + thicknessMm + ' mm 估算，正式开模前必须复核或改用压铸/机加/注塑工艺')
   pushRisk('medium', 'blank-estimate-low', '展开毛坯为面积/中性层估算',
     '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm、面积 ' + blankAreaMm2 + ' mm²，方法 ' + blankMethodText(blankMethod)
     + '、置信度 ' + confidenceText(blankConfidence) + '、修边余量 ' + (blankAllowanceMm || 4) + ' mm；矩形近似未逐段还原法兰与让位。',
     '按工艺展开图或 DIN 6935 复核毛坯尺寸与修边余量，首件试模后修正')
   pushRisk('medium', 'formed-shell-assumption', '三维成形件按深拉深假设',
-    '输入为装配体中的「' + (text(product.componentName) || text(formingInfo.targetComponent) || '下盖') + '」外壳，按深拉深/冲压路线估算；'
+    '输入为「' + (text(product.componentName) || text(formingInfo.targetComponent) || '下盖') + '」外壳，按深拉深/冲压路线估算；'
     + '拉深深度 ' + drawDepthMm + ' mm、拉深比 ' + drawRatio + '、极限 ' + limitingDrawRatio + '，' + (drawCount === 1 ? '单次拉深可行' : '需 ' + drawCount + ' 次拉深') + '。',
     '确认成形工序、料厚与展开图；若实际是压铸/机加/塑料件，请改用对应工艺重新分析')
-  pushRisk('low', 'forming-no-holes', '外壳未识别到轴向通孔',
+  if (piercingCount) pushRisk('medium', 'forming-piercings', '后冲工位需要独立设计', piercingNote, '核对成形件定位基准与后冲间隙')
+  else pushRisk('low', 'forming-no-holes', '外壳未识别到轴向通孔',
     '外壳实体上没有整圆轴向通孔，冲孔工位只预留、本方案不生成冲孔凸模；内部实体的孔/缺口未纳入。',
     '需要冲孔时提供带孔单件三维模型或二维工序图，并在分析后人工补充孔位与冲孔凸模')
   pushRisk('low', 'press-shut-height', '压力机档位由装模高度决定',
@@ -724,9 +740,9 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const assumptions = [
     '目标组件：' + (text(product.componentName) || text(formingInfo.targetComponent) || '下盖') + ' 外壳实体（已按最大面域选外壳、忽略 '
       + finite(formingInfo.ignoredSolids, shell.ignoredSolidCount) + ' 个内部实体）；成形件按深拉深/冲压假设',
-    '板厚 ' + thicknessMm + ' mm 来源 ' + thicknessSourceLabel(thicknessSource) + '，按体积与表面积折算的有效料厚取用；外壳壁厚采样 ' + wall.min + '–' + wall.max
+    '板厚 ' + thicknessMm + ' mm 来源 ' + thicknessSourceLabel(thicknessSource) + '，外壳壁厚采样 ' + wall.min + '–' + wall.max
       + ' mm、面积加权中位 ' + wall.median + ' mm' + (uniform ? '（判定均匀）' : '（判定非均匀）')
-      + '；拉深力/间隙/模板厚度按有效料厚计算，非均匀壁厚只作风险标注',
+      + '；拉深力/间隙/模板厚度按名义料厚计算，非均匀壁厚只作风险标注',
     '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm、面积 ' + blankAreaMm2 + ' mm²、等效圆直径 ' + blankEquivalentDiameterMm
       + ' mm；方法 ' + blankMethodText(blankMethod) + '、置信度 ' + confidenceText(blankConfidence) + '、修边余量 ' + (blankAllowanceMm || 4) + ' mm',
     '工艺判定：非平面壳体且拉深深度 ' + drawDepthMm + ' mm > max(3t, 3 mm)，按深拉深成形模处理；拉深比 ' + drawRatio
@@ -748,9 +764,9 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
 
   const keySpecs = [
     '目标件 ' + (text(product.componentName) || '下盖') + ' 外壳，成形件 / 深拉深',
-    '外壳轮廓尺寸 ' + round1(shellBbox.x) + '×' + round1(shellBbox.y) + '×' + round2(shellBbox.z) + ' mm，拉深深度 ' + drawDepthMm
+    '外壳轮廓尺寸 ' + round4(shellBbox.x) + '×' + round4(shellBbox.y) + '×' + round4(shellBbox.z) + ' mm，拉深深度 ' + drawDepthMm
       + ' mm，表面积 ' + round1(surfaceAreaMm2) + ' mm²，体积 ' + round1(volumeMm3) + ' mm³',
-    '板厚 ' + thicknessMm + ' mm（来源 ' + thicknessSourceLabel(thicknessSource) + '，按体积与表面积折算有效料厚）；壁厚采样 ' + wall.min + '–' + wall.max
+    '板厚 ' + thicknessMm + ' mm（来源 ' + thicknessSourceLabel(thicknessSource) + '）；壁厚采样 ' + wall.min + '–' + wall.max
       + ' mm（中位 ' + wall.median + ' mm）' + (uniform ? '' : '，非等料厚'),
     '毛坯 ' + blankLengthMm + '×' + blankWidthMm + ' mm（面积 ' + blankAreaMm2 + ' mm²，' + blankMethodText(blankMethod) + '，置信度 ' + confidenceText(blankConfidence) + '）',
     '材料 ' + (materialInfo.displayName || materialInfo.name || materialInfo.id) + '：抗拉 ' + tensileStrengthMPa + ' MPa / 抗剪 ' + shearStrengthMPa + ' MPa',
@@ -774,7 +790,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
       materialClassLabel: text(materialInfo.materialClassLabel) || materialClass,
       thicknessMm,
       thicknessSource,
-      thicknessMethod: '按体积与双表面积折算',
+      thicknessMethod: thicknessSourceLabel(thicknessSource),
       nominalThicknessMm,
       measuredThicknessMm,
       effectiveThicknessMm: thicknessMm,
@@ -782,7 +798,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
       nonUniformWall: !uniform,
       wallThicknessRangeMm: wall,
       drawDepthMm,
-      shellBboxMm: [round1(shellBbox.x), round1(shellBbox.y), round2(shellBbox.z)],
+      shellBboxMm: [round4(shellBbox.x), round4(shellBbox.y), round4(shellBbox.z)],
       shellVolumeMm3: round1(volumeMm3),
       shellSurfaceAreaMm2: round1(surfaceAreaMm2),
       blankLengthMm,
@@ -802,15 +818,15 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
       volumeMm3: round1(volumeMm3),
       flatAreaMm2: round2(blankAreaMm2),
       flatPerimeterMm: blankPerimeterMm,
-      holeCount: 0,
-      circleCount: 0,
-      openingCount: 0,
-      profileCount: 0,
-      openingShapes: [],
-      openingPerimeterMm: 0,
+      holeCount: circleCount,
+      circleCount,
+      openingCount: piercingCount,
+      profileCount: piercingCount - circleCount,
+      openingShapes,
+      openingPerimeterMm: round4(openingShapes.reduce((total, row) => total + row.perimeterMm, 0)),
       minProfileWidthMm: 0,
       flatPattern: {
-        source: 'p0-forming-analysis',
+        source: 'step-forming',
         mode: 'formed-shell-blank',
         developed: true,
         lengthMm: blankLengthMm,
@@ -826,13 +842,13 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
       },
       developed: true,
       bendCount: 0,
-      bboxMm: { x: round1(shellBbox.x), y: round1(shellBbox.y), z: round2(shellBbox.z) },
+      bboxMm: { x: round4(shellBbox.x), y: round4(shellBbox.y), z: round4(shellBbox.z) },
       outline: [[-round2(blankLengthMm / 2), -round2(blankWidthMm / 2)], [round2(blankLengthMm / 2), -round2(blankWidthMm / 2)],
         [round2(blankLengthMm / 2), round2(blankWidthMm / 2)], [-round2(blankLengthMm / 2), round2(blankWidthMm / 2)]],
-      features: { hole: 0, slot: 0, notch: 0, pocket: 0, opening: 0 },
+      features: { hole: circleCount, slot: 0, notch: 0, pocket: 0, opening: piercingCount },
       shell: {
         componentName: text(product.componentName) || text(formingInfo.targetComponent) || '下盖',
-        bboxMm: [round1(shellBbox.x), round1(shellBbox.y), round2(shellBbox.z)],
+        bboxMm: [round4(shellBbox.x), round4(shellBbox.y), round4(shellBbox.z)],
         volumeMm3: round1(volumeMm3),
         surfaceAreaMm2: round1(surfaceAreaMm2),
         drawDepthMm,

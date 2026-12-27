@@ -1400,7 +1400,7 @@ def build_gating(design, layout, warnings):
         outlet = gate["widthMm"]
         return {"type": "direct", "runnerRadiusMm": 0, "runnerSegments": [], "runnerLengthMm": 0,
                 "gates": [{"cavityLabel": cavity_instances(design)[0]["label"], "type": "direct",
-                           "xMm": 0, "yMm": 0, "zMm": product["heightMm"],
+                           "xMm": 0, "yMm": 0, "zMm": gate.get("heightMm", product["heightMm"]),
                            "widthMm": outlet, "depthMm": outlet, "landMm": 0, "direction": [0, 0]}]}
     if is_hot_runner:
         # 热流道没有冷流道凝料，浇口由热喷嘴直接对位型腔中心；模板只需喷嘴孔与分流板沉台。
@@ -2201,18 +2201,27 @@ def build_sliders(design, layout, inserts, context, warnings):
         # 回针侧必须在耐磨板外保留实体隔墙，不能只核对滑块中心。
         if not cavity_side:
             transverse = "yMm" if which == "X" else "xMm"
+            low, high = (-half_length, half_length) if which == "X" else (-half_width, half_width)
             for pin in context.get("returnPins", []):
                 along = sign * pin[extent_key]
                 if along + pin["diaMm"] / 2 < half_span - edge_mm - (body_x if which == "X" else body_y):
                     continue
-                span = 2 * (abs(pin[transverse] - lateral) - pin["diaMm"] / 2 - 8.1)
-                if span >= max(48, size_mm + 20):
-                    if which == "X":
-                        body_y = min(body_y, round_n(span, 2))
-                    else:
-                        body_x = min(body_x, round_n(span, 2))
+                margin = pin["diaMm"] / 2 + 8.1
+                if pin[transverse] >= lateral:
+                    high = min(high, pin[transverse] - margin)
+                else:
+                    low = max(low, pin[transverse] + margin)
+            # 滑块体可偏置，侧芯仍按真实侧孔轴线定位。刀具与螺钉需要足够横向安装空间。
+            span = min(body_y if which == "X" else body_x, math.floor((high - low) * 100) / 100)
+            if span >= max(52, size_mm + 20):
+                lateral = clamp(lateral, low + span / 2, high - span / 2)
+                if which == "X":
+                    body_y = span
+                else:
+                    body_x = span
         seat_sign = 1.0 if cavity_side else -1.0
-        body_center_z = round_n(seat_sign * (body_z / 2.0 + 0.8), 2)
+        body_center_z = round_n(seat_sign * (body_z / 2.0 + 0.8), 3)
+        body_top = round_n(body_center_z + body_z / 2, 3)
         if which == "X":
             body_center_x = round_n(sign * (half_width - edge_mm - body_x / 2.0), 2)
             body_center_y = round_n(clamp(lateral, -half_length + body_y, half_length - body_y), 2)
@@ -2295,12 +2304,14 @@ def build_sliders(design, layout, inserts, context, warnings):
                 "standard": "厂标（参考）",
                 "source": STANDARD_REFERENCE_NOTE,
             })
+        # 安装面坐标以取整后的实物厚度为准，半厚保留千分位，避免螺钉和滑座微量咬入。
+        seat_height = round_n(clamp(body_z * 0.25, 10.0, 30.0), 2)
         seat = {
             "xMm": round_n(body_x * 0.9, 2),
             "yMm": round_n(body_y * 0.9, 2),
-            "zMm": round_n(clamp(body_z * 0.25, 10.0, 30.0), 2),
+            "zMm": seat_height,
             "center": {"xMm": round_n(body_center_x, 2), "yMm": round_n(body_center_y, 2),
-                       "zMm": round_n(body_center_z + seat_sign * (body_z / 2.0 + clamp(body_z * 0.25, 10.0, 30.0) / 2.0), 3)},
+                       "zMm": round_n(body_center_z + seat_sign * (body_z + seat_height) / 2, 3)},
             "standard": "厂标（参考）",
             "source": STANDARD_REFERENCE_NOTE,
         }
@@ -2381,11 +2392,11 @@ def build_sliders(design, layout, inserts, context, warnings):
             "screws": [
                 {"id": "SLD-SC-" + str(index + 1) + "-1", "xMm": round_n(body_center_x + (body_x / 2.0 - 12.0) * (1 if which == "Y" else 0.0), 2),
                  "yMm": round_n(body_center_y + (body_y / 2.0 - 12.0) * (1 if which == "X" else 0.0), 2),
-                 "zMm": round_n(body_center_z + body_z / 2.0, 2), "threadDiaMm": 8.0,
+                 "zMm": body_top, "threadDiaMm": 8.0,
                  "standard": "GB/T 70.1-2008", "source": STANDARD_REFERENCE_NOTE},
                 {"id": "SLD-SC-" + str(index + 1) + "-2", "xMm": round_n(body_center_x - (body_x / 2.0 - 12.0) * (1 if which == "Y" else 0.0), 2),
                  "yMm": round_n(body_center_y - (body_y / 2.0 - 12.0) * (1 if which == "X" else 0.0), 2),
-                 "zMm": round_n(body_center_z + body_z / 2.0, 2), "threadDiaMm": 8.0,
+                 "zMm": body_top, "threadDiaMm": 8.0,
                  "standard": "GB/T 70.1-2008", "source": STANDARD_REFERENCE_NOTE},
             ],
             "motion": {
@@ -4187,11 +4198,14 @@ def build_plan(design, options=None):
         bottom = max(top - sprue_bushing["lengthMm"], plan["product"]["upperHeightMm"] + 0.05)
         if gating.get("type") == "direct":
             gate = design["gating"]["gate"]
-            bottom = gate_height = finite(design["product"]["heightMm"])
+            bottom = gate_height = finite(gate.get("heightMm", design["product"]["heightMm"])) + finite(gate.get("extensionMm"), 0)
+            if gate.get("extensionMm"):
+                gating["extension"] = {"topZmm": gate_height, "bottomZmm": gate["heightMm"],
+                                       "topRadiusMm": gate["bushingOutletMm"] / 2, "bottomRadiusMm": gate["widthMm"] / 2}
             if top - gate_height > sprue_bushing["lengthMm"] + 0.001:
                 raise PlanError("直浇口套毛坯长度不足，请核对喷嘴到制品外底面的距离")
             sprue["smallRadiusMm"] = gate["inletMm"] / 2
-            sprue["bigRadiusMm"] = gate["widthMm"] / 2
+            sprue["bigRadiusMm"] = gate.get("bushingOutletMm", gate["widthMm"]) / 2
         length = round_n(top - bottom, 6)
         if length < 10 or sprue["bigRadiusMm"] >= sprue_bushing["outerDiaMm"] / 2.0 - 0.8:
             raise PlanError("浇口套可用长度或内锥壁厚不足，请复核喷嘴、分型高度与供应商规格")

@@ -589,6 +589,52 @@ def detect_undercuts(holes, metrics, features=None):
     return undercuts
 
 
+def profiled_undercuts(holes, metrics, features, box):
+    """
+    合并共轴相接的侧向阶梯孔，同一孔壁在几何分类中的口袋实例不再重复生成滑块
+    """
+    groups = []
+    members = set()
+    for hole in holes:
+        if hole["mode"] != "side":
+            continue
+        axis = hole["axis"]
+        coord = [hole[key] for key in ("xMm", "yMm", "zMm")]
+        axial = sum(a * b for a, b in zip(coord, axis))
+        start, end = axial - hole["depthMm"] / 2, axial + hole["depthMm"] / 2
+        radial = [p - a * axial for p, a in zip(coord, axis)]
+        for group in groups:
+            if (axis == group["axis"] and math.dist(group["radial"], radial) < 0.02
+                    and start <= group["end"] + 0.05 and end >= group["start"] - 0.05):
+                group["start"] = min(start, group["start"])
+                group["end"] = max(end, group["end"])
+                group["holes"].append(hole)
+                break
+        else:
+            groups.append({"axis": axis, "radial": radial, "start": start, "end": end, "holes": [hole]})
+        for index, metric in enumerate(metrics):
+            if metric.get("surface") != "cylinder" or not metric.get("inward") or not metric.get("fullTurn"):
+                continue
+            center = [(a+b)/2 for a,b in zip(metric["bboxMin"], metric["bboxMax"])]
+            if (normalize_axis(metric["axis"]) == axis and math.dist(coord, center) < 0.02
+                    and abs(2 * metric["radiusMm"] - hole["diameterMm"]) < 0.002):
+                members.add(index)
+    others = [f for f in features if not members.intersection(f.get("faceIndices", []))]
+    undercuts = detect_undercuts([], metrics, others)
+    for group in groups:
+        axis = group["axis"]
+        center = sum(a*b for a,b in zip(box.center.toTuple(), axis))
+        side = 1 if (group["start"] + group["end"])/2 >= center else -1
+        items = group["holes"]
+        biggest = max(items, key=lambda h: h["diameterMm"])
+        sizes = "、".join("Φ" + str(h["diameterMm"]) for h in items)
+        undercuts.append({"id": "U" + str(len(undercuts) + 1), "kind": "side-hole",
+                          "axis": [side * a for a in axis], "sizeMm": biggest["diameterMm"],
+                          "holeId": biggest["id"], "holeIds": [h["id"] for h in items],
+                          "note": "侧向" + ("阶梯孔" if len(items) > 1 else "孔") + "（" + sizes + " mm），需复核抽芯闭合与行程"})
+    return undercuts
+
+
 def wall_thickness_by_rays(shape, faces, metrics, bbox_mm, verified_shell=False):
     """
     已确认的直壁壳只朝材料内部测量，其余形状保留双向采样
@@ -694,10 +740,35 @@ def count_feature_classes(features, holes):
     return counts
 
 
+def summarize_geometry(metrics, features, healed_stats, source, measured):
+    """
+    记录实体几何保真度，供模具方案和加工图纸核对输入是否被简化
+    """
+    surface_types = {}
+    for metric in metrics or []:
+        name = str(metric.get("surface") or "other")
+        surface_types[name] = surface_types.get(name, 0) + 1
+    before = (healed_stats or {}).get("before") or {}
+    box = source.BoundingBox()
+    return {
+        "representation": "BREP",
+        "sourceFaceCount": int(before.get("faces") or 0),
+        "sourceEdgeCount": len(source.Edges()),
+        "faceCount": len(metrics),
+        "edgeCount": len(measured.Edges()),
+        "surfaceTypes": surface_types,
+        "originMm": round_vector([box.center.x, box.center.y, box.zmin], 6),
+        "featureInstanceCount": len(features or []),
+        "healingAccepted": bool((healed_stats or {}).get("accepted", True)),
+        "volumeDeltaPct": round_number((healed_stats or {}).get("volumeDeltaPct"), 4),
+    }
+
+
 def copy_solid_to_product(source_path, ext, workdir):
     target = os.path.join(workdir, "product.step")
     if ext in ("step", "stp"):
-        shutil.copyfile(source_path, target)
+        if os.path.realpath(source_path) != os.path.realpath(target):
+            shutil.copyfile(source_path, target)
         return os.path.abspath(target)
     cq = import_cadquery()
     try:
@@ -745,20 +816,32 @@ def analyze_solid_product(source_path, ext, workdir, options):
     except Exception as exc:
         raise AnalysisError("实体导入失败（" + ext + "）：" + str(exc)[:300]
                             + "；请确认文件未损坏且为有效的 STEP/IGES 文件")
-    healed = step_heal.heal_shape(original, 0.001)
-    oriented, shell = align_shell(cq, cq.Shape.cast(healed["shape"]), options.get("orientation", "auto"))
-    shape = oriented.wrapped
+    # 调姿保留原件的曲面和拓扑，合并同域面仅用于识别被拆成多段的圆孔。
+    source = cq.Shape.cast(original)
+    oriented, shell = align_shell(cq, source, options.get("orientation", "auto"))
+    healed = step_heal.heal_shape(oriented.wrapped, 0.001)
+    shape = healed["shape"]
     if shell:
-        warnings.append("直壁开口壳已按口沿分型，原开口 " + shell["sourceOpening"] + " 对准动模侧 −Z，内深 "
-                        + str(shell["depthMm"]) + " mm。请核对开模方向、拔模及制品留模侧。")
+        if shell.get("method") == "profiled":
+            warnings.append("多层壳体原开口 " + shell["sourceOpening"] + " 对准动模侧 −Z，最宽环带距产品最低面 "
+                            + str(shell["partingPositionMm"]) + " mm。须复核内筋、侧孔及凸缘倒扣与脱离行程。")
+        else:
+            warnings.append("直壁开口壳已按口沿分型，原开口 " + shell["sourceOpening"] + " 对准动模侧 −Z，内深 "
+                            + str(shell["depthMm"]) + " mm。请核对开模方向、拔模及制品留模侧。")
     warnings.extend((healed.get("stats") or {}).get("warnings") or [])
     faces, metrics, model, features, measured = measure_shape_metrics(shape, (step_heal, step_inspect))
-    bbox = model["bboxMm"]
+    box = oriented.BoundingBox()
+    bbox = [box.xlen, box.ylen, box.zlen]
     volume = float(measured["volumeMm3"] or 0)
     surface_area = sum(float(metric.get("areaMm2") or 0) for metric in metrics)
     projected = shell["projectedAreaMm2"] if shell else convex_hull_area(collect_vertex_projection(shape))
     holes = detect_holes(metrics, bbox)
-    undercuts = detect_undercuts(holes, metrics, features)
+    if shell and shell.get("method") == "profiled":
+        from mold_seats import gate_seat
+        shell["gateSeat"] = gate_seat(cq, oriented, shell)
+        undercuts = profiled_undercuts(holes, metrics, features, box)
+    else:
+        undercuts = detect_undercuts(holes, metrics, features)
     samples, face_limits = wall_thickness_by_rays(shape, faces, metrics, bbox, verified_shell=bool(shell))
     thickness = summarize_wall_thickness(samples, volume, surface_area)
     draft_raw = draft_statistics(metrics, faces)
@@ -774,6 +857,7 @@ def analyze_solid_product(source_path, ext, workdir, options):
     material = normalize_material(options.get("material"))
     density = DENSITY_FALLBACK.get(material, 1.0) if material else 1.0
     shape_object = cq.Shape.cast(shape)
+    geometry = summarize_geometry(metrics, features, healed.get("stats"), oriented, shape_object)
     try:
         vertices, indices, mesh_warning = tessellate_shape(shape_object)
     except Exception as exc:
@@ -814,6 +898,7 @@ def analyze_solid_product(source_path, ext, workdir, options):
                 "holes": holes,
                 "undercuts": undercuts,
                 "features": count_feature_classes(features, holes),
+                "geometry": geometry,
                 "materialHint": material,
                 "thicknessHintMm": thickness_mm if thickness_mm > 0 else None,
             },

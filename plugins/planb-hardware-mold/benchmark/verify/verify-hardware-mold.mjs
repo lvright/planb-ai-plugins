@@ -24,6 +24,7 @@ const hostDir = path.join(pluginRoot, 'host')
 const dataDir = path.join(pluginRoot, 'data')
 const clientDir = path.join(pluginRoot, 'client')
 const fixturesScript = path.join(pluginRoot, 'benchmark', 'fixtures', 'make-fixtures.py')
+const { normalizeAnalysis } = await import(pathToFileURL(path.join(hostDir, 'analyze.js')).href)
 // 允许用环境变量隔离验收目录，避免与并行运行的其它 agent 共用 /tmp 目录互相清理。
 const outRoot = process.env.PLANB_HARDWARE_MOLD_VERIFY_OUT
   ? path.resolve(process.env.PLANB_HARDWARE_MOLD_VERIFY_OUT)
@@ -380,6 +381,24 @@ async function main() {
     assert.ok(found.every((item) => item.priceCny > 0 && item.id && item.spec), '标准件字段不完整')
     assert.ok(HOST.catalog.getPart(found[0].id), 'getPart 查询失败')
     return 'SECC 匹配 · 模具钢 ' + steel.id + ' · 模架 ' + base.entry.code + ' · 导柱 ' + found.length + ' 条'
+  })
+
+  await check('精密二维坐标保真：窄槽/偏心孔/异形轮廓保留到 0.0001 mm', () => {
+    const analysis = normalizeAnalysis({
+      source: { base: '2d', warnings: [] },
+      product: {
+        bboxMm: { x: 10.123456, y: 8.654321, z: 1.234567 },
+        outline: [[0.123456, 0.654321], [10.123456, 0.654321], [10.123456, 8.654321]],
+        holes: [{ id: 'H1', xMm: 1.234567, yMm: 2.345678, diameterMm: 0.876543 }],
+        openings: [{ id: 'O1', shape: 'slot', xMm: 4.567891, yMm: 5.678912,
+          widthMm: 1.234567, heightMm: 6.789123, pointsMm: [[4, 2], [5, 2], [5, 8]] }],
+      },
+    }, { ext: 'dxf', args: {}, sourcePath: 'precision.dxf', workspace: '' })
+    assert.equal(analysis.product.outline[0][0], 0.1235)
+    assert.equal(analysis.product.holes[0].xMm, 1.2346)
+    assert.equal(analysis.product.openings[0].xMm, 4.5679)
+    assert.equal(analysis.product.openings[0].pointsMm[0][0], 4)
+    return '轮廓、孔位和异形开口保留四位小数'
   })
 
   await check('八工具注册（apply 假 ctx）：名称/参数 schema/disposer', () => {

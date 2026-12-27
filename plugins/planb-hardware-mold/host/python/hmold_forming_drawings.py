@@ -255,9 +255,12 @@ def build_assembly_sheet(ctx):
                                       -ctx["blank"]["widthMm"] / 2.0)
     sheet.rect("HIDDEN", blank_corner[0], blank_corner[1],
                ctx["blank"]["lengthMm"] * scale, ctx["blank"]["widthMm"] * scale)
-    punch_corner = drafting.map_point(mapper, -ctx["punch"]["wMm"] / 2.0, -ctx["punch"]["lMm"] / 2.0)
-    sheet.rect("PROFILE", punch_corner[0], punch_corner[1],
-               ctx["punch"]["wMm"] * scale, ctx["punch"]["lMm"] * scale)
+    if ctx.get("workingSolids", {}).get("punch"):
+        draw_working_outline(sheet, mapper, ctx["workingSolids"]["punch"])
+    else:
+        punch_corner = drafting.map_point(mapper, -ctx["punch"]["wMm"] / 2.0, -ctx["punch"]["lMm"] / 2.0)
+        sheet.rect("PROFILE", punch_corner[0], punch_corner[1],
+                   ctx["punch"]["wMm"] * scale, ctx["punch"]["lMm"] * scale)
     die_corner = drafting.map_point(mapper, -ctx["die"]["wMm"] / 2.0, -ctx["die"]["lMm"] / 2.0)
     sheet.rect("PROFILE", die_corner[0], die_corner[1],
                ctx["die"]["wMm"] * scale, ctx["die"]["lMm"] * scale)
@@ -379,8 +382,105 @@ def build_assembly_sheet(ctx):
     return sheet
 
 
+def draw_working_outline(sheet, mapper, body):
+    """
+    工位俯视只投影凸模直壁定位面，实际工作面由仰视图表示
+    """
+    curve = drafting.hlr_project([body], "top", deflection=0.01, with_hidden=False)["visible"]
+    for start, end in curve["lines"]:
+        sheet.line("PROFILE", *drafting.map_point(mapper, *start), *drafting.map_point(mapper, *end))
+    for cx, cy, radius in curve["circles"]:
+        sheet.circle("PROFILE", *drafting.map_point(mapper, cx, cy), radius * mapper["s"])
+    for cx, cy, radius, start, end in curve["arcs"]:
+        sheet.arc("PROFILE", *drafting.map_point(mapper, cx, cy), radius * mapper["s"], start, end)
+    for points in curve["polylines"]:
+        sheet.polyline("PROFILE", [drafting.map_point(mapper, *point) for point in points])
+
+
+def draw_formed_process(ctx, sheet):
+    import cadquery as cq
+
+    product = ctx["workingSolids"]["product"]
+    reference = sheet.draw_hlr_view([product], "top", {"x": 38, "y": 190, "w": 278, "h": 200},
+                                    "成形件俯视图", "原点为外包络中心，向右为 +X，向上为 +Y", with_hidden=False)
+    if not reference:
+        raise FormingDrawingsError("无法从成形件 STEP 投影后冲孔及工作面。")
+    mapper = reference["mapper"]
+    scale = mapper["s"]
+    sheet.active_scale = scale
+    x, y = mapper["x"], mapper["y"]
+    w, h = mapper["widthMm"], mapper["heightMm"]
+    sheet.center_cross(*drafting.map_point(mapper, 0, 0), 6)
+    sheet.dim_h(x, x+w, y-8, y, w/scale, format_mm(w/scale, 4), size=2.6)
+    sheet.dim_v(y, y+h, x-9, x, h/scale, format_mm(h/scale, 4), size=2.6)
+    surface = ctx["workingFaces"]
+    for hole in surface["piercings"]:
+        center = drafting.map_point(mapper, hole["xMm"], hole["yMm"])
+        sheet.center_cross(*center, max(3, min(hole["widthMm"], hole["heightMm"])*scale*1.2))
+        sheet.text("TEXT", center[0]+2, center[1]+2, hole["id"], 2.2)
+    # 剖切优先穿过压筋或凸台。工作型面局部截取后投影，避免长柄影响工作段比例。
+    punch, ejector = (ctx["workingSolids"][k] for k in ("punch", "ejector"))
+    bbox = product.BoundingBox()
+    reliefs = [loop for face in punch.Faces() if face.geomType() == "PLANE" and face.normalAt().z < -0.9999
+               for loop in face.innerWires()]
+    cy = 0.0
+    if reliefs:
+        bounds = max(reliefs, key=lambda loop: loop.Length()).BoundingBox()
+        cy = bounds.center.y
+        low = drafting.map_point(mapper, bounds.xmin, bounds.ymin)
+        high = drafting.map_point(mapper, bounds.xmax, bounds.ymax)
+        sheet.dim_h(low[0], high[0], y+h+8, high[1], bounds.xlen, format_mm(bounds.xlen, 4), size=2.4)
+        sheet.dim_v(low[1], high[1], x+w+8, high[0], bounds.ylen, format_mm(bounds.ylen, 4), size=2.4)
+    plane = cq.Face.makePlane(basePnt=(0, cy, 0), dir=(0, 1, 0))
+    window = cq.Workplane("XY", origin=(0, 0, bbox.center.z)).box(bbox.xlen+4, bbox.ylen+4, bbox.zlen+10).val()
+    cuts = [body.intersect(window).intersect(plane) for body in (punch, ejector, product)]
+    section = [face for cut in cuts for face in cut.Faces()]
+    sec = sheet.draw_hlr_view(section, "front", {"x": 38, "y": 75, "w": 278, "h": 98},
+                              "B-B 工作型面剖视", "凸模、制品与顶件块，剖切 Y = " + format_mm(cy, 4) + " mm",
+                              with_hidden=False, margin=12)
+    if not sec:
+        raise FormingDrawingsError("无法从凸模、制品及顶件块生成工作型面剖面。")
+    sy = drafting.map_point(mapper, 0, cy)[1]
+    sheet.section_line((x-3, sy), (x+w+3, sy), "B")
+    m = sec["mapper"]
+    sheet.active_scale = m["s"]
+    for index, cut in enumerate(cuts):
+        for face in cut.Faces():
+            loops = []
+            for wire in face.Wires():
+                points, _ = wire.sample(0.01)
+                loops.append([drafting.map_point(m, point.x, point.z) for point in points])
+            sheet.hatch(loops, spacing=1.6 if index == 2 else 3.5, angle=(45, -45, 60)[index])
+    profile = cuts[2].BoundingBox()
+    left, bottom = drafting.map_point(m, profile.xmin, profile.zmin)
+    right, top = drafting.map_point(m, profile.xmax, profile.zmax)
+    sheet.dim_v(bottom, top, right+7, right, profile.zlen, format_mm(profile.zlen, 4), size=2.5)
+    sheet.dim_h(left, right, m["y"]-6, bottom, profile.xlen, format_mm(profile.xlen, 4), size=2.5)
+    blank = ctx["blank"]
+    rows = [
+        ["材料", ctx["material"]], ["名义料厚", format_mm(blank["thicknessMm"], 4)],
+        ["毛坯估算", format_mm(blank["lengthMm"], 2) + " × " + format_mm(blank["widthMm"], 2)],
+        ["拉深深度", format_mm(ctx["drawDepthMm"], 4)],
+        ["实测单边间隙", format_mm(surface["measuredSideMm"], 4)],
+        ["最小型面间隙", format_mm(surface["measuredBottomMm"], 4)],
+        ["后冲开口", str(len(surface["piercings"])) + " 处，见 04 孔表"],
+    ]
+    sheet.draw_table(335, 397, [{"title": "工序参数", "width": 80}, {"title": "尺寸 / mm", "width": 145}],
+                     rows, row_height=8, header_height=9, heading="拉深工位", font_size=2.6)
+    sheet.draw_hlr_view([product], "iso", {"x": 335, "y": 181, "w": 220, "h": 135},
+                        "成形制品", "等轴测参考", with_hidden=False)
+    sheet.notes_box(335, 161, 225, 55, "工序说明", [
+        "底孔按成形后冲处理，剖面显示最终制品，拉深时孔位封料。",
+        "异形孔按制品三维轮廓配作，孔表列轮廓外包尺寸。",
+        "毛坯按面积估算，局部减薄与回弹须试模确认。后冲模另行设计。",
+    ], base_size=2.1)
+    return sheet
+
+
 def build_process_sheet(ctx):
     sheet_def = SHEET_DEFS[1]
+    if ctx.get("workingFaces"):
+        sheet_def = {**sheet_def, "sheetSize": "A2", "title": "成形工序与型面剖视图"}
     sheet = drafting.Sheet(sheet_def["id"], sheet_def["title"], sheet_def["sheetSize"],
                            sheet_def["drawingNo"], 2, len(SHEET_DEFS), "见视图")
     sheet.file_base = sheet_def.get("fileBase", "")
@@ -388,6 +488,8 @@ def build_process_sheet(ctx):
     sheet.draw_revision_block([{"mark": "A", "count": "1", "zone": "A2",
                                 "date": time.strftime("%Y-%m-%d"), "sign": "iuniva", "note": "参考图"}])
     sheet.draw_title_block(sheet_meta(ctx, sheet, material=ctx["material"], weight="—"))
+    if ctx.get("workingFaces"):
+        return draw_formed_process(ctx, sheet)
     blank = ctx["blank"]
     punch = ctx["punch"]
     notes = [
@@ -416,11 +518,14 @@ def build_process_sheet(ctx):
                     (blank["lengthMm"] / 2.0 - 5.0, blank["widthMm"] / 2.0 - 4.0),
                     (-blank["lengthMm"] / 2.0 + 5.0, blank["widthMm"] / 2.0 - 4.0)]
     sheet.polyline("HIDDEN", [drafting.map_point(mapper, point[0], point[1]) for point in trim_outline], True)
-    punch_outline = [(-punch["wMm"] / 2.0, -punch["lMm"] / 2.0),
-                     (punch["wMm"] / 2.0, -punch["lMm"] / 2.0),
-                     (punch["wMm"] / 2.0, punch["lMm"] / 2.0),
-                     (-punch["wMm"] / 2.0, punch["lMm"] / 2.0)]
-    sheet.polyline("PROFILE", [drafting.map_point(mapper, point[0], point[1]) for point in punch_outline], True)
+    if ctx.get("workingSolids", {}).get("punch"):
+        draw_working_outline(sheet, mapper, ctx["workingSolids"]["punch"])
+    else:
+        punch_outline = [(-punch["wMm"] / 2.0, -punch["lMm"] / 2.0),
+                         (punch["wMm"] / 2.0, -punch["lMm"] / 2.0),
+                         (punch["wMm"] / 2.0, punch["lMm"] / 2.0),
+                         (-punch["wMm"] / 2.0, punch["lMm"] / 2.0)]
+        sheet.polyline("PROFILE", [drafting.map_point(mapper, point[0], point[1]) for point in punch_outline], True)
     for hole in ctx["holes"]:
         center = drafting.map_point(mapper, hole["xMm"], hole["yMm"])
         sheet.circle("PROFILE", center[0], center[1], hole["diameterMm"] / 2.0 * scale)
@@ -481,7 +586,7 @@ def build_process_sheet(ctx):
          + " × " + format_mm(blank["thicknessMm"], 2) + " mm"],
         ["材料", ctx["material"]],
         ["拉深深度", format_mm(ctx["drawDepthMm"], 1) + " mm"],
-        ["单边间隙", format_mm(punch["clearanceMm"], 2) + " mm"],
+        ["单边间隙", format_mm(punch["clearanceMm"], 4) + " mm"],
         ["材料利用率", format_mm(blank["utilizationPct"], 1) + " %" if blank["utilizationPct"] else "待排样确认"],
         ["压力机", str(ctx["press"]["model"]) + " / " + format_mm(ctx["press"]["tonnageT"], 0) + " T"],
     ]
@@ -501,18 +606,21 @@ def draw_part_view_pair(sheet, solids, key, box, title, geometry, warnings, tole
     top_mapper = None
     front_mapper = None
     if shape is not None:
-        for view, target_box, label in (("top", top_box, "俯视"), ("front", front_box, "正视")):
+        surface_view = ("bottom", top_box, "仰视") if key == "punch" else ("top", top_box, "俯视")
+        for view, target_box, label in (surface_view, ("front", front_box, "正视")):
             try:
                 result = sheet.draw_hlr_view([shape], view, target_box,
                                               label + " " + title, "", with_hidden=False)
                 if result is None:
                     continue
-                if view == "top":
+                if view in ("top", "bottom"):
                     top_mapper = result["mapper"]
                 else:
                     front_mapper = result["mapper"]
             except Exception as exc:
                 warnings.append(title + " " + label + " 投影失败：" + str(exc)[:160])
+    if shape is not None and (top_mapper is None or front_mapper is None):
+        raise FormingDrawingsError(title + "投影失败，请检查工作零件实体。")
     if top_mapper is None:
         scale, _label = drafting.fit_scale(width, length, top_box["w"] - 18.0, top_box["h"] - 30.0)
         top_mapper = drafting.make_mapper((-width / 2.0, -length / 2.0), (width / 2.0, length / 2.0),
@@ -539,6 +647,8 @@ def draw_part_view_pair(sheet, solids, key, box, title, geometry, warnings, tole
 
 def build_working_parts_sheet(ctx, solids, warnings):
     sheet_def = SHEET_DEFS[2]
+    if ctx.get("workingFaces"):
+        sheet_def = {**sheet_def, "title": "工作零件图（凸模、凹模、压边圈及顶件块）"}
     sheet = drafting.Sheet(sheet_def["id"], sheet_def["title"], sheet_def["sheetSize"],
                            sheet_def["drawingNo"], 3, len(SHEET_DEFS), "见视图")
     sheet.file_base = sheet_def.get("fileBase", "")
@@ -570,7 +680,19 @@ def build_working_parts_sheet(ctx, solids, warnings):
         {"wMm": holder["wMm"], "lMm": holder["lMm"], "heightMm": holder["heightMm"],
          "cavityWMm": holder["openingWMm"], "cavityLMm": holder["openingLMm"]},
         warnings, tolerance)
-    if not ctx.get("holes") or not ctx.get("sample"):
+    if ctx.get("workingFaces"):
+        pierce_top, pierce_front = None, None
+        box = {"x": 310, "y": 185, "w": 250, "h": 100}
+        face, side = draw_part_view_pair(sheet, solids, "ejector", box, "顶件块", {}, warnings, tolerance)
+        sheet.active_scale = face["s"]
+        width = face["widthMm"] / face["s"]
+        sheet.dim_h(face["x"], face["x"]+face["widthMm"], box["y"]+5, face["y"],
+                    width, format_mm(width, 4), size=2.6)
+        sheet.active_scale = side["s"]
+        height = side["heightMm"] / side["s"]
+        sheet.dim_v(side["y"], side["y"]+side["heightMm"], box["x"]+box["w"]-4, side["x"]+side["widthMm"],
+                    height, "H"+format_mm(height, 4), size=2.5)
+    elif not ctx.get("holes") or not ctx.get("sample"):
         pierce_top, pierce_front = None, None
         sheet.rect("OUTLINE", boxes["piercePunch"]["x"], boxes["piercePunch"]["y"],
                    boxes["piercePunch"]["w"], boxes["piercePunch"]["h"])
@@ -591,12 +713,12 @@ def build_working_parts_sheet(ctx, solids, warnings):
         sheet.active_scale = plan_view["s"]
         width = plan_view["widthMm"] / sheet.active_scale
         sheet.dim_h(plan_view["x"], plan_view["x"] + plan_view["widthMm"], box["y"] + 5,
-                    plan_view["y"], width, format_mm(width, 3), size=2.6)
+                    plan_view["y"], width, format_mm(width, 4), size=2.6)
         sheet.active_scale = front_view["s"]
         height = front_view["heightMm"] / sheet.active_scale
         sheet.dim_v(front_view["y"], front_view["y"] + front_view["heightMm"],
                     box["x"] + box["w"] - 4, front_view["x"] + front_view["widthMm"],
-                    height, "H" + format_mm(height, 3), size=2.5)
+                    height, "H" + format_mm(height, 4), size=2.5)
     if pierce_top is not None and pierce_front is not None:
         sheet.dim_h(drafting.map_point(pierce_top, -6.0, 0.0)[0],
                     drafting.map_point(pierce_top, 6.0, 0.0)[0],
@@ -613,33 +735,35 @@ def build_working_parts_sheet(ctx, solids, warnings):
                     tolerance["geometric"], "A")
     sheet.gdt_frame(boxes["blankHolder"]["x"], boxes["blankHolder"]["y"] + boxes["blankHolder"]["h"] + 2.0,
                     "position", "Φ" + tolerance["geometric"], "A B")
-    detail_box = {"x": 440.0, "y": 185.0, "w": 130.0, "h": 86.0}
-    sheet.rect("DETAIL", detail_box["x"], detail_box["y"], detail_box["w"], detail_box["h"])
-    detail_scale = 4.0
-    corner_origin = (detail_box["x"] + 34.0, detail_box["y"] + 34.0)
-    radius = punch["cornerRadiusMm"]
-    sheet.active_scale = detail_scale
-    sheet.line("OUTLINE", corner_origin[0], corner_origin[1] + radius * detail_scale,
-               corner_origin[0], corner_origin[1] + 26.0)
-    sheet.line("OUTLINE", corner_origin[0] + radius * detail_scale, corner_origin[1],
-               corner_origin[0] + 26.0, corner_origin[1])
-    sheet.arc("OUTLINE", corner_origin[0] + radius * detail_scale,
-              corner_origin[1] + radius * detail_scale, radius * detail_scale, 180.0, 270.0)
-    sheet.dim_radius((corner_origin[0] + radius * detail_scale,
-                      corner_origin[1] + radius * detail_scale),
-                     radius * detail_scale, 225.0,
-                     (corner_origin[0] + 30.0, corner_origin[1] + 26.0),
-                     text="R" + format_mm(radius, 1), size=2.6)
-    sheet.surface_finish(corner_origin[0] + 12.0, corner_origin[1] + 14.0, "Ra0.4")
-    sheet.text("TEXT", detail_box["x"] + detail_box["w"] / 2.0, detail_box["y"] + detail_box["h"] + 6.0,
-               "局部放大 I（4:1）凸模圆角/刃口", 2.6, anchor="middle", bold=True)
+    if not ctx.get("workingFaces"):
+        detail_box = {"x": 440.0, "y": 185.0, "w": 130.0, "h": 86.0}
+        sheet.rect("DETAIL", detail_box["x"], detail_box["y"], detail_box["w"], detail_box["h"])
+        detail_scale = 4.0
+        corner_origin = (detail_box["x"] + 34.0, detail_box["y"] + 34.0)
+        radius = punch["cornerRadiusMm"]
+        sheet.active_scale = detail_scale
+        sheet.line("OUTLINE", corner_origin[0], corner_origin[1] + radius * detail_scale,
+                   corner_origin[0], corner_origin[1] + 26.0)
+        sheet.line("OUTLINE", corner_origin[0] + radius * detail_scale, corner_origin[1],
+                   corner_origin[0] + 26.0, corner_origin[1])
+        sheet.arc("OUTLINE", corner_origin[0] + radius * detail_scale,
+                  corner_origin[1] + radius * detail_scale, radius * detail_scale, 180.0, 270.0)
+        sheet.dim_radius((corner_origin[0] + radius * detail_scale,
+                          corner_origin[1] + radius * detail_scale),
+                         radius * detail_scale, 225.0,
+                         (corner_origin[0] + 30.0, corner_origin[1] + 26.0),
+                         text="R" + format_mm(radius, 1), size=2.6)
+        sheet.surface_finish(corner_origin[0] + 12.0, corner_origin[1] + 14.0, "Ra0.4")
+        sheet.text("TEXT", detail_box["x"] + detail_box["w"] / 2.0, detail_box["y"] + detail_box["h"] + 6.0,
+                   "局部放大 I（4:1）凸模圆角/刃口", 2.6, anchor="middle", bold=True)
     notes = [
         "1. 工作零件（拉深凸模/凹模/压边圈）淬火 HRC58-62，型面 Ra0.8、刃口 Ra0.4，热处理后精加工。",
-        "2. 拉深凸模与凹模单边间隙 " + format_mm(punch["clearanceMm"], 2)
+        "2. 拉深凸模与凹模单边间隙 " + format_mm(punch["clearanceMm"], 4)
         + " mm；压边间隙按实际料厚复核。",
         "3. 未注公差按 " + tolerance["label"] + "；未注形位公差按 GB/T 1184-K。",
+        "4. 局部压筋与台阶依制品工作面配作，型面见 02 剖视图。" if ctx.get("workingFaces") else
         "4. 凸模圆角 R" + format_mm(radius, 1) + "，试模后按拉深件起皱/开裂情况修正。",
-        "5. 工作件按中部截面设计，需核对变截面、局部凸台及回弹补偿。",
+        "5. 直壁由口沿等距偏置，须复核局部减薄、圆角与回弹补偿。",
     ]
     sheet.notes_box(40.0, 176.0, 250.0, 72.0, "工作零件技术要求", notes, base_size=1.7)
     sheet.draw_table(310.0, 176.0, [{"title": "零件", "width": 56.0},
@@ -648,7 +772,8 @@ def build_working_parts_sheet(ctx, solids, warnings):
                                     {"title": "公差带", "width": 50.0}],
                      [["拉深凸模", "Cr12MoV / HRC60-62", "0.8", tolerance["linear"]],
                       ["拉深凹模", "Cr12MoV / HRC60-62", "0.8", tolerance["linear"]],
-                      ["压边圈", "Cr12MoV / HRC58-60", "1.6", tolerance["linear"]]],
+                      ["压边圈", "Cr12MoV / HRC58-60", "1.6", tolerance["linear"]],
+                      ["顶件块", "按工作钢料复核", "0.8", tolerance["linear"]]],
                      row_height=5.4, header_height=7.0, heading="工作零件参数", font_size=2.0)
     return sheet
 
@@ -668,11 +793,16 @@ def build_parts_sheet(ctx):
                     row_height=4.4, font_size=2.0)
     hole_rows = []
     for hole in ctx["holes"]:
-        hole_rows.append([hole["id"], format_mm(hole["xMm"], 1), format_mm(hole["yMm"], 1),
-                          "Φ" + format_mm(hole["diameterMm"], 1), "±0.05",
-                          format_mm(hole["depthMm"], 1), hole["purpose"]])
+        size = ("Φ" + format_mm(hole["diameterMm"], 4) if hole.get("diameterMm") else
+                format_mm(hole["widthMm"], 4) + "×" + format_mm(hole["heightMm"], 4))
+        hole_rows.append([hole["id"], format_mm(hole["xMm"], 4), format_mm(hole["yMm"], 4),
+                          size, "待定", format_mm(hole.get("depthMm", ctx["thicknessMm"]), 4),
+                          hole.get("purpose") or hole.get("name")])
     if hole_rows:
-        sheet.hole_table(330.0, 400.0, hole_rows, heading="孔表 / HOLE TABLE（成形后冲）", font_size=2.2)
+        columns = [{"title": label, "width": width} for label, width in zip(
+            ("孔号", "X", "Y", "孔径或轮廓外包尺寸", "公差", "料厚", "类别"), (18, 32, 32, 60, 24, 24, 46))]
+        sheet.draw_table(330, 400, columns, hole_rows, heading="后冲孔表（制品外包络中心为原点）",
+                         header_height=7, row_height=5.2, font_size=2.2)
     else:
         sheet.notes_box(330.0, 400.0, 250.0, 58.0, "孔表 / HOLE TABLE",
                         ["本件为深拉深壳体，分析未识别整圆孔（无冲孔工序）；",
@@ -1080,7 +1210,8 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
         guide["bushingMm"] = sleeve.get("outerDiameterMm") or sleeve.get("diameterMm") or guide["diameterMm"]
 
     # 产品孔/开口：无整圆孔时 02/04 明确标注免冲孔
-    ctx["holes"] = normalize_holes(analysis, plan)
+    ctx["workingFaces"] = plan.get("workingFaces") or {}
+    ctx["holes"] = (ctx["workingFaces"]["piercings"] if ctx["workingFaces"] else normalize_holes(analysis, plan))
     ctx["noHoles"] = len(ctx["holes"]) == 0
     # 工作件明细：plan.punches（若 JS 已给）否则用 punch/die/blankHolder 三项
     punches_detail = forming.get("punches") if isinstance(forming.get("punches"), list) else None
@@ -1129,7 +1260,7 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
         ctx["press"].update(forming["press"])
     if tool:
         ctx["punches_detail"] = [{"name": "拉深凸模", "code": "HM-FORM-108", "material": punch["material"],
-                                  "hardness": punch["hardness"], "spec": "×".join(format_mm(punch[k], 3)
+                                  "hardness": punch["hardness"], "spec": "×".join(format_mm(punch[k], 4)
                                   for k in ("wMm", "lMm", "heightMm"))}]
     ctx["bom_rows"] = build_bom_rows(ctx)
     ctx["stepFiles"] = {}
@@ -1137,6 +1268,7 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
     ctx["sectionFiles"] = files
     for key, candidates in (("punch", ("punch-draw", "punch")),
                             ("die", ("die-insert", "die")),
+                            ("ejector", ("ejector",)),
                             ("blankHolder", ("blank-holder", "blankHolder"))):
         for candidate in candidates:
             if files.get(candidate):
@@ -1152,7 +1284,7 @@ def load_working_solids(ctx, warnings):
     solids = {}
     used = []
     step_files = ctx.get("stepFiles") or {}
-    for key in ("punch", "die", "blankHolder"):
+    for key in ("punch", "die", "blankHolder", "ejector", "product"):
         path = step_files.get(key)
         if not path or not os.path.isfile(path):
             continue
@@ -1241,11 +1373,16 @@ def build_forming_drawings(request):
     solids = None
     used_steps = []
     if mode in ("plan", "plan-skeleton") and parts_dir:
+        if ctx.get("workingFaces"):
+            ctx["stepFiles"]["product"] = os.path.join(os.path.dirname(parts_dir), "成形制品参考.step")
         solids, used_steps = load_working_solids(ctx, warnings)
         if not solids:
             warnings.append("逐件 STEP 中没有拉深凸模/凹模/压边圈实体，03 图按参数化轮廓绘制")
     if solids is None:
         solids = build_sample_solids(warnings) if mode == "sample" else None
+    ctx["workingSolids"] = solids or {}
+    if ctx.get("workingFaces") and not all(k in ctx["workingSolids"] for k in ("punch", "ejector", "die", "product", "blankHolder")):
+        raise FormingDrawingsError("工作件或成形制品参考 STEP 缺失，无法生成精确型面剖视图。")
     ctx["stepFilesUsed"] = used_steps
     ctx["hlr"] = bool(solids)
     # 未提供真实孔时 02/04 明确“免冲孔”

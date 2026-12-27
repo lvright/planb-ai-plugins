@@ -17,10 +17,10 @@ import { analyzeInput } from './analyze.js'
 import { DEFAULT_OPTIONS, PLASTIC_IDS, applyMechanismDimensions, buildScheme, normalizeOptions } from './scheme.js'
 import { buildProcess } from './process.js'
 import { buildCost, buildQuote } from './cost.js'
-import { equipmentChecks, machineLimits } from './design-review.js'
+import { contactReview, equipmentChecks, machineLimits, requiresSolid } from './design-review.js'
 import { buildReport } from './report.js'
 import { buildDrawings } from './drawing.js'
-import { MAX_PREVIEW_BYTES, alignmentOf, buildPreview, compactDrawing, costSlice, designSlice, quantizeMesh } from './preview.js'
+import { MAX_PREVIEW_BYTES, packDrawings, alignmentOf, buildPreview, compactDrawing, costSlice, designSlice, quantizeMesh } from './preview.js'
 import { buildPreviewMeshes } from './meshes.js'
 import { build3dAssembly, renderDrawingsPdf } from './exporters.js'
 import { buildManufacturingDrawings } from './manufacturing-drawings.js'
@@ -35,7 +35,7 @@ import { MOLD_TOOL_DEFINITIONS, REFERENCE } from './tool-definitions.js'
 const DEFAULT_SUBDIR = 'mold'
 const SCENE_SCHEMA = 'planb-mold/scene/v1'
 const REPORT_SCHEMA = 'planb-mold/report/v1'
-const PLUGIN_VERSION = '2.5.1'
+const PLUGIN_VERSION = '2.6.0'
 const DEFAULT_TIMEOUT_SECONDS = 240
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '模具方案.mold'
@@ -285,6 +285,7 @@ function summarizeMachining(assemblyReport, drawingsReport, validation, mechanis
   const degraded = Boolean(report.degraded || unexpectedPairs.length || pendingPairs.length || !interference.checkedPairs
     || sideCoreWarning(report, mechanismValidation))
   return {
+    opening: report.opening || null,
     partsCount: Number(report.partsCount) || 0,
     solidCount: Number(report.solidCount) || 0,
     holes,
@@ -484,8 +485,10 @@ function geometryReview(assembly, mechanismValidation, design, validation) {
       messages.push(check.label + '未通过，' + check.detail + ' 禁止按当前方案开模。')
     }
   }
-  if (design.parting?.rim) messages.push('直壁壳按口沿分型，内外壁为零拔模，须确认拔模、留模侧和顶出条件后方可开模。')
-  if (design.gating?.type === 'direct') messages.push('直浇口位于制品外底中央，须确认外观面浇口痕、剪切修整、喷嘴和浇口套锥孔。')
+  if (design.parting?.profiled) messages.push('多层壳按实物分型，须复核外缘、筋柱、扣位的脱离方向和局部封胶。')
+  else if (design.parting?.rim) messages.push('直壁壳按口沿分型，内外壁为零拔模，须确认拔模、留模侧和顶出条件后方可开模。')
+  if (design.gating?.gate?.extensionMm) messages.push('型腔内延伸锥孔直进胶，须复核偏载、浇口痕与凝料脱出。')
+  else if (design.gating?.type === 'direct') messages.push('直浇口位于制品外底中央，须确认外观面浇口痕、剪切修整、喷嘴和浇口套锥孔。')
   if (design.parting?.rim && !['direct', 'hot-runner'].includes(design.gating?.type)) {
     messages.push('须另行设计冷流道绕开凸起型芯，浇口连通性未经确认，禁止开模。')
   }
@@ -496,6 +499,7 @@ function geometryReview(assembly, mechanismValidation, design, validation) {
   if (assembly.lifterReview?.length) messages.push('斜顶扫掠待复核，禁止开模。' + assembly.lifterReview.join('、'))
   const unreachable = assembly.compensation?.ejectorPinTops?.unreachable
   if (unreachable) messages.push('有 ' + unreachable + ' 支顶针未验证端面接触，禁止按当前方案开模。')
+  messages.push(...contactReview(assembly))
   if (assembly.cavityVerification?.status !== 'verified') {
     messages.push('产品型腔切除未验证，须补充有效的单实体三维模型并复核分型')
   }
@@ -716,7 +720,8 @@ function sceneSummaryPatch(scene, patch) {
 function writeScene(folder, name, scene, warnings) {
   const file = scenePathOf(folder)
   const drawings = (scene.drawings || []).map((sheet) => ({ ...sheet, svg: compactDrawing(sheet.svg) }))
-  const text = JSON.stringify({ ...scene, drawings }) + '\n'
+  const embedded = drawings.length > 5 ? packDrawings(drawings) : drawings
+  const text = JSON.stringify({ ...scene, drawings: embedded }) + '\n'
   const bytes = Buffer.byteLength(text, 'utf8')
   fs.writeFileSync(file, text, 'utf8')
   if (bytes > MAX_PREVIEW_BYTES) {
@@ -917,7 +922,11 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     const threeDir = nodePath.join(folder, '3d')
     const partsDir = nodePath.join(threeDir, 'parts')
 
-    // 3D 装配与预览网格：加工级优先，失败或要求示意时回退 L1 示意装配
+    // 实体输入不能因分型失败而悄悄改用示意装配，否则内部结构和加工图会同时失真。
+    const requireSolid = detailRequested === 'machining' && requiresSolid(analysis)
+    if (requireSolid && options.build3d === false && options.build2d !== false) {
+      throw new Error('实体加工图需要逐件模型，请开启三维装配生成后重试。')
+    }
     const meshFallback = buildPreviewMeshes({ analysis, design })
     for (const warning of (meshFallback && meshFallback.warnings) || []) pushWarning(warnings, warning)
     let parts = Array.isArray(meshFallback && meshFallback.parts) ? meshFallback.parts : []
@@ -948,6 +957,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
             if (Array.isArray(three.parts) && three.parts.length > 0) parts = three.parts
             for (const warning of three.warnings || []) pushWarning(warnings, warning)
           } else {
+            if (requireSolid) throw new Error(businessText(three?.error || '分型及镶件生成失败') + '。未改用示意装配，请核对开模方向、分型和抽芯。')
             pushWarning(warnings, '加工级三维装配生成失败，已回退示意装配：' + businessText((three && three.error) || '未知原因'))
           }
         }
@@ -972,6 +982,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
           }
         }
       } else {
+        if (requireSolid) throw new Error('无法校核产品实体，请配置三维几何计算环境后重试。')
         pushWarning(warnings, '未检测到可用的三维几何计算环境：三维预览使用示意几何，三维装配模型跳过；补齐几何环境后可重建。')
       }
     }
@@ -1017,9 +1028,11 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
           drawingMeta = l3SheetsToMeta(workspace, folder, man.sheets)
           for (const warning of man.warnings || []) pushWarning(warnings, warning)
         } else {
+          if (requireSolid) throw new Error(businessText(man?.error || '实体加工图生成失败') + '。已停止出图，请核对逐件模型及绘图环境。')
           pushWarning(warnings, '加工级二维图纸生成失败，已回退示意图纸：' + businessText((man && man.error) || '未知原因'))
         }
       }
+      if (!usedManufacturing && requireSolid) throw new Error('加工图需要有效的加工计划与逐件实体。')
       if (!usedManufacturing) {
         const drawingResult = buildDrawings({ name, options, analysis, design, process: processInfo, cost })
         const jsSheets = Array.isArray(drawingResult && drawingResult.sheets) ? drawingResult.sheets : []
@@ -1130,6 +1143,11 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     const drawingDetail = options.build2d === false ? 'disabled' : !drawingMeta.length ? 'missing'
       : drawingsReport ? 'machining' : 'schematic'
     const review = geometryReview(assemblyReport, mechanismValidation, design, assemblyValidation)
+    if (assemblyReport?.transfer?.review) {
+      risks.unshift({ severity: 'high', code: 'parting-transfer', title: '成型面与开模干涉待处理',
+        detail: contactReview(assemblyReport).join(' '),
+        suggestion: '按坐标确认倒扣区域，分拆滑块与活动镶件，重新核对开模和顶出。' })
+    }
     for (const note of review) pushWarning(warnings, note)
     const reportData = {
       schema: REPORT_SCHEMA,
@@ -1230,6 +1248,13 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     pushDeliverable(reportHtml, '方案报告')
     if (drawingMeta[0] && drawingMeta[0].dxf) pushDeliverable(nodePath.join(folder, drawingMeta[0].dxf), '模具总装图')
     if (drawingMeta[1] && drawingMeta[1].dxf) pushDeliverable(nodePath.join(folder, drawingMeta[1].dxf), '型腔镶件图')
+    if (drawingMeta.length > 5) {
+      for (const sheet of drawingMeta.slice(5)) {
+        for (const format of ['pdf', 'dxf']) {
+          if (sheet[format]) pushDeliverable(drawingFileAbs(workspace, folder, sheet[format]), sheet.title)
+        }
+      }
+    }
     pushDeliverable(threeFiles.step || nodePath.join(threeDir, '模具装配.step'), '模具装配三维模型')
     pushDeliverable(processMd, '工艺说明')
     pushDeliverable(processCsv, '工艺路线')
@@ -1255,8 +1280,12 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       '· 浇注：' + (GATE_TEXT[String(gating.type || '')] || String(gating.type || '')) + '（' + String(gating.gate && gating.gate.kind) + '）；冷却：' + String((cooling.circuits && cooling.circuits.length) || 0) + ' 回路 Φ' + formatNumber(cooling.diameterMm) + '；顶出：' + String((ejection.pinSummary && ejection.pinSummary.count) || 0) + ' 支 Φ' + formatNumber(ejection.pinSummary && ejection.pinSummary.diaMm) + ' 顶针',
       '· 交期：' + String(processInfo.leadTimeDays || 0) + ' 个工作日；报价：' + formatMoney(cost.totalCny) + '（含税，单腔摊销 ' + formatMoney(cost.perCavityCny) + '）',
       '· 几何：' + (options.build3d === false ? '未请求三维装配' :
+        assemblyReport?.transfer?.review ? '精密分型评审模型，脱模或贴合待核，禁止直接开模' :
         detailEffective !== 'machining' ? '示意级' : assemblyReport?.stepVerification?.valid
           ? '加工级几何，回读校核通过' : '加工级几何，回读校核待复核'),
+      ...(assemblyReport?.transfer?.cavities || []).map(row => '· ' + row.id.replace(/^product-/, '腔位 ') +
+        ' 制品回读 ' + row.faces + ' 面、' + row.edges + ' 边，采样 ' + row.sampled + ' 面，型芯侧 ' +
+        row.core + ' 处、型腔侧 ' + row.cavity + ' 处。'),
       '· 制图：' + ({ disabled: '未请求图纸', missing: '出图失败', forming: '成形参考图',
         machining: '加工图（真实投影尺寸标注）', schematic: '示意图纸' })[drawingDetail],
       '· 结构校核：' + (assemblyValidation ? ('通过 ' + assemblyValidation.summary.pass + ' / 警告 ' + assemblyValidation.summary.warn + ' / 失败 ' + assemblyValidation.summary.fail) : '未执行（无加工计划）'),
@@ -1338,6 +1367,7 @@ async function build3dTool(args, runCtx, settings, logger) {
       if (three && three.ok) {
         detailEffective = 'machining'
       } else {
+        if (requiresSolid(analysis)) throw new Error(businessText(three?.error || '实体装配重建失败') + '。未改用示意装配，请核对分型和抽芯。')
         pushWarning(warnings, '加工级三维装配重建失败，已回退示意装配：' + businessText((three && three.error) || '未知原因'))
       }
     }
@@ -1436,7 +1466,7 @@ async function build3dTool(args, runCtx, settings, logger) {
       // 重建 3D 时保留已有 CAE 摘要，避免覆盖后制造页 CAE 卡消失。
       const previousCae = scene.manufacturing && typeof scene.manufacturing === 'object' ? scene.manufacturing.cae : null
       const machiningSummary = summarizeMachining(report.manufacturing && report.manufacturing.assembly, report.manufacturing && report.manufacturing.drawings, refreshValidation, refreshMechanismValidation, refreshDetailCheck)
-      const sceneAlignment = alignmentOf(parts)
+      const sceneAlignment = alignmentOf(parts, report.design)
       const mergedManufacturing = machiningSummary ? { ...machiningSummary } : null
       if (sceneAlignment) {
         if (mergedManufacturing) mergedManufacturing.alignment = sceneAlignment

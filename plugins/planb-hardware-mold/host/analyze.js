@@ -74,7 +74,9 @@ function normalizePointList(list) {
   const points = []
   for (const point of Array.isArray(list) ? list : []) {
     if (Array.isArray(point) && point.length >= 2) {
-      points.push([roundNumber(point[0], 2), roundNumber(point[1], 2)])
+      // 轮廓坐标保留到 0.0001 mm。二维图纸的细小圆角、窄槽和偏心孔不能在
+      // 分析归一化时先被压成 0.01 mm，否则后面的冲头和凹模会继承这个误差。
+      points.push([roundNumber(point[0], 4), roundNumber(point[1], 4)])
     }
   }
   return points
@@ -142,9 +144,9 @@ function normalizeHole(hole, index, thicknessMm) {
   const depth = finiteNumber(item.depthMm, 0)
   return {
     id: String(item.id || 'H' + String(index + 1)),
-    diameterMm: roundNumber(diameter, 3),
-    xMm: roundNumber(item.xMm, 2),
-    yMm: roundNumber(item.yMm, 2),
+    diameterMm: roundNumber(diameter, 4),
+    xMm: roundNumber(item.xMm, 4),
+    yMm: roundNumber(item.yMm, 4),
     depthMm: roundNumber(depth > 0 ? depth : thicknessMm, 3),
     through: item.through === false ? false : true,
     mode: item.mode === 'side' ? 'side' : 'z',
@@ -171,13 +173,13 @@ function normalizeOpening(raw, index) {
     name: String(item.name || (shape === 'circle' ? '圆孔' : '异形开口')),
     stage: String(item.stage || 'web'),
     through: item.through !== false,
-    diameterMm: roundNumber(diameter, 3),
-    widthMm: roundNumber(width, 3),
-    heightMm: roundNumber(height, 3),
+    diameterMm: roundNumber(diameter, 4),
+    widthMm: roundNumber(width, 4),
+    heightMm: roundNumber(height, 4),
     areaMm2: roundNumber(area, 3),
     perimeterMm: roundNumber(perimeter, 3),
-    xMm: roundNumber(item.xMm, 3),
-    yMm: roundNumber(item.yMm, 3),
+    xMm: roundNumber(item.xMm, 4),
+    yMm: roundNumber(item.yMm, 4),
     pointsMm: shape !== 'circle' && points.length >= 3 ? points : null,
     source: String(item.source || ''),
   }
@@ -217,9 +219,9 @@ function normalizeDrawing(drawing, context) {
   const outline = normalizePointList(raw.outline).length ? normalizePointList(raw.outline) : context.outline
   const holes = Array.isArray(raw.holes)
     ? raw.holes.map((hole) => ({
-      xMm: roundNumber(hole && hole.xMm, 2),
-      yMm: roundNumber(hole && hole.yMm, 2),
-      diameterMm: roundNumber(hole && hole.diameterMm, 3),
+      xMm: roundNumber(hole && hole.xMm, 4),
+      yMm: roundNumber(hole && hole.yMm, 4),
+      diameterMm: roundNumber(hole && hole.diameterMm, 4),
     }))
     : context.holes.map((hole) => ({ xMm: hole.xMm, yMm: hole.yMm, diameterMm: hole.diameterMm }))
   const texts = Array.isArray(raw.texts)
@@ -234,12 +236,12 @@ function normalizeDrawing(drawing, context) {
     },
     outline,
     holes,
-    thicknessMm: thickness > 0 ? roundNumber(thickness, 3) : null,
+    thicknessMm: thickness > 0 ? roundNumber(thickness, 4) : null,
     texts,
     views: Array.isArray(raw.views) ? raw.views.map((view) => ({
       id: String(view && view.id || ''),
       role: String(view && view.role || ''),
-      bboxMm: Array.isArray(view && view.bboxMm) ? view.bboxMm.map((value) => roundNumber(value, 2)) : [],
+      bboxMm: Array.isArray(view && view.bboxMm) ? view.bboxMm.map((value) => roundNumber(value, 4)) : [],
       innerLoops: Math.max(0, Math.round(finiteNumber(view && view.innerLoops))),
       isIso: Boolean(view && view.isIso),
     })) : [],
@@ -282,7 +284,7 @@ export function normalizeAnalysis(rawAnalysis, context = {}) {
     thicknessSource = 'drawing'
   } else if (base === '3d' && productThickness > 0) {
     thickness = productThickness
-    thicknessSource = '3d'
+    thicknessSource = rawThicknessSource === '3d-floor' ? rawThicknessSource : '3d'
   } else if (THICKNESS_SOURCES.includes(rawThicknessSource) && rawThicknessSource !== 'material-default' && productThickness > 0) {
     thickness = productThickness
     thicknessSource = rawThicknessSource
@@ -297,9 +299,9 @@ export function normalizeAnalysis(rawAnalysis, context = {}) {
   const outlineBox = bboxFromOutline(outline)
   const rawBbox = rawProduct.bboxMm && typeof rawProduct.bboxMm === 'object' ? rawProduct.bboxMm : {}
   const bbox = {
-    x: roundNumber(rawBbox.x, 2) || outlineBox.x,
-    y: roundNumber(rawBbox.y, 2) || outlineBox.y,
-    z: base === '2d' ? roundNumber(thickness, 3) : roundNumber(rawBbox.z, 2),
+    x: roundNumber(rawBbox.x, 4) || outlineBox.x,
+    y: roundNumber(rawBbox.y, 4) || outlineBox.y,
+    z: base === '2d' ? roundNumber(thickness, 4) : roundNumber(rawBbox.z, 4),
   }
   const holes = Array.isArray(rawProduct.holes) ? rawProduct.holes.map((hole, index) => normalizeHole(hole, index, thickness)) : []
   const openings = Array.isArray(rawProduct.openings)
@@ -348,10 +350,11 @@ export function normalizeAnalysis(rawAnalysis, context = {}) {
           componentName: String(rawProduct.shell.componentName || ''),
           selectedSolidIndex: Math.max(0, Math.round(finiteNumber(rawProduct.shell.selectedSolidIndex))),
           ignoredSolidCount: Math.max(0, Math.round(finiteNumber(rawProduct.shell.ignoredSolidCount))),
-          bboxMm: Array.isArray(rawProduct.shell.bboxMm) ? rawProduct.shell.bboxMm.map((value) => roundNumber(value, 3)) : [],
+          bboxMm: Array.isArray(rawProduct.shell.bboxMm) ? rawProduct.shell.bboxMm.map((value) => roundNumber(value, 4)) : [],
           volumeMm3: roundNumber(rawProduct.shell.volumeMm3, 2),
           surfaceAreaMm2: roundNumber(rawProduct.shell.surfaceAreaMm2, 2),
-          drawDepthMm: roundNumber(rawProduct.shell.drawDepthMm, 3),
+          drawDepthMm: roundNumber(rawProduct.shell.drawDepthMm, 4),
+          floorThicknessMm: roundNumber(rawProduct.shell.floorThicknessMm, 4),
           nominalThicknessMm: roundNumber(rawProduct.shell.nominalThicknessMm, 4),
           measuredThicknessMm: roundNumber(rawProduct.shell.measuredThicknessMm, 4),
           uniform: rawProduct.shell.uniform === true,
@@ -380,7 +383,7 @@ export function normalizeAnalysis(rawAnalysis, context = {}) {
       volumeMm3: roundNumber(volume, 1),
       surfaceAreaMm2: roundNumber(surfaceArea, 1),
       weightG: weight,
-      thicknessMm: roundNumber(thickness, 3),
+      thicknessMm: roundNumber(thickness, 4),
       thicknessSource,
       flatAreaMm2: roundNumber(flatArea, 1),
       flatPerimeterMm: roundNumber(flatPerimeter, 2),
@@ -499,7 +502,7 @@ function buildRisks(analysis, sheet) {
   if (product.thicknessSource === 'material-default') {
     push({
       code: 'thickness-assumed', severity: 'medium', title: '板厚为假设值',
-      detail: '图纸没有解析到板厚，已按材料默认板厚 ' + roundNumber(thickness, 3) + ' mm 假设；冲裁间隙、冲裁力、折弯半径与报价都依赖真实板厚。',
+      detail: '图纸没有解析到板厚，已按材料默认板厚 ' + roundNumber(thickness, 4) + ' mm 假设；冲裁间隙、冲裁力、折弯半径与报价都依赖真实板厚。',
       suggestion: '确认板厚后重新分析（传 thicknessMm 或在图纸标题栏注明板厚）',
     })
   }

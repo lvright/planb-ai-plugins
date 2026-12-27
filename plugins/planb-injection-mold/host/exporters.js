@@ -6,6 +6,8 @@
  * Python 缺依赖或产物不全时返回可执行的中文错误，不抛异常。
  */
 import fs from 'node:fs'
+import { extractOpening } from './opening.js'
+import { needsPrecisionSheets, requiresSolid } from './design-review.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePython, runPythonHelper } from './python.js'
@@ -327,6 +329,7 @@ async function buildMachining3dAssembly(options) {
   const request = {
     name,
     detail: MACHINING_DETAIL,
+    verifyTransfer: needsPrecisionSheets(analysis, options.design),
     design: options.design,
     productStepPath: analysis.productStepPath || options.productStepPath || null,
     productMeshPath: analysis.productMeshPath || options.productMeshPath || null,
@@ -407,7 +410,12 @@ async function buildMachining3dAssembly(options) {
       warnings,
     }
   }
+  if (requiresSolid(analysis) && (report?.cavityVerification?.status !== 'verified' || !files.machiningPlan ||
+      !files.parts.length || (request.verifyTransfer && !report?.transfer?.cavities?.length))) {
+    return { ok: false, error: '产品实体、逐件模型或成型面校核不完整，请检查输入实体与分型。', warnings }
+  }
   if (!report) warnings.push('装配报告缺失，加工级三维结果只含文件与预览网格')
+  const opening = extractOpening(readJsonObject(files.machiningPlan, '加工计划', warnings), report, manifest)
   const degraded = Boolean(payload.degraded || report?.degraded || report?.schema !== ASSEMBLY_REPORT_SCHEMA
     || !report?.interference?.checkedPairs || report.interference.unexpected?.length
     || report.interference.needsReview?.length || report.interference.summary?.status !== 'ok')
@@ -425,7 +433,7 @@ async function buildMachining3dAssembly(options) {
     detail: MACHINING_DETAIL,
     files,
     parts,
-    report: { ...report, degraded },
+    report: { ...report, degraded, opening },
     warnings,
     degraded,
     error: null,

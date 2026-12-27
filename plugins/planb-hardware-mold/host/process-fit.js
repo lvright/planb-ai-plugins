@@ -438,7 +438,14 @@ export function evaluateProcessFit(input = {}) {
   const rawMaterial = source.rawMaterial !== undefined ? source.rawMaterial : options.material
   const material = classifyMaterial(rawMaterial, product.materialHint, rules)
   const productTypeValue = source.productType !== undefined ? source.productType : options.productType
-  const typeRule = normalizeProductType(productTypeValue, rules)
+  const requestedRule = normalizeProductType(productTypeValue, rules)
+  const forming = product.processType === 'deep-draw' && product.formed && product.shell?.floorThicknessMm > 0
+    && sourceInfo.base === '3d' && ['step', 'stp'].includes(text(sourceInfo.format).toLowerCase())
+    && ['auto', 'deep-draw', 'enclosure'].includes(requestedRule.id)
+  const typeRule = forming
+    ? { id: 'deep-draw', label: '单口拉深件', verdict: 'caution', code: 'forming-review', alternatives: [],
+      title: '拉深工作面须试模复核', detail: '仅评估直壁拉深工位，制品两侧须能分离工作钢料。后冲、回弹、局部减薄和极限拉深比需另行校核。' }
+    : requestedRule
   const quantityRaw = source.quantity !== undefined ? source.quantity : options.quantity
   const quantity = Math.max(0, Math.round(finite(quantityRaw, 0)))
   const precision = text(source.precision !== undefined ? source.precision : options.precision, 'standard').toLowerCase()
@@ -705,9 +712,9 @@ export function evaluateProcessFit(input = {}) {
     sourceBase,
     productName: name,
   }
-  const dieTypeAdvice = recommendDieType(evidence)
+  const dieTypeAdvice = forming ? '拉深模' : recommendDieType(evidence)
   const materialShort = material.matched ? text(material.sheet && material.sheet.id, material.resolved) : (material.input || '材料未确认')
-  const productShort = bendCount > 0 ? '折弯件' : '平板件'
+  const productShort = forming ? '拉深件' : bendCount > 0 ? '折弯件' : '平板件'
   const openingShort = openingCount > 0
     ? openingCount + ' 个开口（圆孔 ' + circleCount + '、异形 ' + profileOpeningCount + '）'
     : '无开口'

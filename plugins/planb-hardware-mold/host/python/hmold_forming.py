@@ -8,6 +8,8 @@
 """
 import json
 import math
+
+import hmold_forming_faces as faces
 import os
 
 
@@ -145,6 +147,7 @@ def choose_shell_solid(solids):
 
 
 def sample_wall_thickness(shape):
+    cq = import_cadquery()
     try:
         from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
         from OCP.gp import gp_Pnt, gp_Dir, gp_Lin
@@ -162,7 +165,12 @@ def sample_wall_thickness(shape):
             area = finite_number(face.Area(), 0.0)
             if area < max(1.0, total_area * 0.002):
                 continue
+            # 带内孔的平面重心可能落在开口里，圆柱重心也不在表面，均不可作为射线起点。
+            if face.geomType() != "PLANE":
+                continue
             center = face.Center()
+            if face.distance(cq.Vertex.makeVertex(*center.toTuple())) > 1e-5:
+                continue
             normal = face.normalAt()
         except Exception:
             continue
@@ -318,6 +326,9 @@ def analyze_formed_step(source_path, ext, workdir, options):
     except Exception:
         return None
     target = find_target_component(rows, options.get("componentName") or options.get("component"))
+    single = target is None and len(rows) == 1 and not (options.get("componentName") or options.get("component"))
+    if single:
+        target = {**rows[0], "name": os.path.splitext(os.path.basename(source_path))[0]}
     if target is None:
         return None
     cq = import_cadquery()
@@ -329,6 +340,16 @@ def analyze_formed_step(source_path, ext, workdir, options):
     if not solids:
         return None
     shell, ignored = choose_shell_solid(solids)
+    oriented = faces.orient_shell(cq, shell)
+    planes = faces.shell_planes(cq, oriented) if oriented else None
+    if single and (ignored or not planes):
+        return None
+    if oriented:
+        shell = oriented
+    try:
+        closed, piercings = faces.close_piercings(cq, shell, planes) if planes else (shell, [])
+    except Exception as exc:
+        raise faces.FormingError("底部开口配对失败，请核对孔口与压筋的料厚、倒角及轮廓。") from exc
     bbox = shell.BoundingBox()
     volume = finite_number(shell.Volume(), 0.0)
     area = finite_number(shell.Area(), 0.0)
@@ -340,6 +361,9 @@ def analyze_formed_step(source_path, ext, workdir, options):
     if input_thickness > 0:
         nominal = input_thickness
         thickness_source = "input"
+    elif planes:
+        nominal = planes[3]
+        thickness_source = "3d-floor"
     elif effective_thickness > 0.05:
         # 薄壳体积/双面面积给出等效料厚；对非均匀壁厚这是体积等效值，不是真实板厚
         nominal = effective_thickness
@@ -353,13 +377,13 @@ def analyze_formed_step(source_path, ext, workdir, options):
     thickness["nominalThicknessMm"] = round_number(nominal, 4)
     thickness["effectiveThicknessMm"] = round_number(effective_thickness, 4)
     thickness["thicknessSource"] = thickness_source
-    bbox_mm = [round_number(bbox.xlen, 3), round_number(bbox.ylen, 3), round_number(bbox.zlen, 3)]
+    bbox_mm = [round_number(bbox.xlen, 4), round_number(bbox.ylen, 4), round_number(bbox.zlen, 4)]
     draw_depth = max(0.0, bbox_mm[2] - nominal)
     formed = bbox_mm[2] > max(3.0 * nominal, 3.0)
     if not formed:
         return None
-    blank = blank_estimate(volume, nominal, bbox_mm)
-    holes = detect_axial_holes(shell)
+    blank = blank_estimate(closed.Volume(), nominal, bbox_mm)
+    holes = detect_axial_holes(shell) if not planes else []
     warnings = []
     if ignored:
         warnings.append("STEP 组件「" + target["name"] + "」含 " + str(len(solids))
@@ -392,7 +416,13 @@ def analyze_formed_step(source_path, ext, workdir, options):
             "kind": "round",
             "axis": str(hole.get("axis") or "z"),
         })
-    if hole_entries:
+    if planes:
+        hole_entries = [{"id": row["id"], "diameterMm": row["diameterMm"], "xMm": row["xMm"], "yMm": row["yMm"],
+                        "depthMm": round_number(planes[3], 4), "through": True, "kind": "round", "axis": "z", "mode": "z"}
+                        for row in piercings if row["kind"] == "circle"]
+        if piercings:
+            warnings.append(f"底部 {len(piercings)} 处贯通开口按后冲处理，落料估算已补回孔料。")
+    elif hole_entries:
         warnings.append("孔按 3D 轴线记录，拉深后冲孔位置需工艺复核")
         if any(hole.get("axis") in ("x", "y") for hole in hole_entries):
             warnings.append("识别到侧向孔，需要侧冲/斜楔机构；P0 成形模暂未包含侧冲结构，P1 图纸需标注")
@@ -427,13 +457,14 @@ def analyze_formed_step(source_path, ext, workdir, options):
             "thicknessMm": round_number(nominal, 4),
             "thicknessSource": thickness_source,
             "flatAreaMm2": round_number(blank["areaMm2"], 2),
+            "openingPerimeterMm": round_number(sum(h["perimeterMm"] for h in piercings), 4),
             "flatPerimeterMm": round_number(2.0 * (blank["lengthMm"] + blank["widthMm"]), 2),
             "blankLengthMm": blank["lengthMm"],
             "blankWidthMm": blank["widthMm"],
             "blankEstimate": blank,
             "outline": outline,
             "holes": hole_entries,
-            "openings": [{
+            "openings": piercings if planes else [{
                 "id": "O" + str(index + 1),
                 "kind": "circle",
                 "shape": "circle",
@@ -452,7 +483,7 @@ def analyze_formed_step(source_path, ext, workdir, options):
             } for index, hole in enumerate(hole_entries)],
             "bends": [],
             "flatPattern": None,
-            "features": {"hole": len(hole_entries), "slot": 0, "notch": 0, "pocket": 0, "opening": len(hole_entries)},
+            "features": {"hole": len(hole_entries), "slot": 0, "notch": 0, "pocket": 0, "opening": len(piercings) if planes else len(hole_entries)},
             "solidCount": 1,
             "faceCount": len(shell.Faces()),
             "materialHint": "",
@@ -461,9 +492,10 @@ def analyze_formed_step(source_path, ext, workdir, options):
                 "selectedSolidIndex": 0,
                 "ignoredSolidCount": len(ignored),
                 "bboxMm": bbox_mm,
+                "floorThicknessMm": round_number(planes[3], 4) if planes else None,
                 "volumeMm3": round_number(volume, 2),
                 "surfaceAreaMm2": round_number(area, 2),
-                "drawDepthMm": round_number(draw_depth, 3),
+                "drawDepthMm": round_number(draw_depth, 4),
                 "nominalThicknessMm": round_number(nominal, 4),
                 "measuredThicknessMm": thickness.get("measuredThicknessMm"),
                 "effectiveThicknessMm": round_number(effective_thickness, 4),
@@ -478,13 +510,13 @@ def analyze_formed_step(source_path, ext, workdir, options):
             "selectedSolidIndex": 0,
             "ignoredSolids": len(ignored),
             "processType": "deep-draw",
-            "drawDepthMm": round_number(draw_depth, 3),
-            "compression": "热仿真/装配简化实体按成形件处理，非等料厚风险已记录",
+            "drawDepthMm": round_number(draw_depth, 4),
+            "compression": "按闭合口沿确定拉深方向，底部配对平面实测料厚" if planes else "简化实体按成形件处理，须复核实际料厚",
         },
         "risks": [],
         "notes": [
-            "STEP 装配按名称选择目标组件，再按最大面域选外壳实体",
-            "成形件板厚由面法向射线采样与面积加权筛选，非简单最小包围尺寸",
+            "单实体按口沿与底部配对面识别成形件" if single else "STEP 装配按名称选择目标组件，再按最大面域选外壳实体",
+            "以主底部配对平面间距校核料厚" if planes else "沿面法向采样壁厚，以面积与体积估算名义料厚",
             "毛坯为面积/中性层估算，深拉深展开、回弹与壁厚减薄需 P2/工艺复核",
         ],
         "productMeshPath": mesh_path or "",

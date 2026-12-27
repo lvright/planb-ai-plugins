@@ -100,3 +100,27 @@ export const reviewGuide = [
   '机台数据可用 machineLimits 填入同一台设备的净值，未知项留空。机台越限、行程不足、装配干涉或回读异常时须列明具体问题，不得建议直接开模。',
   '每块可安全刻字的自制模板选一处外露侧面刻「iUniva模具设计」，深 0.15 mm。核对装配中的刻字清单与避让记录。示意模型和简化预览不能作为加工依据。',
 ].join('\n')
+
+// 对复杂模仁增加逐面贴合与双向脱离复核。普通直壁壳保留现有图组。
+export function needsPrecisionSheets(analysis, design) {
+  const product = analysis?.product
+  return Boolean(design?.inserts?.length && (product?.openShell?.method === 'profiled'
+    || Math.max(Number(product?.geometry?.sourceFaceCount) || 0, Number(product?.faceCount) || 0) >= 120))
+}
+
+export function requiresSolid(analysis) {
+  return ['step', 'stp', 'iges', 'igs'].includes(String(analysis?.source?.format || '').toLowerCase())
+    || !!analysis?.productStepPath
+}
+
+export function contactReview(assembly) {
+  const messages = []
+  for (const row of assembly?.transfer?.cavities || []) {
+    const label = '腔位 ' + row.id.replace(/^product-/, '') + ' '
+    if (row.trapped) messages.push(label + '沿开模方向有 ' + row.trapped + ' 个采样点进入钢料，须复核倒扣分组和抽芯，禁止直接开模。')
+    if (row.intrusion) messages.push(label + '制品内部 ' + row.intrusion + ' 个采样点与镶件干涉，禁止开模。')
+    if (row.unbacked || row.unresolved) messages.push(label + '未检出镶件支承 ' + row.unbacked +
+      ' 处、未能采样 ' + row.unresolved + ' 面，请对照浇口、顶针、侧型芯及薄钢位逐项复核。')
+  }
+  return messages
+}

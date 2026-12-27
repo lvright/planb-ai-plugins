@@ -229,6 +229,7 @@ async function runAssemblyHelper(env, detail, request, timeoutMs, warnings) {
       partsManifest: resolveArtifact(env, rawFiles.partsManifest, 100, '逐件 STEP 明细', warnings),
       assemblyReport: resolveArtifact(env, rawFiles.assemblyReport, 100, '装配报告', warnings),
       previewMeshes: resolveArtifact(env, rawFiles.previewMeshes, 100, '预览网格', warnings),
+      formedReference: rawFiles.formedReference ? resolveArtifact(env, rawFiles.formedReference, 500, '成形制品参考', warnings) : null,
       formingPlan: resolveArtifact(env, rawFiles.formingPlan, 200, '成形计划', warnings),
       parts: [],
     }
@@ -617,6 +618,7 @@ export function deriveFormingPlan(env, files, warnings) {
   const fasteners = plan.fasteners || {}
   const forming = {
     drawTool: tool,
+    workingFaces: plan.workingFaces,
     motion: plan.motion,
     marking: plan.marking,
     structureType: 'forming',

@@ -32,7 +32,7 @@ import { businessText, businessError, thicknessSourceLabel, flatPatternModeLabel
 
 const DEFAULT_SUBDIR = 'hardware-mold'
 const REPORT_SCHEMA = 'planb-hardware-mold/report/v1'
-const PLUGIN_VERSION = '0.2.1'
+const PLUGIN_VERSION = '0.3.0'
 const DEFAULT_TIMEOUT_SECONDS = 600
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '五金模具方案.hmold'
@@ -844,20 +844,23 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     }
     const risks = dedupeRisks(riskItems)
 
-    const detailRequested = effectiveDetail(options, settings)
+    const formed = analysis.product?.processType === 'deep-draw'
+    const detailRequested = formed ? 'machining' : effectiveDetail(options, settings)
     let detailEffective = 'schematic'
     const python = resolvePython(settings, logger)
     const threeDir = nodePath.join(folder, '3d')
     const partsDir = nodePath.join(threeDir, 'parts')
 
-    const meshFallback = buildPreviewMeshes({ analysis, design })
+    const meshFallback = formed ? null : buildPreviewMeshes({ analysis, design })
     for (const warning of (meshFallback && meshFallback.warnings) || []) pushWarning(warnings, warning)
     let parts = Array.isArray(meshFallback && meshFallback.parts) ? meshFallback.parts : []
     let threeFiles = {}
     let assemblyReport = null
     let schematicMarking = null
     let machiningPlanPath = ''
-    if (options.build3d !== false) {
+    // 成形二维图依赖真实工作件投影，即使只选二维，也需要中间实体。
+    if (options.build3d !== false || (formed && options.build2d !== false)) {
+      if (formed && !python.command) throw new Error('拉深工作面需要实体建模环境，请完成几何环境配置后重试。')
       if (python.command) {
         if (detailRequested === 'machining') {
           const three = await build3dAssembly({
@@ -882,6 +885,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
             if (Array.isArray(three.parts) && three.parts.length > 0) parts = three.parts
             for (const warning of three.warnings || []) pushWarning(warnings, warning)
           } else {
+            if (formed) throw new Error('成形工作面未生成，请核对制品、料厚和拉深方向。' + (three?.error || ''))
             pushWarning(warnings, '加工级 3D 生成失败，已回退示意装配：' + String((three && three.error) || '未知原因'))
           }
         }
@@ -947,9 +951,11 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
           drawingMeta = l3SheetsToMeta(workspace, folder, man.sheets)
           for (const warning of man.warnings || []) pushWarning(warnings, warning)
         } else {
+          if (formingMode) throw new Error('成形工作面出图失败。' + (man?.error || '请检查逐件实体。'))
           pushWarning(warnings, '加工级 2D 图纸失败，已回退示意图纸：' + String((man && man.error) || '未知原因'))
         }
       }
+      if (!usedManufacturing && formingMode) throw new Error('缺少拉深工作面数据，无法生成成形图纸。')
       if (!usedManufacturing) {
         const drawingResult = buildDrawings({ name, options, analysis, design, process: processInfo, cost })
         const jsSheets = Array.isArray(drawingResult && drawingResult.sheets) ? drawingResult.sheets : []
@@ -1017,9 +1023,12 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       { path: processMd, id: 'process-md', label: '工艺说明', format: 'md' },
       ...drawingArtifacts,
       ...pdfFiles.filter((file) => !drawingMeta.some((sheet) => sheet.pdf && drawingFileAbs(workspace, folder, sheet.pdf) === file.pdf)).map((file) => ({ path: file.pdf, id: String(file.id || '') + '-pdf', label: String(file.id || '') + ' · 打印版', format: 'pdf' })),
-      { path: threeFiles.step || nodePath.join(threeDir, '模具装配.step'), id: '3d-step', label: '模具三维装配模型', format: 'step' },
-      { path: threeFiles.stl || nodePath.join(threeDir, '模具装配.stl'), id: '3d-stl', label: '模具三维网格模型', format: 'stl' },
-      { path: threeFiles.isometricSvg || nodePath.join(threeDir, '等轴测图.svg'), id: '3d-svg', label: '三维等轴测图', format: 'svg' },
+      ...(threeFiles.formedReference && options.build3d !== false ? [{ path: threeFiles.formedReference, id: 'formed-reference', label: '成形制品参考', format: 'step' }] : []),
+      ...(options.build3d !== false ? [
+        { path: threeFiles.step || nodePath.join(threeDir, '模具装配.step'), id: '3d-step', label: '模具三维装配模型', format: 'step' },
+        { path: threeFiles.stl || nodePath.join(threeDir, '模具装配.stl'), id: '3d-stl', label: '模具三维网格模型', format: 'stl' },
+        { path: threeFiles.isometricSvg || nodePath.join(threeDir, '等轴测图.svg'), id: '3d-svg', label: '三维等轴测图', format: 'svg' },
+      ] : []),
       { path: bomCsv, id: 'bom', label: '物料清单', format: 'csv' },
       { path: standardCsv, id: 'standard-parts', label: '标准件清单', format: 'csv' },
       { path: processCsv, id: 'process', label: '工艺路线', format: 'csv' },
@@ -1145,9 +1154,12 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     }
     if (drawingMeta[1] && drawingMeta[1].dxf) {
       const file = drawingFileAbs(workspace, folder, drawingMeta[1].dxf)
-      if (file) pushDeliverable(file, '排样图')
+      if (file) pushDeliverable(file, assemblyReport?.workingFaces ? '成形工序与型面剖视图' : '排样图')
     }
-    pushDeliverable(threeFiles.step || nodePath.join(threeDir, '模具装配.step'), '模具三维装配模型')
+    if (options.build3d !== false) {
+      pushDeliverable(threeFiles.step || nodePath.join(threeDir, '模具装配.step'), '模具三维装配模型')
+      if (threeFiles.formedReference) pushDeliverable(threeFiles.formedReference, '成形制品参考')
+    }
     pushDeliverable(bomCsv, '物料清单')
     pushDeliverable(quoteMd, '模具报价单')
     if (cost.rfq && cost.rfq.markdown) pushDeliverable(rfqMd, '供应商询价包（含 BOM/费用摘要、技术与交付要求）')
@@ -1165,8 +1177,11 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       '· 板件：' + formatNumber(part.blankLengthMm) + ' × ' + formatNumber(part.blankWidthMm) + ' × ' + formatNumber(part.thicknessMm, 2) + ' mm，材料 ' + String(part.materialName || options.material) + '，展开面积 ' + formatNumber(Number(part.flatAreaMm2) / 100, 1) + ' cm²',
       '· 展开方式：' + flatPatternModeLabel(part.flatPattern && part.flatPattern.mode) + '，开口 ' + formatNumber(part.openingCount || (part.features && part.features.opening) || 0, 0) + ' 个（圆孔 ' + formatNumber(part.holeCount, 0) + ' / 异形 ' + formatNumber(part.profileCount || Math.max(0, (part.openingCount || 0) - (part.holeCount || 0)), 0) + '），折弯 ' + formatNumber(part.bendCount, 0) + ' 处',
       '· 模具：' + String(dieType.name || '') + '，模架 ' + String(dieBase.brand || '') + ' ' + String(dieBase.code || '') + '（' + formatNumber(dieBase.wMm) + ' × ' + formatNumber(dieBase.lMm) + ' mm）；压力机 ' + formatNumber(press.tonnageT) + ' T ' + String(press.model || ''),
-      '· 冲裁力：' + formatNumber(force.shearingKn) + ' kN，总力 ' + formatNumber(force.totalKn) + ' kN；间隙 ' + formatNumber(design.clearance && design.clearance.punchingMm, 3) + ' mm',
+      formed ? '· 拉深力 ' + formatNumber(force.drawingKn) + ' kN，单边拉深间隙 ' + formatNumber(design.clearance?.drawingMm, 4) + ' mm'
+        : '· 冲裁力：' + formatNumber(force.shearingKn) + ' kN，总力 ' + formatNumber(force.totalKn) + ' kN；间隙 ' + formatNumber(design.clearance && design.clearance.punchingMm, 3) + ' mm',
       '· 交期：' + String(processInfo.leadTimeDays || 0) + ' 个工作日；报价：' + formatMoney(cost.totalCny) + '（含税，单件摊销 ' + formatMoney(cost.perPartCny) + '）',
+      ...(assemblyReport?.workingFaces ? ['· 工作型面取自制品内外表面，凸模 ' + assemblyReport.workingFaces.punchFaces
+        + ' 面，顶件块 ' + assemblyReport.workingFaces.ejectorFaces + ' 面，后冲 ' + assemblyReport.workingFaces.piercings.length + ' 处'] : []),
       '· 几何：' + (options.build3d === false ? '未请求三维装配' : assemblyReport?.detail === 'forming' ? '成形参考装配' :
         detailEffective !== 'machining' ? '示意级' : assemblyReport?.stepVerification?.valid
           ? '加工级几何，模型回读通过' : '加工级几何，模型待复核'),
@@ -1174,7 +1189,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
         machining: '加工图（实体投影）', schematic: '示意图纸' })[drawingDetail],
       ...review.map((note) => '· 复核：' + note),
       ...markingSummary(assemblyReport || { marking: schematicMarking }),
-      '· 二维图纸：' + String(drawingMeta.length) + ' 张；三维装配：' + (threeFiles.step ? '已生成装配模型' : '示意网格'),
+      '· 二维图纸：' + String(drawingMeta.length) + ' 张；三维装配：' + (options.build3d === false ? '未请求' : threeFiles.step ? '已生成装配模型' : '示意网格'),
       ...(machiningSummary ? [
         '· 加工特征：零件 ' + machiningSummary.partsCount + ' / 实体 ' + machiningSummary.solidCount + ' / 孔 ' + machiningSummary.holes + ' / 冲头 ' + machiningSummary.punches,
         interferenceLine(machiningSummary),
@@ -1326,12 +1341,14 @@ async function build3dTool(args, runCtx, settings, logger) {
     const python = resolvePython(settings, logger)
     const warnings = []
     const analysis = analysisWithAbsolutePaths(report.analysis, workspace, folder)
-    const requested = args.detail === 'machining' || args.detail === 'schematic'
+    const requested = analysis.product?.processType === 'deep-draw' ? 'machining'
+      : args.detail === 'machining' || args.detail === 'schematic'
       ? args.detail
       : (report.detail === 'machining' ? 'machining' : 'schematic')
     const threeDir = nodePath.join(folder, '3d')
     let three = null
     let detailEffective = 'schematic'
+    if (!python.command && analysis.product?.processType === 'deep-draw') throw new Error('成形模重建需要实体建模环境，请完成配置后重试。')
     if (python.command) {
       if (requested === 'machining') {
         three = await build3dAssembly({
@@ -1351,6 +1368,7 @@ async function build3dTool(args, runCtx, settings, logger) {
         if (three && three.ok) {
           detailEffective = 'machining'
         } else {
+          if (analysis.product?.processType === 'deep-draw') throw new Error('成形工作面重建失败。' + (three?.error || '请核对原制品。'))
           pushWarning(warnings, '加工级 3D 重建失败，已回退示意装配：' + String((three && three.error) || '未知原因'))
         }
       }
@@ -1437,6 +1455,7 @@ async function build3dTool(args, runCtx, settings, logger) {
     const deliverableList = []
     for (const entry of [
       { path: (three && three.files && three.files.step) || '', description: '模具三维装配模型' },
+      { path: three?.files?.formedReference || '', description: '成形制品参考' },
       { path: (three && three.files && three.files.stl) || '', description: '模具三维网格模型' },
       { path: (three && three.files && three.files.isometricSvg) || '', description: '三维等轴测图' },
     ]) {
@@ -1478,7 +1497,8 @@ async function drawings2dTool(args, runCtx, settings, logger) {
     const warnings = []
     const analysis = analysisWithAbsolutePaths(report.analysis, workspace, folder)
     const python = resolvePython(settings, logger)
-    const requested = args.detail === 'machining' || args.detail === 'schematic'
+    const requested = analysis.product?.processType === 'deep-draw' ? 'machining'
+      : args.detail === 'machining' || args.detail === 'schematic'
       ? args.detail
       : (report.detail === 'machining' ? 'machining' : 'schematic')
     const manufacturing = report.manufacturing && typeof report.manufacturing === 'object' ? report.manufacturing : {}

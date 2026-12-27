@@ -6,6 +6,8 @@
  * 超限时按重要性裁剪预览零件/图纸并在 warnings 中说明，不静默丢数据。
  */
 
+import { deflateRawSync } from 'node:zlib'
+
 export const PREVIEW_SCHEMA = 'planb-mold/scene/v1'
 export const PREVIEW_VERSION = '1.0.0'
 /** 宿主对 .mold 的预览上限是 2 MB；留出 JSON 结构余量。 */
@@ -91,6 +93,7 @@ function partsWithMeshes(parts) {
 export function designSlice(design) {
   if (!design || typeof design !== 'object') return {}
   return {
+    parting: design.parting || null,
     cavity: design.cavity || null,
     moldBase: design.moldBase || null,
     inserts: Array.isArray(design.inserts) ? design.inserts : [],
@@ -143,6 +146,19 @@ export function costSlice(cost) {
 export function compactDrawing(svg) {
   return String(svg || '').replace(/ d="([^"]*)"/g, (attr, path) =>
     ' d="' + path.replace(/\s*([MLHVZ])\s*/g, '$1') + '"')
+}
+
+// 精密图纸保留完整矢量路径，压缩只影响内嵌预览。单张和总量与解码端使用同一上限。
+export function packDrawings(sheets) {
+  let remaining = 24 * 1024 * 1024
+  return sheets.map(sheet => {
+    if (!sheet.svg || sheet.svgDeflate) return sheet
+    const bytes = Buffer.byteLength(sheet.svg)
+    if (bytes > Math.min(remaining, 6 * 1024 * 1024)) return sheet
+    remaining -= bytes
+    const deflated = deflateRawSync(sheet.svg, { level: 9 }).toString('base64')
+    return { ...sheet, svg: '', svgDeflate: deflated, svgBytes: bytes }
+  })
 }
 
 function drawingsSlice(drawings) {
@@ -286,7 +302,7 @@ function manufacturingSlice(manufacturing, detail) {
     'partsCount', 'solidCount', 'holes', 'pockets', 'counterbores', 'coolingBores', 'gates',
     'interferencePairs', 'unexpectedInterference', 'expectedContacts', 'summary', 'timings',
     'interference', 'machiningPlan', 'validation', 'mechanismValidation', 'drawingsMechanism',
-    'detailCheck', 'detailFeatureSummary',
+    'detailCheck', 'detailFeatureSummary', 'opening', 'degraded',
   ]) {
     if (raw[key] !== undefined && raw[key] !== null) out[key] = raw[key]
   }
@@ -357,7 +373,7 @@ function roleOfRawPart(part) {
   return String((part && part.role) || '')
 }
 
-export function alignmentOf(inputParts) {
+export function alignmentOf(inputParts, design) {
   const entries = []
   for (const part of Array.isArray(inputParts) ? inputParts : []) {
     const box = rawPartBox(part)
@@ -392,11 +408,12 @@ export function alignmentOf(inputParts) {
   const coreInsert = byRole('core-insert')[0] || null
   if (products.length && cavityInsert && coreInsert) {
     const product = products[0]
-    const dx = Math.abs(product.box.cx - (cavityInsert.box.cx + coreInsert.box.cx) / 2)
-    const dy = Math.abs(product.box.cy - (cavityInsert.box.cy + coreInsert.box.cy) / 2)
+    const origin = design?.cavity?.instances?.find(item => 'product-' + item.label === product.id)
+    const dx = Math.abs(product.box.cx - (origin?.cxMm ?? (cavityInsert.box.cx + coreInsert.box.cx) / 2))
+    const dy = Math.abs(product.box.cy - (origin?.cyMm ?? (cavityInsert.box.cy + coreInsert.box.cy) / 2))
     const inside = product.box.minZ >= Math.min(cavityInsert.box.minZ, coreInsert.box.minZ) - 0.6
       && product.box.maxZ <= Math.max(cavityInsert.box.maxZ, coreInsert.box.maxZ) + 0.6
-    add('product-in-inserts', '产品与型腔/型芯中心', dx <= 0.5 && dy <= 0.5 && inside ? 'pass' : 'warn',
+    add('product-in-inserts', '产品与设计腔位中心', dx <= 0.5 && dy <= 0.5 && inside ? 'pass' : 'warn',
       '产品中心偏差 X ' + dx.toFixed(2) + ' / Y ' + dy.toFixed(2) + ' mm，Z 范围 '
       + (inside ? '落在镶件之间' : '超出镶件范围'))
   }
@@ -449,7 +466,7 @@ export function buildPreview(input) {
   const drawings = drawingsSlice(input.drawings)
 
   const detail = input.detail === 'machining' ? 'machining' : 'schematic'
-  const alignment = alignmentOf(input.parts)
+  const alignment = alignmentOf(input.parts, design)
   let manufacturing = manufacturingSlice(input.manufacturing, detail)
   if (alignment) {
     manufacturing = manufacturing && typeof manufacturing === 'object'
@@ -498,6 +515,12 @@ export function buildPreview(input) {
   let preview = base
   let bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
   if (bytes <= MAX_PREVIEW_BYTES) return { preview, bytes, warnings }
+
+  if (drawings.length > 5) {
+    preview = { ...preview, drawings: packDrawings(drawings) }
+    bytes = Buffer.byteLength(JSON.stringify(preview), 'utf8')
+    if (bytes <= MAX_PREVIEW_BYTES) return { preview, bytes, warnings }
+  }
 
   // 1) 先丢 3D 预览里的小件（螺钉/销/水路），板件、镶件与产品保留
   const dropCategories = new Set(['screw', 'pin', 'cooling'])
