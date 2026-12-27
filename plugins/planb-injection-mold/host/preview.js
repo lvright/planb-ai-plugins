@@ -88,7 +88,7 @@ function partsWithMeshes(parts) {
   return { parts: out, warnings }
 }
 
-function designSlice(design) {
+export function designSlice(design) {
   if (!design || typeof design !== 'object') return {}
   return {
     cavity: design.cavity || null,
@@ -111,7 +111,7 @@ function designSlice(design) {
 }
 
 /** 只保留预览需要的报价字段；规则估算区间/驱动/假设来自报价模块，旧方案没有时置空。 */
-function costSlice(cost) {
+export function costSlice(cost) {
   if (!cost || typeof cost !== 'object') return null
   const rfq = cost.rfq && typeof cost.rfq === 'object' ? cost.rfq : null
   return {

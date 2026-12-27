@@ -20,6 +20,8 @@ import sys
 import tempfile
 import traceback
 
+from mold_shell import align_shell
+
 SCHEMA_ANALYSIS = "planb-mold/product/v1"
 SCHEMA_MESH = "planb-mold/mesh/v1"
 PLUGINS_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -740,13 +742,17 @@ def analyze_solid_product(source_path, ext, workdir, options):
         raise AnalysisError("实体导入失败（" + ext + "）：" + str(exc)[:300]
                             + "；请确认文件未损坏且为有效的 STEP/IGES 文件")
     healed = step_heal.heal_shape(original, 0.001)
-    shape = healed["shape"]
+    oriented, shell = align_shell(cq, cq.Shape.cast(healed["shape"]), options.get("orientation", "auto"))
+    shape = oriented.wrapped
+    if shell:
+        warnings.append("直壁开口壳已按口沿分型，原开口 " + shell["sourceOpening"] + " 对准动模侧 −Z，内深 "
+                        + str(shell["depthMm"]) + " mm。请核对开模方向、拔模及制品留模侧。")
     warnings.extend((healed.get("stats") or {}).get("warnings") or [])
     faces, metrics, model, features, measured = measure_shape_metrics(shape, (step_heal, step_inspect))
     bbox = model["bboxMm"]
     volume = float(measured["volumeMm3"] or 0)
     surface_area = sum(float(metric.get("areaMm2") or 0) for metric in metrics)
-    projected = convex_hull_area(collect_vertex_projection(shape))
+    projected = shell["projectedAreaMm2"] if shell else convex_hull_area(collect_vertex_projection(shape))
     holes = detect_holes(metrics, bbox)
     undercuts = detect_undercuts(holes, metrics, features)
     samples, face_limits = wall_thickness_by_rays(shape, faces, metrics, bbox)
@@ -771,7 +777,13 @@ def analyze_solid_product(source_path, ext, workdir, options):
     if mesh_warning:
         warnings.append(mesh_warning)
     mesh_path = write_product_mesh(workdir, vertices, indices, "step", warnings)
-    step_path = copy_solid_to_product(source_path, ext, workdir)
+    if shell:
+        step_path = os.path.abspath(os.path.join(workdir, "product.step"))
+        if os.path.realpath(source_path) == os.path.realpath(step_path):
+            step_path = os.path.abspath(os.path.join(workdir, "oriented-product.step"))
+        cq.exporters.export(oriented, step_path)
+    else:
+        step_path = copy_solid_to_product(source_path, ext, workdir)
     thickness_mm = round_number((options.get("thicknessMm") or 0), 3)
     return {
         "analysis": {
@@ -785,6 +797,7 @@ def analyze_solid_product(source_path, ext, workdir, options):
                 "warnings": warnings,
             },
             "product": {
+                "openShell": shell,
                 "bboxMm": {"x": round_number(bbox[0], 2), "y": round_number(bbox[1], 2), "z": round_number(bbox[2], 2)},
                 "volumeMm3": round_number(volume, 1),
                 "surfaceAreaMm2": round_number(surface_area, 1),
@@ -806,7 +819,7 @@ def analyze_solid_product(source_path, ext, workdir, options):
             "risks": [],
             "notes": [
                 "三维模型经几何清理后分析，体积与面积按实体几何计算",
-                "投影面积为全部顶点 XY 凸包面积，凹口不计入",
+                "投影面积取封闭口沿外轮廓，保留实际圆角" if shell else "投影面积为全部顶点 XY 凸包面积，凹口不计入",
                 "壁厚按平面面心法向射线采样估算",
                 "孔由圆柱面几何识别，同轴同径面合并；侧向孔、横向凸台与侧向口袋按倒扣输出",
                 "拔模角按平面与曲面法向采样估算，水平面不计入",

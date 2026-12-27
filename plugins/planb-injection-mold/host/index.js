@@ -14,12 +14,13 @@ import nodePath from 'node:path'
 import * as catalog from './catalog.js'
 import { loadVendorCatalog, enrichStandardParts as enrichVendorStandardParts, summarizeVendorCatalog } from './vendor-catalog.js'
 import { analyzeInput } from './analyze.js'
-import { DEFAULT_OPTIONS, PLASTIC_IDS, buildScheme, normalizeOptions } from './scheme.js'
+import { DEFAULT_OPTIONS, PLASTIC_IDS, applyMechanismDimensions, buildScheme, normalizeOptions } from './scheme.js'
 import { buildProcess } from './process.js'
 import { buildCost, buildQuote } from './cost.js'
+import { equipmentChecks, machineLimits } from './design-review.js'
 import { buildReport } from './report.js'
 import { buildDrawings } from './drawing.js'
-import { MAX_PREVIEW_BYTES, alignmentOf, buildPreview, compactDrawing, quantizeMesh } from './preview.js'
+import { MAX_PREVIEW_BYTES, alignmentOf, buildPreview, compactDrawing, costSlice, designSlice, quantizeMesh } from './preview.js'
 import { buildPreviewMeshes } from './meshes.js'
 import { build3dAssembly, renderDrawingsPdf } from './exporters.js'
 import { buildManufacturingDrawings } from './manufacturing-drawings.js'
@@ -34,7 +35,7 @@ import { MOLD_TOOL_DEFINITIONS, REFERENCE } from './tool-definitions.js'
 const DEFAULT_SUBDIR = 'mold'
 const SCENE_SCHEMA = 'planb-mold/scene/v1'
 const REPORT_SCHEMA = 'planb-mold/report/v1'
-const PLUGIN_VERSION = '2.4.1'
+const PLUGIN_VERSION = '2.5.0'
 const DEFAULT_TIMEOUT_SECONDS = 240
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '模具方案.mold'
@@ -56,7 +57,7 @@ const FORMAT_TEXT = { dxf: '二维图纸', svg: '矢量预览图', pdf: '打印�
 const SEVERITY_TEXT = { high: '高', medium: '中', low: '低' }
 const WALL_METHOD_TEXT = { 'ray-sample': '壁厚分布抽样', '2v/s': '体积/面积估算', extrusion: '按板厚拉伸' }
 const STATUS_TEXT = { pass: '通过', warn: '警告', fail: '失败' }
-const GATE_TEXT = { side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
+const GATE_TEXT = { direct: '直浇口', side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
 
 const BOUNDARIES = [
   '只覆盖单色热塑性注塑模；压铸模、冲压模、吹塑/吸塑、双色/包胶与叠模不在范围内。',
@@ -467,10 +468,34 @@ function sideCoreWarning(assembly, validation) {
   return pending?.length ? pending.join('、') + ' 侧型芯行程或轴线待复核，禁止按当前方案开模' : ''
 }
 
-function geometryReview(assembly, mechanismValidation) {
-  const messages = []
+function markingSummary(assembly) {
+  const marking = assembly?.marking
+  if (!marking) return []
+  return ['· 侧面刻字「' + marking.text + '」共 ' + marking.marks.length + ' 处，保留原面 ' + marking.skipped.length + ' 件。位置详见方案说明书。']
+}
+
+function geometryReview(assembly, mechanismValidation, design, validation) {
+  const messages = equipmentChecks(design, assembly)
+    .filter(row => row.status === 'fail')
+    .map(row => row.label + '不满足，' + row.detail + '。禁止按当前方案装机。')
   pushWarning(messages, sideCoreWarning(assembly, mechanismValidation))
+  for (const check of mechanismValidation?.checks || []) {
+    if (check.status === 'fail' && check.id !== 'slider-engagement') {
+      messages.push(check.label + '未通过，' + check.detail + ' 禁止按当前方案开模。')
+    }
+  }
+  if (design.parting?.rim) messages.push('直壁壳按口沿分型，内外壁为零拔模，须确认拔模、留模侧和顶出条件后方可开模。')
+  if (design.gating?.type === 'direct') messages.push('直浇口位于制品外底中央，须确认外观面浇口痕、剪切修整、喷嘴和浇口套锥孔。')
+  if (design.parting?.rim && !['direct', 'hot-runner'].includes(design.gating?.type)) {
+    messages.push('须另行设计冷流道绕开凸起型芯，浇口连通性未经确认，禁止开模。')
+  }
+  for (const row of validation?.checks || []) {
+    if (row.status === 'fail' || row.blocking) pushWarning(messages, row.label + '，' + row.detail)
+  }
   if (!assembly) return messages
+  if (assembly.lifterReview?.length) messages.push('斜顶扫掠待复核，禁止开模。' + assembly.lifterReview.join('、'))
+  const unreachable = assembly.compensation?.ejectorPinTops?.unreachable
+  if (unreachable) messages.push('有 ' + unreachable + ' 支顶针未验证端面接触，禁止按当前方案开模。')
   if (assembly.cavityVerification?.status !== 'verified') {
     messages.push('产品型腔切除未验证，须补充有效的单实体三维模型并复核分型')
   }
@@ -712,7 +737,7 @@ async function analyzeProduct(args, runCtx, settings, logger, pluginDir) {
     prepareFolder(folder, false)
     const python = resolvePython(settings, logger)
     const result = await analyzeInput(
-      { path: inputPath, material: args.material, thicknessMm: args.thicknessMm, name },
+      { path: inputPath, material: args.material, thicknessMm: args.thicknessMm, orientation: args.orientation, name },
       { workspacePath: workspace, pluginDir, pythonPath: python.command || '', timeoutMs: timeoutMs(settings), logger, workDir: folder },
     )
     if (!result || result.ok !== true) throw new Error((result && result.error) || '产品分析失败')
@@ -784,7 +809,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       prepareFolder(folder, overwrite)
       const python = resolvePython(settings, logger)
       const analyzed = await analyzeInput(
-        { path: inputPath, material: args.material, thicknessMm: args.thicknessMm, name },
+        { path: inputPath, material: args.material, thicknessMm: args.thicknessMm, orientation: args.orientation, name },
         { workspacePath: workspace, pluginDir, pythonPath: python.command || '', timeoutMs: timeoutMs(settings), logger, workDir: folder },
       )
       if (!analyzed || analyzed.ok !== true) throw new Error((analyzed && analyzed.error) || '产品分析失败')
@@ -845,6 +870,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     const schemeResult = buildScheme({ analysis, options, catalog })
     if (!schemeResult || !schemeResult.design) throw new Error('模具设计计算未返回有效方案，请检查产品分析与输入参数。')
     const design = schemeResult.design
+    design.machineLimits = machineLimits(args.machineLimits ?? args.options?.machineLimits)
     let vendorCatalog = null
     let vendorCatalogSummary = null
     try {
@@ -897,6 +923,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     let parts = Array.isArray(meshFallback && meshFallback.parts) ? meshFallback.parts : []
     let threeFiles = {}
     let assemblyReport = null
+    let schematicMarking = null
     let machiningPlanPath = ''
     if (options.build3d !== false) {
       if (python.command) {
@@ -938,6 +965,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
           if (legacy && legacy.ok) {
             if (Array.isArray(legacy.parts) && legacy.parts.length > 0) parts = legacy.parts
             threeFiles = legacy.files || {}
+            schematicMarking = legacy.marking || null
             for (const warning of legacy.warnings || []) pushWarning(warnings, warning)
           } else {
             pushWarning(warnings, '三维装配导出降级为示意几何：' + businessText((legacy && legacy.error) || '没有可用的三维数据'))
@@ -946,6 +974,19 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       } else {
         pushWarning(warnings, '未检测到可用的三维几何计算环境：三维预览使用示意几何，三维装配模型跳过；补齐几何环境后可重建。')
       }
+    }
+
+    let machiningPlan = null
+    if (machiningPlanPath) {
+      try {
+        machiningPlan = readJsonFile(machiningPlanPath, '加工计划')
+      } catch (error) {
+        pushWarning(warnings, '加工计划读取失败，结构校核跳过：' + businessText(errorMessage(error)))
+      }
+    }
+    if (machiningPlan) {
+      applyMechanismDimensions(design, machiningPlan, catalog)
+      Object.assign(cost, buildCost({ analysis, design, process: processInfo, options, catalog }).cost)
     }
 
     // 2D 图纸：加工级用 HLR 视图 + DXF DIMENSION；失败回退 JS 示意图纸
@@ -1057,14 +1098,6 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       { path: quoteCsv, id: 'quote-csv', label: '报价明细', format: 'csv' },
     ], { requireExisting: false })
 
-    let machiningPlan = null
-    if (machiningPlanPath) {
-      try {
-        machiningPlan = readJsonFile(machiningPlanPath, '加工计划')
-      } catch (error) {
-        pushWarning(warnings, '加工计划读取失败，结构校核跳过：' + businessText(errorMessage(error)))
-      }
-    }
     const assemblyValidation = assemblyReport && machiningPlan
       ? validateAssembly({ design, plan: machiningPlan, assemblyReport })
       : null
@@ -1096,7 +1129,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     }
     const drawingDetail = options.build2d === false ? 'disabled' : !drawingMeta.length ? 'missing'
       : drawingsReport ? 'machining' : 'schematic'
-    const review = geometryReview(assemblyReport, mechanismValidation)
+    const review = geometryReview(assemblyReport, mechanismValidation, design, assemblyValidation)
     for (const note of review) pushWarning(warnings, note)
     const reportData = {
       schema: REPORT_SCHEMA,
@@ -1123,6 +1156,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
         review,
         machiningPlan: machiningPlanPath ? toRel(workspace, machiningPlanPath) : '',
         assembly: assemblyReport,
+        schematicMarking,
         drawings: drawingsReport,
         validation: assemblyValidation,
         mechanismValidation,
@@ -1214,6 +1248,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     const lines = [
       '模具方案已生成：' + toRel(workspace, folder),
       ...review.map((note) => '· 复核：' + note),
+      ...markingSummary(assemblyReport || { marking: schematicMarking }),
       '· 工艺可行性：' + (processFit.verdict === 'conditional' ? '有条件通过（' + (processFit.cautions || []).length + ' 项注意，需专项评审，不可直接开模）' : (processFit.verdict === 'suitable' ? '常规适合' : '不建议')),
       '· 产品：' + formatNumber(design.product && design.product.lengthMm) + ' × ' + formatNumber(design.product && design.product.widthMm) + ' × ' + formatNumber(design.product && design.product.heightMm) + ' mm，材料 ' + String((design.product && design.product.materialName) || options.material) + '，投影面积 ' + formatNumber((design.product && design.product.projectedAreaCm2) || 0) + ' cm²',
       '· 型腔：' + String(cavity.count || 0) + ' 腔（' + String(cavity.layout || '') + '），模架 ' + String(moldBase.brand || '') + ' ' + String(moldBase.code || '') + '（' + formatNumber(moldBase.wMm) + ' × ' + formatNumber(moldBase.lMm) + ' mm），A/B 板 ' + formatNumber(moldBase.plateStack && moldBase.plateStack.cavityPlateMm) + '/' + formatNumber(moldBase.plateStack && moldBase.plateStack.corePlateMm) + ' mm',
@@ -1264,6 +1299,10 @@ function refreshSchemeReport(folder, report) {
   writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.reportHtml), result.html)
   writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.quote), result.quoteMarkdown)
   writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.process), result.processMarkdown)
+  if (report.cost?.rfq?.markdown) writeTextFile(nodePath.join(folder, DELIVERABLE_FILES.rfq), report.cost.rfq.markdown)
+  for (const key of ['bom', 'standardParts', 'quote']) {
+    if (result.csv?.[key]) writeTextFile(nodePath.join(folder, DELIVERABLE_FILES[key === 'quote' ? 'quoteCsv' : key]), result.csv[key])
+  }
   return result
 }
 
@@ -1325,6 +1364,7 @@ async function build3dTool(args, runCtx, settings, logger) {
         detail: 'machining',
         machiningPlan: (three.files && three.files.machiningPlan) ? toRel(workspace, three.files.machiningPlan) : (previous.machiningPlan || ''),
         assembly: three.report || null,
+        schematicMarking: null,
       }
     }
     let refreshPlan = null
@@ -1334,6 +1374,10 @@ async function build3dTool(args, runCtx, settings, logger) {
       } catch (error) {
         pushWarning(warnings, '加工计划读取失败，结构校核跳过：' + businessText(errorMessage(error)))
       }
+    }
+    if (refreshPlan) {
+      applyMechanismDimensions(report.design, refreshPlan, catalog)
+      report.cost = buildCost({ analysis, design: report.design, process: report.process, options: report.options, catalog }).cost
     }
     const refreshValidation = three.report && refreshPlan
       ? validateAssembly({ design: report.design, plan: refreshPlan, assemblyReport: three.report })
@@ -1360,11 +1404,11 @@ async function build3dTool(args, runCtx, settings, logger) {
       report.manufacturing.detailFeatureSummary = refreshDetailCheck ? refreshDetailCheck.featureSummary : null
     }
     if (detailEffective !== 'machining') {
-      report.manufacturing = { detail: detailEffective, assembly: null, machiningPlan: '' }
+      report.manufacturing = { detail: detailEffective, assembly: null, schematicMarking: three.marking || null, machiningPlan: '' }
     }
     const manufacturing = report.manufacturing
     manufacturing.assemblyDetail = manufacturing.assembly?.detail || detailEffective
-    manufacturing.review = geometryReview(manufacturing.assembly, refreshMechanismValidation)
+    manufacturing.review = geometryReview(manufacturing.assembly, refreshMechanismValidation, report.design, refreshValidation)
     manufacturing.drawings = null
     manufacturing.drawingDetail = report.drawings?.length ? 'stale' : 'missing'
     if (manufacturing.drawingDetail === 'stale') pushWarning(warnings, '三维已重建，请更新二维图纸后核对')
@@ -1383,7 +1427,10 @@ async function build3dTool(args, runCtx, settings, logger) {
       for (const item of artifacts) {
         if (!merged.some((entry) => entry.path === item.path)) merged.push(item)
       }
-      sceneSummaryPatch(scene, { parts: quantizeParts(parts), artifacts: merged, warnings })
+      scene.design = designSlice(report.design)
+      scene.bom = scene.design.standardParts
+      sceneSummaryPatch(scene, { parts: quantizeParts(parts), artifacts: merged, warnings,
+        cost: costSlice(report.cost), summary: { totalCny: report.cost.totalCny } })
       scene.detail = detailEffective
       scene.processFit = report.processFit || scene.processFit || null
       // 重建 3D 时保留已有 CAE 摘要，避免覆盖后制造页 CAE 卡消失。
@@ -1412,6 +1459,7 @@ async function build3dTool(args, runCtx, settings, logger) {
     const outputLines = [
       '模具三维装配已重建：' + toRel(workspace, folder) + ' 的三维模型目录',
       ...manufacturing.review.map((note) => '· 复核：' + note),
+      ...markingSummary(manufacturing.assembly || { marking: manufacturing.schematicMarking }),
       '· 精细度：' + (detailEffective === 'machining' ? '加工级（模板开框、孔系、冷却钻孔、浇注切除、命名装配）' : '示意级'),
       '· 零件：' + parts.length + ' 个',
     ]

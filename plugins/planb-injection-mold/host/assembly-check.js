@@ -60,7 +60,8 @@ function findBomQty(design, matcher) {
 
 function isGuidePin(item) {
   const name = text(item.name)
-  return name === '导柱' || (name.includes('导柱') && !name.includes('顶针板'))
+  return name.includes('导柱') && !name.includes('顶针板') && !name.includes('斜导柱')
+    && item.geometry?.componentType !== 'angle-pin'
 }
 
 function isReturnPin(item) {
@@ -193,6 +194,7 @@ export function validateAssembly(input = {}) {
   if (springs.length > 0) {
     const ratios = []
     let status = 'pass'
+    const blocked = springs.filter((spring) => spring.travelInsufficient)
     for (const spring of springs) {
       const free = finite(spring.freeLengthMm)
       const compressed = finite(spring.compressedLengthMm, finite(spring.installedLengthMm))
@@ -202,11 +204,15 @@ export function validateAssembly(input = {}) {
         if (ratio < 0.6 || ratio > 0.85) status = 'warn'
       }
     }
+    if (blocked.length > 0) status = 'warn'
     checks.push(check('spring-compression', '弹簧压缩率', ratios.length > 0 ? status : 'warn',
       ratios.length > 0
         ? '安装长度/自由长度 ' + ratios.join(' / ') + '，合理区间 0.60–0.85（压缩率 15–40%）'
+          + (blocked.length > 0 ? '。压并前最小余量 ' + Math.min(...blocked.map((item) => item.travelToSolidMm))
+            + ' mm，目标顶出 ' + Math.max(...blocked.map((item) => item.requiredTravelMm)) + ' mm，须重选弹簧，禁止按当前方案开模' : '')
         : '计划缺少弹簧安装/压缩长度，按自由长度 ' + springs.map((spring) => round(finite(spring.freeLengthMm), 1)).join(' / ') + ' mm 记录，需补安装长度校核',
       ratios.length > 0 ? ratios[0] : null, '0.60–0.85'))
+    if (blocked.length > 0) checks.at(-1).blocking = true
   } else {
     checks.push(check('spring-compression', '弹簧压缩率', 'warn', '加工计划没有弹簧数据'))
   }

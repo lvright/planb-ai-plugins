@@ -6,6 +6,8 @@
  */
 import { businessText, thicknessSourceLabel, flatPatternModeLabel, flatPatternSourceLabel } from './wording.js'
 
+import { practiceRows, equipmentChecks } from './design-review.js'
+
 const REPORT_TITLE = '五金模具方案说明书'
 const DISCLAIMER = '本报告中的价格、工时、交期与选型均为参考估算，不构成报价或交期承诺；正式报价需工厂核价与排产确认，图纸需经审签。'
 const FONT_FAMILY = "'PingFang SC','Microsoft YaHei','Noto Sans SC','Helvetica Neue',Arial,sans-serif"
@@ -890,9 +892,56 @@ function detailSection(data) {
   return { id: 'detail', title: '细节工程校核', blocks }
 }
 
+function designReviewSection(data) {
+  const design = data.design || {}
+  const manufacturing = data.manufacturing || {}
+  const assembly = manufacturing.assembly
+  const checks = equipmentChecks(design, assembly)
+  const labels = { pass: '符合所列条件', warn: '待核对', fail: '不满足' }
+  const blocks = [
+    { type: 'h3', text: design.machineLimits ? '现场机台净值核对' : '目录机台初筛，待核实实际设备' },
+    table(['项目', '结果', '依据及余量'], checks.map(row => [row.label, labels[row.status], row.detail])),
+  ]
+  if (checks.some(row => row.status === 'fail')) {
+    blocks.push({ type: 'note', text: '机台条件不满足，须调整模具或改选设备并复核，禁止按当前方案装机。' })
+  }
+  if (manufacturing.drawingDetail === 'stale') {
+    blocks.push({ type: 'note', text: '装配已更新，原图纸已过期，请重新出图。' })
+  }
+  const motion = assembly?.motion
+  if (motion) {
+    blocks.push({ type: 'h3', text: '开模与卸料' })
+    if (motion.stages?.length) {
+      blocks.push(table(['动作位置', '上模抬升（mm）', '卸料或压边件抬升（mm）', '导向重合（mm）'],
+        motion.stages.map(row => [row.label, row.upperLiftMm, row.stripperLiftMm, row.guideEngagementMm ?? '待核'])))
+    }
+    if (motion.checks?.length) {
+      blocks.push(table(['校核项', '状态', '说明'], motion.checks.map(row => [row.label, labels[row.status], row.detail])))
+    }
+    blocks.push({ type: 'note', text: motion.note })
+  }
+  const marking = assembly?.marking || manufacturing.schematicMarking
+  if (marking) {
+    blocks.push({ type: 'h3', text: '板件刻字「' + marking.text + '」' })
+    if (!assembly) blocks.push({ type: 'note', text: '下列位置取自示意装配，仅供复核，不得据此加工。' })
+    if (marking.marks?.length) {
+      blocks.push(table(['板件', '外侧面', '装配中心 X / Y / Z（mm）', '宽 × 高 × 深（mm）'],
+        marking.marks.map(row => [row.name, row.face, row.centerMm.join(' / '),
+          [row.widthMm, row.heightMm, row.depthMm].join(' × ')])))
+    }
+    if (marking.skipped?.length) blocks.push(table(['保留原面', '原因'], marking.skipped.map(row => [row.name, row.reason])))
+    blocks.push({ type: 'note', text: '按装配坐标定位，面向外侧面正读，字顶朝上。以零件实体核对字形，简化投影省略笔画。加工前复核装夹、铭牌、油路及表面处理要求。' })
+  }
+  blocks.push({ type: 'h3', text: '分部件审图清单' },
+    table(['部件或工序', '参照资料', '需由设计与工艺人员复核'], practiceRows(design).map(row => row.slice(0, 3))),
+    { type: 'note', text: '按合同约定的版本和批准图样复核，表内资料仅供选型与审图。' })
+  return { id: 'design-review', title: '装机与部件设计复核', blocks }
+}
+
 function buildSections(data) {
   const sections = [
     overviewSection(data),
+    designReviewSection(data),
     productSection(data),
     flatPatternSection(data),
     feasibilitySection(data),
@@ -911,7 +960,7 @@ function buildSections(data) {
     artifactSection(data),
   ]
   // 成形模（draw-die）在展开毛坯之后插入深拉深工艺章节，旧 flat 报告章节顺序不变
-  if (textOf(objectOf(objectOf(data.design).dieType).id) === 'draw-die') sections.splice(3, 0, formingSection(data))
+  if (textOf(objectOf(objectOf(data.design).dieType).id) === 'draw-die') sections.splice(4, 0, formingSection(data))
   return sections.map((section, index) => ({ ...section, index: index + 1 }))
 }
 

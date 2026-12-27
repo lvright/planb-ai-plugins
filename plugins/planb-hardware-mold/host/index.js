@@ -17,6 +17,7 @@ import { analyzeInput } from './analyze.js'
 import { DEFAULT_OPTIONS, SHEET_MATERIAL_IDS, buildScheme, normalizeOptions } from './scheme.js'
 import { buildProcess } from './process.js'
 import { buildCost, buildQuote } from './cost.js'
+import { equipmentChecks, machineLimits } from './design-review.js'
 import { buildReport } from './report.js'
 import { buildDrawings } from './drawing.js'
 import { MAX_PREVIEW_BYTES, buildPreview, compactDrawing, quantizeMesh } from './preview.js'
@@ -31,7 +32,7 @@ import { businessText, businessError, thicknessSourceLabel, flatPatternModeLabel
 
 const DEFAULT_SUBDIR = 'hardware-mold'
 const REPORT_SCHEMA = 'planb-hardware-mold/report/v1'
-const PLUGIN_VERSION = '0.1.1'
+const PLUGIN_VERSION = '0.2.0'
 const DEFAULT_TIMEOUT_SECONDS = 600
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '五金模具方案.hmold'
@@ -226,7 +227,7 @@ function summarizeManufacturing(assemblyReport, drawingsReport) {
   const expectedContacts = Array.isArray(interference.expectedContacts) ? interference.expectedContacts : []
   const unexpectedPairs = Array.isArray(interference.unexpected) ? interference.unexpected : []
   const pendingPairs = Array.isArray(interference.needsReview) ? interference.needsReview : []
-  const degraded = Boolean(assemblyReport.degraded || unexpectedPairs.length || pendingPairs.length || !interference.checkedPairs)
+  const degraded = Boolean(assemblyReport.degraded || assemblyReport.motion?.status === 'fail' || unexpectedPairs.length || pendingPairs.length || !interference.checkedPairs)
   const plateFeatures = machining.plateFeatures && typeof machining.plateFeatures === 'object' ? machining.plateFeatures : {}
   let holes = 0
   for (const plate of Object.values(plateFeatures)) {
@@ -240,6 +241,7 @@ function summarizeManufacturing(assemblyReport, drawingsReport) {
       ? '非预期 ' + unexpectedPairs.length + ' 对 / 待复核 ' + pendingPairs.length + ' 对 / 应配合 ' + expectedContacts.length + ' 对'
       : '')
   return {
+    motion: assemblyReport.motion || null,
     partsCount: Number(assemblyReport.partsCount) || 0,
     solidCount: Number(assemblyReport.solidCount) || 0,
     plateCount: Number(assemblyReport.plateCount) || (Array.isArray(assemblyReport.plates) ? assemblyReport.plates.length : 0),
@@ -403,10 +405,21 @@ function interferenceLine(summary) {
     + ' 对，待复核 ' + summary.pendingInterference + ' 对' + (summary.degraded ? '（装配结果需复核）' : '')
 }
 
-function geometryReview(assembly) {
-  if (!assembly) return []
-  const messages = []
-  if (assembly.detail === 'forming') return ['拉深装配为假设方案，板厚、成形与回弹须复核']
+function markingSummary(assembly) {
+  const marking = assembly?.marking
+  if (!marking) return []
+  return ['· 侧面刻字「' + marking.text + '」共 ' + marking.marks.length + ' 处，保留原面 ' + marking.skipped.length + ' 件。位置详见方案说明书。']
+}
+
+function geometryReview(assembly, design) {
+  const messages = equipmentChecks(design, assembly)
+    .filter(row => row.status === 'fail')
+    .map(row => row.label + '不满足，' + row.detail + '。禁止按当前方案装机。')
+  if (!assembly) return messages
+  for (const check of assembly.motion?.checks || []) {
+    if (check.status === 'fail') messages.push(check.label + '未通过，' + check.detail + ' 禁止按当前方案开模。')
+  }
+  if (assembly.detail === 'forming') messages.push('拉深装配为假设方案，板厚、成形与回弹须复核')
   if (assembly.cuttingEdges?.requiresReview) {
     messages.push('冲裁几何为单工位对置复合结构，需核对固定、顶件和排废，连续模及折弯工位未建模')
   }
@@ -549,6 +562,8 @@ function quantizeParts(parts) {
     out.push({
       id: String(part.id || ''),
       name: String(part.name || part.id || '零件'),
+      role: String(part.role || ''),
+      motionGroup: part.motionGroup || '',
       category: String(part.category || 'other'),
       color: /^#[0-9a-fA-F]{6}$/.test(String(part.color || '')) ? part.color : '#7f8c9b',
       visible: part.visible !== false,
@@ -788,6 +803,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     const schemeResult = buildScheme({ analysis, options, catalog })
     if (!schemeResult || !schemeResult.design) throw new Error('模具设计计算失败：未得到有效设计方案，请检查输入参数后重试。')
     const design = schemeResult.design
+    design.machineLimits = machineLimits(args.machineLimits ?? args.options?.machineLimits)
     let vendorCatalog = null
     let vendorCatalogSummary = null
     try {
@@ -839,6 +855,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     let parts = Array.isArray(meshFallback && meshFallback.parts) ? meshFallback.parts : []
     let threeFiles = {}
     let assemblyReport = null
+    let schematicMarking = null
     let machiningPlanPath = ''
     if (options.build3d !== false) {
       if (python.command) {
@@ -885,6 +902,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
           if (schematic && schematic.ok) {
             if (Array.isArray(schematic.parts) && schematic.parts.length > 0) parts = schematic.parts
             threeFiles = schematic.files || {}
+            schematicMarking = schematic.marking || null
             for (const warning of schematic.warnings || []) pushWarning(warnings, warning)
           } else {
             pushWarning(warnings, '三维装配导出降级为示意几何：' + String((schematic && schematic.error) || '没有可用的三维数据'))
@@ -1027,7 +1045,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     }
     const drawingDetail = options.build2d === false ? 'disabled' : !drawingMeta.length ? 'missing'
       : drawingsReport ? (assemblyReport?.detail === 'forming' ? 'forming' : 'machining') : 'schematic'
-    const review = geometryReview(assemblyReport)
+    const review = geometryReview(assemblyReport, design)
     for (const note of review) pushWarning(warnings, note)
     const reportData = {
       schema: REPORT_SCHEMA,
@@ -1052,6 +1070,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
         review,
         machiningPlan: machiningPlanPath ? toRel(workspace, machiningPlanPath) : '',
         assembly: assemblyReport,
+        schematicMarking,
         drawings: drawingsReport,
         detailCheck,
         detailFeatureSummary,
@@ -1154,6 +1173,7 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       '· 制图：' + ({ disabled: '未请求图纸', missing: '出图失败', forming: '成形参考图',
         machining: '加工图（实体投影）', schematic: '示意图纸' })[drawingDetail],
       ...review.map((note) => '· 复核：' + note),
+      ...markingSummary(assemblyReport || { marking: schematicMarking }),
       '· 二维图纸：' + String(drawingMeta.length) + ' 张；三维装配：' + (threeFiles.step ? '已生成装配模型' : '示意网格'),
       ...(machiningSummary ? [
         '· 加工特征：零件 ' + machiningSummary.partsCount + ' / 实体 ' + machiningSummary.solidCount + ' / 孔 ' + machiningSummary.holes + ' / 冲头 ' + machiningSummary.punches,
@@ -1290,6 +1310,13 @@ async function simulationTool(args, runCtx, settings, logger, pluginDir) {
   }
 }
 
+function refreshSchemeReport(folder, report) {
+  const result = buildReport({ ...report, drawingsMeta: report.drawings || [] })
+  writeJsonFile(nodePath.join(folder, 'report.json'), report)
+  writeTextFile(nodePath.join(folder, '方案说明书.md'), result.markdown)
+  writeTextFile(nodePath.join(folder, '方案报告.html'), result.html)
+}
+
 async function build3dTool(args, runCtx, settings, logger) {
   const started = nowMs()
   try {
@@ -1358,19 +1385,25 @@ async function build3dTool(args, runCtx, settings, logger) {
         detail: 'machining',
         machiningPlan: (three.files && three.files.machiningPlan) ? toRel(workspace, three.files.machiningPlan) : (previous.machiningPlan || ''),
         assembly: three.report || null,
+        schematicMarking: null,
       }
     }
     if (detailEffective !== 'machining') {
-      report.manufacturing = { detail: detailEffective, assembly: null, machiningPlan: '' }
+      report.manufacturing = { detail: detailEffective, assembly: null, schematicMarking: three.marking || null, machiningPlan: '' }
     }
     const manufacturing = report.manufacturing
+    if (manufacturing.assembly && three?.files?.machiningPlan) {
+      const plan = readJsonFile(three.files.machiningPlan, '加工计划')
+      manufacturing.detailCheck = validateDetail({ design: report.design, analysis, plan, assemblyReport: manufacturing.assembly })
+      manufacturing.detailFeatureSummary = plan.detailFeatureSummary || null
+    }
     manufacturing.assemblyDetail = manufacturing.assembly?.detail || detailEffective
-    manufacturing.review = geometryReview(manufacturing.assembly)
+    manufacturing.review = geometryReview(manufacturing.assembly, report.design)
     manufacturing.drawings = null
     manufacturing.drawingDetail = report.drawings?.length ? 'stale' : 'missing'
     if (manufacturing.drawingDetail === 'stale') pushWarning(warnings, '三维已重建，请更新二维图纸后核对')
     for (const note of manufacturing.review) pushWarning(warnings, note)
-    writeJsonFile(nodePath.join(folder, 'report.json'), report)
+    refreshSchemeReport(folder, report)
     const fallback = buildPreviewMeshes({ analysis, design: report.design })
     const parts = Array.isArray(three && three.parts) && three.parts.length > 0
       ? three.parts
@@ -1414,6 +1447,8 @@ async function build3dTool(args, runCtx, settings, logger) {
     const machiningSummary = summarizeManufacturing(report.manufacturing && report.manufacturing.assembly, report.manufacturing && report.manufacturing.drawings)
     const outputLines = [
       '模具 3D 装配已重建：' + toRel(workspace, folder),
+      ...manufacturing.review.map(note => '· 复核：' + note),
+      ...markingSummary(manufacturing.assembly || { marking: manufacturing.schematicMarking }),
       '· 精细度：' + (detailEffective === 'machining' ? '加工级（板件开孔/开框、冲头与凹模实体、带名称与颜色的装配）' : '示意级'),
       '· 零件：' + parts.length + ' 个',
     ]
@@ -1559,7 +1594,7 @@ async function drawings2dTool(args, runCtx, settings, logger) {
       drawingDetail: !drawingMeta.length ? 'missing' : formingMode && drawingsReport ? 'forming' : detailEffective,
       drawings: drawingsReport,
     }
-    writeJsonFile(nodePath.join(folder, 'report.json'), report)
+    refreshSchemeReport(folder, report)
     const deliverableList = []
     for (const sheet of drawingMeta) {
       for (const relative of [sheet.dxf, sheet.svg, sheet.pdf]) {

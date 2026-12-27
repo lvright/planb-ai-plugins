@@ -13,6 +13,8 @@ import math
 import os
 import time
 
+from hmold_projection import arc_extrema, circular_edge, svg_arc
+
 SCHEMA_FORMING_DRAWINGS = "planb-hardware-mold/forming-drawings/v1"
 
 PAGE_SIZES = {
@@ -403,12 +405,7 @@ def hlr_curve_of(edge, deflection):
         last = adaptor.Value(adaptor.LastParameter())
         return {"type": "line", "points": [(first.X(), first.Y()), (last.X(), last.Y())]}
     if kind == GeomAbs_Circle:
-        circle = adaptor.Circle()
-        start = adaptor.FirstParameter()
-        end = adaptor.LastParameter()
-        if abs((end - start) - 2.0 * math.pi) < 1e-3:
-            center = circle.Location()
-            return {"type": "circle", "center": (center.X(), center.Y()), "radius": circle.Radius()}
+        return circular_edge(adaptor)
     discretizer = GCPnts_QuasiUniformDeflection(adaptor, deflection)
     points = []
     if discretizer.IsDone():
@@ -431,7 +428,7 @@ def collect_hlr_curves(compound, deflection):
         from OCP.TopoDS import TopoDS
     except ImportError as exc:
         raise DependencyError("需要 OCP 才能做 HLR 投影：" + str(exc))
-    result = {"lines": [], "circles": [], "polylines": [], "edges": 0}
+    result = {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}
     if compound is None:
         return result
     explorer = TopExp_Explorer(compound, TopAbs_EDGE)
@@ -449,6 +446,8 @@ def collect_hlr_curves(compound, deflection):
             result["lines"].append(curve["points"])
         elif curve["type"] == "circle":
             result["circles"].append((curve["center"][0], curve["center"][1], curve["radius"]))
+        elif curve["type"] == "arc":
+            result["arcs"].append(curve["arc"])
         else:
             result["polylines"].append(curve["points"])
     return result
@@ -465,7 +464,7 @@ def hlr_project(shapes, view, deflection=0.08, with_hidden=True):
         raise DependencyError("需要 OCP 才能做 HLR 投影：" + str(exc))
     targets = [wrapped_shape(shape) for shape in shapes or [] if shape is not None]
     if not targets:
-        empty = {"lines": [], "circles": [], "polylines": [], "edges": 0}
+        empty = {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}
         return {"visible": empty, "hidden": dict(empty), "ms": 0.0}
     started = time.time()
     algorithm = HLRBRep_Algo()
@@ -475,16 +474,18 @@ def hlr_project(shapes, view, deflection=0.08, with_hidden=True):
     algorithm.Update()
     algorithm.Hide()
     hlr_shapes = HLRBRep_HLRToShape(algorithm)
+    if view != "iso":
+        deflection = min(deflection, 0.01)
     visible = collect_hlr_curves(hlr_shapes.VCompound(), deflection)
     outline = collect_hlr_curves(hlr_shapes.OutLineVCompound(), deflection)
-    for key in ("lines", "circles", "polylines"):
+    for key in ("lines", "circles", "arcs", "polylines"):
         visible[key].extend(outline[key])
     visible["edges"] += outline["edges"]
-    hidden = {"lines": [], "circles": [], "polylines": [], "edges": 0}
+    hidden = {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}
     if with_hidden:
         hidden = collect_hlr_curves(hlr_shapes.HCompound(), deflection)
         hidden_outline = collect_hlr_curves(hlr_shapes.OutLineHCompound(), deflection)
-        for key in ("lines", "circles", "polylines"):
+        for key in ("lines", "circles", "arcs", "polylines"):
             hidden[key].extend(hidden_outline[key])
         hidden["edges"] += hidden_outline["edges"]
     return {"visible": visible, "hidden": hidden, "ms": (time.time() - started) * 1000.0}
@@ -498,6 +499,8 @@ def hlr_bounds(result):
         for circle in curve.get("circles") or []:
             points.append((circle[0] - circle[2], circle[1] - circle[2]))
             points.append((circle[0] + circle[2], circle[1] + circle[2]))
+        for arc in curve.get("arcs") or []:
+            points.extend(arc_extrema(arc))
         for polyline in curve.get("polylines") or []:
             points.extend(polyline)
     if not points:
@@ -697,7 +700,7 @@ class Sheet:
             return
         start = start_deg % 360.0
         end = end_deg % 360.0
-        if end <= start + 1e-6:
+        if end <= start:
             end += 360.0
         self.stats["arcs"] += 1
         self.emit({"type": "arc", "layer": layer, "cx": cx, "cy": cy, "r": radius,
@@ -1211,6 +1214,8 @@ class Sheet:
             for circle in curve.get("circles") or []:
                 center = map_point(mapper, circle[0], circle[1])
                 self.circle(layer, center[0], center[1], circle[2] * scale)
+            for cx, cy, radius, start, end in curve.get("arcs") or []:
+                self.arc(layer, *map_point(mapper, cx, cy), radius * scale, start, end)
             for polyline in curve.get("polylines") or []:
                 self.polyline(layer, [map_point(mapper, point[0], point[1]) for point in polyline])
         self.active_scale = previous_scale
@@ -1298,20 +1303,7 @@ class Sheet:
                 elif entity_type == "circle":
                     circles.append(element)
                 elif entity_type == "arc":
-                    radius = finite(element.get("r"))
-                    start = math.radians(finite(element.get("startDeg")))
-                    end = math.radians(finite(element.get("endDeg")))
-                    steps = max(4, int(abs(math.degrees(end - start)) / 6.0))
-                    points = []
-                    for index in range(steps + 1):
-                        angle = start + (end - start) * index / float(steps)
-                        points.append((element["cx"] + radius * math.cos(angle),
-                                       element["cy"] + radius * math.sin(angle)))
-                    line_paths.append("M " + svg_number(points[0][0]) + " "
-                                      + svg_number(height - points[0][1]))
-                    for point in points[1:]:
-                        line_paths.append("L " + svg_number(point[0]) + " "
-                                          + svg_number(height - point[1]))
+                    line_paths.append(svg_arc(element, height))
             if not line_paths and not circles:
                 continue
             dash = ""

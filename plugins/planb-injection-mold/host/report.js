@@ -4,13 +4,15 @@
  * 本模块只消费传入的数据，不读文件、不查目录，因此同一份输入必然得到同一份文本；
  * HTML 自包含（内联样式、无脚本、无外链），可直接在预览里打开或另存。
  */
+import { practiceRows, equipmentChecks } from './design-review.js'
+
 const REPORT_TITLE = '注塑模具方案说明书'
 const DISCLAIMER = '本报告中的价格、工时、交期与选型均为参考估算，不构成报价或交期承诺；正式报价需工厂核价与排产确认。'
 const FONT_FAMILY = "'PingFang SC','Microsoft YaHei','Noto Sans SC','Helvetica Neue',Arial,sans-serif"
 const SEVERITY_LABELS = { high: '高', medium: '中', low: '低' }
 const CONFIDENCE_LABELS = { low: '低', medium: '中', high: '高' }
 const WALL_METHOD_TEXT = { 'ray-sample': '壁厚分布抽样', '2v/s': '体积/面积估算', extrusion: '按板厚拉伸' }
-const GATE_TEXT = { side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
+const GATE_TEXT = { direct: '直浇口', side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
 const RUNNER_TEXT = { cold: '冷流道', 'hot-runner': '热流道' }
 const COOLING_SIDE_TEXT = { cavity: '型腔侧', core: '型芯侧' }
 const SLIDER_KIND_TEXT = { slider: '滑块', lifter: '斜顶' }
@@ -89,6 +91,11 @@ function dim(value) {
   const parsed = Number(value)
   if (!Number.isFinite(parsed)) return '—'
   return roundTo(parsed, 1).toFixed(1) + ' mm'
+}
+
+function blankSpec(insert) {
+  const size = objectOf(insert.blankSize || insert.size)
+  return [size.xMm, size.yMm, size.zMm].map(value => roundTo(value, 6)).join('×') + ' mm'
 }
 
 function pct(value) {
@@ -336,20 +343,26 @@ function moldBaseSection(data) {
   const inserts = arrayOf(design.inserts)
   if (inserts.length) {
     blocks.push({ type: 'h3', text: '镶件清单' })
-    blocks.push(table(['序号', '名称', '材料', '硬度', '尺寸', '毛坯重量', '热处理', '价格（元）'], inserts.map((insert, index) => {
-      const size = objectOf(insert.size)
+    blocks.push(table(['序号', '名称', '材料', '硬度', '毛坯尺寸', '毛坯重量', '热处理', '价格（元）'], inserts.map((insert, index) => {
       const heat = objectOf(insert.heatTreatment)
       return [
         String(index + 1),
         textOf(insert.name),
         textOf(insert.materialName || insert.materialId),
         textOf(insert.hardnessHRC),
-        dim(size.xMm) + ' × ' + dim(size.yMm) + ' × ' + dim(size.zMm),
+        blankSpec(insert),
         num(insert.blankWeightKg, 2) + ' kg',
         heat.type ? textOf(heat.type) + ' ' + textOf(heat.hardnessHRC) : '—',
         amount(insert.priceCny)
       ]
     })))
+    if (inserts.some(item => item.blankSize)) {
+      const items = ['毛坯按法兰外廓的最小矩形包络估算，未加锯切和磨削余量。']
+      for (const insert of inserts.filter(item => item.projectionMm > 0)) {
+        items.push(textOf(insert.name) + '基体厚 ' + insert.baseThicknessMm + ' mm，凸高 ' + insert.projectionMm + ' mm，毛坯总高 ' + insert.blankSize.zMm + ' mm。')
+      }
+      blocks.push({ type: 'ul', items })
+    }
   }
   return { id: 'mold-base', title: '模架与镶件', blocks }
 }
@@ -364,8 +377,10 @@ function gatingSection(data) {
   const hotRunner = gating.hotRunner ? objectOf(gating.hotRunner) : null
   const rows = [
       ['浇注类型', labelOf(GATE_TEXT, gating.type)],
-    ['浇口', textOf(gate.kind) + ' · 深 ' + dim(gate.depthMm) + ' × 宽 ' + dim(gate.widthMm) + ' · 浇口长度 ' + dim(gate.landMm) + ' · ' + integer(gate.count) + ' 处 · ' + dim(gate.angleDeg) + '° · ' + textOf(gate.location)],
-    ['流道', labelOf(RUNNER_TEXT, runner.type) + ' · Φ' + dim(runner.diameterMm) + ' · 长 ' + dim(runner.lengthMm) + ' · 截面 ' + num(runner.sectionAreaMm2, 2) + ' mm² · ' + textOf(runner.layout)],
+    ['浇口', gating.type === 'direct'
+      ? '外底中央，入口 Φ' + dim(gate.inletMm) + '，出口 Φ' + dim(gate.widthMm) + '，单侧锥角 2°'
+      : textOf(gate.kind) + ' · 深 ' + dim(gate.depthMm) + ' × 宽 ' + dim(gate.widthMm) + ' · 浇口长度 ' + dim(gate.landMm) + ' · ' + integer(gate.count) + ' 处 · ' + dim(gate.angleDeg) + '° · ' + textOf(gate.location)],
+    ['流道', gating.type === 'direct' ? '无分流道，主流道长 ' + dim(gate.lengthMm) : labelOf(RUNNER_TEXT, runner.type) + ' · Φ' + dim(runner.diameterMm) + ' · 长 ' + dim(runner.lengthMm) + ' · 截面 ' + num(runner.sectionAreaMm2, 2) + ' mm² · ' + textOf(runner.layout)],
     ['浇口套', textOf(sprue.type) + ' · ' + textOf(sprue.spec) + ' · ' + amount(sprue.priceCny) + ' 元']
   ]
   if (hotRunner) {
@@ -430,7 +445,9 @@ function ejectionSection(data) {
   const blocks = [
     kv([
       ['顶出类型', labelOf(EJECTION_TYPE_TEXT, ejection.type)],
-      ['顶针规格', 'Φ' + dim(summary.diaMm) + ' × ' + integer(summary.count) + ' 支 · 长度 ' + dim(summary.lengthMm) + ' · 总长 ' + dim(summary.totalLengthMm)],
+      ['顶针规格', (summary.finishedSpec || 'Φ' + dim(summary.diaMm) + ' × ' + dim(summary.lengthMm))
+        + '，共 ' + integer(summary.count) + ' 支，合计 ' + summary.totalLengthMm + ' mm'
+        + (summary.unverified ? '，其中 ' + summary.unverified + ' 支型面待核' : '')],
       ['复位弹簧', arrayOf(ejection.springs).map((spring) => textOf(spring.spec) + ' × ' + integer(spring.count)).join('；') || '—'],
       ['KO 孔', 'Φ' + dim(koHole.diaMm) + ' × ' + integer(koHole.count) + ' 个']
     ])
@@ -440,11 +457,11 @@ function ejectionSection(data) {
     blocks.push({ type: 'h3', text: '顶针布置（前 16 支）' })
     blocks.push(table(['编号', 'X', 'Y', '直径', '长度', '规格', '数量', '单价（元）'], pins.map((pin) => [
       textOf(pin.id),
-      dim(pin.xMm),
-      dim(pin.yMm),
+      dim(pin.machinedXmm ?? pin.xMm),
+      dim(pin.machinedYmm ?? pin.yMm),
       dim(pin.diaMm),
-      dim(pin.lengthMm),
-      textOf(pin.spec),
+      roundTo(pin.lengthMm, 6) + ' mm',
+      textOf(pin.spec) + (pin.surfaceVerified === false ? '（型面待核）' : ''),
       integer(pin.qty),
       amount(pin.unitPriceCny)
     ])))
@@ -711,7 +728,7 @@ function manufacturingSection(data) {
     ? textOf(interference.summary, '')
     : (textOf(interferenceSummary.text, '') || (textOf(interference.criterion, '') ? '判据：' + textOf(interference.criterion) : ''))
   const compensation = objectOf(assembly.compensation)
-  const draftText = compensation.draft
+  const draftText = compensation.draft?.mode === 'rim' ? compensation.draft.note : compensation.draft
     ? ('拔模 ' + num(objectOf(compensation.draft).appliedDeg, 1) + '° / ' + integer(objectOf(compensation.draft).faces) + ' 面' + (objectOf(compensation.draft).mode === 'fallback' ? '（回退：' + textOf(objectOf(compensation.draft).reason, '不适合几何') + '）' : ''))
     : '未记录'
   const rows = [
@@ -970,9 +987,51 @@ function boundarySection(data) {
   return { id: 'boundary', title: '假设与边界', blocks }
 }
 
+function designReviewSection(data) {
+  const design = data.design || {}
+  const manufacturing = data.manufacturing || {}
+  const assembly = manufacturing.assembly
+  const checks = equipmentChecks(design, assembly)
+  const labels = { pass: '符合所列条件', warn: '待核对', fail: '不满足' }
+  const blocks = [
+    { type: 'h3', text: design.machineLimits ? '现场机台净值核对' : '目录机台初筛，待核实实际设备' },
+    table(['项目', '结果', '依据及余量'], checks.map(row => [row.label, labels[row.status], row.detail])),
+  ]
+  if (checks.some(row => row.status === 'fail')) {
+    blocks.push({ type: 'note', text: '机台条件不满足，须调整模具或改选设备并复核，禁止按当前方案装机。' })
+  }
+  if (manufacturing.drawingDetail === 'stale') {
+    blocks.push({ type: 'note', text: '装配已更新，原图纸已过期，请重新出图。' })
+  }
+  const drives = assembly?.machining?.mechanism?.motion?.filter(item => Number.isFinite(item.releaseMm))
+  if (drives?.length) {
+    blocks.push({ type: 'h3', text: '斜导柱驱动与脱离' },
+      table(['机构', '空程（mm）', '驱动至行程末端的开距（mm）', '完全脱离开距（mm）', '驱动横移（mm）'],
+        drives.map(item => [item.id, item.deadTravelMm, item.openingMm, item.releaseMm, item.driveStrokeMm])),
+      { type: 'note', text: '斜导柱脱离不代表侧型芯已退出产品。须分别复核侧孔有效长度、滑块限位和顶出顺序。' })
+  }
+  const marking = assembly?.marking || manufacturing.schematicMarking
+  if (marking) {
+    blocks.push({ type: 'h3', text: '板件刻字「' + marking.text + '」' })
+    if (!assembly) blocks.push({ type: 'note', text: '下列位置取自示意装配，仅供复核，不得据此加工。' })
+    if (marking.marks?.length) {
+      blocks.push(table(['板件', '外侧面', '装配中心 X / Y / Z（mm）', '宽 × 高 × 深（mm）'],
+        marking.marks.map(row => [row.name, row.face, row.centerMm.join(' / '),
+          [row.widthMm, row.heightMm, row.depthMm].join(' × ')])))
+    }
+    if (marking.skipped?.length) blocks.push(table(['保留原面', '原因'], marking.skipped.map(row => [row.name, row.reason])))
+    blocks.push({ type: 'note', text: '按装配坐标定位，面向外侧面正读，字顶朝上。以零件实体核对字形，简化投影省略笔画。加工前复核装夹、铭牌、油路及表面处理要求。' })
+  }
+  blocks.push({ type: 'h3', text: '分部件审图清单' },
+    table(['部件或工序', '参照资料', '需由设计与工艺人员复核'], practiceRows(design).map(row => row.slice(0, 3))),
+    { type: 'note', text: '按合同约定的版本和批准图样复核，表内资料仅供选型与审图。' })
+  return { id: 'design-review', title: '装机与部件设计复核', blocks }
+}
+
 function buildSections(data) {
   return [
     overviewSection(data),
+    designReviewSection(data),
     productSection(data),
     cavitySection(data),
     moldBaseSection(data),
@@ -1137,12 +1196,11 @@ function buildBomCsv(data) {
   }
   for (const insert of arrayOf(design.inserts)) {
     index += 1
-    const size = objectOf(insert.size)
     rows.push([
       index,
       escapeCsv('镶件'),
       escapeCsv(textOf(insert.name)),
-      escapeCsv(dim(size.xMm) + '×' + dim(size.yMm) + '×' + dim(size.zMm)),
+      escapeCsv(blankSpec(insert)),
       escapeCsv('—'),
       escapeCsv(textOf(insert.materialName || insert.materialId)),
       1,

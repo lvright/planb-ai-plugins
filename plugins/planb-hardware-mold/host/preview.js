@@ -125,7 +125,7 @@ function normalizeAnimation(raw) {
     restMs: positive(source.restMs, 400, 0, 4000),
     minExplode: positive(source.minExplode, 0, 0, 1),
     maxExplode: positive(source.maxExplode, 1, 0, 1),
-    note: String(source.note || '开合模动画：分解 1→0 合模、保压、0→1 开模；拖动分解滑块会暂停动画'),
+    note: String(source.note || '按装配报告预览上模与卸料、压边机构的轴向行程，未计算材料变形或顶出。'),
   }
 }
 
@@ -145,6 +145,9 @@ function partsWithMeshes(parts) {
       id: String(part.id || ''),
       name: String(part.name || part.id || '零件'),
       role: inferPartRole(part),
+      motionGroup: ['fixed', 'upper', 'stripper', 'spring'].includes(String(part.motionGroup))
+        ? String(part.motionGroup)
+        : '',
       category: String(part.category || 'other'),
       color: /^#[0-9a-fA-F]{6}$/.test(String(part.color || '')) ? part.color : '#7f8c9b',
       visible: part.visible !== false,
@@ -329,7 +332,7 @@ function manufacturingSlice(manufacturing, detail) {
   for (const key of [
     'partsCount', 'solidCount', 'plateCount', 'holes', 'punches',
     'interferencePairs', 'unexpectedInterference', 'expectedContacts', 'summary', 'timings',
-    'interference', 'machiningPlan', 'detailCheck', 'detailFeatureSummary',
+    'interference', 'machiningPlan', 'detailCheck', 'detailFeatureSummary', 'motion', 'degraded',
   ]) {
     if (raw[key] !== undefined && raw[key] !== null) out[key] = raw[key]
   }

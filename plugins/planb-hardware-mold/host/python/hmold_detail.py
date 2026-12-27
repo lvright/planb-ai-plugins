@@ -97,8 +97,7 @@ def standard_component(cq, category, spec, component_id, name, role, color, x_mm
             resolved["fixedLengthMm"] = finite(resolved.get("fixedLengthMm"), min(40.0, span * 0.55))
             resolved["fixedDiaMm"] = finite(resolved.get("fixedDiaMm"), resolved.get("guideDiaMm", 25.0))
         elif category == "guide-bushing":
-            flange_height = finite(resolved.get("flangeHeightMm"), 7.0)
-            resolved["lengthMm"] = span + flange_height
+            resolved["lengthMm"] = span
         elif category in ("dowel-pin", "stripper-bolt", "pilot-pin"):
             resolved["lengthMm"] = span
         elif category == "socket-screw":

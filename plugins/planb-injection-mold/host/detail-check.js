@@ -135,11 +135,45 @@ export function enrichStandardParts(design, plan) {
     if (Object.keys(item).length > 0) items.push({ group: { key, label: key === 'locatingRing' ? '定位圈' : '浇口套', keyword: key === 'locatingRing' ? '定位圈' : '浇口套', fitKeys: [] }, item })
   }
   let enriched = 0
+  // 斜导柱与顶针板导柱不能套用模架导柱的编号和配合。机构件按加工计划分组定位。
+  const sliders = array(plan?.sliders)
+  const lifters = array(plan?.lifters)
+  const mechanisms = {
+    slider: [sliders, ''],
+    'angle-pin': [sliders, '-angle-pin'],
+    'wear-plate': [sliders, '-wear-1'],
+    'slide-seat': [sliders, '-seat'],
+    'stop-block': [sliders, '-stop'],
+    lifter: [lifters, ''],
+    'lifter-rod': [lifters, '-rod'],
+    'lifter-guide': [lifters, '-guide'],
+    'lifter-wear-plate': [lifters, '-wear'],
+  }
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue
     const rowName = text(row.name)
+    const type = row.geometry?.componentType
+    if (Object.hasOwn(mechanisms, type)) {
+      const [sources, suffix] = mechanisms[type]
+      if (sources.length > 0 && row.dataQuality !== 'vendor') {
+        row.code = sources.map(source => source.id + suffix).join('、')
+        row.codeSource = 'machining-plan'
+        if (type === 'angle-pin' && sources.every(source => source.anglePin?.sliderBoreDiaMm)) {
+          row.fit = '配滑块斜孔 Φ' + sources.map(source => source.anglePin.sliderBoreDiaMm).join(' / ') + ' mm'
+        }
+        if (type === 'lifter-guide' && sources.every(source => source.guideSlot?.clearanceMm)) {
+          row.fit = '单边 ' + sources.map(source => source.guideSlot.clearanceMm).join(' / ') + ' mm'
+        }
+        enriched++
+      }
+      continue
+    }
+    if (rowName.includes('顶针板导柱') || rowName.includes('斜导柱')) continue
     let match = null
     for (const entry of items) {
+      if (entry.group.key === 'screws' && rowName.includes('吊环')) continue
+      if (entry.group.key === 'screws' && row.geometry?.fromPlate
+        && (entry.item.fromPlateId !== row.geometry.fromPlate || entry.item.toPlateId !== row.geometry.toPlate)) continue
       const spec = standardSpecOf(entry.group.key, entry.item)
       const itemName = text(entry.item.name)
       if ((spec && text(row.spec) && spec === text(row.spec)) || (itemName && rowName.includes(itemName)) || (rowName.includes(entry.group.keyword) && array(plan && plan[entry.group.key]).length > 0)) {
@@ -157,7 +191,7 @@ export function enrichStandardParts(design, plan) {
     if (!match) continue
     const { group, item } = match
     const fit = group.fitKeys.map((key) => text(item[key])).find(Boolean) || text(row.fit)
-    if (!text(row.code)) row.code = text(item.id)
+    if (!text(row.code) || (row.dataQuality !== 'vendor' && ['screws', 'eyeBolts'].includes(group.key))) row.code = text(item.id)
     if (!text(row.spec)) row.spec = standardSpecOf(group.key, item)
     if (!text(row.standard)) row.standard = text(item.standard)
     if (!text(row.material)) row.material = text(findBomRow(design, group.keyword) && findBomRow(design, group.keyword).material)

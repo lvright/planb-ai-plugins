@@ -238,6 +238,7 @@ async function buildSchematic3dAssembly(env) {
     ok: true,
     files,
     parts,
+    marking: payload.marking || null,
     warnings,
     degraded: Boolean(payload.degraded),
     error: null,

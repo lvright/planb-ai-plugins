@@ -1116,8 +1116,10 @@ function buildSheetPunchDiePlate(ctx, sheetIndex) {
   sheet.dimH(rightCorner[0], rightCorner[0] + width * rightScale, rightBox.y + 6, rightBox.y + 12, width, '板宽 ' + formatMm(width, 1))
   sheet.dimH(insertCorner[0], insertCorner[0] + ctx.insertWidth * rightScale,
     insertCorner[1] - 8, insertCorner[1] - 3, ctx.insertWidth, '镶件宽 ' + formatMm(ctx.insertWidth, 1))
+  // 视图缩小时将镶件尺寸移到模板外，避免文字压住外框。
+  const insertLengthX = insertCorner[0] - rightCorner[0] >= 16 ? insertCorner[0] - 8 : rightCorner[0] - 8
   sheet.dimV(insertCorner[1], insertCorner[1] + ctx.insertLength * rightScale,
-    insertCorner[0] - 8, insertCorner[0], ctx.insertLength, '镶件长 ' + formatMm(ctx.insertLength, 1))
+    insertLengthX, insertCorner[0], ctx.insertLength, '镶件长 ' + formatMm(ctx.insertLength, 1))
   sheet.text('TEXT', rightBox.x, rightBox.y + rightBox.h - 4, '凹模板 t=' + formatMm(diePlate ? diePlate.thickness : 25, 1) + ' mm', 2.2)
   // 凹模镶块放大视图：全部开口（落料口 + 圆孔 + 异形）
   const insertBox = {

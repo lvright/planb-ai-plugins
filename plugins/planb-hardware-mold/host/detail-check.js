@@ -94,7 +94,7 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
   if (bushings.length && upperShoe) {
     const bushing = objectOf(bushings[0])
     const thickness = Math.abs(finiteNumber(upperShoe.z1Mm) - finiteNumber(upperShoe.z0Mm))
-    const length = Math.abs(finiteNumber(bushing.z1Mm) - finiteNumber(bushing.z0Mm)) || finiteNumber(bushing.lengthMm, specNumber(bushing))
+    const length = Math.max(0, Math.abs(finiteNumber(bushing.z1Mm) - finiteNumber(bushing.z0Mm)) - finiteNumber(bushing.flangeHeightMm)) || finiteNumber(bushing.lengthMm, specNumber(bushing))
     const ratio = thickness > 0 ? length / thickness : 0
     const status = ratio >= 0.8 ? 'pass' : (ratio >= 0.5 ? 'warn' : 'fail')
     checks.push(makeCheck('guide-press-in', '导套压入长度', status,
@@ -218,8 +218,14 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
   }
 
   // 7) 冲头/凹模间隙
-  const punching = finiteNumber(clearance.punchingMm, finiteNumber(clearance.drawingMm, 0))
-  if (punching > 0) {
+  const punching = finiteNumber(clearance.punchingMm)
+  const drawGap = finiteNumber(clearance.drawingMm)
+  if (forming && drawGap > 0) {
+    const actual = finiteNumber(plan.drawTool?.clearanceMm)
+    const state = actual <= 0 ? 'warn' : Math.abs(actual - drawGap) <= 0.001 ? 'pass' : 'fail'
+    checks.push(makeCheck('punch-die-clearance', '拉深单边间隙', state,
+      '设计 ' + drawGap.toFixed(3) + ' mm，' + (actual ? '模型直壁 ' + actual.toFixed(3) + ' mm' : '待核实工作件'), actual, drawGap))
+  } else if (punching > 0) {
     const status = punching >= 0.02 && punching <= 0.3 ? 'pass' : 'warn'
     checks.push(makeCheck('punch-die-clearance', '冲头/凹模间隙', status,
       '单边间隙 ' + punching.toFixed(3) + ' mm（0.02–0.3 mm 规则区间）', punching, 0.3))
@@ -233,8 +239,8 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
     return result
   }, [])
   const stack = zValues.length ? Math.max(...zValues) - Math.min(...zValues) : 0
-  const expectedHeight = finiteNumber(dieBase.hMm,
-    finiteNumber(dieBase.closingHeightMm, finiteNumber(layout.heightMm, finiteNumber(objectOf(design.layout).heightMm, 0))))
+  const expectedHeight = finiteNumber(dieBase.closingHeightMm,
+    finiteNumber(dieBase.hMm, finiteNumber(layout.heightMm, finiteNumber(objectOf(design.layout).heightMm, 0))))
   if (stack > 0 && expectedHeight > 0) {
     const delta = Math.abs(stack - expectedHeight)
     const status = delta <= 0.5 ? 'pass' : (delta <= 2.0 ? 'warn' : 'fail')
@@ -252,6 +258,9 @@ export function validateDetail({ design = {}, plan = {}, assemblyReport = null, 
     + ' 条特征；' + (missingFeatures.length ? missingFeatures.length + ' 块板缺少特征清单' : '全部板件有特征清单'),
     plates.length, null))
 
+  for (const item of arrayOf(plan.motion?.checks ?? assemblyReport?.motion?.checks)) {
+    checks.push(makeCheck('motion-' + item.id, item.label, item.status, item.detail))
+  }
   const summary = { pass: 0, warn: 0, fail: 0 }
   for (const check of checks) summary[check.status] = (summary[check.status] || 0) + 1
   return {

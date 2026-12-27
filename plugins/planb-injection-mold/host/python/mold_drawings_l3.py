@@ -24,6 +24,8 @@ import sys
 import time
 import traceback
 
+from mold_projection import arc_extrema, circular_edge, draw_marking_table, projection_sources, svg_arc
+
 try:
     from OCP.BRep import BRep_Builder
     from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
@@ -429,12 +431,7 @@ def edge_curve(edge, deflection):
         point2 = adaptor.Value(adaptor.LastParameter())
         return {"type": "line", "points": [(point1.X(), point1.Y()), (point2.X(), point2.Y())]}
     if kind == GeomAbs_Circle:
-        circle = adaptor.Circle()
-        first_param = adaptor.FirstParameter()
-        last_param = adaptor.LastParameter()
-        if abs((last_param - first_param) - 2.0 * math.pi) < 1e-3:
-            center = circle.Location()
-            return {"type": "circle", "center": (center.X(), center.Y()), "radius": circle.Radius()}
+        return circular_edge(adaptor)
     discretizer = GCPnts_QuasiUniformDeflection(adaptor, deflection)
     points = []
     if discretizer.IsDone():
@@ -451,7 +448,7 @@ def edge_curve(edge, deflection):
 
 
 def compound_curves(compound, deflection):
-    result = {"lines": [], "circles": [], "polylines": [], "edges": 0}
+    result = {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}
     if compound is None:
         return result
     explorer = TopExp_Explorer(compound, TopAbs_EDGE)
@@ -469,6 +466,8 @@ def compound_curves(compound, deflection):
             result["lines"].append(curve["points"])
         elif curve["type"] == "circle":
             result["circles"].append((curve["center"][0], curve["center"][1], curve["radius"]))
+        elif curve["type"] == "arc":
+            result["arcs"].append(curve["arc"])
         else:
             result["polylines"].append(curve["points"])
     return result
@@ -480,8 +479,8 @@ def hlr_of(shapes, view, deflection=0.06, with_hidden=True):
     """
     ensure_ocp()
     if not shapes:
-        return {"visible": {"lines": [], "circles": [], "polylines": [], "edges": 0},
-                "hidden": {"lines": [], "circles": [], "polylines": [], "edges": 0},
+        return {"visible": {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0},
+                "hidden": {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0},
                 "ms": 0.0}
     started = time.time()
     algo = HLRBRep_Algo()
@@ -491,19 +490,23 @@ def hlr_of(shapes, view, deflection=0.06, with_hidden=True):
     algo.Update()
     algo.Hide()
     hlr_shapes = HLRBRep_HLRToShape(algo)
+    if view != "iso":
+        deflection = min(deflection, 0.01)
     visible = compound_curves(hlr_shapes.VCompound(), deflection)
     outline = compound_curves(hlr_shapes.OutLineVCompound(), deflection)
     visible["edges"] += outline["edges"]
     visible["lines"].extend(outline["lines"])
     visible["circles"].extend(outline["circles"])
+    visible["arcs"].extend(outline["arcs"])
     visible["polylines"].extend(outline["polylines"])
-    hidden = {"lines": [], "circles": [], "polylines": [], "edges": 0}
+    hidden = {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}
     if with_hidden:
         hidden = compound_curves(hlr_shapes.HCompound(), deflection)
         hidden_outline = compound_curves(hlr_shapes.OutLineHCompound(), deflection)
         hidden["edges"] += hidden_outline["edges"]
         hidden["lines"].extend(hidden_outline["lines"])
         hidden["circles"].extend(hidden_outline["circles"])
+        hidden["arcs"].extend(hidden_outline["arcs"])
         hidden["polylines"].extend(hidden_outline["polylines"])
     return {"visible": visible, "hidden": hidden, "ms": (time.time() - started) * 1000.0}
 
@@ -1383,7 +1386,7 @@ class Sheet:
             return
         start = start_deg % 360.0
         end = end_deg % 360.0
-        if end <= start + 1e-6:
+        if end <= start:
             end += 360.0
         self.stats["circles"] += 1
         self.emit({"type": "arc", "layer": layer, "cx": cx, "cy": cy, "r": radius,
@@ -1445,7 +1448,7 @@ class Sheet:
                                    base_y + direction * over, glyph=True))
         own_lines.append(self.line(layer, right, ref_y + direction * gap, right,
                                    base_y + direction * over, glyph=True))
-        label = text if text is not None else format_mm(value)
+        label = text if text is not None else f"{value:.3f}".rstrip("0").rstrip(".")
         # 尺寸线在文字处断开；短尺寸按降级方案把文字/箭头移到线外
         center = (left + right) / 2.0
         text_px = text_width(label, size)
@@ -1498,7 +1501,7 @@ class Sheet:
                                    base_x + direction * over, bottom, glyph=True))
         own_lines.append(self.line(layer, ref_x + direction * gap, top,
                                    base_x + direction * over, top, glyph=True))
-        label = text if text is not None else format_mm(value)
+        label = text if text is not None else f"{value:.3f}".rstrip("0").rstrip(".")
         # 竖向尺寸线沿文字高度断开；短尺寸按降级方案把文字/箭头移到线外
         center = (bottom + top) / 2.0
         text_px = text_width(label, size)
@@ -1533,6 +1536,19 @@ class Sheet:
             "base": (base_x, (bottom + top) / 2.0), "text": label,
             "value": value,
         })
+
+    def pin_detail_dimensions(self, first):
+        """
+        局部剖视内已有标注带，避免避让整幅视图时把尺寸推到框外
+        """
+        for spec, record in zip(self.dimensions[first:], self.dim_text_records[first:], strict=True):
+            bx, by = spec["base"]
+            if spec["angle"] == 90:
+                bx -= 3.0
+            else:
+                by += 2.2
+            record.update({"fixed": True, "x": bx, "y": by})
+            self.set_text_position(record["text_index"], bx, by)
 
     def leader(self, from_point, elbow, to_point, label, size=2.3, layer="DIM"):
         first = self.line(layer, from_point[0], from_point[1], elbow[0], elbow[1], glyph=True)
@@ -1583,7 +1599,7 @@ class Sheet:
         return {"points": clean, "line_indices": line_indices, "arrow_indices": arrow_indices,
                 "leader_index": len(self.leaders) - 1, "layer": layer}
 
-    def annotate(self, points, label, layer="DIM", size=2.1, text_point=None, anchor="start"):
+    def annotate(self, points, label, layer="DIM", size=2.1, text_point=None, anchor="start", fixed=False):
         """
         配合/粗糙度/热处理引线注记：真实 LEADER 打向特征，MTEXT 写注记
         """
@@ -1596,6 +1612,8 @@ class Sheet:
         target = text_point if text_point is not None else points[-1]
         text_index = self.text(layer, target[0], target[1], content, size, anchor=anchor, mtext=True)
         self.annotations.append({"label": content, "layer": layer})
+        if fixed:
+            return True
         self.movable_records.append({
             "kind": "leader", "anchor": info["points"][0], "text": content,
             "size": finite(size, 2.1), "text_index": text_index,
@@ -1880,19 +1898,7 @@ def write_svg(sheet, path):
             elif entity["type"] == "circle":
                 circles.append(entity)
             elif entity["type"] == "arc":
-                radius = entity["r"]
-                start = math.radians(entity["startDeg"])
-                end = math.radians(entity["endDeg"])
-                steps = max(4, int(abs(entity["endDeg"] - entity["startDeg"]) / 6.0))
-                points = []
-                for index in range(steps + 1):
-                    angle = start + (end - start) * index / float(steps)
-                    points.append((entity["cx"] + radius * math.cos(angle),
-                                   entity["cy"] + radius * math.sin(angle)))
-                first = points[0]
-                path_parts.append("M " + svg_number(first[0]) + " " + svg_number(height - first[1]))
-                for point in points[1:]:
-                    path_parts.append("L " + svg_number(point[0]) + " " + svg_number(height - point[1]))
+                path_parts.append(svg_arc(entity, height))
         if not path_parts and not circles:
             continue
         dash = ""
@@ -2309,6 +2315,7 @@ class DrawingsContext:
             self.plan = self.fallback_plan()
             self.warnings.append("没有可用的加工计划，图纸几何按设计参数推导")
         self.manifest = self.load_manifest()
+        self.projections = projection_sources(self.parts_dir, self.manifest.values(), self.plan.get("marking"))
         self.solid_cache = {}
         self.hlr_cache = {}
         self.section_cache = None
@@ -3804,7 +3811,14 @@ class DrawingsContext:
             return self.solid_cache[path]
         shape = None
         try:
-            shape = load_step_shape(path)
+            if path in self.projections and os.path.isfile(path):
+                try:
+                    shape = load_step_shape(self.projections[path])
+                except Exception:
+                    self.warnings.append("刻字前的投影基体不可用，改用零件实体投影。")
+                    shape = load_step_shape(path)
+            else:
+                shape = load_step_shape(path)
         except Exception as exc:
             self.warnings.append("零件三维模型读取失败：" + os.path.basename(path))
             shape = None
@@ -3902,8 +3916,8 @@ class DrawingsContext:
             result = hlr_of(shapes, view)
         except Exception as exc:
             self.warnings.append("投影生成失败（" + str(key) + " / " + view + "）")
-            result = {"visible": {"lines": [], "circles": [], "polylines": [], "edges": 0},
-                      "hidden": {"lines": [], "circles": [], "polylines": [], "edges": 0}, "ms": 0.0}
+            result = {"visible": {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0},
+                      "hidden": {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}, "ms": 0.0}
         self.hlr_cache[cache_key] = result
         return result
 
@@ -3929,6 +3943,9 @@ def draw_hlr(sheet, result, mapper, visible_layer="OUTLINE", hidden_layer="HIDDE
             mapped = map_point(mapper, cx, cy)
             sheet.circle(layer, mapped[0], mapped[1], radius * mapper["s"])
             counts[kind] += 1
+        for cx, cy, radius, start, end in group.get("arcs") or []:
+            sheet.arc(layer, *map_point(mapper, cx, cy), radius * mapper["s"], start, end)
+            counts[kind] += 1
         for points in group.get("polylines") or []:
             sheet.polyline(layer, [map_point(mapper, x, y) for x, y in points])
             counts[kind] += 1
@@ -3952,7 +3969,7 @@ def sheet_meta(ctx, sheet, title, material=None):
     return {
         "title": title,
         "drawingNo": sheet.drawing_no,
-        "designer": "iuniva",
+        "designer": "iUniva",
         "checker": "待复核",
         "process": "待复核",
         "standardizer": "—",
@@ -3964,10 +3981,10 @@ def sheet_meta(ctx, sheet, title, material=None):
         "scale": sheet.scale_label,
         "sheetTotal": sheet.sheet_total,
         "sheetIndex": sheet.sheet_index,
-        "company": "iuniva 注塑模具工程",
+        "company": "iUniva 注塑模具工程",
         "stage": "设计复核",
         "revision": "A",
-        "version": "2.2.0",
+        "version": "A",
         "revisionNote": "尺寸、材料及工艺待审签",
     }
 
@@ -3975,11 +3992,8 @@ def sheet_meta(ctx, sheet, title, material=None):
 def draw_furniture(ctx, sheet, title, material=None):
     sheet.draw_frame()
     sheet.draw_title_block(sheet_meta(ctx, sheet, title, material))
-    sheet.text("TEXT", sheet.frame["left"], sheet.frame["bottom"] - 7.4,
-               "iuniva 注塑模具工程 · 加工级图纸 · 真实投影 · 未做模流 / CAE 仿真",
-               2.2)
-    sheet.text("TEXT", sheet.frame["right"], sheet.frame["bottom"] - 7.4,
-               "图纸单位 mm · 未注公差按 " + ctx.tolerance["label"], 2.2, anchor="end")
+    sheet.text("TEXT", sheet.frame["left"] + 6, sheet.frame["bottom"] + 6,
+               "图纸单位 mm · 未注公差按 " + ctx.tolerance["label"] + " · 加工前须审签", 2.2)
     sheet.notes = list(BOUNDARIES)
 
 
@@ -4302,7 +4316,8 @@ def draw_guide_bushing_detail(ctx, sheet, x, y_bottom, width, height):
     sheet.line("CENTER", px(u_plate_right), py(plate_top + 4.0), px(u_plate_right), py(-plate_top - 4.0))
     # 尺寸：长度/头部厚度用真实 DIMENSION
     sheet.active_scale = scale
-    dim_base = y_bottom + 3.5
+    dimension_start = len(sheet.dimensions)
+    dim_base = y_bottom + 6.0
     sheet.dim_h(px(0.0), px(u_plate_right), dim_base, py(-plate_top), bush_len,
                 text="%s（本体）" % format_mm(bush_len), size=1.8)
     sheet.dim_h(px(u_plate_right), px(u_bush_head), dim_base, py(-plate_top), bush_head_th,
@@ -4311,10 +4326,10 @@ def draw_guide_bushing_detail(ctx, sheet, x, y_bottom, width, height):
                 text="%s（固定段）" % format_mm(fixed), size=1.8)
     sheet.dim_h(px(left), px(-fixed), dim_base, py(-head_dia / 2.0), head_th,
                 text=format_mm(head_th), size=1.8)
-    sheet.dim_v(py(-head_dia / 2.0), py(head_dia / 2.0), x + 3.0, px(left),
+    sheet.dim_v(py(-head_dia / 2.0), py(head_dia / 2.0), x + 6.0, px(left),
                 head_dia, text="Φ%s" % format_mm(head_dia), size=1.8)
     sheet.active_scale = 1.0
-    # 配合 / 粗糙度 / 热处理注记（真实 LEADER + MTEXT）：放在图框右侧空白带，避免压住剖面
+    sheet.pin_detail_dimensions(dimension_start)
     pin_material = pin_meta.get("material") or pin.get("material") or "标准件目录"
     pin_standard = pin_meta.get("standard") or pin.get("standard") or "GB/T 4169.4-2006（参考）"
     pin_hardness = pin_meta.get("hardnessHRC") or pin.get("hardnessHRC") or ""
@@ -4322,16 +4337,16 @@ def draw_guide_bushing_detail(ctx, sheet, x, y_bottom, width, height):
     bush_standard = bushing_meta.get("standard") or bushing.get("standard") or "GB/T 4169.3-2006（参考）"
     bush_hardness = bushing_meta.get("hardnessHRC") or ""
     # 短引线注记放在剖面上方空白带，完整说明放在图框下方文字块
-    sheet.annotate([(px(u_plate_right * 0.45), py(pin_dia / 2.0)),
-                    (px(u_plate_right * 0.45) + 4.0, py(plate_top) + 4.0),
-                    (px(u_plate_right * 0.45) + 6.0, py(plate_top) + 6.0)],
-                   "%s Ra%s" % (fit_pin, ctx.tolerance["roughness"]), size=1.5,
-                   text_point=(px(u_plate_right * 0.45) + 8.0, py(plate_top) + 7.0))
-    sheet.annotate([(px(u_plate_right * 0.75), py(bush_outer / 2.0)),
-                    (px(u_plate_right * 0.75) + 2.0, py(bush_head / 2.0) + 3.0),
-                    (px(u_plate_right * 0.75) + 4.0, py(bush_head / 2.0) + 5.0)],
-                   "%s 压入" % fit_bushing, size=1.5,
-                   text_point=(px(u_plate_right * 0.75) + 6.0, py(bush_head / 2.0) + 6.0))
+    for fraction, level, label, direction in (
+        (0.35, pin_dia / 2, "%s Ra%s" % (fit_pin, ctx.tolerance["roughness"]), -1),
+        (0.8, bush_outer / 2, "%s 压入" % fit_bushing, 1),
+    ):
+        anchor = px(u_plate_right * fraction)
+        baseline = y_bottom + height - 7
+        sheet.annotate([(anchor, py(level)), (anchor + 3 * direction, baseline),
+                        (anchor + 6 * direction, baseline)], label, size=1.8, fixed=True,
+                       text_point=(anchor + 7 * direction, baseline - 0.5),
+                       anchor="start" if direction > 0 else "end")
     note_y = y_bottom - 6.0
     notes = [
         "导柱 Φ%s %s，Ra%s（%s，%s）" % (format_mm(pin_dia), fit_pin,
@@ -4391,7 +4406,7 @@ def draw_sprue_locating_detail(ctx, sheet, x, y_bottom, width, height):
     radius = max(ring["radius"], sleeve["radius"])
     low = min(ring["bottom"], sleeve["bottom"])
     high = max(ring["top"], sleeve["top"])
-    scale, label = fit_scale(2 * radius, high - low, width - 100, height - 34)
+    scale, label = fit_scale(2 * radius, high - low, width - 100, height - 40)
     sheet.detail_frame(x, y_bottom, width, height, title, label)
     cx = x + width * 0.45
 
@@ -4417,6 +4432,7 @@ def draw_sprue_locating_detail(ctx, sheet, x, y_bottom, width, height):
     def diameter(r, z, base):
         sheet.dim_h(px(-r), px(r), base, py(z), 2 * r, text="Φ" + format_mm(2 * r, 2), size=2.0)
 
+    dimension_start = len(sheet.dimensions)
     diameter(ring["inlet"], ring["top"], py(high) + 5)
     diameter(outer, ring["top"], py(high) + 12)
     diameter(sleeve["outlet"], sleeve["bottom"], py(low) - 5)
@@ -4428,6 +4444,7 @@ def draw_sprue_locating_detail(ctx, sheet, x, y_bottom, width, height):
     sheet.dim_v(py(ring["bottom"]), py(ring["top"]), px(-radius) - 8, px(-outer),
                 ring_height, text=format_mm(ring_height, 2), size=2.0)
     sheet.active_scale = 1.0
+    sheet.pin_detail_dimensions(dimension_start)
     target_x = px(radius) + 20
     for anchor, offset, text in [
         ((px(body), py(body_z)), -12, name + " Φ" + format_mm(2 * body, 2)),
@@ -4435,7 +4452,7 @@ def draw_sprue_locating_detail(ctx, sheet, x, y_bottom, width, height):
     ]:
         ty = y_bottom + height / 2 + offset
         sheet.annotate([anchor, (target_x - 7, ty), (target_x, ty)], text,
-                       size=2.0, text_point=(target_x + 2, ty + 0.8))
+                       size=2.0, text_point=(target_x + 2, ty + 0.8), fixed=True)
 
     top_plate = max(ctx.plate_stack(), key=lambda p: p["zTopMm"], default=None)
     holes = ctx.plate_hole_records(top_plate["id"]) if top_plate else []
@@ -4574,6 +4591,8 @@ def draw_open_base(ctx, sheet):
     vertices = [p for curve in visible["lines"] + visible["polylines"] for p in curve]
     for cx, cy, radius in visible["circles"]:
         vertices.extend([(cx - radius, cy - radius), (cx + radius, cy + radius)])
+    for arc in visible["arcs"]:
+        vertices.extend(arc_extrema(arc))
     if not vertices:
         raise DrawingsError("开模轴测未获得可见轮廓")
     xs, ys = zip(*vertices)
@@ -4997,6 +5016,7 @@ def build_sheet_assembly(ctx, sheet_index):
     sheet.draw_notes_box(455.0, 272.0, 370.0, 43.0, "加工前复核", BOUNDARIES, base_size=2.5)
     draw_linear_table(sheet, ctx.tolerance, 718, 226)
     draw_fit_table(sheet, ctx.plan)
+    draw_marking_table(sheet, ctx.plan.get("marking"), 681, 570, 21)
     draw_layer_legend(sheet, 32.0, 112.0, 180.0)
     return sheet
 
@@ -5006,6 +5026,8 @@ def build_sheet_insert(ctx, kind, sheet_index):
     if not insert:
         raise DrawingsError("设计里没有" + ("型腔" if kind == "cavity" else "型芯") + "镶件，无法生成镶件加工图")
     size = insert["size"]
+    blank_size = insert.get("blankSize") if isinstance(insert.get("blankSize"), dict) else {}
+    full_size = {key: finite(blank_size.get(key), finite(size.get(key))) for key in ("xMm", "yMm", "zMm")}
     center = insert["center"]
     is_cavity = kind == "cavity"
     title = "型腔镶件加工图" if is_cavity else "型芯镶件加工图"
@@ -5015,14 +5037,14 @@ def build_sheet_insert(ctx, kind, sheet_index):
     full_x = finite(flange.get("xMm"), size["xMm"])
     full_y = finite(flange.get("yMm"), size["yMm"])
     view_box_width = 150.0
-    view_scale, view_scale_label = fit_scale(max(full_x, full_y), max(full_y, size["zMm"] * 3),
+    view_scale, view_scale_label = fit_scale(max(full_x, full_y), max(full_y, full_size["zMm"] * 3),
                                              view_box_width, 157.0)
     sheet = Sheet(sheet_id, title, "A2", "MD-%s-%s" % (ctx.drawing_prefix, sheet_suffix),
                   sheet_index, 5, view_scale_label)
     draw_furniture(ctx, sheet, title, material=ctx.insert_material_label(kind))
     solid = ctx.insert_solid(insert)
-    z_bottom = center["zMm"] - size["zMm"] / 2.0
-    z_top = center["zMm"] + size["zMm"] / 2.0
+    z_bottom = center["zMm"] - full_size["zMm"] / 2.0
+    z_top = center["zMm"] + full_size["zMm"] / 2.0
 
     front_x = 30.0 + (view_box_width - full_x * view_scale) / 2.0
     top_x = front_x
@@ -5097,7 +5119,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
     if solid is not None:
         result = ctx.hlr("insert-" + kind + "-iso", [solid], "iso-bottom" if is_cavity else "iso")
         half_w = (full_x + full_y) / math.sqrt(8)
-        half_h = (full_x + full_y + 2 * size["zMm"]) / math.sqrt(24)
+        half_h = (full_x + full_y + 2 * full_size["zMm"]) / math.sqrt(24)
         ratio, label = fit_scale(2 * half_w, 2 * half_h, 126, 121)
         z_center = center["zMm"] * math.sqrt(2 / 3)
         iso_mapper = make_mapper((-half_w, z_center - half_h), (half_w, z_center + half_h),
@@ -5112,7 +5134,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
                 body_base + (8 if is_cavity else -8), body_base, size["xMm"], size=2.5)
     sheet.dim_v(front_mapper["y"], front_mapper["y"] + front_mapper["heightMm"],
                 front_mapper["x"] + front_mapper["widthMm"] + 10.0,
-                front_mapper["x"] + front_mapper["widthMm"], size["zMm"], size=2.8)
+                front_mapper["x"] + front_mapper["widthMm"], full_size["zMm"], size=2.8)
     sheet.dim_h(top_mapper["x"], top_mapper["x"] + top_mapper["widthMm"],
                 top_mapper["y"] - 10.0, top_mapper["y"], full_x, text=format_mm(full_x, 3), size=3.0)
     sheet.dim_v(top_mapper["y"], top_mapper["y"] + top_mapper["heightMm"],
@@ -5144,14 +5166,17 @@ def build_sheet_insert(ctx, kind, sheet_index):
         ["材料", ctx.insert_material_label(kind)],
         ["硬度", "%s HRC" % ctx.insert_hardness_label(kind)],
         ["法兰外形 × 总厚", "%s×%s×%s mm" % (format_mm(full_x), format_mm(full_y),
-                                     format_mm(size["zMm"]))],
+                                     format_mm(full_size["zMm"]))],
         ["型腔数", "%d（%s）" % (int(finite(ctx.design.get("cavity", {}).get("count"), 1)),
                                 str(ctx.design.get("cavity", {}).get("layout") or "1x1"))],
         ["分型面最大切深", depth_text],
-        ["浇口", "%s / %s×%s mm" % (
+        ["浇口", ("%s / Φ%s（仅型腔顶部）" % (
+            str(gate.get("type") or "direct"),
+            format_mm(gate.get("depthMm") or gate.get("diameterMm") or gate.get("widthMm")))
+            if gate and str(gate.get("type") or "").lower() == "direct" else "%s / %s×%s mm" % (
             str(ctx.design.get("gating", {}).get("gate", {}).get("kind") or "侧浇口"),
             format_mm(gate["widthMm"]) if gate else "—",
-            format_mm(gate["depthMm"]) if gate else "—")],
+            format_mm(gate["depthMm"]) if gate else "—"))],
         ["热处理", heat_text],
         ["精度等级", ctx.tolerance["label"]],
     ]
@@ -5193,9 +5218,9 @@ def build_sheet_insert(ctx, kind, sheet_index):
         {"title": "深度", "width": 15.0, "align": "end"},
         {"title": "公差", "width": 26.0, "align": "middle"},
     ]
-    hole_rows = [[str(index + 1), record["purpose"], format_mm(record["xMm"]),
-                  format_mm(record["yMm"]), "Φ%s" % format_mm(record["diaMm"], 2),
-                  format_mm(record["depthMm"]), str(record["tolerance"])]
+    hole_rows = [[str(index + 1), record["purpose"], format_mm(record["xMm"], 3),
+                  format_mm(record["yMm"], 3), "Φ%s" % format_mm(record["diaMm"], 3),
+                  format_mm(record["depthMm"], 3), str(record["tolerance"])]
                  for index, record in enumerate(shown_records)]
     plate = ctx.plate_by_id(plate_id)
     plate_label = plate_short_name(plate) if plate else "镶件配合板"
@@ -5225,7 +5250,7 @@ def build_sheet_insert(ctx, kind, sheet_index):
             int(finite(draft_record.get("facesAdded"), 0)),
             format_mm(draft_record.get("volumeDeltaPct"), 3))
     elif draft_record.get("enabled") is False:
-        draft_note = "未启用拔模补偿（design.compensation.draft.enabled=false）"
+        draft_note = "未采用拔模补偿，当前按口沿分型保留直壁；内外壁拔模与顶出条件须复核"
     else:
         draft_note = "拔模补偿未应用（%s），加工前须按 DFM 补拔模斜度" % str(
             draft_record.get("reason") or "实体拔模失败")
@@ -5356,6 +5381,13 @@ def draw_slider_section(ctx, sheet, x, y_bottom, width, height, entry):
     body_x = body[along]
     body_z = body["zMm"]
     insert_x = insert[along]
+    if insert.get("modeled") is False:
+        ctx.warnings.append(entry["id"] + " 侧型芯未建模，机构图省略实体并标注待复核")
+        sheet.text("TEXT", x + 4, y_bottom + height - 15,
+                   "非圆/未确认侧型芯待复核", 2.1, mtext=True)
+        ctx.mechanism_views["slider"] = True
+        ctx.mechanism_views["sliderStrokeAnnotated"] = True
+        return True
     insert_z = insert["zMm"]
     pocket_gap = 3.0
     cavity_top = 26.0
@@ -5894,8 +5926,8 @@ def build_sheet_ejector(ctx, sheet_index):
         {"title": "Y", "width": 22, "align": "end"},
         {"title": "长度含义", "width": 27, "align": "middle"},
     ]
-    rows = [[str(index + 1), record["purpose"], "Φ%s" % format_mm(record["diaMm"], 2),
-             format_mm(record["lengthMm"], 2), format_mm(record["xMm"], 2), format_mm(record["yMm"], 2),
+    rows = [[str(index + 1), record["purpose"], "Φ%s" % format_mm(record["diaMm"], 3),
+             format_mm(record["lengthMm"], 3), format_mm(record["xMm"], 3), format_mm(record["yMm"], 3),
              record["lengthKind"]]
             for index, record in enumerate(shown_records)]
     hole_heading = "顶出孔位与零件长度（模具中心为原点，针总长与自由长不作孔深）"
@@ -6037,7 +6069,7 @@ def build_sheet_cooling(ctx, sheet_index):
     bore_columns = [{"title": title, "width": width, "align": align} for title, width, align in (
         ("序号", 9, "middle"), ("回路", 15, "middle"), ("孔径", 13, "end"), ("X", 18, "end"),
         ("Y", 18, "end"), ("Z", 18, "end"), ("方向", 14, "middle"), ("段长", 20, "end"))]
-    bore_rows = [[str(index + 1), record["circuit"], "Φ%s" % format_mm(record["diaMm"], 2),
+    bore_rows = [[str(index + 1), record["circuit"], "Φ%s" % format_mm(record["diaMm"], 3),
                   format_mm(record["xMm"], 3), format_mm(record["yMm"], 3), format_mm(record["zMm"], 3),
                   record["direction"], format_mm(record["depthMm"], 3)]
                  for index, record in enumerate(bore_records[:row_limit])]

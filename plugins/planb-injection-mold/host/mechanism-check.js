@@ -220,11 +220,12 @@ function checkSliderEngagement(sliders, designSliders) {
   for (const slider of sliders) {
     const name = text(slider.id, '滑块')
     const { strokeMm } = slider
-    const { axisVerified, engagementMm, strokeInsufficient } = object(slider.insert)
-    if (axisVerified !== true || !Number.isFinite(engagementMm) || engagementMm <= 0
+    const { axisVerified, engagementMm, strokeInsufficient, modeled, reviewReason } = object(slider.insert)
+    if (modeled === false || axisVerified !== true || !Number.isFinite(engagementMm) || engagementMm <= 0
       || !Number.isFinite(strokeMm) || strokeMm < 0) {
       if (status === 'pass') status = 'warn'
-      details.push(name + ' 侧孔轴线、有效长度或行程未核实')
+      details.push(name + ' ' + (modeled === false ? '未生成侧型芯，' : '')
+        + text(reviewReason, '侧孔轴线、有效长度或行程未核实'))
       continue
     }
     const deficit = engagementMm - strokeMm
@@ -238,7 +239,8 @@ function checkSliderEngagement(sliders, designSliders) {
   }
   const action = status === 'pass' ? '' : status === 'fail'
     ? '。须重新设计抽芯机构，禁止按当前方案开模' : '。须复核抽芯机构，禁止按当前方案开模'
-  return check(id, label, status, details.join('。') + action, worst?.strokeMm, worst?.engagementMm)
+  return { ...check(id, label, status, details.join('。') + action, worst?.strokeMm, worst?.engagementMm),
+    blocking: status !== 'pass' }
 }
 
 function checkAnglePin({ checks, sliders, plates, footprint }) {
@@ -307,6 +309,9 @@ function checkAnglePin({ checks, sliders, plates, footprint }) {
       problems.push(id + ' 斜导柱长度 ' + round(lengthMm, 1) + ' mm 小于模板孔跨度 ' + round(span, 1) + ' mm，无法贯穿')
     }
     const strokeMm = finite(slider.strokeMm)
+    if (pin.driveInsufficient || (Number.isFinite(pin.driveStrokeMm) && pin.driveStrokeMm + 1e-5 < strokeMm)) {
+      problems.push(id + ' 斜导柱有效驱动 ' + round(pin.driveStrokeMm, 3) + ' mm，小于行程 ' + strokeMm + ' mm，禁止按当前方案开模')
+    }
     if (strokeMm > 0 && angleDeg >= 1 && angleDeg <= 60 && lengthMm > 0) {
       const radians = angleDeg * Math.PI / 180
       const openingMm = strokeMm / Math.tan(radians)
@@ -417,6 +422,7 @@ function checkLifter({ checks, lifters, undercuts, ejectorTravelMm }) {
       warnings.push(id + ' 缺少顶出行程基准，仅记录行程 ' + round(strokeMm, 1) + ' mm')
     }
     const motion = object(lifter.motion)
+    if (motion.sweepVerified === false) failures.push(id + ' 斜顶头与型芯全行程让位未通过，禁止按当前方案开模')
     if (optionalNumber(motion.minClearanceMm) !== null && finite(motion.minClearanceMm) < SLIDER_CLEARANCE_LIMIT_MM) {
       failures.push(id + ' 运动最小间隙 ' + round(motion.minClearanceMm, 3) + ' mm < ' + SLIDER_CLEARANCE_LIMIT_MM + ' mm')
     }
@@ -425,7 +431,7 @@ function checkLifter({ checks, lifters, undercuts, ejectorTravelMm }) {
   const detail = '斜顶 ' + lifters.length + ' 组；'
     + rows.map((row) => row.id + ' 行程 ' + round1(row.strokeMm) + ' mm'
       + (row.required === null ? '' : ' / 顶出 ' + round1(row.required) + ' mm')).join('；')
-    + (ejectorTravelMm !== null ? '（顶出行程按产品高度 + 10 mm 规则推导 ' + round(ejectorTravelMm, 1) + ' mm）' : '')
+    + (ejectorTravelMm !== null ? '（按顶出参考行程 ' + round(ejectorTravelMm, 1) + ' mm 比对，另核对弹簧压并余量）' : '')
     + (failures.length > 0 ? '；不足：' + failures.slice(0, 3).join('；') : '；行程满足顶出要求')
     + (warnings.length > 0 ? '；注意：' + warnings.slice(0, 3).join('；') : '')
   const minStroke = rows.length > 0 ? Math.min(...rows.map((row) => row.strokeMm)) : null

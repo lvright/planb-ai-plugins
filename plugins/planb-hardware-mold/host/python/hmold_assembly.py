@@ -35,6 +35,8 @@ try:
 except Exception:
     detail_lib = None
 import vendor_step
+from hmold_marking import mark_components, projection_record
+from hmold_motion import inspect_motion
 
 try:
     from OCP.BRepAdaptor import BRepAdaptor_Curve
@@ -74,8 +76,9 @@ EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_DEPENDENCY = 2
 
-PLATE_ROLE_ORDER = ["lower-shoe", "die-plate", "stripper", "punch-retainer", "backing-plate", "upper-shoe"]
+PLATE_ROLE_ORDER = ["lower-shoe", "lower-backing", "die-plate", "stripper", "punch-retainer", "backing-plate", "upper-shoe"]
 PLATE_NAMES = {
+    "lower-backing": "下垫板",
     "lower-shoe": "下模座",
     "die-plate": "凹模板",
     "stripper": "卸料板",
@@ -84,6 +87,7 @@ PLATE_NAMES = {
     "upper-shoe": "上模座",
 }
 PLATE_DEFAULT_THICKNESS = {
+    "lower-backing": 20.0,
     "lower-shoe": 35.0,
     "die-plate": 25.0,
     "stripper": 14.0,
@@ -92,6 +96,7 @@ PLATE_DEFAULT_THICKNESS = {
     "upper-shoe": 30.0,
 }
 PLATE_DEFAULT_MATERIAL = {
+    "lower-backing": ("45#", "45# 钢", "HRC28-32", "non-working"),
     "lower-shoe": ("Q235", "Q235 钢板", "", "non-working"),
     "die-plate": ("Cr12MoV", "Cr12MoV 模具钢", "58-62", "working"),
     "stripper": ("45#", "45# 钢", "", "non-working"),
@@ -100,6 +105,7 @@ PLATE_DEFAULT_MATERIAL = {
     "upper-shoe": ("Q235", "Q235 钢板", "", "non-working"),
 }
 PLATE_ROLE_KEYWORDS = {
+    "lower-backing": ["lower-backing", "下垫板"],
     "lower-shoe": ["lower-shoe", "lower shoe", "lowershoe", "下模座", "下座", "底座"],
     "die-plate": ["die-plate", "die plate", "dieplate", "凹模板", "凹模", "下模板"],
     "stripper": ["stripper", "卸料板", "退料板"],
@@ -119,6 +125,7 @@ PART_COLORS = {
     "other": "#8d7cc0",
 }
 CATEGORY_BY_ROLE = {
+    "lower-backing": "plate",
     "lower-shoe": "plate",
     "die-plate": "plate",
     "stripper": "plate",
@@ -127,6 +134,7 @@ CATEGORY_BY_ROLE = {
     "upper-shoe": "plate",
 }
 PART_ROLE_COLORS = {
+    "lower-backing": "#64748b",
     "lower-shoe": "#1e40af",
     "die-plate": "#b91c1c",
     "stripper": "#0f766e",
@@ -274,7 +282,7 @@ def match_design_plate(design, role):
 
 def build_layout(design, warnings):
     """
-    板件叠装：下模座→凹模板→(材料)→卸料板→(弹簧空间)→凸模固定板→垫板→上模座
+    板件叠装：下模座→下垫板→凹模板→(材料)→卸料板→(弹簧空间)→凸模固定板→垫板→上模座
     """
     die_base = design_die_base(design)
     part = design_part(design)
@@ -315,11 +323,9 @@ def build_layout(design, warnings):
         if source and finite_number(source.get("thicknessMm"), 0.0) <= 0:
             warnings.append("板件 " + PLATE_NAMES[role] + " 缺少厚度，按 " + str(thickness) + " mm 规则值")
     plate_sum = sum(heights.values())
-    target_height = finite_number(die_base.get("hMm"), 0.0)
+    target_height = finite_number(die_base.get("closingHeightMm") or die_base.get("hMm"), 0.0)
     # 模架标准闭合高度包含弹簧压缩空间：高出板件叠装的部分作为卸料弹簧行程
-    spring_gap = 15.0
-    if target_height > plate_sum + material_thickness + 10.0:
-        spring_gap = clamp_number(target_height - plate_sum - material_thickness, 10.0, 100.0)
+    spring_gap = clamp_number(target_height - plate_sum - material_thickness, 45.0, 68.0)
     total_height = plate_sum + material_thickness + spring_gap
     if target_height > 0 and abs(target_height - total_height) > 15.0:
         warnings.append("设计方案闭合高度 " + str(round_number(target_height, 1)) + " mm 与板件叠装推得 "
@@ -579,7 +585,7 @@ def build_positions(layout, part, design, insert_width, insert_length):
     ]
     screws = []
     for point in screw_candidates:
-        if not inside_bounds(point, 14.0) or near_guide(point, 16.0) or inside_insert(point, 12.0):
+        if not inside_bounds(point, 14.0) or near_guide(point, 23.0) or inside_insert(point, 12.0):
             continue
         if any(distance(point, other) < 30.0 for other in screws):
             continue
@@ -594,7 +600,7 @@ def build_positions(layout, part, design, insert_width, insert_length):
     ]
     dowels = []
     for point in dowel_candidates:
-        if not inside_bounds(point, 10.0) or near_guide(point, 14.0) or inside_insert(point, 10.0):
+        if not inside_bounds(point, 10.0) or near_guide(point, 19.0) or inside_insert(point, 10.0):
             continue
         if any(distance(point, other) < 18.0 for other in screws):
             continue
@@ -605,14 +611,18 @@ def build_positions(layout, part, design, insert_width, insert_length):
             break
     bolt_x = min(inner_width / 2.0 - 30.0, blank_length / 2.0 + 26.0)
     bolt_y = min(inner_length / 2.0 - 34.0, max(28.0, blank_width / 2.0 + 24.0))
-    bolt_candidates = [(-bolt_x, bolt_y), (bolt_x, bolt_y), (-bolt_x, -bolt_y), (bolt_x, -bolt_y)]
+    # 导套法兰直径比导柱大 24 mm，按法兰、沉孔及弹簧包络成组避让，保留对称载荷。
     stripper_bolts = []
-    for point in bolt_candidates:
-        if not inside_bounds(point, 16.0) or near_guide(point, 16.0) or inside_blank(point, 4.0):
+    for x, y in ((bolt_x, bolt_y), (bolt_x * 0.75, bolt_y), (bolt_x, bolt_y * 0.75),
+                 (bolt_x * 0.5, bolt_y), (bolt_x, bolt_y * 0.5)):
+        if min(x, y) < 17:
             continue
-        if any(distance(point, other) < 22.0 for other in screws + dowels + stripper_bolts):
+        group = [(-x, y), (x, y), (-x, -y), (x, -y)]
+        if any(not inside_bounds(p, 17) or near_guide(p, 26) or inside_blank(p, 16) or
+               any(distance(p, other) < 27.0 for other in screws + dowels) for p in group):
             continue
-        stripper_bolts.append(point)
+        stripper_bolts = group
+        break
     return {
         "guides": guides,
         "screws": screws,
@@ -661,15 +671,22 @@ def build_machining_plan(design, analysis, options, warnings):
             screw_head_diameter = round_number(screw_resolved.get("headDiaMm", screw_head_diameter), 2)
             screw_head_depth = round_number(screw_resolved.get("headHeightMm", screw_head_depth), 2)
     dowel_diameter = 8.0
-    bolt_diameter = 12.0
+    # 肩部穿过上模各板，螺纹段仅旋入卸料板。行程取穿料、刃入和脱离余量之和。
+    bolt_diameter = 10.0
+    bolt_shoulder = 13.0
     bolt_head_diameter = 20.0
-    bolt_head_depth = 12.0
+    bolt_head_depth = 7.0
+    release = round_number(material_thickness + 0.2 + 1.5, 3)
     spring_outer = 30.0
-    spring_inner = 14.2
+    spring_free = 60.0 if layout["springGapMm"] + release <= 58.0 else 80.0
+    spring_wire = 3.5 if spring_free == 60 else 4.5
+    spring_inner = spring_outer - 2 * spring_wire
     plate_map = {plate["role"]: plate for plate in layout["plates"]}
     lower = plate_map["lower-shoe"]
+    lower_backing = plate_map["lower-backing"]
     die_plate = plate_map["die-plate"]
     stripper = plate_map["stripper"]
+    engagement = min(15.0, stripper["thicknessMm"] - 2.0)
     retainer = plate_map["punch-retainer"]
     backing = plate_map["backing-plate"]
     upper = plate_map["upper-shoe"]
@@ -705,6 +722,8 @@ def build_machining_plan(design, analysis, options, warnings):
     guide_holes = [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                     "diameterMm": round_number(guide_diameter, 3)} for point in guide_positions]
     bushing_outer = round_number(guide_diameter + 12.0, 2)
+    flange_height = 8.0 if guide_diameter >= 32 else 6.0
+    flange_diameter = bushing_outer + 12.0
     piercing_holes = []
     for hole in holes:
         piercing_holes.append({
@@ -756,9 +775,9 @@ def build_machining_plan(design, analysis, options, warnings):
             "headHeightMm": 6.0,
             "xMm": hole["xMm"],
             "yMm": hole["yMm"],
-            "z0Mm": lower["z0Mm"],
+            "z0Mm": lower_backing["z0Mm"],
             "z1Mm": round_number(material_top + 0.2, 3),
-            "lengthMm": round_number(material_top + 0.2 - lower["z0Mm"], 3),
+            "lengthMm": round_number(material_top + 0.2 - lower_backing["z0Mm"], 3),
             "mount": "lower",
             "quantity": 1,
             "materialId": "SKD11",
@@ -778,9 +797,9 @@ def build_machining_plan(design, analysis, options, warnings):
             "perimeterMm": opening.get("perimeterMm"),
             "xMm": opening.get("xMm"),
             "yMm": opening.get("yMm"),
-            "z0Mm": lower["z0Mm"],
+            "z0Mm": lower_backing["z0Mm"],
             "z1Mm": round_number(material_top + 0.2, 3),
-            "lengthMm": round_number(material_top + 0.2 - lower["z0Mm"], 3),
+            "lengthMm": round_number(material_top + 0.2 - lower_backing["z0Mm"], 3),
             "mount": "lower",
             "quantity": 1,
             "materialId": "SKD11",
@@ -818,14 +837,14 @@ def build_machining_plan(design, analysis, options, warnings):
     stripper_holes = feature_holes(guide_positions, guide_diameter + 0.6, "guide-clearance")
     stripper_holes.append({"xMm": 0.0, "yMm": 0.0, "diameterMm": 0.0, "kind": "blank-clearance"})
     stripper_threads = [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
-                         "diameterMm": bolt_diameter, "depthMm": 16.0, "side": "top",
+                         "diameterMm": bolt_diameter, "depthMm": engagement, "side": "top",
                          "kind": "bolt-thread"} for point in positions["stripperBolts"]]
     retainer_holes = feature_holes(guide_positions, guide_diameter + 0.6, "guide-clearance")
-    retainer_holes += feature_holes(positions["stripperBolts"], bolt_diameter + 0.5, "bolt-clearance")
+    retainer_holes += feature_holes(positions["stripperBolts"], bolt_shoulder + 0.5, "bolt-clearance")
     retainer_threads = [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                          "diameterMm": screw_diameter, "depthMm": 16.0, "side": "top",
                          "kind": "screw-thread"} for point in positions["screws"]]
-    lower_cbs += [{"xMm": hole["xMm"], "yMm": hole["yMm"],
+    lower_backing_cbs = [{"xMm": hole["xMm"], "yMm": hole["yMm"],
                      "diameterMm": round_number(hole["diameterMm"] + 6.0, 3),
                      "depthMm": 6.0, "side": "bottom", "kind": "punch-head-pocket"} for hole in holes]
     lower_seats = [{"xMm": hole["xMm"], "yMm": hole["yMm"], "diameterMm": hole["diameterMm"],
@@ -841,14 +860,15 @@ def build_machining_plan(design, analysis, options, warnings):
                     "kind": "scrap-relief", "through": True} for h in holes]
     backing_holes = feature_holes(guide_positions, guide_diameter + 0.6, "guide-clearance")
     backing_holes += feature_holes(positions["screws"], screw_diameter + 1.0, "screw-clearance")
-    backing_holes += feature_holes(positions["stripperBolts"], bolt_diameter + 0.5, "bolt-clearance")
+    backing_holes += feature_holes(positions["stripperBolts"], bolt_shoulder + 0.5, "bolt-clearance")
     backing_holes += feature_holes(positions["dowels"], dowel_diameter, "dowel-press")
     upper_holes = feature_holes(guide_positions, bushing_outer, "bushing-press")
     upper_holes += feature_holes(positions["dowels"], dowel_diameter, "dowel-press")
     upper_holes += feature_holes(positions["screws"], screw_diameter + 1.0, "screw-clearance")
-    upper_holes += feature_holes(positions["stripperBolts"], bolt_diameter + 0.5, "bolt-clearance")
+    upper_holes += feature_holes(positions["stripperBolts"], bolt_shoulder + 0.5, "bolt-clearance")
     upper_cbs = counterbores(positions["screws"], screw_head_diameter, screw_head_depth, "top")
-    upper_cbs += counterbores(positions["stripperBolts"], bolt_head_diameter, bolt_head_depth, "top")
+    upper_cbs += counterbores(guide_positions, flange_diameter + 0.5, flange_height)
+    upper_cbs += counterbores(positions["stripperBolts"], bolt_head_diameter + 0.5, bolt_head_depth + release)
     insert_extra_holes = [{"xMm": point[0], "yMm": point[1], "diameterMm": screw_diameter,
                            "depthMm": 18.0, "side": "bottom", "kind": "screw-thread"}
                           for point in die_threads]
@@ -857,8 +877,12 @@ def build_machining_plan(design, analysis, options, warnings):
          "thicknessMm": lower["thicknessMm"], "z0Mm": lower["z0Mm"], "z1Mm": lower["z1Mm"],
          "wMm": lower["wMm"], "lMm": lower["lMm"], "materialId": lower["materialId"],
          "hardnessHRC": lower["hardnessHRC"],
-         "holes": lower_guides + lower_screws + lower_dowels + lower_seats, "counterbores": lower_cbs,
-         "threads": [], "pockets": [], "openings": lower_profile_openings},
+         "holes": lower_guides + lower_screws + lower_dowels, "counterbores": lower_cbs,
+         "threads": [], "pockets": [], "openings": []},
+        {**lower_backing,
+         "holes": feature_holes(guide_positions, guide_diameter + 0.6, "guide-clearance")
+                  + lower_screws + lower_dowels + lower_seats,
+         "counterbores": lower_backing_cbs, "threads": [], "pockets": [], "openings": lower_profile_openings},
         {"id": die_plate["id"], "name": die_plate["name"], "role": die_plate["role"],
          "thicknessMm": die_plate["thicknessMm"], "z0Mm": die_plate["z0Mm"], "z1Mm": die_plate["z1Mm"],
          "wMm": die_plate["wMm"], "lMm": die_plate["lMm"], "materialId": die_plate["materialId"],
@@ -912,7 +936,8 @@ def build_machining_plan(design, analysis, options, warnings):
             "innerDiameterMm": spring_inner,
             "z0Mm": stripper["z1Mm"],
             "z1Mm": retainer["z0Mm"],
-            "freeLengthMm": round_number(layout["springGapMm"] / 0.82, 2),
+            "freeLengthMm": spring_free,
+            "wireDiaMm": spring_wire,
             "compressedLengthMm": layout["springGapMm"],
         })
     strip_stages = strip_info.get("stages") if isinstance(strip_info.get("stages"), list) else []
@@ -972,6 +997,7 @@ def build_machining_plan(design, analysis, options, warnings):
             "bushings": [{"xMm": round_number(point[0], 3), "yMm": round_number(point[1], 3),
                           "outerDiameterMm": bushing_outer,
                           "innerDiameterMm": guide_diameter,
+                          "flangeHeightMm": flange_height, "flangeDiameterMm": flange_diameter,
                           "z0Mm": round_number(upper["z0Mm"], 3),
                           "z1Mm": round_number(upper["z1Mm"], 3)} for point in guide_positions],
         },
@@ -988,8 +1014,8 @@ def build_machining_plan(design, analysis, options, warnings):
                 "z0Mm": round_number(lower["z0Mm"], 3),
                 "threadPlateId": die_plate["id"],
                 "threadInsert": point in die_threads,
-                "throughPlateIds": [lower["id"]],
-                "lengthMm": round_number(lower["thicknessMm"] + 18.0, 2),
+                "throughPlateIds": [lower["id"], lower_backing["id"]],
+                "lengthMm": round_number(lower["thicknessMm"] + lower_backing["thicknessMm"] + 18.0, 2),
             } for index, point in enumerate(positions["screws"])],
             "upperScrews": [{
                 "id": "screw-upper-" + str(index + 1),
@@ -1027,10 +1053,11 @@ def build_machining_plan(design, analysis, options, warnings):
                 "xMm": round_number(point[0], 3),
                 "yMm": round_number(point[1], 3),
                 "diameterMm": bolt_diameter,
+                "shoulderDiameterMm": bolt_shoulder, "engagementMm": engagement, "releaseMm": release,
                 "headDiameterMm": bolt_head_diameter,
                 "headDepthMm": bolt_head_depth,
                 "z1Mm": round_number(upper["z1Mm"], 3),
-                "z0Mm": round_number(stripper["z1Mm"] - 16.0, 3),
+                "z0Mm": round_number(stripper["z1Mm"] - engagement, 3),
                 "threadPlateId": stripper["id"],
             } for index, point in enumerate(positions["stripperBolts"])],
         },
@@ -1235,6 +1262,7 @@ def build_plate_solids(cq, plan, warnings):
                                    pocket_cutters, opening_cutters], warnings, plate["name"])
         components.append({
             "id": "plate-" + plate["id"],
+            "role": plate["role"],
             "name": plate["name"],
             "category": CATEGORY_BY_ROLE.get(plate["role"], "plate"),
             "color": PART_ROLE_COLORS.get(plate["role"], PART_COLORS.get("plate", "#7f8c9b")),
@@ -1405,7 +1433,8 @@ def build_standard_components(cq, plan, warnings):
                 "guide-bushing", PART_COLORS.get("guide", "#9aa6b2"),
                 finite_number(bushing.get("xMm")), finite_number(bushing.get("yMm")),
                 finite_number(bushing.get("z0Mm")), finite_number(bushing.get("z1Mm")),
-                fit="H7/r6", data_quality="library", flip_x=True, overrides={"boreMm": model_bore})
+                fit="H7/r6", data_quality="library", flip_x=True,
+                overrides={"boreMm": model_bore, "flangeHeightMm": bushing["flangeHeightMm"]})
         if component is None:
             if detail_lib is not None:
                 warnings.append("导套标准件库回退简化几何：" + str(error))
@@ -1512,16 +1541,17 @@ def build_standard_components(cq, plan, warnings):
         z_bottom = finite_number(bolt.get("z0Mm"))
         center_x = finite_number(bolt.get("xMm"))
         center_y = finite_number(bolt.get("yMm"))
-        head = solid_cylinder(cq, center_x, center_y, z_top - head_depth, z_top, head_diameter / 2.0)
-        shaft = solid_cylinder(cq, center_x, center_y, z_bottom, z_top - head_depth, diameter / 2.0)
-        try:
-            solid = head.fuse(shaft)
-        except Exception:
-            solid = shaft
-        component = fallback(str(bolt.get("id") or ("stripper-bolt-" + str(index + 1))),
-                             "卸料螺钉 M" + str(round_number(diameter, 1)),
-                             "stripper-bolt", "fastener", PART_COLORS.get("fastener", "#7d8794"), solid,
-                             {"xMm": 0.0, "yMm": 0.0, "zMm": 20.0})
+        shoulder = bolt["shoulderDiameterMm"]
+        thread_top = z_bottom + bolt["engagementMm"]
+        component, error = detail_lib.standard_component(
+            cq, "stripper-bolt", {"diameterMm": diameter}, bolt["id"], "卸料螺钉 M" + str(int(diameter)),
+            "stripper-bolt", PART_COLORS["fastener"], center_x, center_y, z_bottom, z_top,
+            fit="6H/6g", data_quality="parametric",
+            overrides={"shoulderLengthMm": z_top - head_depth - thread_top,
+                       "shoulderDiaMm": shoulder, "headDiaMm": head_diameter, "headHeightMm": head_depth,
+                       "spec": f"M{diameter:g} × {z_top - z_bottom:g}，肩径 Φ{shoulder:g}（配作）"})
+        if component is None:
+            raise AssemblyError("无法生成带肩卸料螺钉：" + str(error))
         components.append(component)
     return components
 
@@ -1647,7 +1677,7 @@ def shape_volume(shape):
 def shape_bbox(shape):
     try:
         box = Bnd_Box()
-        BRepBndLib.Add_s(shape.wrapped, box)
+        BRepBndLib.AddOptimal_s(shape.wrapped, box, False, False)
         bounds = box.Get()
         return {
             "xMin": float(bounds[0]), "yMin": float(bounds[1]), "zMin": float(bounds[2]),
@@ -1687,6 +1717,27 @@ def preview_priority_of(component):
     return rank.get(category, 8)
 
 
+def preview_motion_group(component):
+    """
+    分组只来自装配定义。未建顶出驱动，顶件和产品维持闭模参考位置
+    """
+    key = component["id"]
+    role = component.get("role")
+    if role in ("stripper", "blank-holder", "stripper-bolt"):
+        return "stripper"
+    if role == "spring":
+        return "spring"
+    if role in ("upper-shoe", "upper-backing", "backing-plate", "punch-holder", "punch-retainer", "guide-bushing"):
+        return "upper"
+    if key in ("punch-blank", "punch-draw") or key.startswith(("screw-upper-", "dowel-upper-")):
+        return "upper"
+    if (role in ("lower-shoe", "lower-backing", "die-plate", "guide-post", "ejector", "ejector-pin")
+            or key in ("die-insert", "strip-1", "product-ghost")
+            or key.startswith(("screw-lower-", "dowel-lower-")) or component.get("punchKind") in ("hole", "profile")):
+        return "fixed"
+    return ""
+
+
 def build_preview_records(components, max_parts, max_triangles, warnings):
     ordered = sorted(components, key=lambda item: preview_priority_of(item))
     selected = ordered[:max(1, max_parts)]
@@ -1702,7 +1753,7 @@ def build_preview_records(components, max_parts, max_triangles, warnings):
         total = 0
         for component in selected:
             try:
-                points, indices = tessellate_shape(component["shape"], tolerance, angular)
+                points, indices = tessellate_shape(component.get("projectionShape", component["shape"]), tolerance, angular)
             except Exception as exc:
                 warnings.append("零件 " + component["name"] + " 三角化失败：" + str(exc)[:120])
                 continue
@@ -1713,6 +1764,8 @@ def build_preview_records(components, max_parts, max_triangles, warnings):
             records.append({
                 "id": component["id"],
                 "name": component["name"],
+                "role": component.get("role") or ("punch" if component["category"] == "punch" else ""),
+                "motionGroup": preview_motion_group(component),
                 "category": component["category"],
                 "color": component["color"],
                 "visible": bool(component.get("visible", True)),
@@ -1771,6 +1824,7 @@ def export_parts_and_manifest(cq, components, parts_dir, warnings):
             warnings.append("零件 " + component["name"] + " 的逐件 STEP 为空，已跳过文件登记")
         bbox = shape_bbox(component["shape"])
         manifest_parts.append({
+            **projection_record(cq, component, parts_dir, file_name, warnings),
             "id": component["id"],
             "name": component["name"],
             "category": component["category"],
@@ -1950,7 +2004,7 @@ def build_hlr_isometric_svg(cq, components, name, layout, path, warnings, timing
     started = time.time()
     wrote = False
     try:
-        shapes = [component["shape"] for component in components if component.get("shape") is not None]
+        shapes = [component.get("projectionShape", component["shape"]) for component in components if component.get("shape") is not None]
         if not shapes:
             raise AssemblyError("没有实体可用于 HLR 投影")
         compound = cq.Compound.makeCompound(shapes) if len(shapes) > 1 else shapes[0]
@@ -2281,11 +2335,12 @@ def build_interference_pairs(plan, layout, design):
         })
 
     # 只有真正贴合的两块板才算接触；卸料板与凹模板之间是材料间隙、与固定板之间是弹簧空间
-    add("plate-lower-shoe", "plate-die-plate", "contact", 0.12, "模板贴合面")
+    add("plate-lower-shoe", "plate-lower-backing", "contact", 0.12, "下垫板贴合面")
+    add("plate-lower-backing", "plate-die-plate", "contact", 0.12, "模板贴合面")
     add("plate-punch-retainer", "plate-backing-plate", "contact", 0.12, "模板贴合面")
     add("plate-backing-plate", "plate-upper-shoe", "contact", 0.12, "模板贴合面")
     add("die-insert", "plate-die-plate", "contact", 0.12, "镶块与凹模板框配合 H7/m6")
-    add("die-insert", "plate-lower-shoe", "contact", 0.12, "镶块底面贴合下模座")
+    add("die-insert", "plate-lower-backing", "contact", 0.12, "镶块底面贴合下垫板")
     for punch in plan.get("punches") or []:
         punch_id = str(punch.get("id"))
         if punch.get("kind") == "blank":
@@ -2294,21 +2349,23 @@ def build_interference_pairs(plan, layout, design):
             add(punch_id, "die-insert", "clear", plan["cuttingEdges"]["clearancePerSideMm"], "落料凸模与凹模刃口单边间隙")
             add(punch_id, "plate-backing-plate", "contact", 0.12, "凸模端面顶住垫板")
         else:
-            add(punch_id, "plate-lower-shoe", "contact", 0.05, "下模座安装孔与冲孔凸模")
+            add(punch_id, "plate-lower-shoe", "contact", 0.05, "下模座支承冲孔凸模底面")
+            add(punch_id, "plate-lower-backing", "contact", 0.05, "下垫板安装孔与冲孔凸模")
             add(punch_id, "die-insert", "clear", None, "冲孔凸模位于落料口内")
             add(punch_id, "punch-blank", "clear", plan["cuttingEdges"]["clearancePerSideMm"],
                 "冲孔凸模与凸凹模内刃口单边间隙")
     for index, post in enumerate((plan.get("guides") or {}).get("posts") or []):
         post_id = "guide-post-" + str(index + 1)
         add(post_id, "plate-lower-shoe", "contact", 0.08, "导柱压入下模座（H7/r6）")
+        add(post_id, "plate-lower-backing", "guided", 0.4, "导柱穿过下垫板过孔")
         add(post_id, "plate-die-plate", "guided", 0.4, "导柱穿过凹模板过孔，单边约 0.3 mm")
         add(post_id, "plate-stripper", "guided", 0.4, "导柱与卸料板导向孔单边约 0.3 mm")
         add(post_id, "plate-punch-retainer", "guided", 0.4, "导柱与固定板过孔单边约 0.3 mm")
         add(post_id, "plate-backing-plate", "guided", 0.4, "导柱与垫板过孔单边约 0.3 mm")
         add(post_id, "plate-upper-shoe", "clear", 0.5, "导柱穿过导套，不与上模座接触")
-        add(post_id, "guide-bushing-" + str(index + 1), "guided", 0.2, "导柱与导套内孔单边约 0.12 mm")
+        add(post_id, "guide-bushing-" + str(index + 1), "guided", 0.2, "导柱与导套内孔按 H7/g6 配合")
     for index in range(len((plan.get("guides") or {}).get("bushings") or [])):
-        add("guide-bushing-" + str(index + 1), "plate-upper-shoe", "contact", 0.08, "导套压入上模座（H7/m6）")
+        add("guide-bushing-" + str(index + 1), "plate-upper-shoe", "contact", 0.08, "导套压入上模座（H7/r6）")
     for index, spring in enumerate(plan.get("springs") or []):
         spring_id = "spring-" + str(index + 1)
         add(spring_id, "plate-stripper", "contact", 0.12, "弹簧端面贴合卸料板")
@@ -2318,6 +2375,7 @@ def build_interference_pairs(plan, layout, design):
     for index, screw in enumerate((fasteners.get("screws") or [])[:samples]):
         screw_id = str(screw.get("id"))
         add(screw_id, "plate-lower-shoe", "contact", 0.12, "螺钉头落在下模座沉孔底")
+        add(screw_id, "plate-lower-backing", "clear", 0.5, "下垫板过孔")
         if screw.get("threadInsert"):
             add(screw_id, "die-insert", "fastener", 0.15, "螺钉与镶块螺纹连接（攻丝孔 Φ10）")
         else:
@@ -2330,14 +2388,16 @@ def build_interference_pairs(plan, layout, design):
     for dowel in (fasteners.get("dowels") or [])[:samples]:
         dowel_id = str(dowel.get("id"))
         add(dowel_id, "plate-lower-shoe", "contact", 0.08, "圆柱销压入下模座销孔（H7/m6）")
+        add(dowel_id, "plate-lower-backing", "contact", 0.08, "下垫板销孔")
         add(dowel_id, "plate-die-plate", "contact", 0.08, "圆柱销压入凹模板销孔（H7/m6）")
     for dowel in (fasteners.get("upperDowels") or [])[:samples]:
         dowel_id = str(dowel.get("id"))
         add(dowel_id, "plate-upper-shoe", "contact", 0.08, "圆柱销压入上模座销孔（H7/m6）")
         add(dowel_id, "plate-backing-plate", "contact", 0.08, "圆柱销压入垫板销孔（H7/m6）")
-    for bolt in (fasteners.get("stripperBolts") or [])[:samples]:
+    for index, bolt in enumerate(fasteners.get("stripperBolts") or []):
         bolt_id = str(bolt.get("id"))
-        add(bolt_id, "plate-upper-shoe", "contact", 0.12, "卸料螺钉头落在上模座沉孔底")
+        add(bolt_id, "plate-upper-shoe", "clear", None, "闭模时卸料螺钉头与沉孔底保留卸料行程")
+        add(bolt_id, "spring-" + str(index + 1), "clear", None, "弹簧内孔避开螺钉肩部")
         add(bolt_id, "plate-backing-plate", "guided", 0.5, "卸料螺钉与垫板过孔单边 0.5 mm")
         add(bolt_id, "plate-punch-retainer", "guided", 0.5, "卸料螺钉与固定板过孔单边 0.5 mm")
         add(bolt_id, "plate-stripper", "fastener", 0.15, "卸料螺钉与卸料板螺纹连接")
@@ -2477,7 +2537,6 @@ def run_machining_assembly(request):
     timings["planMs"] = round_number(plan.get("timings", {}).get("planMs", 0.0), 0)
     plan_path = os.path.join(out_dir, "machining-plan.json")
     plan["warnings"] = list(dict.fromkeys(list(plan.get("warnings") or []) + warnings))
-    write_json(plan_path, plan)
     for warning in plan.get("warnings") or []:
         text = str(warning or "").strip()
         if text and text not in warnings:
@@ -2488,6 +2547,9 @@ def run_machining_assembly(request):
         raise AssemblyError("加工级装配没有生成任何实体")
     pairs = build_interference_pairs(plan, plan["layout"], design)
     interference = check_interference(cq, components, pairs, warnings)
+    plan["motion"] = inspect_motion(plan, design, components, warnings)
+    plan["marking"] = mark_components(cq, components, warnings)
+    write_json(plan_path, plan)
     parts_dir = os.path.join(out_dir, "parts")
     manifest, part_files = export_parts_and_manifest(cq, components, parts_dir, warnings)
     manifest_path = os.path.join(out_dir, "parts-manifest.json")
@@ -2547,6 +2609,8 @@ def run_machining_assembly(request):
     files["isometricSvg"] = build_hlr_isometric_svg(cq, components, name, plan["layout"], svg_path, warnings, timings)
     timings["totalMs"] = round_number((time.time() - started) * 1000.0, 0)
     report = build_machining_report(plan, components, interference, timings, warnings)
+    report["motion"] = plan["motion"]
+    report["marking"] = plan["marking"]
     report["stepVerification"] = step_check
     if step_check and step_check.get("valid"):
         from solid_check import steel_equivalent_mass
@@ -2563,7 +2627,7 @@ def run_machining_assembly(request):
         "detail": "machining",
         "files": files,
         "warnings": warnings,
-        "degraded": (not step_check["valid"] or bool(interference.get("unexpected")) or bool(interference.get("needsReview")) or
+        "degraded": (plan["motion"]["status"] == "fail" or not step_check["valid"] or bool(interference.get("unexpected")) or bool(interference.get("needsReview")) or
                      bool(step_check.get("multiSolidComponents"))),
         "partCount": len(components),
         "previewTriangles": preview_triangles,
@@ -2632,6 +2696,7 @@ def build_schematic_components(cq, design, analysis, warnings):
         solid = solid_box(cq, 0.0, 0.0, plate["z0Mm"], plate["z1Mm"], plate["wMm"], plate["lMm"])
         components.append({
             "id": "plate-" + plate["id"],
+            "role": plate["role"],
             "name": plate["name"],
             "category": "plate",
             "color": PART_ROLE_COLORS.get(plate.get("role"), PART_COLORS.get("plate", "#7f8c9b")),
@@ -2771,6 +2836,7 @@ def run_schematic_assembly(request):
     timings = {"hlrMs": 0.0}
     started = time.time()
     components, layout = build_schematic_components(cq, design, request.get("analysis"), warnings)
+    marking = mark_components(cq, components, warnings)
     shapes = [component["shape"] for component in components if component.get("shape") is not None]
     if not shapes:
         raise AssemblyError("示意装配没有生成任何实体，请检查设计方案")
@@ -2795,7 +2861,7 @@ def run_schematic_assembly(request):
     part_records = []
     for component in components:
         try:
-            points, indices = tessellate_shape(component["shape"], 1.2, 0.8)
+            points, indices = tessellate_shape(component.get("projectionShape", component["shape"]), 1.2, 0.8)
         except Exception:
             continue
         if len(indices) < 3:
@@ -2818,6 +2884,7 @@ def run_schematic_assembly(request):
     return {
         "ok": True,
         "detail": "schematic",
+        "marking": marking,
         "files": files,
         "warnings": warnings,
         "degraded": False,
@@ -2839,11 +2906,8 @@ def run_assembly(request):
     analysis = request.get("analysis") if isinstance(request.get("analysis"), dict) else {}
     product = analysis.get("product") if isinstance(analysis.get("product"), dict) else {}
     if str(product.get("processType") or "") == "deep-draw" and detail in ("machining", "forming", "schematic"):
-        try:
-            import hmold_forming_assembly
-            return hmold_forming_assembly.run_forming_assembly(request)
-        except ImportError:
-            pass
+        import hmold_forming_assembly
+        return hmold_forming_assembly.run_forming_assembly(request)
     if detail == "machining":
         return run_machining_assembly(request)
     return run_schematic_assembly(request)

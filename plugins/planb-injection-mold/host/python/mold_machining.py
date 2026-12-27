@@ -17,6 +17,8 @@ import re
 import sys
 from pathlib import Path
 
+from mold_motion import angle_pin_plan as angle_pin_plan_for_slider, driven_distance, swept_clearance
+
 DRAWING_DIR = Path(__file__).resolve().parents[3] / "planb-cadquery" / "host" / "drawing"
 if (DRAWING_DIR / "engineering_fits.py").is_file():
     sys.path.insert(0, str(DRAWING_DIR))
@@ -1210,6 +1212,20 @@ def build_springs(design, layout, return_pins, warnings):
     solid_length = first_geometry_number(geometry, ("solidLengthMm",))
     if solid_length is None:
         solid_length = round_n(wire_dia * (coils + 1.5), 2)
+    # 方铁高度是机构空间上限。斜顶随推板前进，不能把压并后的空间算作有效行程。
+    lifter_stroke = max((finite(item.get("strokeMm")) for item in design.get("sliders", [])
+                         if item.get("kind") == "lifter"), default=0)
+    if (design.get("parting") or {}).get("rim"):
+        # 弹簧在两座面间安装，顶出须至少越过整段凸台，另需脱件余量。
+        compressed = min(gap, free_length)
+        lifter_stroke = max(lifter_stroke, finite(design["parting"].get("bossHeightMm")))
+        if gap >= free_length:
+            warnings.append("复位弹簧自由长度不大于座间距，无法保证预压，须重选后开模")
+    residual = round_n(min(gap, compressed) - solid_length, 2)
+    blocked = residual <= lifter_stroke
+    if blocked:
+        warnings.append("复位弹簧压并前最多可再压缩 %g mm，未覆盖目标顶出 %g mm，须重选弹簧与安装深度，禁止按当前方案开模" %
+                        (max(0, residual), lifter_stroke))
     standard = part_standard(design, ("弹簧", "复位弹簧"), "GB/T 2089-2009")
     source_note = part_source(design, ("弹簧", "复位弹簧"), STANDARD_REFERENCE_NOTE)
     data_quality = source_text(ejector_data, ("dataQuality",), "reference")
@@ -1227,7 +1243,10 @@ def build_springs(design, layout, return_pins, warnings):
             "xMm": pin["xMm"],
             "yMm": pin["yMm"],
             "libraryOuterDiaMm": library_outer,
-            "selectionRequired": library_outer != outer_dia,
+            "selectionRequired": library_outer != outer_dia or blocked,
+            "travelToSolidMm": residual,
+            "travelInsufficient": blocked,
+            "requiredTravelMm": lifter_stroke,
             "outerDiaMm": round_n(outer_dia, 2),
             "wireDiaMm": round_n(wire_dia, 2),
             "freeLengthMm": round_n(free_length, 2),
@@ -1373,6 +1392,12 @@ def build_gating(design, layout, warnings):
     runner = gating.get("runner") if isinstance(gating.get("runner"), dict) else {}
     is_hot_runner = text_of(gating.get("type"), "") == "hot-runner"
     sprue = build_sprue(design, layout, warnings)
+    if gating.get("type") == "direct":
+        outlet = gate["widthMm"]
+        return {"type": "direct", "runnerRadiusMm": 0, "runnerSegments": [], "runnerLengthMm": 0,
+                "gates": [{"cavityLabel": cavity_instances(design)[0]["label"], "type": "direct",
+                           "xMm": 0, "yMm": 0, "zMm": product["heightMm"],
+                           "widthMm": outlet, "depthMm": outlet, "landMm": 0, "direction": [0, 0]}]}
     if is_hot_runner:
         # 热流道没有冷流道凝料，浇口由热喷嘴直接对位型腔中心；模板只需喷嘴孔与分流板沉台。
         # 浇口坐标与热喷嘴 x/y 同为模具全局坐标（实例排位中心），供同轴校核按 insertId/cavityLabel 匹配
@@ -1589,7 +1614,7 @@ def allowed_segments(row_y, half_width, z_value, radius, obstacles):
 
 
 def build_cooling(design, layout, inserts, guide_pins, guide_bushings, return_pins, ejector_pins, screws,
-                  sprue_bushing, warnings, dowel_pins=None):
+                  sprue_bushing, warnings, dowel_pins=None, lifters=None):
     cooling = design.get("cooling") if isinstance(design.get("cooling"), dict) else {}
     circuits_source = cooling.get("circuits") if isinstance(cooling.get("circuits"), list) else []
     cavity_plate = find_plate(layout, role="cavity")
@@ -1614,6 +1639,14 @@ def build_cooling(design, layout, inserts, guide_pins, guide_bushings, return_pi
         insert_by_kind[insert["kind"]] = insert
     obstacles = collect_cooling_obstacles(layout, guide_pins, guide_bushings, return_pins, ejector_pins,
                                           screws, sprue_bushing, dowel_pins=dowel_pins)
+    for lifter in lifters or []:
+        body = lifter["body"]
+        center = body["center"]
+        obstacles[core_plate["id"]].append({
+            "xMm": center["xMm"], "yMm": center["yMm"],
+            "radiusMm": math.hypot(body["xMm"], body["yMm"]) / 2 + 3.0,
+            "zMinMm": core_plate["zBottomMm"], "zMaxMm": body["headTopZmm"],
+        })
     half_width = layout["widthMm"] / 2.0
     circuits = []
     for circuit_index, item in enumerate(circuits_source):
@@ -1923,10 +1956,15 @@ def mechanism_obstacles(plan, layout, exclude_ids):
         obstacles.append({"id": "ejector-" + text_of(pin.get("id")), "xMm": finite(pin.get("xMm")),
                           "yMm": finite(pin.get("yMm")), "radiusMm": finite(pin.get("diaMm"), 4.0) / 2.0,
                           "zMinMm": -10000.0, "zMaxMm": -1.0})
+    support = find_plate(layout, role="support") or {}
+    ejector = find_plate(layout, contains="ejector-plate") or {}
     for spring in plan.get("springs", []):
         obstacles.append({"id": "spring-" + text_of(spring.get("id")), "xMm": finite(spring.get("xMm")),
                           "yMm": finite(spring.get("yMm")), "radiusMm": finite(spring.get("outerDiaMm"), 25.0) / 2.0,
-                          "zMinMm": -10000.0, "zMaxMm": -1.0})
+                          "zMinMm": ejector.get("zTopMm", -10000), "zMaxMm": support.get("zBottomMm", -1)})
+    for pin in plan.get("dowelPins", []):
+        obstacles.append({"id": pin["id"], "xMm": pin["xMm"], "yMm": pin["yMm"],
+                          "radiusMm": pin["diaMm"] / 2, "zMinMm": pin["zBottomMm"], "zMaxMm": pin["zTopMm"]})
     excluded = set(exclude_ids or [])
     return [item for item in obstacles if item["id"] not in excluded]
 
@@ -2119,10 +2157,8 @@ def build_sliders(design, layout, inserts, context, warnings):
     half_length = layout["lengthMm"] / 2.0
     product = design.get("product") if isinstance(design.get("product"), dict) else {}
     edge_mm = 6.0
-    top_z = top_clamp["zTopMm"]
     sliders = []
-    obstacles = mechanism_obstacles(context, layout, [])
-    for index, item in enumerate(source[:4]):
+    for index, item in enumerate(source):
         direction = text_of(item.get("direction"), "+Y")
         axis, sign, which = mechanism_axis(direction)
         undercut = item.get("undercut") if isinstance(item.get("undercut"), dict) else {}
@@ -2131,8 +2167,6 @@ def build_sliders(design, layout, inserts, context, warnings):
         angle = clamp(finite(item.get("angleDeg"), 15.0), 12.0, 20.0)
         center_source = undercut.get("centerMm") if isinstance(undercut.get("centerMm"), dict) else None
         body_size = item.get("size") if isinstance(item.get("size"), dict) else {}
-        body_z = clamp(finite(body_size.get("zMm"), 40.0), 16.0,
-                       max(18.0, min(80.0, core_plate["thicknessMm"] - 4.0)))
         # 滑块体沿抽芯方向留足厚度（行程 + 斜导柱孔 + 镶件安装），避免斜导柱孔切到镶件结合面
         body_x = clamp(max(finite(body_size.get("xMm"), 0.0), stroke + 70.0 if which == "X" else size_mm + 60.0),
                        40.0, max(40.0, layout["widthMm"] * 0.42))
@@ -2143,6 +2177,12 @@ def build_sliders(design, layout, inserts, context, warnings):
         # 倒扣在分型面以上时滑块装在 A 板（型腔侧），以下时装在 B 板（型芯侧）
         cavity_side = undercut_z > 0.0
         slot_plate = cavity_plate if cavity_side else core_plate
+        max_height = min(100.0, (slot_plate["thicknessMm"] - 5.0) / 1.35, slot_plate["thicknessMm"] - 15)
+        if max_height < 16:
+            raise PlanError("模板厚度不足以布置滑块、滑座及背衬，请加厚模板")
+        # 预留孔口倒角与斜导柱导入锥退出空间。
+        body_z = round_n(clamp(max(finite(body_size.get("zMm"), 40.0),
+                                   stroke / math.tan(math.radians(angle)) + 8), 16.0, max_height), 2)
         extent_key = "xMm" if which == "X" else "yMm"
         half_span = half_width if which == "X" else half_length
         insert_limit = max((finite(i.get("flange", {}).get(extent_key)) / 2 for i in inserts), default=0)
@@ -2154,6 +2194,19 @@ def build_sliders(design, layout, inserts, context, warnings):
             body_x = min(body_x, available)
         else:
             body_y = min(body_y, available)
+        # 回针侧必须在耐磨板外保留实体隔墙，不能只核对滑块中心。
+        if not cavity_side:
+            transverse = "yMm" if which == "X" else "xMm"
+            for pin in context.get("returnPins", []):
+                along = sign * pin[extent_key]
+                if along + pin["diaMm"] / 2 < half_span - edge_mm - (body_x if which == "X" else body_y):
+                    continue
+                span = 2 * (abs(pin[transverse] - lateral) - pin["diaMm"] / 2 - 8.1)
+                if span >= max(48, size_mm + 20):
+                    if which == "X":
+                        body_y = min(body_y, round_n(span, 2))
+                    else:
+                        body_x = min(body_x, round_n(span, 2))
         seat_sign = 1.0 if cavity_side else -1.0
         body_center_z = round_n(seat_sign * (body_z / 2.0 + 0.8), 2)
         if which == "X":
@@ -2202,61 +2255,20 @@ def build_sliders(design, layout, inserts, context, warnings):
         pin_dia = clamp(finite(angle_pin.get("diaMm"), 16.0), 10.0, 30.0)
         head_dia = clamp(finite(angle_pin.get("headDiaMm"), pin_dia * 1.6), pin_dia + 4.0, pin_dia * 2.0)
         head_thickness = clamp(finite(angle_pin.get("headThicknessMm"), 8.0), 5.0, 14.0)
-        fixed_plate_z_bottom = top_clamp["zBottomMm"]
-        template_dz = top_clamp["zTopMm"] - top_clamp["zBottomMm"]
-        pin_bottom_z = round_n(body_center_z + (1.0 if cavity_side else 1.0) * body_z / 2.0
-                               - min(8.0, body_z * 0.25), 2)
-        template_exit_z = top_clamp["zBottomMm"]
-        max_horizontal = half_span - head_dia / 2 - 3
-        base_lateral = body_center_x if which == "X" else body_center_y
-        tan_angle = math.tan(math.radians(angle))
-        # 先保证斜导柱底部落在滑块内，再校验固定端能否留在座板上。
-        reach = top_z - pin_bottom_z
-        required = abs(inner_face) + pin_dia / 2 + 1
-        max_angle = math.degrees(math.atan((max_horizontal - required) / max(1.0, reach)))
-        if max_angle < 12:
-            raise PlanError("斜导柱无法同时满足头部边距与滑块啮合深度，请调整模架或抽芯机构")
-        angle = min(angle, math.floor(max_angle * 10) / 10)
-        tan_angle = math.tan(math.radians(angle))
-        exit_lateral = sign * max(abs(base_lateral), required + tan_angle * (template_exit_z - pin_bottom_z))
-        entry_lateral = exit_lateral + sign * tan_angle * template_dz
-        if abs(entry_lateral) > max_horizontal:
-            allowed_tan = max(0.05, (max_horizontal - abs(exit_lateral)) / max(1.0, template_dz))
-            angle = max(12.0, min(angle, math.degrees(math.atan(allowed_tan))))
-            tan_angle = math.tan(math.radians(angle))
-            entry_lateral = exit_lateral + sign * tan_angle * template_dz
-        entry_z = top_clamp["zTopMm"]
-        exit_z = template_exit_z
-        pin_bottom_lateral = exit_lateral - sign * tan_angle * (exit_z - pin_bottom_z)
-        # 导柱物理总长覆盖面板顶面到滑块体内插入端；模板孔径按面板厚度与 A 板孔分段
-        total_length = round_n((entry_z - pin_bottom_z) / max(0.2, math.cos(math.radians(angle))), 2)
-        if which == "X":
-            entry = {"entryX": round_n(entry_lateral, 2), "entryY": round_n(body_center_y, 2)}
-            exit_point = {"exitX": round_n(exit_lateral, 2), "exitY": round_n(body_center_y, 2)}
-        else:
-            entry = {"entryX": round_n(body_center_x, 2), "entryY": round_n(entry_lateral, 2)}
-            exit_point = {"exitX": round_n(body_center_x, 2), "exitY": round_n(exit_lateral, 2)}
-        angle_pin_plan = {
-            "diaMm": round_n(pin_dia, 2),
-            "angleDeg": round_n(angle, 2),
-            "lengthMm": total_length,
-            "totalLengthMm": total_length,
-            "headDiaMm": round_n(head_dia, 2),
-            "headThicknessMm": round_n(head_thickness, 2),
-            "plateId": top_clamp["id"],
-            "holePlateIds": [top_clamp["id"], cavity_plate["id"]],
-            "slotPlateId": slot_plate["id"],
-            "side": "cavity" if cavity_side else "core",
-            **entry,
-            **exit_point,
-            "zTopMm": round_n(entry_z, 2),
-            "zBottomMm": round_n(exit_z, 2),
-            "pinBottomZmm": pin_bottom_z,
-            "headTopZmm": round_n(entry_z + head_thickness, 2),
-            "sliderBoreDiaMm": round_n(pin_dia + HOLE_CLEARANCE_MM + 0.1, 2),
-            "templateHoleDiaMm": round_n(pin_dia + 0.5, 2),
-            "entryInPlate": bool(abs(entry_lateral) <= max_horizontal),
-        }
+        sizes = {"xMm": round_n(body_x, 2), "yMm": round_n(body_y, 2), "zMm": body_z}
+        try:
+            angle_pin_plan = angle_pin_plan_for_slider(
+                core_plate if cavity_side else top_clamp,
+                [core_plate] if cavity_side else [top_clamp, cavity_plate],
+                axis, sizes, center, stroke, angle,
+                {"diaMm": pin_dia, "headDiaMm": head_dia, "headThicknessMm": head_thickness,
+                 "slotPlateId": slot_plate["id"]},
+                HOLE_CLEARANCE_MM + 0.1, insert_limit)
+        except ValueError as exc:
+            raise PlanError(str(exc)) from exc
+        if angle_pin_plan["driveInsufficient"]:
+            warnings.append("%s 斜导柱仅能驱动 %g mm，低于计划 %g mm，请加厚滑块或改用独立驱动，禁止按当前方案开模" %
+                            (item.get("id"), angle_pin_plan["driveStrokeMm"], stroke))
         # 耐磨板/滑座/限位块：两块耐磨板分列滑块两侧，滑座在滑块下方，限位块在抽芯方向外侧
         wear_plates = []
         for wear_index in range(2):
@@ -2282,9 +2294,9 @@ def build_sliders(design, layout, inserts, context, warnings):
         seat = {
             "xMm": round_n(body_x * 0.9, 2),
             "yMm": round_n(body_y * 0.9, 2),
-            "zMm": round_n(clamp(body_z * 0.35, 10.0, 30.0), 2),
+            "zMm": round_n(clamp(body_z * 0.25, 10.0, 30.0), 2),
             "center": {"xMm": round_n(body_center_x, 2), "yMm": round_n(body_center_y, 2),
-                       "zMm": round_n(body_center_z + seat_sign * (body_z / 2.0 + clamp(body_z * 0.35, 10.0, 30.0) / 2.0), 2)},
+                       "zMm": round_n(body_center_z + seat_sign * (body_z / 2.0 + clamp(body_z * 0.25, 10.0, 30.0) / 2.0), 3)},
             "standard": "厂标（参考）",
             "source": STANDARD_REFERENCE_NOTE,
         }
@@ -2304,6 +2316,12 @@ def build_sliders(design, layout, inserts, context, warnings):
             "standard": "厂标（参考）",
             "source": STANDARD_REFERENCE_NOTE,
         }
+        # 延长滑座托住限位块，端面与滑块在行程末端接触。
+        stop_block["zMm"] = round_n(body_z * 0.6)
+        stop_block["center"]["zMm"] = round_n(body_center_z + seat_sign * (body_z - stop_block["zMm"]) / 2, 3)
+        extension = stroke + stop_block[extent_key]
+        seat[extent_key] = round_n(sizes[extent_key] + extension)
+        seat["center"][extent_key] = round_n(center[extent_key] + sign * extension / 2)
         slot = {
             "plateId": slot_plate["id"],
             "body": {
@@ -2312,20 +2330,14 @@ def build_sliders(design, layout, inserts, context, warnings):
                 "zMm": round_n(body_z + 0.02, 2),
             },
         }
-        # 运动最小间隙：滑块移动件对非导向障碍（回针/导柱/螺钉/顶进件）的净距，
-        # 自身模板槽、斜导柱导向孔与合模状态成型接触属于设计配合，不计入
-        clearance_obstacles = mechanism_obstacles({"returnPins": context.get("returnPins", []),
-                                                  "guidePins": context.get("guidePins", []),
-                                                  "screws": context.get("screws", [])}, layout, [])
-        clearance, pair = mechanism_clearance(body_center_x, body_center_y,
-                                              body_center_z - body_z / 2.0, body_center_z + body_z / 2.0,
-                                              clearance_obstacles)
-        samples = mechanism_motion_samples(center, direction, stroke, angle, "slider")
-        min_clearance = clearance
-        status = "clear" if min_clearance >= 0.5 else ("warn" if min_clearance >= 0.2 else "block")
-        if status != "clear":
-            warnings.append("滑块 " + text_of(item.get("id")) + " 运动净距 " + str(min_clearance)
-                            + " mm（" + pair + "）偏小，需调整滑块位置或让位")
+        samples = []
+        opening = angle_pin_plan["openingMm"]
+        for t in (0, angle_pin_plan["deadTravelMm"], opening / 4, opening / 2, opening * 0.75,
+                  angle_pin_plan["shoulderOpeningMm"], opening, angle_pin_plan["releaseMm"]):
+            distance = driven_distance(angle_pin_plan, t)
+            samples.append({"t": round_n(t / angle_pin_plan["releaseMm"], 5), "openingMm": round_n(t, 5),
+                            "xMm": round_n(center["xMm"] + axis[0] * distance, 5),
+                            "yMm": round_n(center["yMm"] + axis[1] * distance, 5), "zMm": center["zMm"]})
         sliders.append({
             "id": text_of(item.get("id"), "SLD-" + str(index + 1)),
             "direction": direction,
@@ -2374,12 +2386,8 @@ def build_sliders(design, layout, inserts, context, warnings):
             ],
             "motion": {
                 "samples": samples,
-                "minClearanceMm": round_n(min_clearance, 3),
-                "minClearancePair": pair,
                 "fitClearanceMm": round_n(HOLE_CLEARANCE_MM / 2.0, 3),
-                "status": status,
-                "note": "运动采样 t=0 合模 → t=1 开模到位；最小间隙对回针/导柱/螺钉/顶进件等非导向障碍，"
-                        + "模板槽与斜导柱导向孔按设计配合不计入",
+                "note": "矩形滑块全行程扫掠与立柱净距，不含设计滑配、热变形及弹性受力。行程未满足时轨迹仅代表目标。",
             },
             "standard": "厂标（参考）",
             "source": STANDARD_REFERENCE_NOTE,
@@ -2391,25 +2399,17 @@ def build_sliders(design, layout, inserts, context, warnings):
                                           "guidePins": context.get("guidePins", []),
                                           "returnPins": context.get("returnPins", []),
                                           "locatingRing": context.get("locatingRing") or {}}, layout, warnings)
-        clearance_obstacles = mechanism_obstacles({"returnPins": context.get("returnPins", []),
-                                                  "guidePins": context.get("guidePins", []),
-                                                  "screws": context.get("screws", [])}, layout, [])
+        clearance_obstacles = mechanism_obstacles(context, layout, [])
         for slider in sliders:
-            center = slider.get("center") or {}
-            body_size = slider.get("bodySize") or {}
-            clearance, pair = mechanism_clearance(
-                finite(center.get("xMm")), finite(center.get("yMm")),
-                finite(center.get("zMm")) - finite(body_size.get("zMm"), 30.0) / 2.0,
-                finite(center.get("zMm")) + finite(body_size.get("zMm"), 30.0) / 2.0,
-                clearance_obstacles)
-            motion = slider.get("motion") or {}
-            motion["minClearanceMm"] = round_n(clearance, 3)
+            (clearance, pair), bounds = swept_clearance(slider["center"], slider["bodySize"], slider["axis"],
+                                                         slider["strokeMm"], clearance_obstacles)
+            motion = slider["motion"]
+            motion["sweptBoundsMm"] = bounds
+            motion["minClearanceMm"] = round_n(clearance, 3) if clearance is not None else None
             motion["minClearancePair"] = pair
-            motion["status"] = "clear" if clearance >= 0.5 else ("warn" if clearance >= 0.2 else "block")
-            slider["motion"] = motion
-            if clearance < 0.5:
-                warnings.append("滑块 " + text_of(slider.get("id")) + " 运动净距 " + str(clearance)
-                                + " mm（" + pair + "）偏小，需调整滑块位置或让位")
+            motion["status"] = "warn" if clearance is None else ("clear" if clearance >= 0.5 else "block")
+            if motion["status"] == "block":
+                warnings.append("滑块 %s 全行程净距 %g mm（%s）不足，须重新布置" % (slider["id"], clearance, pair))
     return sliders
 
 
@@ -2432,13 +2432,13 @@ def build_lifters(design, layout, inserts, context, warnings):
         return []
     product = design.get("product") if isinstance(design.get("product"), dict) else {}
     parting_position = finite(product.get("partingPositionMm"), 0.0)
-    # 斜顶头顶面留在产品底面以下 0.3 mm，避免与产品成型面接触（斜顶按机构参考建模，不参与产品成型）
+    # 平底斜顶按产品底面定位，实体阶段还要确认整个头部运动域能进入型腔。
     product_lower = max(2.0, parting_position, build_product_summary(design)["lowerHeightMm"])
-    head_top_z = round_n(-product_lower - 0.3, 2)
+    head_top_z = round_n(-product_lower, 2)
     rod_bottom_z = round_n(ejector_plate["zTopMm"], 2)
     lifters = []
     obstacles = mechanism_obstacles(context, layout, [])
-    for index, item in enumerate(source[:4]):
+    for index, item in enumerate(source):
         direction = text_of(item.get("direction"), "+X")
         axis, sign, which = mechanism_axis(direction)
         undercut = item.get("undercut") if isinstance(item.get("undercut"), dict) else {}
@@ -2449,8 +2449,8 @@ def build_lifters(design, layout, inserts, context, warnings):
         base_x = finite(center_source.get("xMm"), 0.0)
         base_y = finite(center_source.get("yMm"), 0.0)
         rod_dia = clamp(finite((item.get("lifterPin") or {}).get("diaMm"), max(8.0, size_mm * 0.8)), 8.0, 24.0)
-        head_size = {"xMm": round_n(clamp(size_mm + 16.0, 24.0, 80.0), 2),
-                     "yMm": round_n(clamp(size_mm + 16.0, 24.0, 80.0), 2),
+        head_width = round_n(max(rod_dia + 6, clamp(size_mm + 4, 16, 80)))
+        head_size = {"xMm": head_width, "yMm": head_width,
                      "zMm": round_n(clamp(size_mm * 0.8, 10.0, 30.0), 2)}
         wear_thickness = 6.0
         head_center_z = round_n(head_top_z - head_size["zMm"] / 2.0, 2)
@@ -2464,12 +2464,20 @@ def build_lifters(design, layout, inserts, context, warnings):
         slot_extra_radius = math.hypot(2.0 * lateral_total / 2.0 + rod_dia / 2.0 + 2.0,
                                        head_size["xMm"] / 2.0 + wear_thickness + 0.1)
         best = None
-        along_steps = (0.0, 10.0, -10.0, 20.0, -20.0, 30.0, -30.0, 40.0, -40.0)
+        projected = stroke * math.tan(math.radians(angle))
+        # 凸台位置由包围盒估算时，优先向型芯内侧退让，预留整个横移量。
+        if undercut.get("kind") == "boss":
+            inward = round_n(head_width / 2 + projected)
+            base_x -= axis[0] * inward
+            base_y -= axis[1] * inward
+        along_steps = (0.0, -4.0, 4.0, -8.0, 8.0, -12.0, 12.0, -16.0, 16.0)
         perp_steps = (0.0, 10.0, -10.0, 20.0, -20.0, 30.0, -30.0, 40.0, -40.0, 50.0, -50.0)
         for along in along_steps:
             for perp in perp_steps:
-                trial_x = round_n(base_x + (axis[0] * along + (axis[1] * perp if which == "X" else 0.0)), 2)
-                trial_y = round_n(base_y + (axis[1] * along + (axis[0] * perp if which == "Y" else 0.0)), 2)
+                trial_x = round_n(base_x + (axis[0] * along + axis[1] * perp), 2)
+                trial_y = round_n(base_y + (axis[1] * along + axis[0] * perp), 2)
+                if abs(trial_x) + head_width / 2 > layout["widthMm"] / 2 - 5 or abs(trial_y) + head_width / 2 > layout["lengthMm"] / 2 - 5:
+                    continue
                 clearance, pair = mechanism_clearance(trial_x, trial_y, rod_bottom_z,
                                                       head_top_z + size_mm / 2.0, obstacles,
                                                       extra_radius=slot_extra_radius)
@@ -2550,7 +2558,7 @@ def build_lifters(design, layout, inserts, context, warnings):
             "strokeMm": round_n(stroke, 2),
             "lifterPin": {
                 "diaMm": round_n(rod_dia, 2),
-                "lengthMm": rod_length,
+                "lengthMm": round_n(rod_length / math.cos(math.radians(angle)), 4),
                 "headDiaMm": round_n(head_size["xMm"], 2),
                 "headThicknessMm": head_size["zMm"],
                 "standard": "厂标（参考）",
@@ -3011,7 +3019,7 @@ def build_water_config(design, warnings):
         if geometry_fitting >= circuit_dia + 2.0:
             fitting_thread = geometry_fitting
         else:
-            warnings.append("水嘴 geometry 螺纹直径 " + str(round_n(geometry_fitting, 2))
+            warnings.append("水嘴标称螺纹直径 " + str(round_n(geometry_fitting, 2))
                             + " mm 小于冷却孔径对应的密封需求，按 " + str(round_n(fitting_thread, 2))
                             + " mm 锥管螺纹大径参考值建模")
     geometry_plug = first_geometry_number(plug_geometry, ("threadDiaMm",))
@@ -3019,7 +3027,7 @@ def build_water_config(design, warnings):
         if geometry_plug >= circuit_dia + 2.0:
             plug_thread = geometry_plug
         else:
-            warnings.append("堵头 geometry 螺纹直径 " + str(round_n(geometry_plug, 2))
+            warnings.append("堵头标称螺纹直径 " + str(round_n(geometry_plug, 2))
                             + " mm 小于冷却孔径对应的密封需求，按 " + str(round_n(plug_thread, 2))
                             + " mm 锥管螺纹大径参考值建模")
     return {
@@ -3634,10 +3642,12 @@ def plate_machining_features(plan):
                 tolerance="H7", fit="限位块让位", purpose="滑块限位块让位槽",
                 standard=str(stop.get("standard") or ""), counts={"pockets": 1}, source="sliders")
         angle_pin = slider.get("anglePin") if isinstance(slider.get("anglePin"), dict) else {}
-        for plate_id in angle_pin.get("holePlateIds") if isinstance(angle_pin.get("holePlateIds"), list) else []:
-            add(plate_id, "guide", finite(slider.get("center", {}).get("xMm")), finite(slider.get("center", {}).get("yMm")),
-                angle_pin.get("diaMm"), thickness_of(plate_id), tolerance="H7", fit="斜导柱孔",
+        for hole in angle_pin.get("holes", []):
+            plate_id = hole["plateId"]
+            add(plate_id, "guide", hole["top"][0], hole["top"][1], angle_pin["templateHoleDiaMm"],
+                hole["lengthMm"], tolerance="待核", fit="斜导柱孔",
                 purpose="斜导柱过孔", standard="厂标（参考）", counts={"holes": 1}, source="sliders")
+            features[plate_id][-1]["axisMm"] = [hole["top"], hole["bottom"]]
     for lifter in plan.get("lifters", []):
         guide_slot = lifter.get("guideSlot") if isinstance(lifter.get("guideSlot"), dict) else {}
         for plate_id in guide_slot.get("plateIds") if isinstance(guide_slot.get("plateIds"), list) else []:
@@ -3878,14 +3888,15 @@ def build_product_summary(design):
     scale = clamp(finite(cavity.get("scaleFactor"), 1.0), 0.5, 1.5)
     height = max(0.0, finite(product.get("heightMm"), 0.0))
     parting = finite(product.get("partingPositionMm"), height / 2.0)
+    # 设计阶段已经补偿收缩，只有原始产品实体需要再作比例变换。
     return {
-        "widthMm": round_n(finite(product.get("widthMm"), 0.0) * scale, 2),
-        "lengthMm": round_n(finite(product.get("lengthMm"), 0.0) * scale, 2),
-        "heightMm": round_n(height * scale, 2),
-        "partingPositionMm": round_n(parting * scale, 2),
+        "widthMm": round_n(finite(product.get("widthMm"), 0.0), 2),
+        "lengthMm": round_n(finite(product.get("lengthMm"), 0.0), 2),
+        "heightMm": round_n(height, 2),
+        "partingPositionMm": round_n(parting, 2),
         "scaleFactor": round_n(scale, 6),
-        "upperHeightMm": round_n(max(0.0, height - parting) * scale, 2),
-        "lowerHeightMm": round_n(max(0.0, parting) * scale, 2),
+        "upperHeightMm": round_n(max(0.0, height - parting), 2),
+        "lowerHeightMm": round_n(max(0.0, parting), 2),
     }
 
 
@@ -4077,7 +4088,8 @@ def build_plan(design, options=None):
         window = {}
         for axis, dimension in [("xMm", "widthMm"), ("yMm", "lengthMm")]:
             half = max(abs(s[axis]) + s["outerDiaMm"] / 2 + 3 for s in springs)
-            half = max([half] + [abs(pin[axis]) + pin["diaMm"] / 2 + 3 for pin in ejector_pins])
+            # 支撑柱贯穿顶出空间，若只按顶针和弹簧开窗，柱孔会在窗沿形成半孔。
+            half = max([half] + [abs(pin[axis]) + pin["diaMm"] / 2 + 3 for pin in ejector_pins + support_pillars])
             if half > spacer[dimension] / 2 - 8:
                 raise PlanError("方铁开窗后边缘余量不足，请增大模架或调整弹簧布置")
             window[axis] = round_n(2 * half, 2)
@@ -4116,7 +4128,7 @@ def build_plan(design, options=None):
         warnings.append("热流道方案：不生成冷流道浇口套，改由分流板 + 热喷嘴 + 热浇口套进胶")
     dowel_pins = build_dowel_pins(design, layout, guide_pins, screws, warnings)
     cooling = build_cooling(design, layout, inserts, guide_pins, guide_bushings, return_pins,
-                            ejector_pins, screws, sprue_bushing, warnings, dowel_pins=dowel_pins)
+                            ejector_pins, screws, sprue_bushing, warnings, dowel_pins=dowel_pins, lifters=lifters)
     cooling = attach_cooling_threads(cooling, water_config)
     water_fittings = assign_water_parts(cooling, design, water_config, warnings)
     if options.get("skipCooling") is True:
@@ -4169,7 +4181,14 @@ def build_plan(design, options=None):
     if sprue_bushing:
         top = sprue["topZmm"]
         bottom = max(top - sprue_bushing["lengthMm"], plan["product"]["upperHeightMm"] + 0.05)
-        length = round_n(top - bottom, 3)
+        if gating.get("type") == "direct":
+            gate = design["gating"]["gate"]
+            bottom = gate_height = finite(design["product"]["heightMm"])
+            if top - gate_height > sprue_bushing["lengthMm"] + 0.001:
+                raise PlanError("直浇口套毛坯长度不足，请核对喷嘴到制品外底面的距离")
+            sprue["smallRadiusMm"] = gate["inletMm"] / 2
+            sprue["bigRadiusMm"] = gate["widthMm"] / 2
+        length = round_n(top - bottom, 6)
         if length < 10 or sprue["bigRadiusMm"] >= sprue_bushing["outerDiaMm"] / 2.0 - 0.8:
             raise PlanError("浇口套可用长度或内锥壁厚不足，请复核喷嘴、分型高度与供应商规格")
         sprue_bushing.update({

@@ -5,6 +5,8 @@
  * 唯一数据字典，避免模型凭记忆编造选项、标准件或报价口径。
  */
 
+import { machineLimitsSchema, reviewGuide } from './design-review.js'
+
 const ANALYZE_DESCRIPTION = '解析产品图纸并做模具 DFM 预检：支持 STEP、STP、IGES、STL 三维模型以及 DXF、DWG、PDF 二维图纸。三维模型提取外形尺寸、体积、表面积、投影面积、孔、拔模角与等效壁厚；二维图纸提取主视图外轮廓、孔与厚度（DWG 需要本机转换工具支持，PDF 优先同目录配套图纸）。输出产品分析说明（DFM 风险与工艺可行性判定：可以做/有条件/不建议）与产品预览网格；不建议开模的产品会给出替代工艺，后续不会生成模具方案。'
 
 const STANDARD_PARTS_DESCRIPTION = '查询模具标准件与材料目录：模架、导柱导套、回针、顶针、弹簧、内六角螺钉、销钉、吊环、定位圈、浇口套、水嘴/堵头、热流道、滑块与斜顶组件，以及产品塑料与模具钢材料参数。按类别、关键词、直径/长度筛选，返回规格与参考单价。'
@@ -27,6 +29,7 @@ export const TOOL_INPUT_ANALYZE = {
     properties: {
       path: { type: 'string', description: '工作区内产品图纸路径，支持 STEP/STP/IGES/IGS/STL/DXF/DWG/PDF。' },
       material: { type: 'string', description: '产品塑料 id（ABS/PP/PC/PA66/POM/PBT/PMMA/PE/PS/PVC/TPE/PA6-GF30），用于 DFM 规则与材料提示；金属/橡胶/热固性/陶瓷玻璃/复合材料会被工艺闸门拒绝。' },
+      orientation: { type: 'string', enum: ['auto', 'keep'], description: '默认自动识别直壁单腔开口壳，按口沿分型。keep 保留输入坐标及常规分型。' },
       thicknessMm: { type: 'number', description: '二维图纸的板厚或平均壁厚 mm；省略时从图纸文字与尺寸标注解析，解析不到按 2.5 mm 假设并在报告标注。' },
       productType: { type: 'string', enum: ['auto', 'general', 'gear', 'shaft', 'sheet-metal', 'bottle', 'tube', 'film', 'seal', 'electronics', 'assembly'], description: '产品类型，用于工艺可行性判定；不确定时传 auto。齿轮传 gear，金属/钣金/轴类等会被拒绝并给替代工艺。' },
       quantity: { type: 'number', description: '预计订单件数（用于工艺可行性判定，<100 件会被判定开模不经济）；可省略。' },
@@ -55,6 +58,8 @@ export const TOOL_STANDARD_PARTS = {
 }
 
 const OPTION_PROPERTIES = {
+  machineLimits: machineLimitsSchema,
+  orientation: { type: 'string', enum: ['auto', 'keep'], description: '直壁单腔壳默认按口沿自动定向分型，keep 保留输入坐标及常规分型。' },
   material: { type: 'string', description: '产品塑料 id，默认取插件配置 defaultMaterial（ABS）。' },
   cavityCount: { type: 'number', enum: [0, 1, 2, 4, 8], description: '型腔数；0=按订单量与尺寸自动推荐。' },
   gateType: { type: 'string', enum: ['auto', 'side', 'pin-point', 'hot-runner'], description: '浇口类型，默认 auto。' },
@@ -197,6 +202,7 @@ export const MOLD_TOOL_DEFINITIONS = {
 
 export const REFERENCE = [
   "# 注塑模具工程 · 使用说明",
+  '', reviewGuide,
   "",
   "由产品图纸生成注塑模具方案：产品分析 → 分型/排布/模架/浇注/冷却/顶出设计 → 标准件清单 → 制造工艺与交期 → 报价 → 二维模具图纸 + 三维装配 + 交互方案（模具方案.mold）。",
   "",

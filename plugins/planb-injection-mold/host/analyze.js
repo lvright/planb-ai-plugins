@@ -163,6 +163,7 @@ function normalizeAnalysis(rawAnalysis, context) {
       warnings: [],
     },
     product: {
+      openShell: rawProduct.openShell || null,
       bboxMm: {
         x: roundNumber(bbox.x, 2),
         y: roundNumber(bbox.y, 2),
@@ -531,6 +532,7 @@ export async function analyzeInput(args, env) {
     workDir: inputDir,
     options: {
       material: materialRaw || null,
+      orientation: input.orientation === 'keep' ? 'keep' : 'auto',
       thicknessMm: thicknessRaw > 0 ? roundNumber(thicknessRaw, 3) : 0,
     },
   }

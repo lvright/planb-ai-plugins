@@ -8,6 +8,7 @@
  * 成形件（analysis.product.processType==='deep-draw'）在设计入口路由到 forming.js 的 buildFormingScheme；
  * 旧 flat 冲压路径保持原逻辑不变。
  */
+import { fitDieBase } from './base-sizing.js'
 import { buildFormingScheme, isFormingAnalysis } from './forming.js'
 import { flatPatternModeLabel, flatPatternSourceLabel } from './wording.js'
 
@@ -1357,6 +1358,9 @@ function computeRequiredFootprint({ dieTypeId, strip, geometry, rules }) {
     requiredWMm = round1(geometry.blankLengthMm + 2 * marginMm)
     requiredLMm = round1(geometry.blankWidthMm + 2 * marginMm)
   }
+  // 单工位工作模组与排样都需容纳，旋转送料时不可挤占落料镶块空间。
+  requiredWMm = Math.max(requiredWMm, round1(geometry.blankLengthMm + 2 * marginMm))
+  requiredLMm = Math.max(requiredLMm, round1(geometry.blankWidthMm + 2 * marginMm))
   return { requiredWMm, requiredLMm, marginMm }
 }
 
@@ -1368,25 +1372,17 @@ function pickDieBaseEntry({ api, footprint, dieTypeId, thicknessMm, quantity, wa
   }
   const requestedW = footprint.requiredWMm
   const requestedL = footprint.requiredLMm
-  const preferFourPost = dieTypeId === 'progressive' || quantity >= 100000
+  const preferFourPost = dieTypeId === 'progressive' || quantity >= 100000 || Math.max(requestedW, requestedL) >= 630 || thicknessMm > 3
   const scoreSeries = (entry) => {
     let score = 0
     if (preferFourPost && entry.guidePostCount >= 4) score -= 2
     if (!preferFourPost && entry.seriesId === 'GB-T2851-1') score -= 1
     return score
   }
-  const fits = entries.filter((entry) => (entry.wMm + 0.01 >= requestedW && entry.lMm + 0.01 >= requestedL) || (entry.wMm + 0.01 >= requestedL && entry.lMm + 0.01 >= requestedW))
-  if (fits.length === 0) {
-    const largest = entries.slice().sort((a, b) => b.wMm * b.lMm - a.wMm * a.lMm)[0]
-    warnings.push('展开件与排样超出标准模架最大档，已按最大档 ' + largest.code + ' 加非标设计估算，需供应商核价')
-    return { entry: largest, oversized: true }
-  }
-  fits.sort((a, b) => {
-    const scoreDiff = scoreSeries(a) - scoreSeries(b)
-    if (scoreDiff !== 0) return scoreDiff
-    return a.wMm * a.lMm - b.wMm * b.lMm
-  })
-  return { entry: fits[0], oversized: false }
+  const selection = fitDieBase(entries, requestedW, requestedL, scoreSeries)
+  if (selection.oversized) warnings.push('排样超目录，按' + selection.entry.code + ' mm 四导柱模架估算，按面积折算参考价，须复核导柱、模板刚度及采购报价')
+  if (selection.entry.rotated) warnings.push('模架转向 90° 安装，模板、导向布置与装夹尺寸已同步，须核对设备送料方向')
+  return selection
 }
 
 function selectDieSteel({ api, purpose, quantity, precision, dieLife, warnings }) {
@@ -1554,7 +1550,7 @@ function buildPlates({ api, entry, geometry, dieTypeId, material, options, rules
 }
 
 function punchLengthMm(plateThickness, thicknessMm) {
-  return round2(finite(plateThickness.punchHolderMm, 25) + finite(plateThickness.stripperMm, 15) + 15)
+  return round2(plateThickness.backingMm + plateThickness.diePlateMm + thicknessMm + 0.2)
 }
 
 function buildPunches({ api, geometry, dieTypeId, plateThickness, thicknessMm, material, options, rules, warnings }) {
@@ -1653,7 +1649,7 @@ function buildPunches({ api, geometry, dieTypeId, plateThickness, thicknessMm, m
   const pushBlankPunch = (label, note) => {
     const stockW = round1(geometry.blankLengthMm + 20)
     const stockL = round1(geometry.blankWidthMm + 20)
-    const stockT = round1(Math.max(20, plateThickness.diePlateMm * 0.7))
+    const stockT = round2(plateThickness.punchHolderMm + plateThickness.stripperMm + plateThickness.springGapMm + thicknessMm + 0.2)
     const weightKg = round1(stockW * stockL * stockT * STEEL_DENSITY_KG_PER_MM3)
     const unitPrice = round2(weightKg * steel.priceCnyPerKg * 1.5 + 180)
     punches.push({
@@ -1661,7 +1657,7 @@ function buildPunches({ api, geometry, dieTypeId, plateThickness, thicknessMm, m
       name: label,
       kind: 'blank',
       diameterMm: 0,
-      lengthMm: round2(stockT + plateThickness.punchHolderMm),
+      lengthMm: stockT,
       quantity: 1,
       materialId: steel.id,
       materialName: steel.name,
@@ -1760,7 +1756,7 @@ function buildPress({ requiredTonnageT, entry, closedHeightMm, options, rules, w
   if (override > 0 && override + 0.01 < requiredWithLoadT) warnings.push('指定压力机 ' + override + ' T 小于校核所需 ' + requiredWithLoadT + ' T（含 ' + round2(loadRatio * 100) + '% 公称力利用率），已按所需吨位重新选机')
   const sorted = series.slice().sort((a, b) => a.tonnageT - b.tonnageT)
   const candidates = sorted.filter((item) => item.tonnageT + 0.01 >= minTonnage)
-  const pool = candidates.length ? candidates : [sorted[sorted.length - 1]]
+  const pool = candidates
   const fits = pool.filter((item) => tableFits(item, entry, tableClearance) && closedHeightMm + shutReserve <= item.shutHeightMaxMm)
   let chosen = fits[0] || pool[pool.length - 1]
   if (!fits.length) {
@@ -1772,7 +1768,7 @@ function buildPress({ requiredTonnageT, entry, closedHeightMm, options, rules, w
       chosen = largest
     } else {
       chosen = largest
-      warnings.push('校核所需吨位 ' + requiredWithLoadT + ' T 超出目录压力机最大档，已按最大档 ' + largest.tonnageT + ' T 估算，需两台或多工位设备')
+      warnings.push('校核所需吨位 ' + requiredWithLoadT + ' T 超出目录压力机最大档，已按最大档 ' + largest.tonnageT + ' T 估算，不得据此选机，须另行核定设备')
     }
   } else if (chosen.tonnageT > requiredWithLoadT * 2 && override <= 0) {
     const tighter = fits.find((item) => item.tonnageT <= requiredWithLoadT * 2)
@@ -1784,7 +1780,7 @@ function buildPress({ requiredTonnageT, entry, closedHeightMm, options, rules, w
   const shutHeightMarginMm = round2(shutMax - closedHeightMm)
   const padMm = closedHeightMm < shutMin ? round2(shutMin - closedHeightMm + 5) : 0
   if (!tableOk) warnings.push('压力机 ' + chosen.model + ' 台面 ' + chosen.tableWMm + '×' + chosen.tableLMm + ' mm 无法容纳模架并留出装夹空间（' + tableClearance + ' mm），需确认装夹或改选大台面设备')
-  if (closedHeightMm > shutMax - shutReserve) warnings.push('模具闭合高度 ' + round1(closedHeightMm) + ' mm 超过压力机 ' + chosen.model + ' 最大装模高度 ' + shutMax + ' mm，已选大一级压力机')
+  if (closedHeightMm > shutMax - shutReserve) warnings.push('模具闭合高度 ' + round1(closedHeightMm) + ' mm 超过压力机 ' + chosen.model + ' 最大装模高度 ' + shutMax + ' mm，须重新选机')
   else if (padMm > 0) warnings.push('模具闭合高度 ' + round1(closedHeightMm) + ' mm 低于压力机 ' + chosen.model + ' 最小装模高度 ' + shutMin + ' mm，需加装约 ' + padMm + ' mm 垫板')
   if (override > 0 && Math.abs(override - chosen.tonnageT) > 0.01) warnings.push('指定压力机 ' + override + ' T 校核未通过（台面/装模高度/利用率），实际按 ' + chosen.tonnageT + ' T 估算')
   return {
@@ -1802,6 +1798,8 @@ function buildPress({ requiredTonnageT, entry, closedHeightMm, options, rules, w
     shutHeightMarginMm,
     padMm,
     tableFit: tableOk,
+    tableClearanceMm: tableClearance,
+    rotateForTable: tableOk && (entry.wMm + tableClearance > chosen.tableWMm || entry.lMm + tableClearance > chosen.tableLMm),
     safetyFactor: finite(rules.force && rules.force.safetyFactor, 1.3),
     checkNote: '按总力 × ' + finite(rules.force && rules.force.safetyFactor, 1.3) + ' 安全系数得到所需吨位，并按公称力利用率 ≤' + round2(loadRatio * 100) + '%、台面与装模高度校核',
   }
@@ -1851,7 +1849,7 @@ function buildStandardParts({ api, entry, dieTypeId, geometry, options, rules, w
     unit: '套',
     unitPriceCny: round2(entry.priceCny),
     priceCny: round2(entry.priceCny),
-    matched: true,
+    matched: entry.seriesId !== 'custom',
     note: '模架成套采购价（含上下模座与导柱导套）；工作板与冲头另计',
   })
   const push = (category, name, query, qty, fallbackId) => {
@@ -1971,6 +1969,7 @@ function buildDieBaseDesign({ entry, oversized, footprint, closedHeightMm, dieTy
     requiredLMm: round1(footprint.requiredLMm),
     marginMm: footprint.marginMm,
     oversized: oversized === true,
+    rotationDeg: entry.rotated ? 90 : 0,
     dieType: dieTypeId,
     purchase: true,
     note: '模架按展开外形 + 单边余量选标准档，成套采购价计入标准件；上下模座与导柱导套随模架供货，不重复计板件料费',
@@ -2216,10 +2215,12 @@ export function buildScheme(input) {
   const entry = baseSelection.entry
   const platesResult = buildPlates({ api, entry, geometry, dieTypeId: dieType.id, material, options, rules, warnings })
   const plateThickness = platesResult.plateThickness
-  const closedHeightMm = round2(
+  const solidStackMm = round2(
     plateThickness.upperShoeMm + plateThickness.backingMm + plateThickness.punchHolderMm + plateThickness.stripperMm
     + geometry.thicknessMm + plateThickness.diePlateMm + plateThickness.backingMm + plateThickness.lowerShoeMm
   )
+  plateThickness.springGapMm = round2(clamp(entry.hMm - solidStackMm, 45, 68))
+  const closedHeightMm = round2(solidStackMm + plateThickness.springGapMm)
   const press = buildPress({ requiredTonnageT: force.pressTonnageT, entry, closedHeightMm, options, rules, warnings })
   force.pressSeriesT = press.tonnageT
   const punchesResult = buildPunches({ api, geometry, dieTypeId: dieType.id, plateThickness, thicknessMm: geometry.thicknessMm, material, options, rules, warnings })
@@ -2233,6 +2234,7 @@ export function buildScheme(input) {
   const life = lifeTable[options.dieLife] || lifeTable.standard || FALLBACK_RULES.dieLife.standard
   const lifeShots = finite(life.shots || life.strokes, 300000)
   const dieBase = buildDieBaseDesign({ entry, oversized: baseSelection.oversized, footprint, closedHeightMm, dieTypeId: dieType.id, rules, warnings })
+  dieBase.springGapMm = plateThickness.springGapMm
   const design = {
     schema: SCHEMA,
     part: {

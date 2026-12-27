@@ -7,6 +7,7 @@
  * 展开毛坯沿用 P0 的面积/中性层估算并在 assumptions/warnings 标注置信度与非均匀壁厚风险。
  * 旧 flat 冲压路径不经过本模块。
  */
+import { fitDieBase } from './base-sizing.js'
 import { thicknessSourceLabel } from './wording.js'
 
 const CONFIDENCE_TEXT = { low: '低', medium: '中', high: '高' }
@@ -362,22 +363,6 @@ function makePlate({ id, name, role, wMm, lMm, thicknessMm, steel, quantity, wor
   }
 }
 
-function pickDieBase(entries, requiredWMm, requiredLMm) {
-  const fits = entries.filter((entry) => (entry.wMm + 0.01 >= requiredWMm && entry.lMm + 0.01 >= requiredLMm)
-    || (entry.wMm + 0.01 >= requiredLMm && entry.lMm + 0.01 >= requiredWMm))
-  const preferBackPost = (entry) => (text(entry.seriesId) === 'GB-T2851-1' ? 0 : 1)
-  if (fits.length) {
-    fits.sort((left, right) => {
-      const seriesDiff = preferBackPost(left) - preferBackPost(right)
-      if (seriesDiff !== 0) return seriesDiff
-      return left.wMm * left.lMm - right.wMm * right.lMm
-    })
-    return { entry: fits[0], oversized: false }
-  }
-  const largest = entries.slice().sort((left, right) => right.wMm * right.lMm - left.wMm * left.lMm)[0]
-  return { entry: largest, oversized: true }
-}
-
 function pickPress({ requiredTonnageT, entry, closedHeightMm, override, rules, warnings }) {
   const series = rules.presses.length ? rules.presses : FALLBACK_PRESSES
   const sorted = series.slice().sort((left, right) => left.tonnageT - right.tonnageT)
@@ -429,6 +414,8 @@ function pickPress({ requiredTonnageT, entry, closedHeightMm, override, rules, w
     shutHeightMarginMm: round2(shutMax - closedHeightMm),
     padMm,
     tableFit: tableOk,
+    tableClearanceMm: tableClearance,
+    rotateForTable: tableOk && (entry.wMm + tableClearance > chosen.tableWMm || entry.lMm + tableClearance > chosen.tableLMm),
     safetyFactor: finite(rules.force && rules.force.safetyFactor, 1.3),
     checkNote: '总力 × ' + finite(rules.force && rules.force.safetyFactor, 1.3) + ' 安全系数后，按公称力利用率 ≤'
       + round2(loadRatio * 100) + '%、台面与装模高度校核；成形模常由装模高度决定档位',
@@ -558,28 +545,31 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
 
   // 模架：展开毛坯 + 单边余量；超标准档按最大档估算并写 warnings
   const marginMm = Math.max(DEFAULT_FORMING_MARGIN_MM, finite(rules.base && rules.base.marginMm, DEFAULT_FORMING_MARGIN_MM))
-  const requiredWMm = round2(blankLengthMm + 2 * marginMm)
-  const requiredLMm = round2(blankWidthMm + 2 * marginMm)
+  const requiredWMm = round2(Math.max(250, blankLengthMm + 2 * marginMm, shellBbox.x + 200))
+  const requiredLMm = round2(Math.max(250, blankWidthMm + 2 * marginMm, shellBbox.y + 200))
   const dieBases = resolveDieBases(api, warningList)
-  const baseSelection = pickDieBase(dieBases, requiredWMm, requiredLMm)
+  const baseSelection = fitDieBase(dieBases, requiredWMm, requiredLMm, (item) => item.guidePostCount >= 4 ? 0 : 1)
   const entry = baseSelection.entry
-  if (baseSelection.oversized) warningList.push('展开毛坯与成形结构超出标准模架最大档，已按最大档 ' + text(entry.code) + ' 加非标设计估算，需供应商核价')
-  const upperShoeMm = round2(finite(entry.upperShoeMm, 35))
+  if (baseSelection.oversized) warningList.push('展开毛坯与成形结构超出标准模架最大档，已按 ' + text(entry.code) + ' 面积折算参考价，需供应商核价')
+  const holderTravelMm = round3(drawDepthMm + thicknessMm + 1.5)
+  const upperShoeMm = round2(Math.max(finite(entry.upperShoeMm, 35), Math.ceil(holderTravelMm + 12)))
+  if (upperShoeMm > entry.upperShoeMm) warningList.push('上模座按压边限位行程配作至 ' + upperShoeMm + ' mm，须复核模架及价格')
   const lowerShoeMm = round2(finite(entry.lowerShoeMm, 42))
   const minSide = Math.min(finite(entry.wMm, 250), finite(entry.lMm, 200))
   const innerInset = clamp(round1(minSide * 0.06), 8, 30)
   const innerWMm = round1(finite(entry.wMm, 250) - 2 * innerInset)
   const innerLMm = round1(finite(entry.lMm, 200) - 2 * innerInset)
   const plateTable = plateThicknessEntry(Math.max(blankLengthMm, blankWidthMm), rules)
-  const diePlateMm = round2(Math.max(plateTable.diePlateMm, 30))
+  const diePlateMm = round2(Math.max(plateTable.diePlateMm, 30, Math.ceil(drawDepthMm + thicknessMm + 20)))
   const punchHolderMm = round2(Math.max(plateTable.punchHolderMm, 25))
   const backingPlateMm = round2(Math.max(plateTable.backingPlateMm, 20))
   const blankHolderMm = round2(Math.max(plateTable.stripperPlateMm, 20))
   const ejectorPlateMm = 16
   const punchStockMm = round2(Math.max(20, diePlateMm * 0.7))
+  const springGapMm = 60
   const closedHeightMm = round2(
     upperShoeMm + backingPlateMm + punchHolderMm + blankHolderMm
-    + diePlateMm + backingPlateMm + lowerShoeMm + drawDepthMm + thicknessMm,
+    + diePlateMm + backingPlateMm + lowerShoeMm + springGapMm + thicknessMm,
   )
 
   const shoeSteel = resolveSteel(api, 'Q235', warningList)
@@ -614,12 +604,12 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   const drawPunchPrice = round2(drawPunchWeightKg * workingSteel.priceCnyPerKg * 1.5 + 180)
   punches.push({
     id: 'P2', name: '拉深凸模', kind: 'draw', diameterMm: 0,
-    widthMm: round1(shellBbox.x), heightMm: round1(shellBbox.y),
-    lengthMm: round2(drawDepthMm + 40), quantity: 1,
+    widthMm: round2(shellBbox.x - 2 * drawClearanceMm), heightMm: round2(shellBbox.y - 2 * drawClearanceMm),
+    lengthMm: round2(drawDepthMm + thicknessMm + blankHolderMm + springGapMm + punchHolderMm), quantity: 1,
     materialId: workingSteel.id, materialName: workingSteel.name, hardnessHRC: workingSteel.hardnessHRC,
     unit: '件', unitPriceCny: drawPunchPrice, priceCny: drawPunchPrice, station: 2,
     weightKg: round2(drawPunchWeightKg * 1.35),
-    note: '凸模圆角 R' + punchRadiusMm + ' mm，拉深深度 ' + drawDepthMm + ' mm；型面按 product.step 配作/等距偏置',
+    note: '凸模圆角 R' + punchRadiusMm + ' mm，拉深深度 ' + drawDepthMm + ' mm；工作型面按水平截面等距偏置，曲面和工序须复核',
   })
   const trimPunchPrice = round2(40 + blankPerimeterMm * 0.8 + blankAreaMm2 * 0.02)
   punches.push({
@@ -640,7 +630,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
     spec: [dieBaseBrand, text(entry.code)].filter(Boolean).join(' ') + ' · ' + round1(finite(entry.hMm, 0)) + ' mm',
     standard: dieBaseBrand, material: text(entry.material) || 'Q235/45#',
     quantity: 1, unit: '套', unitPriceCny: round2(finite(entry.priceCny, 0)), priceCny: round2(finite(entry.priceCny, 0)),
-    matched: true, note: '模架成套采购价（含上下模座与导柱导套）；工作板与凸模另计',
+    matched: entry.seriesId !== 'custom', note: '模架成套采购价（含上下模座与导柱导套）；工作板与凸模另计',
   })
   const pushPart = (category, query, quantity, fallbackId) => {
     const part = findPart(api, category, query, fallbackId, warningList)
@@ -669,12 +659,12 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
   pushPart('guide-bushing', { diameterMm: guideDia, limit: 6 }, guideCount, 'GB-30-58')
   // 压边圈弹簧按压边力选：单支约 0.8 kN 工作载荷，至少 4 支
   const springCount = clamp(Math.ceil(blankHolderKn / 0.8), 4, 12)
-  pushPart('die-spring', { diameterMm: 40, limit: 10 }, springCount, 'DS-40-80')
+  pushPart('die-spring', { diameterMm: holderTravelMm < 18 ? 30 : 40, limit: 10 }, springCount, 'DS-30-80')
   const screwCount = clamp(Math.round((finite(entry.wMm, 315) + finite(entry.lMm, 250)) / 45), 8, 24)
   pushPart('screw', { diameterMm: 12, limit: 8 }, screwCount, 'SC-M12-40')
   const dowelCount = clamp(Math.round((finite(entry.wMm, 315) + finite(entry.lMm, 250)) / 110), 4, 10)
-  pushPart('dowel-pin', { diameterMm: 12, limit: 8 }, dowelCount, 'DP-12-40')
-  pushPart('stripper-bolt', { diameterMm: 16, limit: 6 }, 4, 'SB-M16-80')
+  pushPart('dowel-pin', { diameterMm: 8, limit: 8 }, dowelCount, 'DP-8')
+  pushPart('stripper-bolt', { diameterMm: 10, limit: 6 }, 4, 'SB-M10')
   pushPart('limit-block', { limit: 6 }, 2, 'LB-30-50')
 
   const press = pickPress({
@@ -941,6 +931,7 @@ export function buildFormingScheme(analysis, options, catalog, material, warning
       weightKg: round1(finite(entry.weightKg)),
       priceCny: round2(finite(entry.priceCny)),
       closingHeightMm: closedHeightMm,
+      springGapMm, rotationDeg: entry.rotated ? 90 : 0,
       requiredWMm,
       requiredLMm,
       marginMm,

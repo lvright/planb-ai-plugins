@@ -24,6 +24,7 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import hmold_drafting as drafting
+from hmold_projection import draw_marking_table, draw_motion_table
 
 SCHEMA_REPORT = "planb-hardware-mold/forming-drawings-report/v1"
 SCHEMA_RESULT = "planb-hardware-mold/forming-drawings/v1"
@@ -246,7 +247,11 @@ def build_assembly_sheet(ctx):
     corner = drafting.map_point(mapper, -base_width / 2.0, -base_length / 2.0)
     sheet.rect("OUTLINE", corner[0], corner[1], base_width * scale, base_length * scale)
     upper_corner = drafting.map_point(mapper, -315.0 / 2.0, -250.0 / 2.0)
-    sheet.rect("OUTLINE", upper_corner[0], upper_corner[1], 315.0 * scale, 250.0 * scale)
+    upper = next((plate for plate in plates if plate.get("role") == "upper-shoe"), None)
+    upper_w = finite((upper or {}).get("wMm"), 315.0)
+    upper_l = finite((upper or {}).get("lMm"), 250.0)
+    upper_corner = drafting.map_point(mapper, -upper_w / 2.0, -upper_l / 2.0)
+    sheet.rect("OUTLINE", upper_corner[0], upper_corner[1], upper_w * scale, upper_l * scale)
     blank_corner = drafting.map_point(mapper, -ctx["blank"]["lengthMm"] / 2.0,
                                       -ctx["blank"]["widthMm"] / 2.0)
     sheet.rect("HIDDEN", blank_corner[0], blank_corner[1],
@@ -279,6 +284,8 @@ def build_assembly_sheet(ctx):
         (4, (ctx["blankHolder"]["wMm"] / 2.0, 0.0),
          (ctx["blankHolder"]["wMm"] / 2.0 + 24.0, -14.0)),
     ]
+    if not ctx["guides"]:
+        balloons = [item for item in balloons if item[0] != 8]
     for number, target_model, position_model in balloons:
         target = drafting.map_point(mapper, target_model[0], target_model[1])
         position = drafting.map_point(mapper, position_model[0], position_model[1])
@@ -290,13 +297,14 @@ def build_assembly_sheet(ctx):
     sheet.dim_v(drafting.map_point(mapper, 0.0, -base_length / 2.0)[1],
                 drafting.map_point(mapper, 0.0, base_length / 2.0)[1],
                 top_box["x"] + 12.0, top_box["x"] + 6.0, base_length, format_mm(base_length, 0))
-    guide_span_x = abs(ctx["guides"][1]["xMm"] - ctx["guides"][0]["xMm"])
-    guide_span_y = abs(ctx["guides"][2]["yMm"] - ctx["guides"][0]["yMm"])
-    sheet.dim_v(drafting.map_point(mapper, ctx["guides"][0]["xMm"], ctx["guides"][0]["yMm"])[1],
-                drafting.map_point(mapper, ctx["guides"][2]["xMm"], ctx["guides"][2]["yMm"])[1],
-                drafting.map_point(mapper, -base_width / 2.0, 0.0)[0] + 14.0,
-                drafting.map_point(mapper, -base_width / 2.0, 0.0)[0] + 4.0,
-                guide_span_y, "导柱距 " + format_mm(guide_span_y, 1))
+    if len(ctx["guides"]) >= 3:
+        guide_span_x = abs(ctx["guides"][1]["xMm"] - ctx["guides"][0]["xMm"])
+        guide_span_y = abs(ctx["guides"][2]["yMm"] - ctx["guides"][0]["yMm"])
+        sheet.dim_v(drafting.map_point(mapper, ctx["guides"][0]["xMm"], ctx["guides"][0]["yMm"])[1],
+                    drafting.map_point(mapper, ctx["guides"][2]["xMm"], ctx["guides"][2]["yMm"])[1],
+                    drafting.map_point(mapper, -base_width / 2.0, 0.0)[0] + 14.0,
+                    drafting.map_point(mapper, -base_width / 2.0, 0.0)[0] + 4.0,
+                    guide_span_y, "导柱距 " + format_mm(guide_span_y, 1))
     sheet.leader(drafting.map_point(mapper, 0.0, 0.0),
                  drafting.map_point(mapper, 0.0, -40.0),
                  drafting.map_point(mapper, 55.0, -70.0),
@@ -316,10 +324,9 @@ def build_assembly_sheet(ctx):
                                           section_box["x"] + (section_box["w"] - base_width * section_scale) / 2.0,
                                           section_box["y"] + 26.0, section_scale)
     section_left = drafting.map_point(section_mapper, -base_width / 2.0, 0.0)[0]
-    z_cursor = 0.0
     for plate in plates:
-        z0 = z_cursor
-        z1 = z_cursor + finite(plate.get("thicknessMm"))
+        z0 = finite(plate.get("z0Mm"), 0.0)
+        z1 = finite(plate.get("z1Mm"), z0 + finite(plate.get("thicknessMm")))
         plate_left = drafting.map_point(section_mapper, -finite(plate.get("wMm")) / 2.0, z0)
         plate_right = drafting.map_point(section_mapper, finite(plate.get("wMm")) / 2.0, z1)
         sheet.rect("OUTLINE", plate_left[0], plate_left[1],
@@ -330,7 +337,6 @@ def build_assembly_sheet(ctx):
         if finite(plate.get("wMm")) < base_width - 1.0:
             name_y = (plate_left[1] + plate_right[1]) / 2.0 - 1.2
             sheet.text("TEXT", plate_right[0] + 3.0, name_y, str(plate.get("name")), 2.0)
-        z_cursor = z1
     cavity_width = finite(ctx["die"]["cavityWMm"])
     cavity_depth = finite(ctx["die"]["cavityDepthMm"])
     die_plate = next((plate for plate in plates if plate.get("role") == "die"), None)
@@ -391,6 +397,8 @@ def build_assembly_sheet(ctx):
     bom_rows = ctx.get("bom_rows") or []
     sheet.bom_table(456.0, 574.0, bom_rows, heading="明细表 / BOM",
                     row_height=4.0, font_size=1.7)
+    draw_marking_table(sheet, ctx.get("marking"), 456.0, 410.0, 10)
+    draw_motion_table(sheet, ctx.get("motion"), 456.0, 380.0, forming=True)
     sheet.draw_table(456.0, 490.0, [{"title": "技术参数", "width": 54.0},
                                     {"title": "数值", "width": 96.0}],
                      [["拉深深度", format_mm(ctx["drawDepthMm"], 1) + " mm"],
@@ -981,10 +989,18 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
     z_cursor = 0.0
     for plate in plates:
         entry = dict(plate)
-        entry["z0Mm"] = z_cursor
-        entry["z1Mm"] = z_cursor + finite(plate.get("thicknessMm"))
+        raw = next((item for item in (raw_plates or []) if isinstance(item, dict)
+                    and str(item.get("id") or "") == plate["id"]), {})
+        raw_z0 = finite(raw.get("z0Mm"), float("nan"))
+        raw_z1 = finite(raw.get("z1Mm"), float("nan"))
+        if math.isfinite(raw_z0) and math.isfinite(raw_z1) and raw_z1 > raw_z0:
+            entry["z0Mm"], entry["z1Mm"] = raw_z0, raw_z1
+            z_cursor = max(z_cursor, raw_z1)
+        else:
+            entry["z0Mm"] = z_cursor
+            entry["z1Mm"] = z_cursor + finite(plate.get("thicknessMm"))
+            z_cursor = entry["z1Mm"]
         stack.append(entry)
-        z_cursor = entry["z1Mm"]
     ctx["plates"] = plates
     ctx["stack"] = stack
     ctx["totalThicknessMm"] = z_cursor
@@ -1071,8 +1087,8 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
     ctx["drawDepthMm"] = max(0.5, draw_depth)
     for key in ("guides", "bushings", "screws", "springs", "limitBlocks"):
         if not ctx.get(key):
-            ctx[key] = [dict(item) for item in sample.get(key, [])]
-            warnings.append("成形计划缺少 " + key + "，P1 图纸按样例导向/紧固件占位，需 P0 补全")
+            ctx[key] = []
+            warnings.append("成形计划缺少 " + key + "，图纸不绘制未确认的样例零件")
     die["cavityDepthMm"] = finite(die.get("cavityDepthMm"), ctx["drawDepthMm"])
     die["cavityWMm"] = finite(die.get("cavityWMm"), blank["lengthMm"])
     die["cavityLMm"] = finite(die.get("cavityLMm"), blank["widthMm"])
@@ -1099,6 +1115,8 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
         return items
 
     raw_guides = forming.get("guides") if isinstance(forming.get("guides"), list) else None
+    if raw_guides is None and isinstance(forming.get("guides"), dict):
+        raw_guides = forming["guides"].get("posts")
     raw_screws = forming.get("screws") if isinstance(forming.get("screws"), list) else None
     raw_dowels = forming.get("dowels") if isinstance(forming.get("dowels"), list) else None
     ctx["guides"] = raw_guides if raw_guides else collect_parts(("guide-post",))
@@ -1108,10 +1126,7 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
     ctx["springs"] = collect_parts(("spring-",))
     ctx["limitBlocks"] = collect_parts(("limit-block",))
     if not ctx["guides"]:
-        ctx["guides"] = [dict(item) for item in sample.get("guides", [])]
-        warnings.append("成形计划/零件 STEP 缺少导柱，P1 图纸按样例导向占位，需 P0 补全")
-    if not ctx["bushings"]:
-        ctx["bushings"] = [dict(item) for item in sample.get("bushings", [])]
+        warnings.append("成形计划/零件 STEP 缺少导柱，图纸不绘制未确认导柱")
     if not ctx["screws"]:
         ctx["screws"] = [dict(item) for item in sample.get("screws", [])]
     for guide in ctx["guides"]:
@@ -1180,6 +1195,8 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
             if files.get(candidate):
                 ctx["stepFiles"][key] = files[candidate]
                 break
+    ctx["marking"] = plan.get("marking") if isinstance(plan.get("marking"), dict) else {}
+    ctx["motion"] = plan.get("motion") if isinstance(plan.get("motion"), dict) else {}
     ctx["warningsPlan"] = warnings
     return ctx
 

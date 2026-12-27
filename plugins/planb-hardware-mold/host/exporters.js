@@ -120,6 +120,10 @@ function normalizeParts(rawParts, warnings) {
     parts.push({
       id: String(raw.id || 'part-' + (parts.length + 1)),
       name: String(raw.name || '零件'),
+      role: String(raw.role || ''),
+      motionGroup: ['fixed', 'upper', 'stripper', 'spring'].includes(String(raw.motionGroup))
+        ? String(raw.motionGroup)
+        : '',
       category: String(raw.category || 'other'),
       color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '')) ? String(raw.color) : '#7f8c9b',
       visible: raw.visible !== false,
@@ -316,6 +320,7 @@ async function runAssemblyHelper(env, detail, request, timeoutMs, warnings) {
   return {
     ok: true,
     detail: 'schematic',
+    marking: payload.marking || null,
     files,
     parts,
     report: payload.layout && typeof payload.layout === 'object' ? payload.layout : {},
@@ -457,14 +462,11 @@ export function deriveFormingPlan(env, files, warnings) {
     const palette = FORMING_PLATE_MATERIALS[role] || FORMING_PLATE_MATERIALS.plate
     const designPlate = designPlateByRole[role] || null
     const thicknessMm = finiteNumber(raw.thicknessMm, bbox ? bbox.zMm : 20)
-    if (role === 'punch-holder' && thicknessMm > 0 && thicknessMm < 15) {
-      warnings.push('凸模固定板厚度 ' + thicknessMm + ' mm 与任务给定真实板叠 25 mm 不一致，图纸按 3D 计划绘制，需 P0 复核')
-    }
     let wMm = finiteNumber(raw.wMm, 0)
     let lMm = finiteNumber(raw.lMm, 0)
     if (bbox && bbox.xMm >= 10 && bbox.yMm >= 10) {
-      wMm = bbox.xMm
-      lMm = bbox.yMm
+      if (!(wMm > 0)) wMm = bbox.xMm
+      if (!(lMm > 0)) lMm = bbox.yMm
     }
     if (!wMm || wMm < 10) {
       wMm = innerFallback.w || finiteNumber(designPlate && designPlate.wMm,
@@ -480,6 +482,7 @@ export function deriveFormingPlan(env, files, warnings) {
         + ' mm 绘制，需 P0 复核 3D 装配')
     }
     plates.push({
+      ...raw,
       id,
       code: String(raw.code || ('HM-FORM-' + (101 + index))),
       name,
@@ -506,8 +509,9 @@ export function deriveFormingPlan(env, files, warnings) {
     utilizationPct: finiteNumber(plan.blankUtilizationPct, 0),
     outline: Array.isArray(product.outline) ? product.outline : [],
   }
-  const drawDepthMm = finiteNumber(shell.drawDepthMm,
-    finiteNumber(product.drawDepthMm, finiteNumber(design.forming && design.forming.drawDepthMm, 0)))
+  const tool = plan.drawTool || {}
+  const drawDepthMm = finiteNumber(tool.drawDepthMm, finiteNumber(shell.drawDepthMm,
+    finiteNumber(product.drawDepthMm, finiteNumber(design.forming && design.forming.drawDepthMm, 0))))
   const punchBBox = bboxOf('punch-draw')
   const dieBBox = bboxOf('die-insert')
   const holderBBox = bboxOf('blank-holder')
@@ -522,38 +526,44 @@ export function deriveFormingPlan(env, files, warnings) {
   const punch = {
     id: 'punch-draw',
     name: designPunch ? String(designPunch.name || '拉深凸模') : '拉深凸模',
-    wMm: punchWidth,
-    lMm: punchLength,
-    heightMm: punchHeight,
+    wMm: finiteNumber(tool.punchWidthMm, punchWidth),
+    lMm: finiteNumber(tool.punchLengthMm, punchLength),
+    heightMm: finiteNumber(tool.punchHeightMm, punchHeight),
+    punchRadiusMm: tool.punchRadiusMm,
     material: String((designPunch && designPunch.materialId) || 'Cr12MoV'),
     hardness: String((designPunch && designPunch.hardnessHRC) || 'HRC60-62'),
-    clearanceMm: finiteNumber(design.clearance && design.clearance.drawingMm,
-      finiteNumber(design.clearance && design.clearance.punchingMm, 1.0)),
+    clearanceMm: finiteNumber(tool.clearanceMm, finiteNumber(design.clearance && design.clearance.drawingMm,
+      finiteNumber(design.clearance && design.clearance.punchingMm, 1.0))),
     stepFile: 'parts/punch-draw.step',
   }
+  const diePlate = plates.find(plate => plate.id === 'die-insert')
+  const holderPlate = plates.find(plate => plate.id === 'blank-holder')
   const diePart = {
     id: 'die-insert',
     name: '拉深凹模镶块',
-    wMm: dieBBox ? dieBBox.xMm : 0,
-    lMm: dieBBox ? dieBBox.yMm : 0,
-    heightMm: dieBBox ? dieBBox.zMm : 0,
+    wMm: diePlate?.wMm ?? dieBBox?.xMm ?? 0,
+    lMm: diePlate?.lMm ?? dieBBox?.yMm ?? 0,
+    heightMm: diePlate?.thicknessMm ?? dieBBox?.zMm ?? 0,
     material: String((diePunch && diePunch.materialId) || 'Cr12MoV'),
     hardness: String((diePunch && diePunch.hardnessHRC) || 'HRC60-62'),
     cavityDepthMm: drawDepthMm,
-    cavityWMm: blank.lengthMm,
-    cavityLMm: blank.widthMm,
+    cavityWMm: finiteNumber(tool.widthMm, punch.wMm + 2 * punch.clearanceMm),
+    cavityLMm: finiteNumber(tool.lengthMm, punch.lMm + 2 * punch.clearanceMm),
+    mouthWMm: tool.dieMouthWidthMm,
+    mouthLMm: tool.dieMouthLengthMm,
+    dieRadiusMm: tool.dieRadiusMm,
     stepFile: 'parts/die-insert.step',
   }
   const blankHolder = {
     id: 'blank-holder',
     name: '压边圈',
-    wMm: holderBBox ? holderBBox.xMm : 0,
-    lMm: holderBBox ? holderBBox.yMm : 0,
-    heightMm: holderBBox ? holderBBox.zMm : 0,
+    wMm: holderPlate?.wMm ?? holderBBox?.xMm ?? 0,
+    lMm: holderPlate?.lMm ?? holderBBox?.yMm ?? 0,
+    heightMm: holderPlate?.thicknessMm ?? holderBBox?.zMm ?? 0,
     material: 'Cr12MoV',
     hardness: 'HRC58-60',
-    openingWMm: blank.lengthMm + 2,
-    openingLMm: blank.widthMm + 2,
+    openingWMm: finiteNumber(tool.holderWidthMm, punch.wMm + 2 * punch.clearanceMm),
+    openingLMm: finiteNumber(tool.holderLengthMm, punch.lMm + 2 * punch.clearanceMm),
     stepFile: 'parts/blank-holder.step',
   }
   const collectByIds = (prefixes) => Object.entries(byId)
@@ -601,7 +611,14 @@ export function deriveFormingPlan(env, files, warnings) {
       spec: punch.wMm + '×' + punch.lMm + '×' + punch.heightMm,
       material: punch.material, hardness: punch.hardness, quantity: 1 })
   }
+  const positions = (rows, prefixes) => rows?.length ? rows.map(row => ({
+    ...row, lengthMm: row.lengthMm ?? (row.z1Mm - row.z0Mm), diameterMm: row.diameterMm ?? row.outerDiameterMm,
+  })) : collectByIds(prefixes)
+  const fasteners = plan.fasteners || {}
   const forming = {
+    drawTool: tool,
+    motion: plan.motion,
+    marking: plan.marking,
     structureType: 'forming',
     processType: 'deep-draw',
     componentName: String(product.componentName || plan.componentName || '下盖'),
@@ -609,6 +626,7 @@ export function deriveFormingPlan(env, files, warnings) {
       widthMm: Math.max(...plates.map((plate) => finiteNumber(plate.wMm)), 0),
       lengthMm: Math.max(...plates.map((plate) => finiteNumber(plate.lMm)), 0),
       heightMm: plates.reduce((sum, plate) => sum + finiteNumber(plate.thicknessMm), 0),
+      ...plan.layout,
     },
     plates,
     punch,
@@ -621,11 +639,11 @@ export function deriveFormingPlan(env, files, warnings) {
     productOutline: blank.outline,
     holes: Array.isArray(product.holes) ? product.holes
       : (Array.isArray(product.openings) ? product.openings : []),
-    guides: collectByIds(['guide-post']),
-    bushings: collectByIds(['guide-bushing']),
-    screws: collectByIds(['screw-']),
-    dowels: collectByIds(['dowel']),
-    springs: collectByIds(['spring-']),
+    guides: positions(plan.guides?.posts, ['guide-post']),
+    bushings: positions(plan.guides?.bushings, ['guide-bushing']),
+    screws: positions([...(fasteners.screws || []), ...(fasteners.upperScrews || []), ...(fasteners.stripperBolts || [])], ['screw-']),
+    dowels: positions([...(fasteners.dowels || []), ...(fasteners.upperDowels || [])], ['dowel']),
+    springs: positions(plan.springs, ['spring-']),
     limitBlocks: collectByIds(['limit-block']),
     standardParts,
     punches: punchesDetail,

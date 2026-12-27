@@ -7,6 +7,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { matchStepParts, pressMotion, pressPose } from './press-motion.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import {
   CAVITY_HIDDEN_ROLES, alignmentOf, boundsFromParts, categoryLabel, formatNumber, formatTonnage, isProductPart, roleLabel, sortParts, stripModeLabel,
@@ -103,7 +104,7 @@ export class HardwareViewer3D {
     this.container = container
     this.sceneData = scene || {}
     this.options = options
-    this.formingConfig = (scene && scene.formingAnimation) || null
+    this.formingConfig = pressMotion(scene)
     this.formingOpen = 0
     this.palette = readPalette(container)
     this.parts = []
@@ -196,9 +197,13 @@ export class HardwareViewer3D {
       if (this.disposed) return
       const width = Math.max(1, this.container.clientWidth)
       const height = Math.max(1, this.container.clientHeight)
+      const resized = this.initialView && Math.abs(this.camera.aspect - width / height) > 0.01
+      const atHome = resized && this.camera.position.distanceTo(this.initialView.position) < 0.001
+        && this.controls.target.distanceTo(this.initialView.target) < 0.001
       this.renderer.setSize(width, height, false)
       this.camera.aspect = width / height
       this.camera.updateProjectionMatrix()
+      if (atHome) this.fitCamera()
       this.invalidate()
     }
     if (typeof ResizeObserver === 'function') {
@@ -240,8 +245,10 @@ export class HardwareViewer3D {
     }
     this.bounds = bounds
     this.productBounds = boundsFromParts(this.productEntries.map((entry) => entry.part))
-    const center = new THREE.Vector3(bounds.center.x, bounds.center.y, bounds.center.z)
-    const radius = Math.max(1, bounds.radius)
+    // 全行程使用同一取景范围，避免上止点切掉上模或播放时相机跟随抖动。
+    const lift = this.formingConfig.strokeMm || 0
+    const center = new THREE.Vector3(bounds.center.x, bounds.center.y, bounds.center.z + lift / 2)
+    const radius = Math.max(1, Math.hypot(bounds.size.x, bounds.size.y, bounds.size.z + lift) / 2)
     this.camera.near = Math.max(0.1, radius / 400)
     this.camera.far = Math.max(5000, radius * 120)
     this.camera.updateProjectionMatrix()
@@ -249,7 +256,8 @@ export class HardwareViewer3D {
     this.controls.target.copy(center)
     this.controls.minDistance = Math.max(0.5, radius * 0.08)
     this.controls.maxDistance = Math.max(radius * 2, radius * 18)
-    const distance = (radius * 0.85) / Math.sin((this.camera.fov * Math.PI) / 360)
+    const halfAngle = Math.atan(Math.tan(this.camera.fov * Math.PI / 360) * Math.min(1, this.camera.aspect))
+    const distance = radius * 1.06 / Math.sin(halfAngle)
     this.camera.position.copy(center).add(CAMERA_DIRECTION.clone().multiplyScalar(distance))
     this.camera.lookAt(center)
     this.controls.update()
@@ -441,24 +449,26 @@ export class HardwareViewer3D {
 
   setExplode(factor) {
     const value = Math.max(0, Math.min(1, Number(factor) || 0))
-    if (value === this.explode) return
+    if (value === this.explode && this.formingOpen === 0) return
     this.explode = value
     for (const entry of this.parts) {
+      entry.group.scale.z = 1
       entry.group.position.set(entry.part.explode.xMm * value, entry.part.explode.yMm * value, entry.part.explode.zMm * value)
     }
     this.formingOpen = 0
     this.invalidate()
   }
 
-  /** 模具开合/成形行程：只沿模具方向移动上模或动模，不再用放射状爆炸替代。 */
   setForming(openRatio) {
-    const value = Math.max(0, Math.min(1, Number(openRatio) || 0))
-    const stroke = Math.max(10, Number(this.formingConfig && this.formingConfig.strokeMm) || 80)
-    this.formingOpen = value
+    const { strokeMm, releaseMm, reason } = this.formingConfig
+    if (reason) return
+    this.formingOpen = Math.max(0, Math.min(1, Number(openRatio) || 0))
+    this.explode = 0
+    const lift = strokeMm * this.formingOpen
     for (const entry of this.parts) {
-      const group = entry.part.motionGroup || 'fixed'
-      const z = group === 'upper' ? stroke * value : group === 'moving' ? -stroke * value : group === 'product' ? -stroke * value : group === 'ejector' ? -stroke * value : 0
-      entry.group.position.set(0, 0, z)
+      const pose = pressPose(entry.part.motionGroup, lift, releaseMm, entry.geometry.boundingBox)
+      entry.group.scale.z = pose.scale
+      entry.group.position.set(0, 0, pose.z)
     }
     this.invalidate()
   }
@@ -612,21 +622,32 @@ export function Viewer3D({ scene, docPath = '' }) {
   const [transparent, setTransparent] = useState(false)
   const [productFocused, setProductFocused] = useState(false)
   const [playing, setPlaying] = useState(false)
-  const [phase, setPhase] = useState('')
+  const [openRatio, setOpenRatio] = useState(0)
+  const motion = useMemo(() => pressMotion(scene), [scene])
+  const lift = openRatio * (motion.strokeMm || 0)
   const [section, setSection] = useState('off')
   const [cavity, setCavity] = useState(false)
   const [cavityNote, setCavityNote] = useState('')
-  const reduceMotion = useMemo(() => {
+  const [reduceMotion, setReduceMotion] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  })
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    const update = () => {
+      setReduceMotion(media.matches)
+      if (media.matches) setPlaying(false)
+    }
+    media?.addEventListener?.('change', update)
+    return () => media?.removeEventListener?.('change', update)
   }, [])
   const animation = useMemo(() => {
     const raw = (scene && scene.animation) || {}
-    const num = (value, fallback) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : fallback)
+    const num = (value, fallback) => (Number.isFinite(Number(value)) ? Math.min(6000, Math.max(0, Number(value))) : fallback)
     return {
-      closeMs: num(raw.closeMs, 1500),
+      closeMs: Math.max(400, num(raw.closeMs, 1500)),
       holdMs: num(raw.holdMs, 700),
-      openMs: num(raw.openMs, 1500),
+      openMs: Math.max(400, num(raw.openMs, 1500)),
       restMs: num(raw.restMs, 400),
     }
   }, [scene])
@@ -644,7 +665,7 @@ export function Viewer3D({ scene, docPath = '' }) {
     setTransparent(false)
     setProductFocused(false)
     setPlaying(false)
-    setPhase('')
+    setOpenRatio(0)
     setSection('off')
     setCavity(false)
     setCavityNote('')
@@ -680,8 +701,10 @@ export function Viewer3D({ scene, docPath = '' }) {
     if (viewerRef.current) viewerRef.current.setIsolate(isolated)
   }, [isolated])
   useEffect(() => {
-    if (viewerRef.current) viewerRef.current.setExplode(explode)
-  }, [explode])
+    if (explode > 0) viewerRef.current?.setExplode(explode)
+    else if (motion.reason) viewerRef.current?.setExplode(0)
+    else viewerRef.current?.setForming(openRatio)
+  }, [explode, openRatio, motion])
   useEffect(() => {
     if (viewerRef.current) viewerRef.current.setWireframe(wireframe)
   }, [wireframe])
@@ -714,38 +737,22 @@ export function Viewer3D({ scene, docPath = '' }) {
   }, [cavity, ready])
 
   useEffect(() => {
-    if (!playing || !ready || failure || reduceMotion) return undefined
-    const total = Math.max(600, animation.closeMs + animation.holdMs + animation.openMs + animation.restMs)
-    const started = performance.now()
+    if (!playing || !ready || failure || reduceMotion || motion.reason) return undefined
+    const { openMs, restMs, closeMs, holdMs } = animation
+    const total = openMs + restMs + closeMs + holdMs
+    const initial = viewerRef.current?.formingOpen || 0
+    const started = performance.now() - Math.acos(1 - 2 * initial) * openMs / Math.PI
     let frame = 0
     const step = () => {
       const elapsed = (performance.now() - started) % total
-      let value = 1
-      let label = '待机'
-      if (elapsed < animation.closeMs) {
-        value = 1 - elapsed / Math.max(1, animation.closeMs)
-        label = '合模/冲压'
-      } else if (elapsed < animation.closeMs + animation.holdMs) {
-        value = 0
-        label = '保压'
-      } else if (elapsed < animation.closeMs + animation.holdMs + animation.openMs) {
-        value = (elapsed - animation.closeMs - animation.holdMs) / Math.max(1, animation.openMs)
-        label = '开模/回程'
-      } else {
-        value = 1
-        label = '待机'
-      }
-      viewerRef.current?.setForming(Math.max(0, Math.min(1, value)))
-      setPhase(label)
+      const phase = elapsed < openMs ? elapsed / openMs :
+        1 - Math.max(0, Math.min(1, (elapsed - openMs - restMs) / closeMs))
+      setOpenRatio((1 - Math.cos(phase * Math.PI)) / 2)
       frame = window.requestAnimationFrame(step)
     }
     frame = window.requestAnimationFrame(step)
-    return () => {
-      window.cancelAnimationFrame(frame)
-      viewerRef.current?.setForming(0)
-      setPhase('')
-    }
-  }, [playing, ready, failure, reduceMotion, animation])
+    return () => window.cancelAnimationFrame(frame)
+  }, [playing, ready, failure, reduceMotion, animation, motion])
 
   const interactive = ready && !failure
   const toggleProductFocus = useCallback(() => {
@@ -755,21 +762,10 @@ export function Viewer3D({ scene, docPath = '' }) {
     })
   }, [])
   const togglePlaying = useCallback(() => {
-    if (reduceMotion) {
-      // 尊重 prefers-reduced-motion：不播放连续动画，只在开模/闭合位之间瞬时切换
-      setPlaying(false)
-      setExplode((value) => (value > 0 ? 0 : 1))
-      return
-    }
-    setPlaying((value) => {
-      if (!value) {
-        setCavity(false)
-        // 成型动画先回到开模位，再按上模行程合模；分解矢量只留给手动分解。
-        setExplode(0)
-        viewerRef.current?.setForming(1)
-      }
-      return !value
-    })
+    setCavity(false)
+    setExplode(0)
+    if (reduceMotion) setOpenRatio(value => value > 0 ? 0 : 1)
+    else setPlaying(value => !value)
   }, [reduceMotion])
   const cycleSection = useCallback(() => {
     setPlaying(false)
@@ -781,6 +777,7 @@ export function Viewer3D({ scene, docPath = '' }) {
   }, [])
   const toggleCavity = useCallback(() => {
     setPlaying(false)
+    setOpenRatio(0)
     setCavity((value) => {
       // 型腔视图按闭合位看产品与凹模/凸模贴合，先回到分解 0，退出时保留用户后续拖动
       if (!value) setExplode(0)
@@ -795,7 +792,7 @@ export function Viewer3D({ scene, docPath = '' }) {
     setTransparent(false)
     setProductFocused(false)
     setPlaying(false)
-    setPhase('')
+    setOpenRatio(0)
     setSection('off')
     setCavity(false)
     setCavityNote('')
@@ -831,6 +828,7 @@ export function Viewer3D({ scene, docPath = '' }) {
               value={explode}
               onChange={(event) => {
                 setPlaying(false)
+                setOpenRatio(0)
                 setExplode(Number(event.target.value))
               }}
               aria-label="分解视图"
@@ -853,6 +851,32 @@ export function Viewer3D({ scene, docPath = '' }) {
           <span className="fhmold-muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
             {renderable.length} / {parts.length} 个零件 · 单位 mm
           </span>
+        </div>
+        <div className="fhmold-motion">
+          <ToolButton active={playing || (reduceMotion && openRatio > 0)} disabled={!interactive || Boolean(motion.reason)}
+            title={motion.reason || '按装配行程预览上模和卸料或压边机构'} onClick={togglePlaying}>
+            {reduceMotion ? (openRatio > 0 ? '闭模' : '开模') : playing ? '暂停开合' : '开合预览'}
+          </ToolButton>
+          {motion.reason ? <span>{motion.reason}</span> : (
+            <>
+              <label className="fhmold-field">
+                <span>上模</span>
+                <input type="range" className="fhmold-slider" min="0" max={motion.strokeMm} step="any"
+                  value={lift} disabled={!interactive} aria-label="上模行程" aria-valuetext={formatNumber(lift, 2) + ' mm'}
+                  onChange={event => {
+                    setPlaying(false)
+                    setCavity(false)
+                    setExplode(0)
+                    setOpenRatio(Number(event.target.value) / motion.strokeMm)
+                  }} />
+                <span>{formatNumber(lift, 2)} / {formatNumber(motion.strokeMm, 1)} mm</span>
+              </label>
+              <span>{parts.some(part => part.id === 'blank-holder') ? '压边圈' : '卸料板'} {formatNumber(Math.max(0, lift - motion.releaseMm), 2)} mm</span>
+              <span className={motion.warning ? 'is-warn' : ''}>
+                {motion.warning ? '开合待复核 · ' : ''}仅轴向预览，未模拟成形或顶出
+              </span>
+            </>
+          )}
         </div>
         <div className="fhmold-viewer-host" ref={hostRef}>
           <div className="fhmold-canvas-overlay">
@@ -1085,34 +1109,24 @@ function buildStepScene(scene, result, mode = 'hardware') {
   const globalCenter = [(globalMin[0] + globalMax[0]) / 2, (globalMin[1] + globalMax[1]) / 2, (globalMin[2] + globalMax[2]) / 2]
   const globalSize = [globalMax[0] - globalMin[0], globalMax[1] - globalMin[1], globalMax[2] - globalMin[2]]
   const maxDim = Math.max(globalSize[0], globalSize[1], globalSize[2]) || 1
+  const matched = matchStepParts(scene.parts, source)
   const parts = source.map((mesh, index) => {
-    const category = inferStepCategory(mesh.name, mode)
+    const reference = matched[index]
+    const category = reference?.category || inferStepCategory(mesh.name, mode)
     const dx = boxes[index].center[0] - globalCenter[0]
     const dy = boxes[index].center[1] - globalCenter[1]
     const dz = boxes[index].center[2] - globalCenter[2]
     const length = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
     const amount = maxDim * 0.12
-    let motionGroup = 'fixed'
-    const name = String(mesh.name || '')
-    if (mode === 'hardware') {
-      if (category === 'strip' || category === 'product') motionGroup = 'product'
-      else if (/导柱/.test(name)) motionGroup = 'fixed'
-      else if (boxes[index].center[2] > globalCenter[2]) motionGroup = 'upper'
-    } else if (category === 'product') {
-      motionGroup = 'product'
-    } else if (/顶针|回针|顶杆|弹簧|支撑柱|顶针板/.test(name)) {
-      motionGroup = 'ejector'
-    } else if (boxes[index].center[2] <= globalCenter[2]) {
-      motionGroup = 'moving'
-    }
     return {
-      id: 'step-part-' + (index + 1),
+      id: reference?.id || 'step-part-' + (index + 1),
+      role: reference?.role,
       name: mesh.name || ('STEP 零件 ' + (index + 1)),
       category,
-      color: stepColor(mesh.name, category, index),
+      color: reference?.color || stepColor(mesh.name, category, index),
       visible: true,
-      opacity: stepOpacity(category, mode),
-      motionGroup,
+      opacity: reference?.opacity ?? stepOpacity(category, mode),
+      motionGroup: reference?.motionGroup || '',
       explode: { xMm: (dx / length) * amount, yMm: (dy / length) * amount, zMm: (dz / length) * amount },
       positions: mesh.positions instanceof Float32Array ? mesh.positions : new Float32Array(mesh.positions || []),
       indices: mesh.indices instanceof Uint32Array ? mesh.indices : new Uint32Array(mesh.indices || []),
@@ -1132,9 +1146,7 @@ function buildStepScene(scene, result, mode = 'hardware') {
       partsCount: parts.length,
       solidCount: parts.length,
     },
-    formingAnimation: mode === 'hardware'
-      ? { mode, strokeMm: Math.max(20, Math.min(240, globalSize[2] * 0.45)) }
-      : { mode, strokeMm: Math.max(40, Math.min(320, globalSize[2] * 0.5)), ejectMm: Math.max(20, globalSize[2] * 0.12) },
+    expectedParts: scene.manufacturing?.partsCount || 0,
   }
 }
 

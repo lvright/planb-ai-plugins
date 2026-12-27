@@ -120,9 +120,9 @@ function markups(direct, rates) {
 function insertBlankWeight(insert) {
   const weight = finite(insert && insert.blankWeightKg, 0)
   if (weight > 0) return weight
-  const size = insert && insert.size ? insert.size : {}
+  const size = insert?.blankSize || insert?.size || {}
   const volumeCm3 = Math.max(0, finite(size.xMm, 0)) * Math.max(0, finite(size.yMm, 0)) * Math.max(0, finite(size.zMm, 0)) / 1000
-  return round2(volumeCm3 * 7.85 * 0.85 / 1000)
+  return round2(volumeCm3 * 7.85 / 1000)
 }
 
 function insertFallbackPrice(insert, api) {
@@ -191,13 +191,21 @@ function buildMaterialLines({ design, api, warnings }) {
   for (const insert of inserts) {
     const declared = finite(insert && insert.priceCny, 0)
     let price = declared
-    let note = '钢料 + 热处理整体参考价'
+    let note = insert?.heatTreatment ? '钢料 + 热处理整体参考价' : '钢料参考价'
+    if (insert?.blankSize) {
+      note += '，按法兰外廓备料 ' + insert.blankWeightKg + ' kg'
+      if (insert.projectionMm > 0) note += '，基体厚 ' + insert.baseThicknessMm + ' mm，凸高 ' + insert.projectionMm + ' mm'
+    }
     if (declared <= 0) {
       price = insertFallbackPrice(insert, api)
       note = '设计未填价格，按钢料重量 × 单价 + 热处理费估算'
-    warnings.push('镶件「' + text(insert && insert.name) + '」缺少价格，已按重量估算')
+      if (insert?.blankSize) {
+        note += '，按法兰外廓备料 ' + insert.blankWeightKg + ' kg'
+        if (insert.projectionMm > 0) note += '，基体厚 ' + insert.baseThicknessMm + ' mm，凸高 ' + insert.projectionMm + ' mm'
+      }
+      warnings.push('镶件「' + text(insert && insert.name) + '」缺少价格，已按重量估算')
     }
-    const size = insert && insert.size ? insert.size : {}
+    const size = insert?.blankSize || insert?.size || {}
     const spec = [finite(size.xMm, 0) + '×' + finite(size.yMm, 0) + '×' + finite(size.zMm, 0) + ' mm', text(insert && insert.materialName)].filter(Boolean).join(' · ')
     lines.push({
       group: 'material',
@@ -841,7 +849,7 @@ function buildRfq({ analysis, design, process, options, rates, lines, groups, ca
         ? '，热流道 ' + text(gating.hotRunner.type) + ' ' + Math.round(finite(gating.hotRunner.drops, 0)) + ' 点'
         : (gate.kind ? '，' + text(gate.kind) + ' 深 ' + finite(gate.depthMm) + ' × 宽 ' + finite(gate.widthMm) + ' mm，' + Math.round(finite(gate.count, 0)) + ' 处' : '，冷流道')),
     '冷却：' + (circuits.length ? circuits.length + ' 组回路，Φ' + finite(cooling.diameterMm) + ' mm，总长 ' + Math.round(finite(cooling.totalLengthMm, 0)) + ' mm' : '冷却水路按方案示意') + '。' + (cooling.pressureTest || '逐回路试压条件待确认'),
-    '顶出：' + (pinCount > 0 ? 'Φ' + finite(pins.diaMm) + ' × ' + pinCount + ' 支顶针，' + (Array.isArray(ejection.springs) ? ejection.springs.length : 0) + ' 组复位弹簧' : text(ejection.type, '顶针顶出')) + '，KO 孔 ' + Math.round(finite(ejection.koHole && ejection.koHole.count, 0)) + ' 个',
+    '顶出：' + (pinCount > 0 ? (pins.finishedSpec || 'Φ' + finite(pins.diaMm)) + '，共 ' + pinCount + ' 支顶针，' + (Array.isArray(ejection.springs) ? ejection.springs.length : 0) + ' 组复位弹簧' : text(ejection.type, '顶针顶出')) + '，KO 孔 ' + Math.round(finite(ejection.koHole && ejection.koHole.count, 0)) + ' 个',
     '滑块/斜顶：' + (sliders.length
       ? sliders.map((slider) => (text(slider.kind) === 'lifter' ? '斜顶' : '滑块') + ' 行程 ' + finite(slider.strokeMm) + ' mm').join('；')
       : '无侧向抽芯，直接顶出脱模'),

@@ -173,6 +173,11 @@ export const STYLE = `/* 根容器 */
 .fhmold-native3d-body>div{width:100%;height:100%;min-height:0}
 .fhmold-viewer-stage{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface-muted)}
 .fhmold-viewer-toolbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:6px 10px;background:var(--fhmold-panel);border-bottom:1px solid var(--line);flex:0 0 auto;min-height:38px;z-index:2}
+.fhmold-motion{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:6px 10px;background:var(--fhmold-panel);border-bottom:1px solid var(--line);font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.fhmold-motion .is-warn{color:var(--warning-strong,var(--amber))}
+.fhmold-motion .fhmold-field{white-space:nowrap}
+.fhmold-motion .fhmold-chip{height:28px}
+.fhmold-motion :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .fhmold-field{display:inline-flex;align-items:center;gap:5px;min-width:0;flex:0 1 auto}
 .fhmold-field-label{font-size: 12px;font-weight:600;color:var(--ink-4);white-space:nowrap}
 .fhmold-slider{width:96px;height:16px;accent-color:var(--accent);cursor:pointer;flex:0 1 auto;min-width:64px}

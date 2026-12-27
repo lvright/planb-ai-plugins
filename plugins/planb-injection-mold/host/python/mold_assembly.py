@@ -22,6 +22,8 @@ import time
 import traceback
 
 import vendor_step
+from mold_shell import shell_tools
+from mold_marking import mark_components, projection_record
 
 try:
     from mold_machining import (build_plan, cavity_instances, plate_feature_counts,
@@ -855,7 +857,7 @@ def build_part_meshes(parts, warnings):
     records = []
     total_triangles = 0
     for part in parts:
-        shape = part.get("shape")
+        shape = part.get("projectionShape", part.get("shape"))
         mesh = part.get("mesh")
         if shape is not None:
             try:
@@ -1462,7 +1464,8 @@ def standard_item_spec(key, item):
         outer, length, head = num("outerDiaMm"), num("lengthMm"), num("headDiaMm")
         return ("Φ" + str(outer) + "×" + str(length) + " 法兰 Φ" + str(head)) if outer and length else ""
     if key in ("returnPins", "ejectorPins", "dowelPins", "supportPillars"):
-        dia, length = num("diaMm"), num("lengthMm")
+        dia = num("diaMm")
+        length = item.get("lengthMm") if key == "ejectorPins" else num("lengthMm")
         return ("Φ" + str(dia) + "×" + str(length)) if dia and length else ""
     if key == "screws":
         return str(item.get("spec") or "")
@@ -1477,11 +1480,58 @@ def standard_item_spec(key, item):
     return ""
 
 
-def standard_geometry(item):
-    geometry = {}
-    for value in (item or {}).values():
-        break
-    return geometry
+def mechanism_meta(plan, design):
+    """
+    机构装配按类型分别编号，原设计编号按倒扣排序，按加工计划索引关联两者
+    """
+    rows = {row["geometry"]["componentType"]: row for row in design.get("standardParts") or []
+            if isinstance(row, dict) and (row.get("geometry") or {}).get("componentType")}
+    result = {}
+
+    def register(key, code, kind, item, spec="", fit=""):
+        if not item:
+            return
+        row = rows.get(kind, {})
+        geometry = {name: item[name] for name in ("xMm", "yMm", "zMm", "thicknessMm", "lengthMm", "totalLengthMm",
+                    "diaMm", "threadDiaMm", "angleDeg", "headDiaMm", "headThicknessMm", "sliderBoreDiaMm")
+                    if name in item and (name not in ("xMm", "yMm", "zMm") or not spec)}
+        if not spec:
+            x, y = sorted((item["xMm"], item["yMm"]), reverse=True)
+            dims = (x, item["zMm"], y) if "thicknessMm" in item else (x, y, item["zMm"])
+            spec = "×".join(f"{value:g}" for value in dims) + " mm"
+        result[key] = {
+            "code": code, "spec": spec, "fit": fit, "geometry": geometry,
+            "standardCode": item.get("standard") or row.get("standard", ""),
+            "material": row.get("material", ""), "hardness": row.get("hardnessHRC", ""),
+            "category": "机构件", "dataQuality": "reference",
+            "source": item.get("source") or row.get("source") or STANDARD_REFERENCE_NOTE,
+        }
+
+    for index, slider in enumerate(plan.get("sliders") or [], 1):
+        key, code = f"slider-{index}", slider["id"]
+        register(key, code, "slider", slider["bodySize"])
+        pin = slider["anglePin"]
+        register(key + "-angle-pin", code + "-angle-pin", "angle-pin", pin,
+                 f"Φ{pin['diaMm']:g}，杆长 {pin['lengthMm']} mm，总长 {pin['totalLengthMm']} mm，{pin['angleDeg']:g}°",
+                 f"配滑块斜孔 Φ{pin['sliderBoreDiaMm']} mm")
+        for number, wear in enumerate(slider["wearPlates"], 1):
+            register(f"{key}-wear-{number}", f"{code}-wear-{number}", "wear-plate", wear)
+        register(key + "-seat", code + "-seat", "slide-seat", slider.get("seat"))
+        register(key + "-stop", code + "-stop", "stop-block", slider.get("stopBlock"))
+        core = slider.get("insert") or {}
+        if core.get("modeled", True) and core.get("diaMm"):
+            register(key + "-insert", core["insertId"], "side-core", core,
+                     f"Φ{core['diaMm']}×{core['lengthMm']} mm")
+        for number, screw in enumerate(slider.get("screws") or [], 1):
+            register(f"{key}-screw-{number}", screw["id"], "slider-screw", screw,
+                     f"M{screw['threadDiaMm']:g}×15 mm")
+    for index, lifter in enumerate(plan.get("lifters") or [], 1):
+        key, code = f"lifter-{index}", lifter["id"]
+        pin = lifter["lifterPin"]
+        register(key + "-rod", code + "-rod", "lifter-rod", pin,
+                 f"Φ{pin['diaMm']:g}，沿轴总长 {pin['lengthMm']} mm")
+        register(key + "-wear", code + "-wear", "lifter-wear-plate", lifter.get("wearPlate"))
+    return result
 
 
 def component_standard_meta(plan, design, component_id):
@@ -1587,10 +1637,11 @@ def enrich_standard_components(components, plan, design):
     给 standard=True 的装配件回填 code/spec/标准号/材料/硬度/配合/数据质量/几何参数
     """
     enriched = 0
+    mechanisms = mechanism_meta(plan, design)
     for component in components:
         if not component.get("standard"):
             continue
-        meta = component_standard_meta(plan, design, component.get("id"))
+        meta = mechanisms.get(component["id"]) or component_standard_meta(plan, design, component["id"])
         if not meta:
             continue
         component["code"] = meta["code"]
@@ -1750,6 +1801,11 @@ def collect_plate_cuts(cq, plan, layout, integral_product_cuts, warnings):
             continue
         head_bottom = head_plate["zBottomMm"]
         pin_top = head_bottom + finite_number(pin["lengthMm"], 0.0)
+        if integral_product_cuts and integral_product_cuts.get("bosses") and pin_top > 0:
+            core = layout_plate_by_role(layout, "core")
+            add(core["id"], solid_cylinder_between(cq, (pin["xMm"], pin["yMm"], -0.5),
+                                                   (pin["xMm"], pin["yMm"], pin_top + 0.5),
+                                                   (finite_number(pin["diaMm"]) + HOLE_CLEARANCE_MM) / 2.0))
         for fit in pin.get("plateIds", []):
             plate = plates.get(fit["plateId"])
             if plate is None:
@@ -1988,9 +2044,10 @@ def collect_plate_cuts(cq, plan, layout, integral_product_cuts, warnings):
             end = line["pointAt"](hole_plate["zTopMm"] + extension)
             add(hole_plate["id"], solid_cylinder_between(cq, start, end, line["templateHoleDiaMm"] / 2.0))
             if hole_plate_id == angle_pin.get("plateId"):
-                # 斜头底面低侧进入座板，沿同轴开止口。
+                # 沉头沿导柱轴线退到安装面以内，预留装拆余量。
                 add(hole_plate_id, solid_cylinder_between(
-                    cq, line["pointAt"](line["zTopMm"]), line["pointAt"](line["zTopMm"] + line["headDiaMm"]),
+                    cq, line["pointAt"](angle_pin["pinSeatZmm"]),
+                    line["pointAt"](angle_pin["headTopZmm"] + angle_pin["openingSign"] * line["headDiaMm"]),
                     (line["headDiaMm"] + HOLE_CLEARANCE_MM) / 2))
     for lifter in plan.get("lifters", []):
         guide_slot = lifter.get("guideSlot") or {}
@@ -2154,7 +2211,26 @@ def slider_angle_pin_geometry(cq, slider, layout):
     return pin, axis_top, end
 
 
-def cut_molding_face(blank, tools, halves, plan, part_id, label, warnings):
+def cut_molding_face(blank, tools, halves, plan, part_id, label, warnings, bosses=None):
+    if bosses:
+        # 直壁壳的内腔钢料必须与动模连成一体，不能留在定模内形成倒扣。
+        checks = plan["cavityVerification"]["checks"]
+        for index, (boss, product) in enumerate(bosses):
+            candidate = blank.fuse(boss).clean()
+            added = shape_volume(candidate) - shape_volume(blank)
+            if (not valid_body(candidate) or len(candidate.Solids()) != 1
+                    or not math.isclose(added, boss.Volume(), rel_tol=1e-6)):
+                raise AssemblyError(label + " 型芯与底座未连成完整实体")
+            blank = candidate
+            checks.append({"partId": part_id, "cavity": index + 1, "targetMm3": round(boss.Volume(), 6),
+                           "depthMm": round(boss.BoundingBox().zlen, 6), "addedMm3": round(added, 6)})
+        result = cut_solids(blank, tools, warnings, label)
+        for record, (_, product) in zip(checks[-len(bosses):], bosses):
+            residual = shape_volume(result.intersect(product))
+            record["residualMm3"] = round(residual, 8)
+            if residual > 1e-4 or len(result.Solids()) != 1:
+                raise AssemblyError(label + " 型芯分离或与制品干涉")
+        return result
     if not halves:
         return cut_solids(blank, tools, warnings, label)
     checks = plan["cavityVerification"]["checks"]
@@ -2193,7 +2269,8 @@ def build_plate_components(cq, plan, layout, integral_product_cuts, warnings, ti
         side = {"cavity": "upper", "core": "lower"}.get(plate.get("role"))
         halves = (integral_product_cuts or {}).get(side, [])
         shape = cut_molding_face(base, tools.get(plate["id"], []), halves, plan, "plate-" + plate["id"],
-                                 plate["name"], warnings)
+                                 plate["name"], warnings,
+                                 (integral_product_cuts or {}).get("bosses") if side == "lower" else None)
         components.append(component_part(
             "plate-" + plate["id"],
             plate["name"],
@@ -2204,6 +2281,42 @@ def build_plate_components(cq, plan, layout, integral_product_cuts, warnings, ti
         ))
     timings["booleansMs"] += (time.time() - started) * 1000.0
     return components
+
+
+def lifter_prism(cq, lifter, depth, allowance=0.0):
+    """
+    按杆轴平移矩形刃口。斜顶实体、型芯导滑孔和运动扫掠使用同一斜率
+    """
+    body = lifter["body"]
+    center = body["center"]
+    z = body["headTopZmm"]
+    wire = cq.Workplane("XY", origin=(center["xMm"], center["yMm"], z)).rect(
+        body["xMm"] + allowance * 2, body["yMm"] + allowance * 2).val()
+    offset = depth * math.tan(math.radians(lifter["angleDeg"]))
+    axis = lifter["axis"]
+    return cq.Solid.extrudeLinear(wire, [], cq.Vector(offset * axis[0], offset * axis[1], depth))
+
+
+def verify_lifter_sweep(cq, plan, components, warnings):
+    """
+    斜顶完全顶出前，头部扫掠不得切入型芯残余实体。只检查刚体让位，成型功能需另验
+    """
+    cores = [item["shape"] for item in components if item["id"] in ("insert-core", "plate-core-plate")]
+    for lifter in plan.get("lifters", []):
+        motion = lifter["motion"]
+        motion["lateralTravelMm"] = round(lifter["strokeMm"] * math.tan(math.radians(lifter["angleDeg"])), 4)
+        try:
+            tool = lifter_prism(cq, lifter, lifter["strokeMm"])
+            volume = sum(abs(tool.intersect(core).Volume()) for core in cores)
+            motion["sweepOverlapMm3"] = round(volume, 5)
+            motion["sweepVerified"] = bool(cores and volume < 0.01 and plan["cavityVerification"]["status"] == "verified")
+        except Exception:
+            motion["sweepVerified"] = False
+        if not motion["sweepVerified"]:
+            motion["status"] = "block"
+            warnings.append(lifter["id"] + " 斜顶头与型芯全程让位未通过，请复核头部工作面和导滑孔，禁止按当前方案开模")
+        else:
+            warnings.append(lifter["id"] + " 斜顶头通过型芯让位检查，须另行核对实际倒扣位置、工作面与脱扣量")
 
 
 def collect_insert_cuts(cq, plan, layout, product_halves, warnings):
@@ -2231,26 +2344,10 @@ def collect_insert_cuts(cq, plan, layout, product_halves, warnings):
                              finite_number(end.get("zMm")))
                 end_point = tuple(t - 0.1 * a for t, a in zip(end_point, slider["axis"]))
                 insert_tools.append(solid_cylinder_between(cq, start_point, end_point, radius))
-            # 斜顶头部让位：型芯镶件上开头部方孔，顶面比产品底面低 0.3 mm，避免切穿型面
             for lifter in plan.get("lifters", []):
-                body = lifter.get("body") if isinstance(lifter.get("body"), dict) else {}
-                head_center = body.get("center") if isinstance(body.get("center"), dict) else None
-                if not head_center:
-                    continue
-                head_x = finite_number(body.get("xMm"), 30.0)
-                head_y = finite_number(body.get("yMm"), 30.0)
-                head_z = finite_number(body.get("zMm"), 12.0)
-                head_top = finite_number(head_center.get("zMm"), -20.0) + head_z / 2.0
-                head_top = min(head_top, -product_lower - 0.3)
-                if head_top > insert_bottom_z + 1.0:
-                    insert_tools.append(solid_box_xyz(
-                        cq,
-                        finite_number(head_center.get("xMm")) - head_x / 2.0 - 0.1,
-                        finite_number(head_center.get("yMm")) - head_y / 2.0 - 0.1,
-                        insert_bottom_z - 1.0,
-                        finite_number(head_center.get("xMm")) + head_x / 2.0 + 0.1,
-                        finite_number(head_center.get("yMm")) + head_y / 2.0 + 0.1,
-                        head_top + 0.1))
+                depth = insert_bottom_z - lifter["body"]["headTopZmm"] - 1
+                if depth < 0:
+                    insert_tools.append(lifter_prism(cq, lifter, depth, lifter["guideSlot"]["clearanceMm"]))
             # 隔水片/喷泉管：在型芯镶件上打孔，深度到设计 zTop
             for circuit in (plan.get("cooling") or {}).get("circuits", []):
                 for hole in circuit.get("baffles", []) + circuit.get("bubblers", []):
@@ -2297,6 +2394,8 @@ def collect_insert_cuts(cq, plan, layout, product_halves, warnings):
                     end = (end[0] + dx / length * 1.0, end[1] + dy / length * 1.0, end[2])
                 insert_tools.append(solid_cylinder_between(cq, start, end, radius))
             for gate in gating.get("gates", []):
+                if gate.get("type") == "direct":
+                    continue
                 direction = gate.get("direction") or [0.0, 1.0]
                 gate_x = finite_number(gate["xMm"])
                 gate_y = finite_number(gate["yMm"])
@@ -2402,7 +2501,8 @@ def build_insert_components(cq, plan, layout, product_halves, warnings, timings)
         blank = fuse_solids(cq, [flange_shape, body_shape], warnings, insert["name"] + "毛坯")
         halves = product_halves.get("upper" if insert["kind"] == "cavity" else "lower", [])
         shape = cut_molding_face(blank, tools.get(insert["id"], []), halves, plan, "insert-" + insert["id"],
-                                 insert["name"], warnings)
+                                 insert["name"], warnings,
+                                 product_halves.get("bosses") if insert["kind"] == "core" else None)
         components.append(component_part(
             "insert-" + insert["id"],
             insert["name"],
@@ -2440,7 +2540,7 @@ def place_product_solids(cq, base_shape, design, warnings):
     product = design.get("product") if isinstance(design.get("product"), dict) else {}
     parting = design.get("parting") if isinstance(design.get("parting"), dict) else {}
     parting_position = finite_number(product.get("partingPositionMm"), finite_number(parting.get("planeMm"), 0.0))
-    if parting_position <= 0:
+    if parting_position <= 0 and not parting.get("rim"):
         parting_position = finite_number(product.get("heightMm"), 20.0) / 2.0
     box = base_shape.BoundingBox()
     offset = cq.Vector(-(box.xmin + box.xmax) / 2.0, -(box.ymin + box.ymax) / 2.0,
@@ -2473,7 +2573,7 @@ def split_product_half(cq, shape, plane_z, upper):
     return None
 
 
-def build_product_components(cq, placed_products, warnings):
+def build_product_components(cq, placed_products, warnings, rim=False):
     components = []
     halves = {"upper": [], "lower": []}
     for item in placed_products:
@@ -2486,6 +2586,13 @@ def build_product_components(cq, placed_products, warnings):
             MACHINING_PART_COLORS["product"],
             shape,
         ))
+        if rim:
+            tools = shell_tools(cq, shape)
+            if not tools:
+                raise AssemblyError("口沿分型无法验证内外轮廓，请重新分析原始产品")
+            halves["upper"].append(tools[0])
+            halves.setdefault("bosses", []).append((tools[1], shape))
+            continue
         upper = split_product_half(cq, shape, 0.0, True)
         lower = split_product_half(cq, shape, 0.0, False)
         if upper is None or lower is None or not math.isclose(shape_volume(upper) + shape_volume(lower),
@@ -2542,7 +2649,7 @@ def resolve_ejector_pin_tops(cq, plan, placed_products, warnings):
             pin["topSource"] = "no-product-material"
             warnings.append("顶针 " + str(pin.get("id")) + " 位置没有产品实体，顶针顶不到产品，需调整顶针位置")
             continue
-        if surface > 0.2:
+        if surface > 0.2 and not plan.get("rimParting"):
             stats["unreachable"] += 1
             pin["topSource"] = "cavity-side"
             pin["surfaceZmm"] = round_number(surface, 3)
@@ -2557,8 +2664,8 @@ def resolve_ejector_pin_tops(cq, plan, placed_products, warnings):
             warnings.append("顶针 " + str(pin.get("id")) + " 按型面修正后长度不足，已保留原长度")
             continue
         previous = finite_number(pin.get("lengthMm"), 0.0)
-        pin["lengthMm"] = round_number(length, 2)
-        pin["topZmm"] = round_number(pin_top, 2)
+        pin["lengthMm"] = round_number(length, 6)
+        pin["topZmm"] = round_number(pin_top, 6)
         pin["surfaceZmm"] = round_number(surface, 3)
         pin["topSource"] = "product-surface"
         if abs(previous - length) > 0.05:
@@ -2775,8 +2882,12 @@ def apply_product_draft_compensation(cq, placed_products, design, warnings, timi
     if not placed_products:
         info["note"] = "没有产品实体，未做拔模补偿"
         return placed_products, info
+    if (design.get("parting") or {}).get("rim"):
+        info.update(enabled=False, mode="rim", note="以口沿分型，保留原始直壁。确认内外壁拔模与顶出条件前禁止开模。")
+        warnings.append(info["note"])
+        return placed_products, info
     if not enabled:
-        info["note"] = "设计未启用拔模补偿（design.compensation.draft.enabled=false）"
+        info["note"] = "设计未启用拔模补偿"
         return placed_products, info
     if angle <= 0.0:
         info["note"] = "拔模角为 0，未做拔模补偿"
@@ -3086,7 +3197,7 @@ def build_mechanism_components(cq, plan, layout, warnings):
         body_top = center_z + body_z / 2.0
         bore_radius = line["sliderBoreDiaMm"] / 2.0
         bore_start = line["pointAt"](body_top + bore_radius * abs(line["slope"]) + 1.0)
-        bore_end = line["pointAt"](min(line["pinBottomZmm"] - 1.0, center_z - body_z / 2.0 - 1.0))
+        bore_end = line["pointAt"](center_z - body_z / 2 - bore_radius * abs(line["slope"]) - 1.0)
         body = cut_solids(body, [solid_cylinder_between(cq, bore_start, bore_end, bore_radius)],
                           warnings, "滑块 " + str(slider.get("id")))
         # 固定螺钉孔：沉头 + 杆孔，螺钉实体装进去后不产生非预期重叠
@@ -3103,15 +3214,19 @@ def build_mechanism_components(cq, plan, layout, warnings):
             "slider-" + str(index + 1),
             "滑块体 " + str(slider.get("id")),
             "slider", MACHINING_PART_COLORS["slider"], body, standard=True,
-            explode={"xMm": 60.0 if "X" in direction else 0.0, "yMm": 60.0 if "Y" in direction else 0.0, "zMm": 0.0},
+            explode={"xMm": slider["axis"][0] * 60, "yMm": slider["axis"][1] * 60, "zMm": 0.0},
         ))
-        # 斜导柱：头 + 斜杆
-        pin_top = line["pointAt"](line["zTopMm"] + line["headThicknessMm"])
-        pin_bottom = line["pointAt"](line["pinBottomZmm"])
-        shaft = solid_cylinder_between(cq, pin_top, pin_bottom, finite_number(angle_pin.get("diaMm"), 16.0) / 2.0)
-        head = solid_cylinder_between(cq, line["pointAt"](line["zTopMm"] + line["headThicknessMm"]),
-                                      line["pointAt"](line["zTopMm"]), line["headDiaMm"] / 2.0)
-        pin_shape = fuse_solids(cq, [shaft, head], warnings, "斜导柱 " + str(slider.get("id")))
+        radius = angle_pin["diaMm"] / 2
+        lead = angle_pin["leadMm"]
+        pin_top = line["pointAt"](angle_pin["pinSeatZmm"])
+        pin_bottom = line["pointAt"](angle_pin["pinTipZmm"])
+        shoulder = line["pointAt"](angle_pin["pinTipZmm"] + angle_pin["openingSign"] * lead
+                                   * math.cos(math.radians(angle_pin["angleDeg"])))
+        shaft = solid_cylinder_between(cq, pin_top, shoulder, radius)
+        tip = solid_cone_between(cq, shoulder, pin_bottom, radius, radius - lead)
+        head = solid_cylinder_between(cq, line["pointAt"](angle_pin["headTopZmm"]),
+                                      pin_top, line["headDiaMm"] / 2.0)
+        pin_shape = fuse_solids(cq, [shaft, head, tip], warnings, "斜导柱 " + str(slider.get("id")))
         if pin_shape is None:
             pin_shape = shaft
         components.append(component_part(
@@ -3172,7 +3287,7 @@ def build_mechanism_components(cq, plan, layout, warnings):
                 "slider", MACHINING_PART_COLORS["slider"], stop_shape, standard=True,
             ))
         insert_geo = slider.get("insert") if isinstance(slider.get("insert"), dict) else None
-        if insert_geo:
+        if insert_geo and insert_geo.get("modeled", True):
             start = insert_geo.get("startMm") or {}
             end = insert_geo.get("endMm") or {}
             start_point = (finite_number(start.get("xMm")), finite_number(start.get("yMm")),
@@ -3192,6 +3307,8 @@ def build_mechanism_components(cq, plan, layout, warnings):
             sz = finite_number(screw.get("zMm"), body_top)
             shaft = solid_cylinder_between(cq, (sx, sy, sz - 5.0), (sx, sy, sz - 20.0), 4.0)
             head = solid_cylinder_between(cq, (sx, sy, sz), (sx, sy, sz - 5.0), 6.5)
+            head = cut_solids(head, [solid_hex_prism(cq, sx, sy, sz - 3.5, 6 / math.sqrt(3), 4.0)],
+                              warnings, "滑块螺钉内六角")
             screw_shape = fuse_solids(cq, [shaft, head], warnings, "滑块螺钉 " + str(screw.get("id")))
             components.append(component_part(
                 "slider-" + str(index + 1) + "-screw-" + str(screw_index + 1),
@@ -3212,6 +3329,8 @@ def build_mechanism_components(cq, plan, layout, warnings):
                       finite_number(bottom_center.get("zMm")))
         rod_top = (finite_number(head_center.get("xMm")), finite_number(head_center.get("yMm")),
                    finite_number(head_center.get("zMm")))
+        offset = head_z / 2 * math.tan(math.radians(lifter["angleDeg"]))
+        rod_top = (rod_top[0] - lifter["axis"][0] * offset, rod_top[1] - lifter["axis"][1] * offset, rod_top[2])
         rod = solid_cylinder_between(cq, rod_bottom, rod_top, rod_radius)
         if rod is not None:
             # 杆底磨平以贴合顶针板上表面。
@@ -3219,10 +3338,7 @@ def build_mechanism_components(cq, plan, layout, warnings):
                                   rod_bottom[2] - 2 * rod_radius, rod_bottom[0] + 2 * rod_radius,
                                   rod_bottom[1] + 2 * rod_radius, rod_bottom[2])
             rod = cut_solids(rod, [lower], warnings, "斜顶杆底面")
-        head = solid_box_xyz(cq, rod_top[0] - head_x / 2.0, rod_top[1] - head_y / 2.0,
-                             finite_number(head_center.get("zMm"), 0.0) - head_z / 2.0,
-                             rod_top[0] + head_x / 2.0, rod_top[1] + head_y / 2.0,
-                             finite_number(head_center.get("zMm"), 0.0) + head_z / 2.0)
+        head = lifter_prism(cq, lifter, -head_z)
         rod_head = fuse_solids(cq, [rod, head], warnings, "斜顶杆与头部")
         components.append(component_part(
             "lifter-" + str(index + 1) + "-rod",
@@ -3446,8 +3562,9 @@ def build_remaining_standard_components(cq, plan, layout, design, warnings):
     if sprue_bushing:
         top_z = finite_number(sprue.get("topZmm"), 0.0)
         product_upper = finite_number((plan.get("product") or {}).get("upperHeightMm"), 0.0)
-        bottom_z = max(top_z - max(10.0, finite_number(sprue_bushing.get("lengthMm"), top_z)),
-                       product_upper + 0.05)
+        bottom_z = top_z - max(10.0, finite_number(sprue_bushing.get("lengthMm"), top_z))
+        if (plan.get("gating") or {}).get("type") != "direct":
+            bottom_z = max(bottom_z, product_upper + 0.05)
         length = max(10.0, top_z - bottom_z)
         flange_thickness = min(finite_number(sprue_bushing.get("flangeThicknessMm"), 10.0), length * 0.6)
         body_radius = finite_number(sprue_bushing.get("outerDiaMm"), 24.0) / 2.0
@@ -3770,7 +3887,7 @@ def build_preview_records(components, max_parts, max_triangles, warnings):
         total = 0
         for component in selected:
             try:
-                vertices, indices = tessellate_shape(component["shape"], tolerance, angular)
+                vertices, indices = tessellate_shape(component.get("projectionShape", component["shape"]), tolerance, angular)
             except Exception as exc:
                 warnings.append("零件 " + component["name"] + " 网格导出失败")
                 continue
@@ -3861,6 +3978,7 @@ def export_parts_and_manifest(cq, components, parts_dir, warnings, compensation=
             },
             "volumeMm3": round_number(volume, 2),
             "standard": bool(component.get("standard")),
+            **projection_record(cq, component, parts_dir, file_name, warnings),
             **standard_meta_fields(component),
             **({"compensation": product_compensation}
                if str(component.get("category")) == "product" else {}),
@@ -4018,7 +4136,7 @@ def build_hlr_isometric_svg(cq, components, name, layout, path, warnings, timing
         hlr_components = [component for component in components
                           if component.get("shape") is not None
                           and str(component.get("category")) != "cooling"]
-        shapes = [component["shape"] for component in hlr_components]
+        shapes = [component.get("projectionShape", component["shape"]) for component in hlr_components]
         if not shapes:
             raise AssemblyError("没有实体可用于真实投影")
         compound = cq.Compound.makeCompound(shapes) if len(shapes) > 1 else shapes[0]
@@ -4497,12 +4615,19 @@ def build_interference_pairs(plan, layout, design):
         plate_refs = pin.get("plateIds", [])
         for plate_id in plate_refs[:2] + plate_refs[-2:]:
             add(part_id, "plate-" + plate_id, "guided")
-        if cavity_insert is not None:
+        # 回针端面落在定模板或镶件的分型面上；动模侧只有穿过实际外形才属于导向配合。
+        def reaches_seat(outline):
+            dx = max(0, abs(pin["xMm"]) - outline["xMm"] / 2)
+            dy = max(0, abs(pin["yMm"]) - outline["yMm"] / 2)
+            return math.hypot(dx, dy) <= pin["diaMm"] / 2
+
+        if cavity_insert is not None and reaches_seat(cavity_insert["body"]):
             add(part_id, "insert-" + cavity_insert["id"], "guided")
         elif cavity_plate is not None:
             add(part_id, "plate-" + cavity_plate["id"], "guided")
         if core_insert is not None:
-            add(part_id, "insert-" + core_insert["id"], "guided")
+            kind = "guided" if reaches_seat(core_insert["flange"]) else "clear"
+            add(part_id, "insert-" + core_insert["id"], kind)
         if index < len(plan.get("springs", [])):
             add(part_id, "spring-" + str(index + 1), "clear")
     for index, pin in enumerate(plan.get("ejectorPins", [])):
@@ -4599,11 +4724,13 @@ def build_interference_pairs(plan, layout, design):
                 add(part_id + "-seat", "plate-" + slot["plateId"], "clear")
         if slider.get("stopBlock"):
             add(part_id + "-stop", part_id, "clear")
+            if slider.get("seat"):
+                add(part_id + "-stop", part_id + "-seat", "contact")
             if slot.get("plateId"):
                 add(part_id + "-stop", "plate-" + slot["plateId"], "clear")
         for screw_index in range(len(slider.get("screws", []))):
             add(part_id + "-screw-" + str(screw_index + 1), part_id, "fastener")
-        if slider.get("insert"):
+        if slider.get("insert") and slider["insert"].get("modeled", True):
             add(part_id + "-insert", part_id, "contact")
             insert_side = str((slider.get("insert") or {}).get("side") or "core")
             for insert in inserts:
@@ -4632,8 +4759,11 @@ def build_interference_pairs(plan, layout, design):
         for insert in inserts:
             if insert.get("kind") == "core":
                 add(rod_id, "insert-" + insert["id"], "clear")
+        head = lifter["body"]["center"]
         for footprint in product_footprints:
-            add(rod_id, "product-" + footprint["label"], "clear")
+            inside = (footprint["xMin"] <= head["xMm"] <= footprint["xMax"]
+                      and footprint["yMin"] <= head["yMm"] <= footprint["yMax"])
+            add(rod_id, "product-" + footprint["label"], "contact" if inside else "clear")
         wear = lifter.get("wearPlate") if isinstance(lifter.get("wearPlate"), dict) else None
         if wear:
             add("lifter-" + str(index + 1) + "-wear", rod_id, "slide")
@@ -4811,8 +4941,7 @@ def build_standard_parts_report(plan):
             "planKey": "sliders",
             "category": "斜导柱",
             "id": str(item.get("id") or "") + "-angle-pin",
-            "spec": "Φ" + str(round_number(angle_pin.get("diaMm"), 1)) + "×"
-                    + str(round_number(angle_pin.get("totalLengthMm") or angle_pin.get("lengthMm"), 1)),
+            "spec": f"Φ{angle_pin['diaMm']:g}，杆长 {angle_pin['lengthMm']} mm，总长 {angle_pin['totalLengthMm']} mm",
             "standard": "厂标（参考）",
             "source": STANDARD_REFERENCE_NOTE,
             "dataQuality": "reference",
@@ -4907,6 +5036,15 @@ def build_mechanism_report(plan):
         "junctionBlock": bool(cooling.get("junctionBlock")) if isinstance(cooling, dict) else False,
         "motion": [{
             "id": item.get("id"),
+            **({"axisVerified": item["insert"].get("axisVerified", False),
+                "coreModeled": item["insert"].get("modeled", False),
+                "engagementMm": item["insert"].get("engagementMm"),
+                "strokeInsufficient": item["insert"].get("strokeInsufficient"),
+                "coreReviewReason": item["insert"].get("reviewReason", "")} if item.get("insert") else {}),
+            **{key: item["anglePin"][key] for key in ("releaseMm", "openingMm", "deadTravelMm", "driveStrokeMm",
+                                                       "driveInsufficient") if key in (item.get("anglePin") or {})},
+            **{key: item["motion"][key] for key in ("sweepVerified", "sweepOverlapMm3", "lateralTravelMm")
+               if key in (item.get("motion") or {})},
             "minClearanceMm": (item.get("motion") or {}).get("minClearanceMm"),
             "status": (item.get("motion") or {}).get("status"),
         } for item in sliders + lifters],
@@ -5039,6 +5177,16 @@ def align_side_cores(plan, products, warnings):
 
     for slider in plan.get("sliders", []):
         core = slider["insert"]
+        def omit_core(reason):
+            # 未确认型芯时不能用猜测的圆柱切穿制品；滑块支承和驱动部分仍可单独审查。
+            core.clear()
+            core.update({"axisVerified": False, "modeled": False, "reviewReason": reason})
+            plan["stats"]["parts"] -= 1
+            warnings.append(slider["id"] + " " + reason + "，未生成侧型芯及配合孔，禁止按当前方案开模")
+
+        if slider["undercut"]["kind"] != "side-hole":
+            omit_core("侧向开口轮廓待确认，无法按圆孔确定侧型芯")
+            continue
         along = 1 if "Y" in slider["direction"] else 0
         across = 1 - along
         keys = ("xMm", "yMm", "zMm")
@@ -5059,14 +5207,12 @@ def align_side_cores(plan, products, warnings):
                 bounds = [(box.xmin, box.xmax), (box.ymin, box.ymax)][along]
                 candidates.append((origin, bounds, cyl.Radius()))
         if len(candidates) != 1:
-            core["axisVerified"] = False
-            warnings.append(slider["id"] + " 未能唯一匹配产品侧孔轴线，侧型芯位置待复核")
+            omit_core("未能唯一匹配产品侧孔轴线")
             continue
         origin, bounds, radius = candidates[0]
         offset = abs(origin[across] - slider["center"][keys[across]])
         if offset + radius + 2 >= slider["bodySize"][keys[across]] / 2:
-            core["axisVerified"] = False
-            warnings.append(slider["id"] + " 侧孔轴线超出滑块可用安装区")
+            omit_core("侧孔轴线超出滑块可用安装区")
             continue
         for point in (core["startMm"], core["center"], core["endMm"]):
             point[keys[across]] = round(origin[across], 5)
@@ -5078,6 +5224,7 @@ def align_side_cores(plan, products, warnings):
         core["lengthMm"] = core[key] = round(abs(core["startMm"][key] - far), 5)
         core["diaMm"] = core[keys[across]] = core["zMm"] = round(2 * radius - 0.04, 5)
         core["axisVerified"] = True
+        core["modeled"] = True
         core["engagementMm"] = round(abs(near - far), 4)
         core["strokeInsufficient"] = slider["strokeMm"] < core["engagementMm"]
         if core["strokeInsufficient"]:
@@ -5115,6 +5262,7 @@ def run_machining_assembly(request):
     base_shape = load_product_base_solid(cq, product_step_path if isinstance(product_step_path, str) else None,
                                          scale_factor, warnings)
     placed_products = place_product_solids(cq, base_shape, design, warnings) if base_shape is not None else []
+    plan["rimParting"] = bool((design.get("parting") or {}).get("rim"))
     placed_products, draft_info = apply_product_draft_compensation(cq, placed_products, design, warnings, timings)
     align_side_cores(plan, placed_products, warnings)
     # 顶针长度必须对应完成收缩和拔模补偿后的最终型面。
@@ -5122,7 +5270,7 @@ def run_machining_assembly(request):
     compensation = build_compensation_payload(design, plan, scale_factor, ejector_stats, draft_info)
     plan["compensation"] = compensation
     plan["cavityVerification"] = {"status": "unverified", "cavities": len(placed_products), "checks": []}
-    product_components, product_halves = build_product_components(cq, placed_products, warnings)
+    product_components, product_halves = build_product_components(cq, placed_products, warnings, plan.get("rimParting"))
     if not product_components:
         product_components = build_mesh_fallback_components(cq, design, request.get("productMeshPath"), warnings)
     integral = not plan.get("inserts")
@@ -5140,6 +5288,7 @@ def run_machining_assembly(request):
     else:
         verification["reason"] = "缺少单一有效产品实体，未执行型腔切除，禁止作为完整开模方案"
         warnings.insert(0, verification["reason"])
+    verify_lifter_sweep(cq, plan, plate_components + insert_components, warnings)
     write_json(plan_path, plan)
     standard_components, _standard_seconds = build_standard_components(cq, plan, layout, warnings, timings)
     remaining_components = build_remaining_standard_components(cq, plan, layout, design, warnings)
@@ -5159,6 +5308,8 @@ def run_machining_assembly(request):
                         + " 不一致，报告以实际装配为准")
     interference_pairs = build_interference_pairs(plan, layout, design)
     interference = check_interference(cq, components, interference_pairs, warnings)
+    plan["marking"] = mark_components(cq, components, warnings)
+    write_json(plan_path, plan)
     files = {
         "step": None,
         "stl": None,
@@ -5214,6 +5365,7 @@ def run_machining_assembly(request):
     report = build_machining_report(plan, layout, components, interference, timings, warnings,
                                     compensation=compensation)
     report["cavityVerification"] = verification
+    report["marking"] = plan["marking"]
     detail_by_code = {str(item.get("code")): item for item in components if item.get("standard")}
     standard_section = report.get("standardParts") if isinstance(report.get("standardParts"), dict) else {}
     for row in standard_section.get("rows") or []:
@@ -5228,9 +5380,13 @@ def run_machining_assembly(request):
         row["dataQuality"] = detail.get("dataQuality") or row.get("dataQuality")
     report["stepVerification"] = step_check
     report["springSelectionReview"] = [s["id"] for s in plan.get("springs", []) if s.get("selectionRequired")]
+    report["springTravelReview"] = [{k: s[k] for k in ("id", "travelToSolidMm", "requiredTravelMm")}
+                                    for s in plan.get("springs", []) if s.get("travelInsufficient")]
     report["sideCoreReview"] = [s["id"] for s in plan.get("sliders", [])
-                                if not s["insert"].get("axisVerified") or s["insert"].get("strokeInsufficient")]
-    report["degraded"] = bool(not step_check["valid"] or interference.get("unexpected") or
+                                if not s["insert"].get("axisVerified") or s["insert"].get("strokeInsufficient")
+                                or s["anglePin"]["driveInsufficient"] or s["motion"]["status"] != "clear"]
+    report["lifterReview"] = [l["id"] for l in plan.get("lifters", []) if l["motion"]["status"] != "clear"]
+    report["degraded"] = bool(report["lifterReview"] or not step_check["valid"] or interference.get("unexpected") or
                               interference.get("needsReview") or step_check.get("multiSolidComponents") or
                               verification["status"] != "verified" or report["sideCoreReview"] or
                               report["springSelectionReview"])
@@ -5288,6 +5444,8 @@ def run_assembly(request):
     else:
         warnings.append("没有产品实体模型，三维装配按盒形凹腔降级")
     parts = build_assembly(cq, design, layout, product_shape, product_mesh_path, warnings)
+    marking = mark_components(cq, parts, warnings)
+    marking["schematic"] = True
     shapes = collect_shapes(parts)
     if not shapes:
         raise AssemblyError("三维装配没有生成任何实体，请检查设计方案与产品模型")
@@ -5330,6 +5488,7 @@ def run_assembly(request):
         "warnings": warnings,
         "degraded": degraded,
         "partCount": len(part_records),
+        "marking": marking,
         "layout": {
             "widthMm": round_number(layout["width"], 2),
             "lengthMm": round_number(layout["length"], 2),

@@ -21,6 +21,8 @@ import sys
 import time
 import traceback
 
+from hmold_projection import arc_extrema, circular_edge, draw_marking_table, draw_motion_table, projection_sources, svg_arc
+
 try:
     from OCP.BRep import BRep_Builder
     from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
@@ -427,12 +429,7 @@ def edge_curve(edge, deflection):
         point2 = adaptor.Value(adaptor.LastParameter())
         return {"type": "line", "points": [(point1.X(), point1.Y()), (point2.X(), point2.Y())]}
     if kind == GeomAbs_Circle:
-        circle = adaptor.Circle()
-        first_param = adaptor.FirstParameter()
-        last_param = adaptor.LastParameter()
-        if abs((last_param - first_param) - 2.0 * math.pi) < 1e-3:
-            center = circle.Location()
-            return {"type": "circle", "center": (center.X(), center.Y()), "radius": circle.Radius()}
+        return circular_edge(adaptor)
     discretizer = GCPnts_QuasiUniformDeflection(adaptor, deflection)
     points = []
     if discretizer.IsDone():
@@ -449,7 +446,7 @@ def edge_curve(edge, deflection):
 
 
 def compound_curves(compound, deflection):
-    result = {"lines": [], "circles": [], "polylines": [], "edges": 0}
+    result = {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}
     if compound is None:
         return result
     explorer = TopExp_Explorer(compound, TopAbs_EDGE)
@@ -467,6 +464,8 @@ def compound_curves(compound, deflection):
             result["lines"].append(curve["points"])
         elif curve["type"] == "circle":
             result["circles"].append((curve["center"][0], curve["center"][1], curve["radius"]))
+        elif curve["type"] == "arc":
+            result["arcs"].append(curve["arc"])
         else:
             result["polylines"].append(curve["points"])
     return result
@@ -478,8 +477,8 @@ def hlr_of(shapes, view, deflection=0.06, with_hidden=True):
     """
     ensure_ocp()
     if not shapes:
-        return {"visible": {"lines": [], "circles": [], "polylines": [], "edges": 0},
-                "hidden": {"lines": [], "circles": [], "polylines": [], "edges": 0},
+        return {"visible": {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0},
+                "hidden": {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0},
                 "ms": 0.0}
     started = time.time()
     algorithm = HLRBRep_Algo()
@@ -494,14 +493,16 @@ def hlr_of(shapes, view, deflection=0.06, with_hidden=True):
     visible["edges"] += outline["edges"]
     visible["lines"].extend(outline["lines"])
     visible["circles"].extend(outline["circles"])
+    visible["arcs"].extend(outline["arcs"])
     visible["polylines"].extend(outline["polylines"])
-    hidden = {"lines": [], "circles": [], "polylines": [], "edges": 0}
+    hidden = {"lines": [], "circles": [], "arcs": [], "polylines": [], "edges": 0}
     if with_hidden:
         hidden = compound_curves(hlr_shapes.HCompound(), deflection)
         hidden_outline = compound_curves(hlr_shapes.OutLineHCompound(), deflection)
         hidden["edges"] += hidden_outline["edges"]
         hidden["lines"].extend(hidden_outline["lines"])
         hidden["circles"].extend(hidden_outline["circles"])
+        hidden["arcs"].extend(hidden_outline["arcs"])
         hidden["polylines"].extend(hidden_outline["polylines"])
     return {"visible": visible, "hidden": hidden, "ms": (time.time() - started) * 1000.0}
 
@@ -859,7 +860,7 @@ class Sheet:
             return
         start = start_deg % 360.0
         end = end_deg % 360.0
-        if end <= start + 1e-6:
+        if end <= start:
             end += 360.0
         self.stats["circles"] += 1
         self.emit({"type": "arc", "layer": layer, "cx": cx, "cy": cy, "r": radius,
@@ -907,7 +908,7 @@ class Sheet:
         over = 1.8
         self.line(layer, left, ref_y + direction * gap, left, base_y + direction * over, glyph=True)
         self.line(layer, right, ref_y + direction * gap, right, base_y + direction * over, glyph=True)
-        label = text if text is not None else format_mm(value)
+        label = text if text is not None else format_mm(value, 3)
         # 尺寸线在文字处断开，避免线从数字下方穿过
         center = (left + right) / 2.0
         half_gap = text_width(label, size) / 2.0 + 0.9
@@ -940,7 +941,7 @@ class Sheet:
         over = 1.8
         self.line(layer, ref_x + direction * gap, bottom, base_x + direction * over, bottom, glyph=True)
         self.line(layer, ref_x + direction * gap, top, base_x + direction * over, top, glyph=True)
-        label = text if text is not None else format_mm(value)
+        label = text if text is not None else format_mm(value, 3)
         # 竖向尺寸线沿文字高度断开，文字偏移到线外
         center = (bottom + top) / 2.0
         half_gap = text_width(label, size) / 2.0 + 0.9
@@ -1153,6 +1154,8 @@ def shape_bounds_from_hlr(visible, hidden):
         for circle in curve.get("circles") or []:
             points.append((circle[0] - circle[2], circle[1] - circle[2]))
             points.append((circle[0] + circle[2], circle[1] + circle[2]))
+        for arc in curve.get("arcs") or []:
+            points.extend(arc_extrema(arc))
         for polyline in curve.get("polylines") or []:
             points.extend(polyline)
     if not points:
@@ -1173,6 +1176,8 @@ def draw_hlr(sheet, result, mapper, visible_layer="OUTLINE", hidden_layer="HIDDE
         for circle in curve.get("circles") or []:
             center = map_point(mapper, circle[0], circle[1])
             sheet.circle(visible_layer, center[0], center[1], circle[2] * mapper["s"])
+        for cx, cy, radius, start, end in curve.get("arcs") or []:
+            sheet.arc(visible_layer, *map_point(mapper, cx, cy), radius * mapper["s"], start, end)
         for polyline in curve.get("polylines") or []:
             points = [map_point(mapper, point[0], point[1]) for point in polyline]
             sheet.polyline(visible_layer, points)
@@ -1186,6 +1191,8 @@ def draw_hlr(sheet, result, mapper, visible_layer="OUTLINE", hidden_layer="HIDDE
         for circle in curve.get("circles") or []:
             center = map_point(mapper, circle[0], circle[1])
             sheet.circle(hidden_layer, center[0], center[1], circle[2] * mapper["s"])
+        for cx, cy, radius, start, end in curve.get("arcs") or []:
+            sheet.arc(hidden_layer, *map_point(mapper, cx, cy), radius * mapper["s"], start, end)
         for polyline in curve.get("polylines") or []:
             points = [map_point(mapper, point[0], point[1]) for point in polyline]
             sheet.polyline(hidden_layer, points)
@@ -1382,6 +1389,14 @@ class DrawingsContext:
                             or self.product.get("materialHint") or "SPCC 冷轧钢板")
         self.drawing_no = "HM-" + slugify(self.name, "DIE")
         self.shape_cache = {}
+        self.projections = {}
+        manifest_path = os.path.join(os.path.dirname(self.parts_dir), "parts-manifest.json")
+        if self.parts_dir and self.plan.get("marking") and os.path.isfile(manifest_path):
+            try:
+                items = read_json(manifest_path).get("parts", [])
+                self.projections = projection_sources(self.parts_dir, items, self.plan.get("marking"))
+            except (ValueError, TypeError, OSError, AttributeError):
+                self.warnings.append("逐件模型清单无效，改用带刻字的实体投影。")
         self.synthetic_plates = 0
         self.synthetic_detail = 0
         self.used_parts = []
@@ -1580,7 +1595,14 @@ class DrawingsContext:
             if not os.path.isfile(candidate):
                 continue
             try:
-                shape = load_step_shape(candidate)
+                if candidate in self.projections:
+                    try:
+                        shape = load_step_shape(self.projections[candidate])
+                    except Exception:
+                        self.warnings.append("刻字前的投影基体不可用，改用零件实体投影。")
+                        shape = load_step_shape(candidate)
+                else:
+                    shape = load_step_shape(candidate)
                 self.shape_cache[part_id] = shape
                 if part_id not in self.used_parts:
                     self.used_parts.append(part_id)
@@ -1635,8 +1657,8 @@ class DrawingsContext:
         return {
             "title": sheet.title,
             "drawingNo": sheet.drawing_no,
-            "company": "iuniva 五金模具工程",
-            "designer": "iuniva", "checker": "待审", "process": "待审", "standardizer": "—",
+            "company": "iUniva 五金模具工程",
+            "designer": "iUniva", "checker": "待审", "process": "待审", "standardizer": "—",
             "approver": "待批", "date": time.strftime("%Y-%m-%d"),
             "material": material,
             "weight": weight,
@@ -1958,6 +1980,8 @@ def build_sheet_assembly(ctx, sheet_index):
     ]
     sheet.draw_notes_box(429.0, 185.0, 385.0, 90.0, "技术要求", notes, base_size=3.5)
     draw_linear_table(sheet, ctx.tolerance, 694, 323)
+    draw_marking_table(sheet, ctx.plan.get("marking"), 429, 286, 15)
+    draw_motion_table(sheet, ctx.plan.get("motion"), 582, 241)
     return sheet
 
 
@@ -2120,7 +2144,7 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         shape = ctx.plate_shape(part_id)
         if shape is None:
             raise DrawingsError(label + " 缺少逐件 STEP，无法校核板件外形")
-        result = hlr_of([shape], view, deflection=0.03, with_hidden=True)
+        result = hlr_of([shape], view, deflection=0.01, with_hidden=True)
         bounds = shape_bounds_from_hlr(result["visible"], result["hidden"])
         if not bounds:
             raise DrawingsError(label + " 投影为空")
@@ -2198,6 +2222,8 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         fit_rows.append(["缺少导向副极限数据", "待复核", "待复核", "待复核"])
 
     feature_total = 0
+    feature_labels = {"through": "通孔", "guide": "导向", "counterbore": "沉孔", "dowel": "销孔",
+                      "pocket": "沉台", "opening": "开口", "thread": "螺纹", "ejector": "顶件"}
     feature_rows = []
     for plate in (ctx.plates or []):
         features = plate.get("features") if isinstance(plate, dict) else None
@@ -2214,7 +2240,7 @@ def build_sheet_punch_die_plate(ctx, sheet_index):
         feature_total += len(features)
         feature_rows.append([
             str(plate.get("name") or plate.get("id") or ""),
-            " / ".join(kind + " " + str(value) for kind, value in sorted(counts.items())),
+            " / ".join(feature_labels.get(kind, "其他") + " " + str(value) for kind, value in sorted(counts.items())),
             str(len(features)),
             " / ".join(sorted(fits)) or "—",
         ])
@@ -2358,7 +2384,7 @@ def build_sheet_parts_detail(ctx, sheet_index):
         raise DrawingsError("缺少冲头 STEP " + str(detail["id"]))
     sheet.stats["views"] = 2
     for view, cx, title in (("front", 354, "主视"), ("top", 495, "刃口端视图")):
-        result = hlr_of([shape], view, deflection=0.02, with_hidden=True)
+        result = hlr_of([shape], view, deflection=0.01, with_hidden=True)
         bounds = shape_bounds_from_hlr(result["visible"], result["hidden"])
         if not bounds:
             raise DrawingsError("冲头投影为空")
@@ -2467,19 +2493,7 @@ def write_svg(sheet, path):
             elif entity["type"] == "circle":
                 circles.append(entity)
             elif entity["type"] == "arc":
-                radius = entity["r"]
-                start = math.radians(entity["startDeg"])
-                end = math.radians(entity["endDeg"])
-                steps = max(4, int(abs(entity["endDeg"] - entity["startDeg"]) / 6.0))
-                points = []
-                for index in range(steps + 1):
-                    angle = start + (end - start) * index / float(steps)
-                    points.append((entity["cx"] + radius * math.cos(angle),
-                                   entity["cy"] + radius * math.sin(angle)))
-                first = points[0]
-                path_parts.append("M " + svg_number(first[0]) + " " + svg_number(height - first[1]))
-                for point in points[1:]:
-                    path_parts.append("L " + svg_number(point[0]) + " " + svg_number(height - point[1]))
+                path_parts.append(svg_arc(entity, height))
         if not path_parts and not circles:
             continue
         dash = ""

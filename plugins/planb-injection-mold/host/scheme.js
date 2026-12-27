@@ -71,7 +71,7 @@ const SERIES_BRANDS = {
   'DME-A': 'DME',
 }
 
-const GATE_LABELS = { side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
+const GATE_LABELS = { direct: '直浇口', side: '侧浇口', 'pin-point': '点浇口', 'hot-runner': '热流道' }
 const OPTION_LABELS = {
   material: '材料',
   cavityCount: '型腔数',
@@ -908,9 +908,9 @@ function resolveProductGeometry(analysis, options, material, warnings) {
   const draft = product.draftDeg && typeof product.draftDeg === 'object' ? product.draftDeg : {}
   const rawDraftMin = finite(draft.min, 0)
   const rawDraftMean = finite(draft.mean, 0)
-  const draftMinDeg = rawDraftMin > 0 ? round2(rawDraftMin) : round2(material.minDraftDeg)
-  const draftMeanDeg = rawDraftMean > 0 ? round2(rawDraftMean) : round2(material.minDraftDeg + 0.5)
-  const draftAssumed = rawDraftMin <= 0
+  const draftMinDeg = product.openShell || rawDraftMin > 0 ? round2(rawDraftMin) : round2(material.minDraftDeg)
+  const draftMeanDeg = product.openShell || rawDraftMean > 0 ? round2(rawDraftMean) : round2(material.minDraftDeg + 0.5)
+  const draftAssumed = !product.openShell && rawDraftMin <= 0
   if (draftAssumed) warnings.push('产品拔模角未分析，按材料最小拔模角 ' + draftMinDeg + '° 假设')
   return {
     name: toText(source.name, '产品'),
@@ -926,6 +926,7 @@ function resolveProductGeometry(analysis, options, material, warnings) {
     draftMinDeg,
     draftMeanDeg,
     draftAssumed,
+    openShell: product.openShell,
     thicknessAssumed,
   }
 }
@@ -1116,6 +1117,32 @@ function buildFallbackBase({ layout, requiredAMm, requiredBMm, rules }) {
   }
 }
 
+function sliderBaseEnvelope({ analysis, layout, options, depths, rules, warnings }) {
+  if (options.slider === 'none') return layout
+  const margin = finite(rules.requirements?.baseMarginMm, 55)
+  const footprint = { ...layout }
+  const rotation = productLayoutRotationDeg(analysis)
+  const undercuts = analysis.product?.undercuts
+  for (const feature of Array.isArray(undercuts) ? undercuts : []) {
+    if (!feature || feature.kind === 'boss' || /内部倒扣|内部抽芯/.test(toText(feature.note, ''))) continue
+    const direction = directionFromAxis(rotateAxisForLayout(feature.axis, rotation))
+    const key = direction.includes('Y') ? 'footprintYMm' : 'footprintXMm'
+    const stroke = clamp(Math.ceil((finite(feature.sizeMm, 10) + 4) / 5) * 5, 10, 150)
+    // 按最大板厚投影预留斜导柱安装空间。两侧等量扩展，维持型腔与浇口的中心基准。
+    const angle = (stroke >= 80 ? 18 : 15) * Math.PI / 180
+    const projection = (Math.max(depths.requiredAMm + 25, depths.requiredBMm)) * Math.tan(angle)
+    const insertEdge = Math.max(30, 0.08 * Math.max(layout.footprintXMm, layout.footprintYMm) + 10)
+    // 小件深腔还受定位圈止口约束，侧向口袋也要给斜导柱帽留出钢位。
+    const reserved = Math.max(insertEdge, 50 - layout[key] / 2)
+    const required = roundUp(reserved + projection + stroke + (stroke > 25 ? 38 : 28), 5)
+    footprint[key] = Math.max(footprint[key], layout[key] + 2 * (required - margin))
+  }
+  if (footprint.footprintXMm !== layout.footprintXMm || footprint.footprintYMm !== layout.footprintYMm) {
+    warnings.push('滑块行程、斜导柱投影和镶件边距已计入模架初选，请按实际布置复核支承和安装空间')
+  }
+  return footprint
+}
+
 function selectBase({ catalog, seriesId, layout, requiredAMm, requiredBMm, rules, warnings }) {
   const margin = finite(rules.requirements && rules.requirements.baseMarginMm, 55)
   const request = {
@@ -1186,8 +1213,8 @@ function buildMoldBase({ entry, layout, requiredAMm, requiredBMm, seriesId, rule
   let wMm = finite(entry.wMm, 0)
   let lMm = finite(entry.lMm, 0)
   let sizeAdjusted = false
-  const minW = roundTo(layout.footprintXMm + margin * 2, 10)
-  const minL = roundTo(layout.footprintYMm + margin * 2, 10)
+  const minW = roundUp(layout.footprintXMm + margin * 2, 10)
+  const minL = roundUp(layout.footprintYMm + margin * 2, 10)
   if (wMm < minW) {
     wMm = Math.max(wMm, minW)
     sizeAdjusted = true
@@ -1372,19 +1399,25 @@ function needsHeatTreatment(steel, options, material) {
   return false
 }
 
-function makeInsert({ id, kind, name, steel, size, cavities, options, material, rules }) {
+function priceInsert(size, steelRate, heatTreatment, rules) {
   const density = finite(rules.steelDensityKgPerMm3, 0.00000785)
   const blankWeightKg = round2(size.xMm * size.yMm * size.zMm * density)
-  let heatTreatment = null
-  if (needsHeatTreatment(steel, options, material)) {
-    heatTreatment = {
-      type: steel.heatTreatment.type,
-      hardnessHRC: steel.heatTreatment.hardnessHRC,
-      priceCny: round2(blankWeightKg * steel.heatTreatment.priceCnyPerKg),
-    }
+  const materialPriceCny = round2(blankWeightKg * steelRate)
+  const treatment = heatTreatment ? {
+    ...heatTreatment,
+    priceCny: round2(blankWeightKg * heatTreatment.priceCnyPerKg),
+  } : null
+  return {
+    blankWeightKg,
+    materialPriceCny,
+    materialPriceCnyPerKg: steelRate,
+    priceCny: round2(materialPriceCny + (treatment?.priceCny || 0)),
+    heatTreatment: treatment,
   }
-  const materialPrice = round2(blankWeightKg * steel.priceCnyPerKg)
-  const priceCny = round2(materialPrice + (heatTreatment ? heatTreatment.priceCny : 0))
+}
+
+function makeInsert({ id, kind, name, steel, size, cavities, options, material, rules }) {
+  const heatTreatment = needsHeatTreatment(steel, options, material) ? steel.heatTreatment : null
   return {
     id,
     kind,
@@ -1393,9 +1426,7 @@ function makeInsert({ id, kind, name, steel, size, cavities, options, material, 
     materialName: steel.name,
     hardnessHRC: heatTreatment ? heatTreatment.hardnessHRC : steel.hardnessHRC,
     size,
-    blankWeightKg,
-    priceCny,
-    heatTreatment,
+    ...priceInsert(size, steel.priceCnyPerKg, heatTreatment, rules),
     cavities,
   }
 }
@@ -1607,6 +1638,16 @@ function buildGating({ gateType, options, material, layout, count, weightG, cavi
     }
   }
   const notes = []
+  if (gateType === 'direct') {
+    // 直壁壳的动模凸台占满内腔，中心主流道不能沿分型面横穿凸台。
+    const length = moldBase.plateStack.topClampMm + moldBase.plateStack.cavityPlateMm - (cavityDepthMm - 2)
+    const inlet = round2(clamp(3 + Math.sqrt(weightG) / 10, 3, 5))
+    const outlet = round2(inlet + 2 * length * Math.tan(Math.PI / 90))
+    Object.assign(gate, { kind: '圆锥主流道直接进胶', location: '外底面中央', angleDeg: 2,
+      inletMm: inlet, depthMm: outlet, widthMm: outlet, landMm: 0, lengthMm: round(length, 5) })
+    Object.assign(runner, { lengthMm: 0, diameterMm: 0, sectionAreaMm2: 0, layout: '单腔直进，无分流道' })
+    notes.push('按单侧 2° 估算锥孔，须复核喷嘴内径、外观面浇口痕与凝料脱出，浇口套按实际长度修配。')
+  }
   if (gateType === 'side') notes.push('侧浇口从产品长边进胶，浇口凝料需要人工修剪')
   if (gateType === 'pin-point') notes.push('点浇口需要三板模架，开模时自动拉断点浇口')
   if (gateType === 'hot-runner') notes.push('热流道需要模温机与温控箱，换色和停机需清理流道')
@@ -1954,7 +1995,7 @@ function undercutCenterInMold({ analysis, undercut, scaleFactor, partingPosition
  */
 function buildSliders({ analysis, options, steelSlider, rules, heightMm, catalog, warnings, moldBase, layout, insertSize, coreHeightMm, scaleFactor, partingPositionMm }) {
   const product = analysis && analysis.product && typeof analysis.product === 'object' ? analysis.product : {}
-  const undercuts = Array.isArray(product.undercuts) ? product.undercuts.filter((item) => item && typeof item === 'object').slice(0, 4) : []
+  const undercuts = Array.isArray(product.undercuts) ? product.undercuts.filter((item) => item && typeof item === 'object') : []
   const mechanisms = []
   const lifters = []
   if (options.slider === 'none') {
@@ -2056,7 +2097,7 @@ function buildSliders({ analysis, options, steelSlider, rules, heightMm, catalog
         headThicknessMm: round1(clamp(pinDiaMm * 0.5, 6, 12)),
       },
       lifterPin: isLifter ? { diaMm: pinDiaMm, lengthMm: pinLengthMm } : null,
-      wearPlateCount: 2,
+      wearPlateCount: isLifter ? 1 : 2,
       materialId: steelSlider.id,
       priceCny: record.priceCny,
       standard: toText(record.standard, '厂标（参考）'),
@@ -2274,7 +2315,10 @@ function buildMachine({ options, rules, moldBase, projectedAreaCm2, count, weigh
     runnerWeightG = round2(Math.max(4, count * 2))
   } else {
     const runnerVolume = Math.PI * Math.pow(gating.runner.diameterMm / 2, 2) * gating.runner.lengthMm
-    const sprueVolume = Math.PI * Math.pow(8, 2) * 60
+    const { inletMm, widthMm, lengthMm } = gating.gate
+    const sprueVolume = gating.type === 'direct'
+      ? Math.PI * lengthMm * (inletMm ** 2 + inletMm * widthMm + widthMm ** 2) / 12
+      : Math.PI * Math.pow(8, 2) * 60
     runnerWeightG = round2(((runnerVolume + sprueVolume) * material.densityGCm3) / 1000)
   }
   const shotWeightG = round2(weightG * count + runnerWeightG)
@@ -2666,7 +2710,7 @@ function buildStandardParts({ catalog, moldBase, ejectionResult, coolingResult, 
         angleDeg: round1(Math.max(...angles)),
         rodDiaMm: round1(rodDia),
         hasGuideSlot: true,
-        wearPlateCount: 2,
+        wearPlateCount: 1,
       },
       lifterList.length,
       900 + Math.max(...strokes) * 25)
@@ -2685,7 +2729,7 @@ function buildStandardParts({ catalog, moldBase, ejectionResult, coolingResult, 
     registerMechanismRow(null, '斜顶耐磨板',
       '60×20×6',
       { componentType: 'lifter-wear-plate', lengthMm: 60, widthMm: 20, thicknessMm: 6 },
-      lifterList.length * 2,
+      lifterList.length,
       22)
   }
   const hotRunner = gatingResult.gating && gatingResult.gating.hotRunner && typeof gatingResult.gating.hotRunner === 'object'
@@ -2983,9 +3027,13 @@ function buildAssumptions(context) {
   const draftAngleForNote = finite(options.draftAngleDeg, 0) > 0
     ? round2(options.draftAngleDeg)
     : round2(finite(material.minDraftDeg, finite(geometry.draftMinDeg, 1)))
-  list.push('拔模补偿：按材料最小拔模角 ' + draftAngleForNote + '° 对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；'
-    + '实际应用角度、失败面数与回退情况记录在加工级装配的加工计划与装配记录中')
-  list.push('缺少产品三维朝向信息，分型位置按产品高度 60% 假设，型芯侧包胶较深以便产品留在型芯侧')
+  if (geometry.openShell) {
+    list.push('按口沿分型，保留原直壁。需根据树脂、皮纹及外观面要求确认内外壁拔模后再开模。')
+  } else {
+    list.push('拔模补偿：按材料最小拔模角 ' + draftAngleForNote + '° 对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；'
+      + '实际应用角度、失败面数与回退情况记录在加工级装配的加工计划与装配记录中')
+    list.push('缺少产品三维朝向信息，分型位置按产品高度 60% 假设，型芯侧包胶较深以便产品留在型芯侧')
+  }
   if (geometry.base === '2d') {
     list.push('二维图纸按主视图轮廓拉伸建模，厚度取 ' + round2(geometry.heightMm) + ' mm；型腔/型芯按平板类产品估算')
   }
@@ -3073,6 +3121,152 @@ function formatNumber(value) {
   return String(round1(number))
 }
 
+// 用法兰外廓备料。多腔同一块钢上只取最高凸台，不把型芯凸高累加进下次建模的基体厚度。
+function applyInsertBlanks(design, plan, catalog) {
+  if (!Array.isArray(plan.inserts) || !Array.isArray(design.inserts)) return
+  const checks = Array.isArray(plan.cavityVerification?.checks) ? plan.cavityVerification.checks : []
+  for (const insert of design.inserts) {
+    const part = plan.inserts.find(item => item?.id === insert?.id)
+    if (!part?.size || !part.flange) continue
+    const rim = part.kind === 'core' && plan.rimParting && design.parting?.rim
+    const projectionMm = rim ? Math.max(0, ...checks
+      .filter(row => row?.partId === 'insert-' + part.id && row.addedMm3 > 0)
+      .map(row => finite(row.depthMm, 0))) : 0
+    const blankSize = {
+      xMm: Math.max(part.size.xMm, part.flange.xMm),
+      yMm: Math.max(part.size.yMm, part.flange.yMm),
+      zMm: round(part.size.zMm + projectionMm, 6),
+    }
+    if (Object.values(blankSize).some(value => !Number.isFinite(value) || value <= 0)) continue
+    const steel = catalog?.getSteel?.(insert.materialId)
+    const steelRate = insert.materialPriceCnyPerKg ?? (steel?.matched !== false ? steel?.priceCnyPerKg : null)
+    const heat = insert.heatTreatment
+    const heatRate = heat?.priceCnyPerKg ?? steel?.heatTreatment?.priceCnyPerKg
+    if (!(steelRate > 0) || (heat && !(heatRate > 0))) continue
+    insert.blankSize = blankSize
+    insert.baseThicknessMm = part.size.zMm
+    insert.projectionMm = projectionMm
+    Object.assign(insert, priceInsert(blankSize, steelRate, heat ? { ...heat, priceCnyPerKg: heatRate } : null, loadDesignRules()))
+  }
+}
+
+function applyEjectorDimensions(design, plan) {
+  const ejection = design.ejection
+  if (!Array.isArray(ejection?.pins) || !Array.isArray(plan.ejectorPins) || !plan.ejectorPins.length) return
+  const byId = new Map(plan.ejectorPins.filter(pin => pin?.id && pin.lengthMm > 0).map(pin => [pin.id, pin]))
+  if (byId.size !== ejection.pins.length || !ejection.pins.every(pin => byId.has(pin?.id))) return
+  const lengths = []
+  const counts = new Map()
+  for (const pin of ejection.pins) {
+    const actual = byId.get(pin.id)
+    pin.stockLengthMm ??= pin.lengthMm
+    pin.lengthMm = actual.lengthMm
+    pin.spec = 'Φ' + actual.diaMm + '×' + pin.lengthMm + ' mm'
+    pin.surfaceVerified = actual.topSource === 'product-surface'
+    // 让位后的坐标只供出图和清单使用，重建仍以原布点作为起点。
+    pin.machinedXmm = actual.xMm
+    pin.machinedYmm = actual.yMm
+    lengths.push(pin.lengthMm)
+    counts.set(pin.spec, (counts.get(pin.spec) || 0) + 1)
+  }
+  const spec = [...counts].map(([value, qty]) => counts.size === 1 ? value : value + ' × ' + qty + ' 支').join('、')
+  const summary = ejection.pinSummary ??= {}
+  summary.lengthMm = Math.max(...lengths)
+  summary.minLengthMm = Math.min(...lengths)
+  summary.totalLengthMm = round(sumNumbers(lengths), 6)
+  summary.finishedSpec = spec
+  summary.unverified = ejection.pins.filter(pin => !pin.surfaceVerified).length
+  ejection.notes = [
+    '顶针成品总长从头部座面量至顶出端面。顶面按各针位的产品型面核对，备料长度单列。',
+    '顶针坐标已计入加工计划中的让位，仍需复核顶出受力、薄壁支承和复位余量。',
+  ]
+  const row = Array.isArray(design.standardParts)
+    ? design.standardParts.find(part => part?.categoryId === 'ejector-pin' || part?.name === '顶针') : null
+  if (!row || row.dataQuality === 'vendor' || row.qty !== lengths.length) return
+  row.geometry ??= {}
+  row.geometry.stockLengthMm ??= row.geometry.lengthMm || ejection.pins[0].stockLengthMm
+  row.geometry.lengthMm = summary.lengthMm
+  row.geometry.minLengthMm = summary.minLengthMm
+  row.spec = '成品 ' + spec + (summary.unverified ? '（' + summary.unverified + ' 支型面待核）' : '')
+    + (row.geometry.stockLengthMm >= summary.lengthMm
+      ? '，备料长 ' + row.geometry.stockLengthMm + ' mm' : '，原料长度不足，须重选')
+}
+
+// 机构尺寸在模板厚度、支承位置和行程确定后才能定稿。目录价格仍按询价初估，供应商件保留原规格。
+export function applyMechanismDimensions(design, plan, catalog) {
+  if (!design || !plan) return
+  applyInsertBlanks(design, plan, catalog)
+  applyEjectorDimensions(design, plan)
+  design.summary = designSummary(design)
+  const list = (items) => Array.isArray(items) ? items.filter(Boolean) : []
+  const byId = new Map()
+  const parts = new Map()
+  const add = (type, spec, geometry) => {
+    if (!parts.has(type)) parts.set(type, new Map())
+    const variants = parts.get(type)
+    if (!variants.has(spec)) variants.set(spec, { spec, geometry, qty: 0 })
+    variants.get(spec).qty++
+  }
+  const positive = (value) => Number.isFinite(value) && value > 0
+  const block = (type, body, suffix = '', extra = {}) => {
+    if (!body || ![body.xMm, body.yMm, body.zMm].every(positive)) return
+    let [lengthMm, widthMm] = [body.xMm, body.yMm].sort((a, b) => b - a)
+    let heightMm = body.zMm
+    const wear = type.endsWith('wear-plate')
+    if (wear) {
+      const thickness = body.thicknessMm
+      if (lengthMm !== thickness && widthMm !== thickness) return
+      if (lengthMm === thickness) lengthMm = widthMm
+      widthMm = body.zMm
+      heightMm = thickness
+    }
+    const spec = [lengthMm, widthMm, heightMm].join('×') + ' mm' + suffix
+    add(type, spec, { lengthMm, widthMm, ...(wear ? { thicknessMm: heightMm } : { heightMm }), ...extra })
+  }
+  const rod = (type, pin) => {
+    if (!positive(pin?.diaMm) || !positive(pin.lengthMm)) return
+    const geometry = {}
+    for (const key of ['diaMm', 'lengthMm', 'totalLengthMm', 'headDiaMm', 'headThicknessMm', 'angleDeg']) {
+      if (positive(pin[key])) geometry[key] = pin[key]
+    }
+    const spec = 'Φ' + pin.diaMm + (type === 'lifter-rod' ? '，沿轴总长 ' : '，杆长 ') + pin.lengthMm + ' mm'
+      + (geometry.totalLengthMm ? '，总长 ' + geometry.totalLengthMm + ' mm' : '')
+      + (geometry.angleDeg ? '，' + geometry.angleDeg + '°' : '')
+    add(type, spec, geometry)
+    return geometry
+  }
+  for (const item of [...list(plan.sliders), ...list(plan.lifters)]) {
+    if (!item.id) continue
+    const motion = { strokeMm: item.strokeMm, angleDeg: item.angleDeg }
+    const suffix = '，行程 ' + item.strokeMm + ' mm，' + item.angleDeg + '°'
+    if (item.lifterPin) {
+      block('lifter', item.body, suffix, { ...motion, rodDiaMm: item.lifterPin.diaMm, wearPlateCount: 1 })
+      block('lifter-wear-plate', item.wearPlate)
+      block('lifter-guide', item.guideSlot?.body, '（导滑槽包络，导滑块需复核）')
+      byId.set(item.id, { lifterPin: rod('lifter-rod', item.lifterPin) })
+    } else {
+      block('slider', item.bodySize, suffix, { ...motion, anglePinDiaMm: item.anglePin?.diaMm, wearPlateCount: list(item.wearPlates).length })
+      block('slide-seat', item.seat)
+      block('stop-block', item.stopBlock)
+      for (const body of list(item.wearPlates)) block('wear-plate', body)
+      byId.set(item.id, { anglePin: rod('angle-pin', item.anglePin) })
+    }
+  }
+  for (const item of [...list(design.sliders), ...list(design.lifters)]) {
+    const actual = byId.get(item.id)
+    if (actual?.anglePin) Object.assign(item.anglePin ??= {}, actual.anglePin)
+    if (actual?.lifterPin) Object.assign(item.lifterPin ??= {}, actual.lifterPin)
+  }
+  for (const row of list(design.standardParts)) {
+    const type = row.geometry?.componentType
+    if (!parts.has(type) || row.dataQuality === 'vendor') continue
+    const variants = [...parts.get(type).values()]
+    if (variants.reduce((sum, variant) => sum + variant.qty, 0) !== row.qty) continue
+    row.spec = variants.length === 1 ? variants[0].spec : variants.map(v => v.spec + ' × ' + v.qty + row.unit).join('、')
+    row.geometry = { componentType: type, ...(variants.length === 1 ? variants[0].geometry : { variants }) }
+  }
+}
+
 export function designSummary(design) {
   const source = design && typeof design === 'object' ? design : {}
   const product = source.product && typeof source.product === 'object' ? source.product : {}
@@ -3099,7 +3293,7 @@ export function designSummary(design) {
   }
   const compensation = source.compensation && typeof source.compensation === 'object' ? source.compensation : {}
   if (finite(compensation.scaleFactor, 0) > 0) {
-    keySpecs.push('尺寸补偿 整体放大：×' + formatNumber(compensation.scaleFactor)
+    keySpecs.push('尺寸补偿 整体放大：×' + compensation.scaleFactor
       + ' 收缩 + ' + formatNumber(compensation.draftAngleDeg) + '° 拔模（' + (compensation.draftEnabled === false ? '未启用' : '加工级装配执行') + '）')
   }
   if (finite(base.wMm, 0) > 0) {
@@ -3112,7 +3306,8 @@ export function designSummary(design) {
   }
   const pin = ejection.pinSummary && typeof ejection.pinSummary === 'object' ? ejection.pinSummary : {}
   if (finite(pin.count, 0) > 0) {
-    keySpecs.push('顶出 Φ' + formatNumber(pin.diaMm) + '×' + formatNumber(pin.lengthMm) + ' mm 顶针 ' + finite(pin.count, 0) + ' 支，KO 孔 ' + finite(ejection.koHole && ejection.koHole.count, 0) + ' 个')
+    const spec = pin.finishedSpec || 'Φ' + formatNumber(pin.diaMm) + '×' + formatNumber(pin.lengthMm) + ' mm'
+    keySpecs.push('顶出 ' + spec + '，顶针共 ' + finite(pin.count, 0) + ' 支，KO 孔 ' + finite(ejection.koHole && ejection.koHole.count, 0) + ' 个')
   }
   if (finite(machine.tonnageT, 0) > 0) {
     keySpecs.push('注塑机 ' + formatNumber(machine.tonnageT) + ' T，估算锁模力 ' + formatNumber(machine.clampForceT) + ' T，单次射胶 ' + formatNumber(machine.shotWeightG) + ' g')
@@ -3136,11 +3331,12 @@ export function buildScheme(input) {
   const scaleFactor = round(1 + material.shrinkagePct / 100, 4)
   const lengthMm = round1(geometry.lengthMm * scaleFactor)
   const widthMm = round1(geometry.widthMm * scaleFactor)
-  const heightMm = round1(geometry.heightMm * scaleFactor)
+  const heightMm = analysis.product?.openShell ? round(geometry.heightMm * scaleFactor, 6) : round1(geometry.heightMm * scaleFactor)
   const projectedAreaCm2 = round2((geometry.projectedAreaMm2 * scaleFactor * scaleFactor) / 100)
-  const partingPositionMm = round1(heightMm * 0.6)
-  const cavityDepthMm = round1(heightMm - partingPositionMm + 2)
-  const coreHeightMm = round1(partingPositionMm + 2)
+  const shell = analysis.product?.openShell
+  const partingPositionMm = shell ? 0 : round1(heightMm * 0.6)
+  const cavityDepthMm = shell ? heightMm + 2 : round1(heightMm - partingPositionMm + 2)
+  const coreHeightMm = round1((shell ? shell.depthMm * scaleFactor : partingPositionMm) + 2)
   // 拔模角：优先用调用方覆盖值，否则取材料最小拔模角；实际应用结果由加工级装配记录
   const draftAngleSource = options.draftAngleDeg > 0 ? 'options' : 'material'
   const draftAngleDeg = round2(options.draftAngleDeg > 0
@@ -3159,13 +3355,16 @@ export function buildScheme(input) {
     warnings,
   })
   const layout = countChoice.layout
-  const gateType = decideGateType({ options, count: countChoice.count, quantity: options.quantity, widthMm, lengthMm })
+  const selectedGate = decideGateType({ options, count: countChoice.count, quantity: options.quantity, widthMm, lengthMm })
+  const gateType = shell && options.gateType === 'auto' && selectedGate === 'side' && countChoice.count === 1
+    ? 'direct' : selectedGate
   const seriesId = resolveSeriesId(options, gateType, warnings)
   const depths = insertDepths(cavityDepthMm, coreHeightMm, rules)
+  const baseLayout = sliderBaseEnvelope({ analysis, layout, options, depths, rules, warnings })
   const baseSelection = selectBase({
     catalog,
     seriesId,
-    layout,
+    layout: baseLayout,
     requiredAMm: depths.requiredAMm,
     requiredBMm: depths.requiredBMm,
     rules,
@@ -3173,7 +3372,7 @@ export function buildScheme(input) {
   })
   const moldBase = buildMoldBase({
     entry: baseSelection.entry,
-    layout,
+    layout: baseLayout,
     requiredAMm: depths.requiredAMm,
     requiredBMm: depths.requiredBMm,
     seriesId,
@@ -3319,7 +3518,9 @@ export function buildScheme(input) {
     parting: {
       direction: '+Z',
       planeMm: partingPositionMm,
-      reason: '按产品包络高度 60% 分型，型芯侧包胶较深，开模后产品留在型芯侧便于顶出',
+      rim: Boolean(shell),
+      bossHeightMm: shell ? round(shell.depthMm * scaleFactor, 6) : 0,
+      reason: shell ? '原开口 ' + shell.sourceOpening + ' 对准动模侧 −Z，以口沿分型，型芯伸入内腔，内腔深度（收缩前）' + shell.depthMm + ' mm' : '按产品包络高度 60% 分型，型芯侧包胶较深，开模后产品留在型芯侧便于顶出',
       notes: ['分型面位置以实体分析与模流校核为准'],
     },
     cavity: {
@@ -3341,9 +3542,9 @@ export function buildScheme(input) {
       scaleFactor,
       draftAngleDeg: round2(draftAngleDeg),
       draftSource: draftAngleSource,
-      draftEnabled: options.draftCompensation !== false,
+      draftEnabled: !shell && options.draftCompensation !== false,
       note: '型腔/型芯按 1 + 收缩率整体放大；齿轮、异形件与玻纤取向件还需非均匀收缩专项补偿，不能只靠整体放大',
-      draftNote: '按材料最小拔模角对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；实体拔模由加工级装配执行，失败会回退未拔模并写入警告',
+      draftNote: shell ? '按口沿分型，保留原直壁，须确认内外侧拔模后再开模' : '按材料最小拔模角对分型面上/下半侧壁加拔模（中性面=分型面，方向 ±Z）；实体拔模由加工级装配执行，失败会回退未拔模并写入警告',
     },
     moldBase,
     inserts: insertResult.inserts,

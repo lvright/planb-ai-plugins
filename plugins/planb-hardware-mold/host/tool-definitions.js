@@ -5,6 +5,8 @@
  * 唯一数据字典，避免模型凭记忆编造模架、板材、压力机吨位或报价口径。
  */
 
+import { machineLimitsSchema, reviewGuide } from './design-review.js'
+
 const ANALYZE_DESCRIPTION = '解析板件图纸并做五金冲压工艺预检：从二维图纸或三维模型提取外形、板厚、展开尺寸、孔与开口、折弯、重量和风险，给出工艺可行性判定（可以做 / 有条件 / 不建议）；不建议的产品会说明替代工艺，后续生成方案会拒绝。'
 
 const STANDARD_PARTS_DESCRIPTION = '查询五金冲压模具标准件与材料目录：模架系列、导柱导套、冲头、凹模镶块、模具弹簧、内六角螺钉、圆柱销、卸料螺钉、定位销、侧导板、氮气弹簧，以及板材与模具钢参数。按类别、关键词、直径或长度筛选，返回规格与参考单价。'
@@ -58,6 +60,7 @@ export const TOOL_STANDARD_PARTS = {
 }
 
 const OPTION_PROPERTIES = {
+  machineLimits: machineLimitsSchema,
   material: { type: 'string', description: '板材 id，默认取插件配置 defaultMaterial（SECC）。' },
   thicknessMm: { type: 'number', description: '板厚 mm；输入分析已解析时沿用，可在此覆盖。' },
   quantity: { type: 'number', description: '订单件数，默认 20000；影响模具类型、摊销与报价。' },
@@ -189,6 +192,7 @@ export const HARDWARE_TOOL_DEFINITIONS = {
 
 export const REFERENCE = [
   '# 五金模具工程 · 使用参考',
+  '', reviewGuide,
   '',
   '由板件图纸或成形件三维模型生成冷冲压五金模具方案：展开与工艺预检 → 模具类型与排样 → 模架/模板/冲头/凹模设计 → 冲裁/折弯力与压力机校核 → 标准件与物料清单 → 制造工艺与交期 → 报价 → 二维图纸 + 三维装配 + 交互方案。交付文件使用中文文件名，方案名建议也用中文。',
   '',

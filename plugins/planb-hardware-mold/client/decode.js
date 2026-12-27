@@ -60,6 +60,9 @@ export const ROLE_LABELS = {
   spring: '弹簧',
   screw: '螺钉',
   'dowel-pin': '圆柱销',
+  dowel: '圆柱销',
+  'stripper-bolt': '卸料螺钉',
+  'ejector-pin': '顶杆',
   fastener: '紧固件',
   'limit-block': '限位柱',
   product: '产品',
@@ -405,10 +408,14 @@ function normalizePart(rawPart, index) {
   const explode = object(part.explode)
   const known = Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, category)
   const role = roleOf(part)
+  const motionGroup = ['fixed', 'upper', 'stripper', 'spring'].includes(String(part.motionGroup))
+    ? String(part.motionGroup)
+    : ''
   return {
     id: text(part.id, 'part-' + (index + 1)),
     name: text(part.name, (known ? CATEGORY_LABELS[category] : '零件') + ' ' + (index + 1)),
     role,
+    motionGroup,
     caseRole: roleLabel(role),
     category: known ? category : 'other',
     color: roleColor(role) || color(part.color) || CATEGORY_COLORS[category] || CATEGORY_COLORS.other,
@@ -736,7 +743,7 @@ function normalizeDesign(rawDesign) {
       code: text(dieBase.code),
       wMm: number(dieBase.wMm),
       lMm: number(dieBase.lMm),
-      hMm: number(dieBase.hMm),
+      hMm: number(dieBase.closingHeightMm, number(dieBase.hMm)),
       upperShoeMm: number(dieBase.upperShoeMm),
       lowerShoeMm: number(dieBase.lowerShoeMm),
       guidePostDiaMm: number(dieBase.guidePostDiaMm),
@@ -1190,6 +1197,8 @@ function normalizeManufacturing(rawManufacturing, sceneDetail) {
   const expectedSummary = optionalNumber(summary.expectedContacts)
   const normalized = {
     detail: text(manufacturing.detail, sceneDetail),
+    motion: object(manufacturing.motion),
+    degraded: manufacturing.degraded === true || interference.degraded === true || array(interference.needsReview).length > 0,
     platesCount: number(manufacturing.platesCount, number(manufacturing.plateCount)),
     holes: number(manufacturing.holes),
     punches: number(manufacturing.punches),
@@ -1315,6 +1324,7 @@ export function decodeScene(input) {
     detailLabel: DETAIL_LABELS[detail] || DETAIL_LABELS.schematic,
     name: text(data.name, text(object(data.summary).partName, '五金模具方案') + ' 五金模具方案'),
     generatedAt: text(data.generatedAt),
+    animation: object(data.animation),
     design: normalizeDesign(data.design),
     drawings: normalizeDrawings(data.drawings),
     parts: array(data.parts).map(normalizePart),
