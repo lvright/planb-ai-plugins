@@ -66,9 +66,10 @@ function DatasetCard({ dataset, onOpen, onEdit, onDelete }) {
   )
 }
 
-/** 目录选择弹窗：只列目录，用于「关联工作区」。 */
+/** 目录选择弹窗：只列目录，用于给知识库选择资料目录。可输入任意本地绝对路径。 */
 function DirPicker({ open, start, home, onClose, onPick }) {
   const [dir, setDir] = useState('')
+  const [jump, setJump] = useState('')
   const [listing, setListing] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -76,6 +77,7 @@ function DirPicker({ open, start, home, onClose, onPick }) {
   useEffect(() => {
     if (!open) return
     setDir(start || home || '')
+    setJump('')
     setListing(null)
     setError('')
   }, [open, start, home])
@@ -96,7 +98,7 @@ function DirPicker({ open, start, home, onClose, onPick }) {
   return (
     <Modal
       open={open}
-      title="关联工作区"
+      title="选择资料目录"
       onClose={onClose}
       footer={(
         <>
@@ -107,6 +109,17 @@ function DirPicker({ open, start, home, onClose, onPick }) {
         </>
       )}
     >
+      <div className="fkb-row" style={{ marginBottom: 8 }}>
+        <input
+          className="fkb-input"
+          placeholder="输入任意本地目录的绝对路径（支持 ~），回车打开"
+          aria-label="输入目录路径"
+          value={jump}
+          onChange={(event) => setJump(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter' && jump.trim()) setDir(jump.trim()) }}
+        />
+        <Button size="sm" icon="chevronRight" onClick={() => { if (jump.trim()) setDir(jump.trim()) }}>打开</Button>
+      </div>
       <div className="fkb-browser">
         <div className="fkb-browser-head">
           <IconButton
@@ -153,7 +166,7 @@ export function ListView({ state, loading, error, onOpen, onRefresh, onNotify })
   const [picker, setPicker] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  /** 「关联工作区」候选：当前工作区 + 已有知识库用过的资料范围。 */
+  /** 「资料目录」候选：当前工作区 + 已有知识库用过的资料范围。 */
   const workspaceOptions = useMemo(() => {
     const out = []
     const push = (value, label) => {
@@ -315,10 +328,10 @@ export function ListView({ state, loading, error, onOpen, onRefresh, onNotify })
               />
             </Field>
             {!editing.id ? (
-              <Field label="关联工作区" hint="知识库只索引这个目录下的工艺文档与图纸；创建后还能在「数据导入」里追加更多范围。">
+              <Field label="资料目录" hint="知识库只索引这个目录下的工艺文档与图纸；可选任意本地目录，创建后还能在「数据导入」里追加更多范围。">
                 <Select
                   size="md"
-                  ariaLabel="关联工作区"
+                  ariaLabel="资料目录"
                   value={editing.root || ''}
                   onChange={(value) => setEditing({ ...editing, root: value })}
                   options={workspaceOptions.length ? workspaceOptions : [{ value: '', label: '当前工作区' }]}

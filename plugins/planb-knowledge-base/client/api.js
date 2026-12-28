@@ -7,17 +7,24 @@ let handshake = null
 /** 渲染层通过 loopback 映射访问宿主；映射由宿主注入的 ping.js 建立，所以这里要等。 */
 export function waitHost(timeout = 9000) {
   if (handshake) return handshake
-  handshake = (async () => {
+  const attempt = (async () => {
     const started = Date.now()
     let lastError = null
     while (Date.now() - started < timeout) {
       try {
         const response = await fetch(BASE + '/state', { headers: { accept: 'application/json' } })
-        if (response.ok) {
+        const contentType = response.headers.get('content-type') || ''
+        if (response.ok && contentType.includes('json')) {
           const data = await response.json()
           if (data && data.ok) return data
+          lastError = new Error('宿主半部返回了无效响应')
+        } else if (response.ok) {
+          // URL 映射还没就绪时，相对路径会落到应用自己的页面路由并返回 HTML。
+          // 把它和真正的接口错误分开，不要冒充「JSON 解析失败」。
+          lastError = new Error('宿主半部路由尚未就绪（返回的是页面，不是接口数据）')
+        } else {
+          lastError = new Error('HTTP ' + response.status)
         }
-        lastError = new Error('HTTP ' + response.status)
       } catch (error) {
         lastError = error
       }
@@ -25,7 +32,10 @@ export function waitHost(timeout = 9000) {
     }
     throw lastError || new Error('宿主半部未就绪')
   })()
-  return handshake
+  handshake = attempt
+  // 失败时清掉缓存的 Promise，后面的重试（用户点「重试连接」或组件重挂）才会真的发请求。
+  attempt.catch(() => { if (handshake === attempt) handshake = null })
+  return attempt
 }
 
 export function resetHost() {

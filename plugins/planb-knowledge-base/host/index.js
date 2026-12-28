@@ -39,7 +39,7 @@ const INDEX_VERSION = 6
 /** 抽取器 schema 版本；升级后增量训练会重新抽取缓存文件，而不是只复用旧分段。 */
 const EXTRACT_VERSION = 13
 /** host 侧构建标记：改完 host.js 必须完全退出应用才生效（宿主不清 require 缓存）。 */
-const HOST_BUILD = '2026-12-25 11:55'
+const HOST_BUILD = '2026-12-29 02:44'
 /** 模型几何/特征 meta 结构版本；升级后增量训练会补算缓存里的三维模型 */
 const MODEL_GEOMETRY_VERSION = 2
 const MAX_FILES = 12000
@@ -2771,6 +2771,17 @@ function createStore(ctx) {
   }
 
   const allowedRoot = () => (ctx.config && typeof ctx.config.root === 'string' ? ctx.config.root : '')
+  /**
+   * 资料目录输入规范化：~ 展开；相对路径按知识库工作区解析，而不是宿主进程的 cwd。
+   * 绝对路径不受限，用户可以把任意本地目录加入资料范围。
+   */
+  const normalizeRootInput = (value) => {
+    const text = String(value || '').trim()
+    if (!text) return ''
+    if (text === '~') return process.env.HOME || text
+    if (text.startsWith('~/') || text.startsWith('~\\')) return path.resolve(process.env.HOME || '', text.slice(2))
+    return path.isAbsolute(text) ? path.resolve(text) : path.resolve(store.wsRoot, text)
+  }
   const ocrOptions = () => {
     const config = ctx.config || {}
     return {
@@ -3127,13 +3138,14 @@ function createStore(ctx) {
   store.createDataset = ({ name, intro, roots }) => {
     store.ensureReady()
     const created = nowIso()
+    const rootInputs = (Array.isArray(roots) ? roots : []).map(normalizeRootInput).filter(Boolean)
     const dataset = {
       id: newId('ds'),
       name: (name || '').trim() || '未命名知识库',
       intro: (intro || '').trim(),
       createdAt: created,
       updatedAt: created,
-      roots: Array.isArray(roots) && roots.length ? roots.map((item) => path.resolve(item)) : [store.wsRoot],
+      roots: rootInputs.length ? rootInputs : [store.wsRoot],
       excluded: [],
       config: { ...DEFAULT_CONFIG },
       stats: emptyStats(),
@@ -3150,7 +3162,7 @@ function createStore(ctx) {
     if (typeof patch.name === 'string' && patch.name.trim()) dataset.name = patch.name.trim()
     if (typeof patch.intro === 'string') dataset.intro = patch.intro.trim()
     if (Array.isArray(patch.roots)) {
-      const roots = patch.roots.map((item) => String(item || '').trim()).filter(Boolean).map((item) => path.resolve(item))
+      const roots = patch.roots.map(normalizeRootInput).filter(Boolean)
       dataset.roots = roots.length ? roots : [store.wsRoot]
     }
     if (patch.config && typeof patch.config === 'object') {
@@ -4073,7 +4085,7 @@ function createStore(ctx) {
 
   store.browse = (dir) => {
     store.ensureReady()
-    const target = path.resolve(dir || store.wsRoot)
+    const target = normalizeRootInput(dir) || store.wsRoot
     if (!isDir(target)) throw new Error('目录不存在：' + target)
     let entries = []
     try { entries = fs.readdirSync(target, { withFileTypes: true }) } catch (error) { throw new Error('无法读取目录：' + msg(error)) }

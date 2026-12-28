@@ -692,6 +692,8 @@ export const STYLE = `
 .fkb-browser{border:1px solid var(--line);border-radius: 10px;overflow:hidden;background:var(--surface)}
 .fkb-browser-head{display:flex;align-items:center;gap:4px;padding:4px 6px;min-width:0;
   background:var(--surface-muted);border-bottom:1px solid var(--line)}
+.fkb-browser-jump{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.fkb-browser-jump .fkb-input{flex:1;min-width:0}
 .fkb-browser-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-size: 12px;color:var(--ink-3);direction:rtl;text-align:left;unicode-bidi:plaintext}
 .fkb-browser-list{max-height:260px;overflow-y:auto}

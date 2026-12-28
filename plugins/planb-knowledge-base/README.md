@@ -160,12 +160,15 @@ PCB / EDA 文件按信息类型单独分块（不套用 DXF 的标题栏/孔位�
 - 旧版（1.x 单库）的 `.planb-kb/index.json` 会在首次加载时自动迁移成默认知识库。
 - 文件列表支持「批量从知识库移除」：只删索引与分段，**不动磁盘文件**；移除过的路径记进该库的 `excluded`。
 - 文件列表的分组就是资料范围里的真实目录（递归）：可以按目录筛选，也可以「新建分组」——等价于在工作区里建同名文件夹。
+- 资料目录不限于工作区：新建知识库的目录选择器和「数据导入」的目录浏览器都能输入任意本地绝对路径（支持 `~`），也可以逐级「上一级」；相对路径一律按当前知识库工作区解析。工作区外目录同样可以入索引。
 - 文件级操作在「文件预览」抽屉里：重命名（真实改名磁盘文件并同步索引）、打开文件所在位置、在右侧打开（图纸预览/PCB 工作台/PLC 工作台/代码预览）。
 - 图片与扫描 PDF 在 OCR 可用时读取图内文字；OCR 不可用时如实标注原因，并保留文件名/尺寸/缩略图索引。
 
 ## 渲染层如何拿到数据
 
 宿主半部在 loopback web server 上注册 `/kb/api/*` 路由，并通过 `tapIndex` 注入 `/kb/api/ping.js`，让渲染层能用相对路径 `fetch('/kb/api/...')`（宿主会把这些路径重写到本地端口）。页面启动时 `waitHost()` 会重试握手约 9 秒，失败时给出「宿主半部未就绪」的明确提示。
+
+启动时 License 验证完成前，主进程会拒绝 `plugins:web-apps` / `plugins:client-scripts` 这两个受保护 IPC。渲染层不把一次失败当成「插件清单为空」，License 就绪后会重新拉取插件清单；宿主半部重新激活成功时也会发出 `plugin.changed` 通知，因此 `/kb/api/*` 的 URL 映射会在验证通过或重载完成后恢复。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -215,10 +218,11 @@ pnpm run verify:knowledge-base
 - `host/engineering.js`：KiCad / 立创EDA / Gerber / Excellon / Specctra 等 PCB/EDA 与 PLC / CNC 程序格式的文本与轻量结构化抽取（格式映射也在这里）
 - `host/model_geometry.js` + `native/model_inspect.py`：探测带 OCP 的 Python 并读取三维真实几何统计；`native/step_features.py`：从 CAD 插件抽出的 STEP/IGES 几何规则加工特征分类逻辑
 - `native/model_preview.py`：STEP/IGES 预览用 OCP 网格采样；`native/ocr_drawings.py`：macOS Vision OCR
-- `benchmark/verify/verify-knowledge-base.mjs`：中文标题栏 DXF / 纯几何切割 DXF / 9 MB 大 DXF / PNG / CID 中文 PDF / OCR 测试图 / 同名 DXF+DWG / STEP/STL/IGES / 工艺卡片 MD 与 21 个 PCB/EDA、PLC/CNC 新格式夹具的 121 项端到端验收（含 KiCad PCB/原理图/工程/封装、Gerber、Excellon、gbrjob、Specctra DSN/SES、立创EDA、Eagle、网表、Altium 二进制、.plc/ST/IL、G 代码/MPF/APT/L5X 与 AI 格式族；另含产品/零件/尺寸识别、DXF/PDF/图片/STEP/STL 内嵌预览与真实 STEP 着色、OCP 真实几何统计与 AI 输入、加工特征清单写入 meta/分块/AI 输入、文档文字分块、图片/PDF 文本+图形分析（视觉模型附带图像）、OCR 状态与旧缓存补抽、AI 分格式分析/分段/搜索/缓存、分块长度配置）
+- `benchmark/verify/verify-knowledge-base.mjs`：中文标题栏 DXF / 纯几何切割 DXF / 9 MB 大 DXF / PNG / CID 中文 PDF / OCR 测试图 / 同名 DXF+DWG / STEP/STL/IGES / 工艺卡片 MD 与 21 个 PCB/EDA、PLC/CNC 新格式夹具的 126 项端到端验收（含 KiCad PCB/原理图/工程/封装、Gerber、Excellon、gbrjob、Specctra DSN/SES、立创EDA、Eagle、网表、Altium 二进制、.plc/ST/IL、G 代码/MPF/APT/L5X 与 AI 格式族；另含产品/零件/尺寸识别、DXF/PDF/图片/STEP/STL 内嵌预览与真实 STEP 着色、OCP 真实几何统计与 AI 输入、加工特征清单写入 meta/分块/AI 输入、文档文字分块、图片/PDF 文本+图形分析（视觉模型附带图像）、OCR 状态与旧缓存补抽、AI 分格式分析/分段/搜索/缓存、分块长度配置，以及资料目录的工作区外绝对路径、相对路径解析、目录浏览与索引检索）
 
 ## 故障排查
 
+- **「宿主半部没有就绪：Unexpected token '<' … is not valid JSON」**：这时 `/kb/api/state` 返回的是应用页面 HTML 而不是 JSON，说明插件 web 路由的 URL 映射还没建立（常见于启动时 License 验证未完成，或刚改了插件配置、宿主半部正在重载）。点「重试连接」；仍不行就到「设置 → 插件」把知识库关闭再启用（或重启应用），等 License 验证通过后映射会重新建立。
 - **图谱页签报 `HTTP 404` / 图谱还是旧版杂乱样式 / 检索还是旧行为**：渲染层是新版但宿主半部还是旧进程。宿主插件走 Node `require` 缓存，只关窗口不会重新加载；请彻底退出 iuniva（macOS 用 ⌘Q 或结束进程）后重新启动。
 - **训练后仍搜不到某张图纸**：先看「设置 → 上次训练结果」的跳过原因。超过大小上限的大图纸/大 DWG 不会入索引；
   超出单库 12000 文件时部分目录也不会扫描（建议拆库）。

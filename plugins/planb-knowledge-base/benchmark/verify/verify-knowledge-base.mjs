@@ -1214,6 +1214,25 @@ try {
       )
     }
   }
+
+  section('资料目录：任意本地目录与相对路径')
+  const outsideDir = path.join(tempRoot, '工作区外资料')
+  fs.mkdirSync(outsideDir, { recursive: true })
+  fs.writeFileSync(path.join(outsideDir, '外部工艺.md'), '# 外部工艺\n材料 6061 铝板，表面 阳极氧化。\n')
+  const relativeDir = path.join(workspace, '相对资料')
+  fs.mkdirSync(relativeDir, { recursive: true })
+  fs.writeFileSync(path.join(relativeDir, '相对资料.md'), '# 相对资料\n板厚 2.0 mm。\n')
+  const outside = store.createDataset({ name: '外部目录库', intro: '', roots: [outsideDir] })
+  check('可选工作区外的绝对路径目录', outside.roots.length === 1 && outside.roots[0] === outsideDir, JSON.stringify(outside.roots))
+  const relative = store.createDataset({ name: '相对目录库', intro: '', roots: ['相对资料'] })
+  check('相对目录按知识库工作区解析', relative.roots.length === 1 && relative.roots[0] === relativeDir, JSON.stringify(relative.roots))
+  const relativeBrowse = store.browse('相对资料')
+  check('目录浏览的相对路径同样按工作区解析', relativeBrowse.dir === relativeDir, relativeBrowse.dir)
+  const outsideBrowse = store.browse(outsideDir)
+  check('目录浏览可以进入工作区外目录', outsideBrowse.dir === outsideDir && outsideBrowse.items.some((item) => item.name === '外部工艺.md'), outsideBrowse.dir)
+  await store.scan(outside.id, { force: true })
+  const outsideSearch = store.search({ ids: [outside.id], query: '阳极氧化', topK: 5 })
+  check('工作区外目录的资料可入索引并检索', outsideSearch.hits.length > 0 && (store.getDataset(outside.id).stats.files || 0) === 1, JSON.stringify(outsideSearch.hits.map((hit) => hit.path)))
 } finally {
   try { fs.rmSync(tempRoot, { recursive: true, force: true }) } catch {}
   if (aiTempRoot) {

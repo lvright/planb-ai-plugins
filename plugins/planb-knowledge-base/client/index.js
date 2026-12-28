@@ -720,6 +720,8 @@ var __KB_ENTRY = (() => {
 .fkb-browser{border:1px solid var(--line);border-radius: 10px;overflow:hidden;background:var(--surface)}
 .fkb-browser-head{display:flex;align-items:center;gap:4px;padding:4px 6px;min-width:0;
   background:var(--surface-muted);border-bottom:1px solid var(--line)}
+.fkb-browser-jump{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.fkb-browser-jump .fkb-input{flex:1;min-width:0}
 .fkb-browser-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-size: 12px;color:var(--ink-3);direction:rtl;text-align:left;unicode-bidi:plaintext}
 .fkb-browser-list{max-height:260px;overflow-y:auto}
@@ -1509,17 +1511,22 @@ var __KB_ENTRY = (() => {
   var handshake = null;
   function waitHost(timeout = 9e3) {
     if (handshake) return handshake;
-    handshake = (async () => {
+    const attempt = (async () => {
       const started = Date.now();
       let lastError = null;
       while (Date.now() - started < timeout) {
         try {
           const response = await fetch(BASE + "/state", { headers: { accept: "application/json" } });
-          if (response.ok) {
+          const contentType = response.headers.get("content-type") || "";
+          if (response.ok && contentType.includes("json")) {
             const data = await response.json();
             if (data && data.ok) return data;
+            lastError = new Error("宿主半部返回了无效响应");
+          } else if (response.ok) {
+            lastError = new Error("宿主半部路由尚未就绪（返回的是页面，不是接口数据）");
+          } else {
+            lastError = new Error("HTTP " + response.status);
           }
-          lastError = new Error("HTTP " + response.status);
         } catch (error) {
           lastError = error;
         }
@@ -1527,7 +1534,11 @@ var __KB_ENTRY = (() => {
       }
       throw lastError || new Error("宿主半部未就绪");
     })();
-    return handshake;
+    handshake = attempt;
+    attempt.catch(() => {
+      if (handshake === attempt) handshake = null;
+    });
+    return attempt;
   }
   function resetHost() {
     handshake = null;
@@ -1682,12 +1693,14 @@ var __KB_ENTRY = (() => {
   }
   function DirPicker({ open, start, home, onClose, onPick }) {
     const [dir, setDir] = (0, import_react3.useState)("");
+    const [jump, setJump] = (0, import_react3.useState)("");
     const [listing, setListing] = (0, import_react3.useState)(null);
     const [loading, setLoading] = (0, import_react3.useState)(false);
     const [error, setError] = (0, import_react3.useState)("");
     (0, import_react3.useEffect)(() => {
       if (!open) return;
       setDir(start || home || "");
+      setJump("");
       setListing(null);
       setError("");
     }, [open, start, home]);
@@ -1711,48 +1724,68 @@ var __KB_ENTRY = (() => {
       };
     }, [open, dir]);
     const dirs = listing ? listing.items.filter((item) => item.type === "dir") : [];
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
       Modal,
       {
         open,
-        title: "关联工作区",
+        title: "选择资料目录",
         onClose,
         footer: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { onClick: onClose, children: "取消" }),
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "primary", icon: "check", onClick: () => onPick(listing ? listing.dir : dir), disabled: !listing, children: "关联此目录" })
         ] }),
-        children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser-head", children: [
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-row", style: { marginBottom: 8 }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-              IconButton,
+              "input",
               {
-                size: "sm",
-                icon: "chevronLeft",
-                title: "上一级",
-                disabled: !listing || !listing.parent,
-                onClick: () => {
-                  if (listing && listing.parent) setDir(listing.parent);
+                className: "fkb-input",
+                placeholder: "输入任意本地目录的绝对路径（支持 ~），回车打开",
+                "aria-label": "输入目录路径",
+                value: jump,
+                onChange: (event) => setJump(event.target.value),
+                onKeyDown: (event) => {
+                  if (event.key === "Enter" && jump.trim()) setDir(jump.trim());
                 }
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "fkb-browser-path", title: dir, children: dir }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "ghost", icon: "database", onClick: () => home && setDir(home), disabled: !home, children: "工作区" })
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", icon: "chevronRight", onClick: () => {
+              if (jump.trim()) setDir(jump.trim());
+            }, children: "打开" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser-list", children: [
-            loading ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "fkb-browser-empty", children: "读取中…" }) : null,
-            !loading && error ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "fkb-browser-empty", children: error }) : null,
-            !loading && !error && listing && dirs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "fkb-browser-empty", children: "这个目录下没有子目录，直接点「关联此目录」即可。" }) : null,
-            !loading && !error ? dirs.map((item) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser-row is-dir", onClick: () => setDir(item.path), children: [
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "folder", size: 14 }),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "fkb-browser-name", title: item.name, children: item.name }),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "fkb-browser-meta", children: [
-                item.items,
-                " 项"
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "chevronRight", size: 13 })
-            ] }, item.path)) : null
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser-head", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                IconButton,
+                {
+                  size: "sm",
+                  icon: "chevronLeft",
+                  title: "上一级",
+                  disabled: !listing || !listing.parent,
+                  onClick: () => {
+                    if (listing && listing.parent) setDir(listing.parent);
+                  }
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "fkb-browser-path", title: dir, children: dir }),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { size: "sm", variant: "ghost", icon: "database", onClick: () => home && setDir(home), disabled: !home, children: "工作区" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser-list", children: [
+              loading ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "fkb-browser-empty", children: "读取中…" }) : null,
+              !loading && error ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "fkb-browser-empty", children: error }) : null,
+              !loading && !error && listing && dirs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "fkb-browser-empty", children: "这个目录下没有子目录，直接点「关联此目录」即可。" }) : null,
+              !loading && !error ? dirs.map((item) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "fkb-browser-row is-dir", onClick: () => setDir(item.path), children: [
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "folder", size: 14 }),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "fkb-browser-name", title: item.name, children: item.name }),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "fkb-browser-meta", children: [
+                  item.items,
+                  " 项"
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "chevronRight", size: 13 })
+              ] }, item.path)) : null
+            ] })
           ] })
-        ] })
+        ]
       }
     );
   }
@@ -1919,12 +1952,12 @@ var __KB_ENTRY = (() => {
                 onChange: (event) => setEditing({ ...editing, intro: event.target.value })
               }
             ) }),
-            !editing.id ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Field, { label: "关联工作区", hint: "知识库只索引这个目录下的工艺文档与图纸；创建后还能在「数据导入」里追加更多范围。", children: [
+            !editing.id ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Field, { label: "资料目录", hint: "知识库只索引这个目录下的工艺文档与图纸；可选任意本地目录，创建后还能在「数据导入」里追加更多范围。", children: [
               /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
                 Select,
                 {
                   size: "md",
-                  ariaLabel: "关联工作区",
+                  ariaLabel: "资料目录",
                   value: editing.root || "",
                   onChange: (value) => setEditing({ ...editing, root: value }),
                   options: workspaceOptions.length ? workspaceOptions : [{ value: "", label: "当前工作区" }]
@@ -3236,6 +3269,7 @@ var __KB_ENTRY = (() => {
   function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNotify }) {
     const [roots, setRoots] = (0, import_react8.useState)([]);
     const [dir, setDir] = (0, import_react8.useState)("");
+    const [jump, setJump] = (0, import_react8.useState)("");
     const [listing, setListing] = (0, import_react8.useState)(null);
     const [loading, setLoading] = (0, import_react8.useState)(false);
     const [error, setError] = (0, import_react8.useState)("");
@@ -3246,6 +3280,7 @@ var __KB_ENTRY = (() => {
       if (!open) return;
       setRoots(Array.isArray(dataset.roots) ? dataset.roots.slice() : []);
       setDir(dataset.roots && dataset.roots[0] || workspace || "");
+      setJump("");
       setError("");
       setManual("");
       setForce(false);
@@ -3322,6 +3357,24 @@ var __KB_ENTRY = (() => {
               /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "fkb-browser-path", title: dir, children: dir }),
               /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", variant: "soft", onClick: () => addRoot(dir), disabled: !dir, children: "加入此目录" })
             ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "fkb-browser-jump", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                "input",
+                {
+                  className: "fkb-input fkb-input-sm",
+                  placeholder: "输入任意本地目录的绝对路径（支持 ~），回车打开",
+                  "aria-label": "输入目录路径",
+                  value: jump,
+                  onChange: (event) => setJump(event.target.value),
+                  onKeyDown: (event) => {
+                    if (event.key === "Enter" && jump.trim()) setDir(jump.trim());
+                  }
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { size: "sm", icon: "chevronRight", onClick: () => {
+                if (jump.trim()) setDir(jump.trim());
+              }, children: "前往" })
+            ] }),
             /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "fkb-browser-list", children: [
               loading ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "fkb-browser-empty", children: "读取中…" }) : null,
               !loading && error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "fkb-browser-empty", children: error }) : null,
@@ -3347,7 +3400,7 @@ var __KB_ENTRY = (() => {
               "input",
               {
                 className: "fkb-input",
-                placeholder: "/Users/…/项目图纸 或 workspace 内的相对目录",
+                placeholder: "绝对路径，或工作区内的相对目录（如 图纸/钣金）",
                 value: manual,
                 onChange: (event) => setManual(event.target.value),
                 onKeyDown: (event) => {
@@ -4116,7 +4169,7 @@ var __KB_ENTRY = (() => {
     "st",
     "il"
   ]);
-  var BUILD_STAMP = false ? "" : "2026-12-25 03:47";
+  var BUILD_STAMP = false ? "" : "2026-12-28 18:42";
   function pageList(current, total) {
     if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
     const out = [1];

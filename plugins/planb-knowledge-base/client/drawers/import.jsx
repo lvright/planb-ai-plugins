@@ -5,6 +5,7 @@ import { kb } from '../api.js'
 export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNotify }) {
   const [roots, setRoots] = useState([])
   const [dir, setDir] = useState('')
+  const [jump, setJump] = useState('')
   const [listing, setListing] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -16,6 +17,7 @@ export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNoti
     if (!open) return
     setRoots(Array.isArray(dataset.roots) ? dataset.roots.slice() : [])
     setDir((dataset.roots && dataset.roots[0]) || workspace || '')
+    setJump('')
     setError('')
     setManual('')
     setForce(false)
@@ -97,6 +99,17 @@ export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNoti
             <span className="fkb-browser-path" title={dir}>{dir}</span>
             <Button size="sm" variant="soft" onClick={() => addRoot(dir)} disabled={!dir}>加入此目录</Button>
           </div>
+          <div className="fkb-browser-jump">
+            <input
+              className="fkb-input fkb-input-sm"
+              placeholder="输入任意本地目录的绝对路径（支持 ~），回车打开"
+              aria-label="输入目录路径"
+              value={jump}
+              onChange={(event) => setJump(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter' && jump.trim()) setDir(jump.trim()) }}
+            />
+            <Button size="sm" icon="chevronRight" onClick={() => { if (jump.trim()) setDir(jump.trim()) }}>前往</Button>
+          </div>
           <div className="fkb-browser-list">
             {loading ? <div className="fkb-browser-empty">读取中…</div> : null}
             {!loading && error ? <div className="fkb-browser-empty">{error}</div> : null}
@@ -127,7 +140,7 @@ export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNoti
         <div className="fkb-row" style={{ width: '100%' }}>
           <input
             className="fkb-input"
-            placeholder="/Users/…/项目图纸 或 workspace 内的相对目录"
+            placeholder="绝对路径，或工作区内的相对目录（如 图纸/钣金）"
             value={manual}
             onChange={(event) => setManual(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') { addRoot(manual); setManual('') } }}
