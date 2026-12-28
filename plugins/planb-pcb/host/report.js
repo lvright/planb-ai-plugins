@@ -5,6 +5,8 @@
  * 报告里必须带数据来源、口径与能力边界，便于在对话里直接交付。
  */
 
+import { bomToCsv, bomToMarkdown } from './bom.js'
+
 function round(value, digits = 2) {
   const factor = 10 ** digits
   return Math.round((Number(value) || 0) * factor) / factor
@@ -210,19 +212,16 @@ export function checksMarkdown(model) {
 /** BOM Markdown。 */
 export function bomMarkdown(model) {
   const project = (model && model.project) || {}
-  const bom = (model && model.bom) || { rows: [], totals: {} }
-  const lines = ['# ' + (project.title || project.name || 'PCB 工程') + ' · 物料清单', '', '共 ' + ((bom.totals && bom.totals.lines) || 0) + ' 行 / ' + ((bom.totals && bom.totals.components) || 0) + ' 件（不贴装 ' + ((bom.totals && bom.totals.dnp) || 0) + ' 件）。', '', '| 值 | 封装 | 数量 | 位号 | 备注 |', '| --- | --- | --- | --- | --- |']
-  for (const row of bom.rows || []) {
-    lines.push('| ' + (row.value || '-') + ' | ' + (row.footprint || '-') + ' | ' + (row.qty || 0) + ' | ' + (row.refs || []).join('、') + ' | ' + (row.dnp ? 'DNP' : '') + ' |')
-  }
-  lines.push('')
-  return lines.join('\n')
+  const text = bomToMarkdown(model?.bom?.rows, project.title || project.name || 'PCB 工程')
+  const skipped = (model?.bom?.audit || []).filter((entry) => !entry.included && entry.issues.length)
+  if (!skipped.length) return text
+  return text + '\n## 未计入清单的待核对位号\n\n' +
+    skipped.map((entry) => '- ' + entry.ref + '　' + entry.issues.join('；')).join('\n') + '\n'
 }
 
 /** BOM CSV 文本。 */
 export function bomCsv(model) {
-  const rows = ((model && model.bom && model.bom.rows) || []).map((row) => [row.value, row.footprint, row.qty, (row.refs || []).join(' '), row.dnp ? 'DNP' : '', row.libId || ''])
-  return toCsv(['值', '封装', '数量', '位号', '备注', '封装库'], rows)
+  return bomToCsv(model?.bom?.rows)
 }
 
 /** 报价 Markdown。 */

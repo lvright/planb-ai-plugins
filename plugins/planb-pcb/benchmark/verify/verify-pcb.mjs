@@ -51,6 +51,10 @@ import { runSkidlContract } from '../../host/skidl-tool.js'
 import { parseKicadSchematic } from '../../host/kicad-schematic.js'
 import { netColor } from '../../client/render/layer-style.js'
 import { runPcbSnapshot } from '../../host/pcb-snapshot.js'
+import { verifyPackageIdentityCases } from './package-identity-cases.mjs'
+import { verifyAssemblyLibraryCases } from './assembly-library-cases.mjs'
+import { verifyAssemblyCases } from './assembly-cases.mjs'
+import { verifyBomAuditCases } from './bom-audit-cases.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -317,8 +321,8 @@ async function main() {
   const dispose = apply(ctx, { currency: 'CNY', defaultQuantity: 10 })
   const names = registered.map((tool) => tool.definition.name).sort()
   assert.deepEqual(names, ['pcb_bom', 'pcb_bom_health', 'pcb_candidate_gate', 'pcb_check', 'pcb_circuit_generate', 'pcb_compiler_capabilities', 'pcb_contract_generate', 'pcb_design_knowledge', 'pcb_drc_repair_loop', 'pcb_eprj3_export', 'pcb_fab_export', 'pcb_netlist', 'pcb_part_export', 'pcb_part_import', 'pcb_part_search', 'pcb_placement_candidate', 'pcb_project_generate', 'pcb_project_inspect', 'pcb_project_scan', 'pcb_quote', 'pcb_route', 'pcb_sim_model_import', 'pcb_simulate', 'pcb_skidl_netlist', 'pcb_snapshot'])
-    assert.equal(routes.length, 17, '应注册 17 条页面接口')
-    pass('宿主注册：25 个工具 + 17 条 /pcb/api 路由')
+    assert.equal(routes.length, 18, '应注册 18 条页面接口')
+    pass('宿主注册：25 个工具 + 18 条 /pcb/api 路由')
   await verifyErc()
   await verifySheets(routes)
   assert.equal(buildBom([{ ref: 'U1' }, { ref: 'D1' }]).rows.length, 2)
@@ -349,6 +353,12 @@ async function main() {
   pass('四层板 In1.Cu 差分蛇形补长至 35 mm，长度差不超过 0.01 mm，净距至少 0.3 mm，副本回读通过')
   pass('KiCad 两次换层回读，飞线归零。跨网、端点层错误、孔环不足、过孔重叠、开槽、边距和过期版本均被拦截')
   await verifyFab()
+  verifyPackageIdentityCases()
+  verifyAssemblyLibraryCases()
+  verifyBomAuditCases()
+  await import('./package-geometry-cases.mjs')
+  if (await verifyAssemblyCases()) pass('原生实体匹配、双面装配与装配 STEP 位号核验，含不贴装、缺模型与源文件保护')
+  else console.log('  - 本机未配置完整封装库或未指定原生命令行，跳过原生装配回归')
   pass('原生制造接口夹具验证通过，含未连接、禁用规则、缺失钻孔和中途变更拒绝')
   // 仿真接口处理器必须可执行：防止 import 遗漏导致访问时 ReferenceError。
   {
@@ -372,7 +382,7 @@ async function main() {
   assert.ok(bundle.includes('pcb-workbench'), '客户端 bundle 应注册 pcb-workbench 预览 provider')
   assert.ok(/kinds:\s*\[\s*['"]pcb['"]\s*\]/.test(bundle), "预览 provider 的 kinds 应为 ['pcb']")
   assert.ok(!bundle.includes('sidebar.panellist'), '预览模式不应再注册左侧菜单')
-  for (const text of ['直流压降', 'SPICE 分析', '请先填写']) assert.ok(bundle.includes(text), '电气测试缺少 ' + text)
+  for (const text of ['本地 STEP · 封装库匹配', '定位三维器件', '直流压降', 'SPICE 分析', '请先填写']) assert.ok(bundle.includes(text), '电气测试缺少 ' + text)
   assert.ok(bundle.includes('瞬态分析里直流源是恒定值'), '仿真页应提示直流源 + 瞬态的平直波形')
   assert.ok(bundle.includes('仅此层') && bundle.includes('全部显示'), '3D 图层面板应打包逐层显隐与仅看一层')
   assert.ok(bundle.includes('fpcb-3d-finish-swatch') && bundle.includes('阻焊'), '3D 成品视图应提供阻焊颜色切换')

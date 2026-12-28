@@ -12,6 +12,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { pinIntent } from './pin-intent.js'
 import { validateChipPins } from './device-pins.js'
+import { identifyComponent, packageCode } from './package-identity.js'
 import { footprintGeometry, planPlacement } from './layout-planner.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -298,7 +299,8 @@ function componentPins(component) {
     }
   }
   component.pinLabels = entries.length ? labels : null
-  const footprintCount = Number(/^(?:pinrow|soic|sop|tssop|dip)-?(\d+)$/i.exec(component.footprint || '')?.[1])
+  const code = packageCode(component.footprint)
+  const footprintCount = code === 'sot23' ? 3 : Number(/^(?:pinrow|soic|sop|tssop|ssop|dip|sot23_)-?(\d+)$/i.exec(code || component.footprint || '')?.[1])
   const polarized = type === 'led' || type === 'diode'
   const twoPins = polarized || ['resistor', 'capacitor', 'inductor', 'fuse'].includes(type)
   let count = twoPins ? 2 : type === 'testpoint' ? 1 : footprintCount
@@ -338,6 +340,12 @@ function normalizeConnections(components, connections) {
     component.name = name
     component.type = String(component.type || 'resistor').trim().toLowerCase()
     if (!Object.hasOwn(TYPE_ALIASES, component.type)) throw new Error(name + ' 的器件类型不受支持。')
+    const identified = identifyComponent({ ...component, ref: name, libId: component.footprint })
+    if (identified.issues.length) throw new Error(name + ' ' + identified.issues.join(''))
+    if (['resistor', 'capacitor', 'inductor', 'led', 'fuse', 'diode'].includes(component.type) &&
+        identified.confidence === 'package' && ['pinheader', 'pinsocket', 'usb', 'terminal', 'bga', 'dip'].includes(identified.kind)) {
+      throw new Error(name + ' 的器件类型与所选' + identified.label + '封装不符，请核对后再生成。')
+    }
     refs.set(name.toLowerCase(), { name, resolve: componentPins(component) })
   }
   function endpoint(value) {
@@ -376,9 +384,14 @@ function renderComponent(component, pcbX, pcbY) {
     if (part) attrs.push(' manufacturerPartNumber={' + JSON.stringify(part) + '}')
   } else if (type === 'connector') {
     let standard = String(component.standard || '').trim()
+    if (/terminal/.test(inputType) && !standard) {
+      throw new Error('连接器 ' + name + ' 缺少接线端子规格，请按实际型号选用封装并提供引脚定义，不能自动套用 JST 插座。')
+    }
+    if (/USB[-_ ]?[AB]\b|(?:MICRO|MINI)[-_ ]?USB/i.test(value) && (!standard || standard === 'usb_c')) {
+      throw new Error('连接器 ' + name + ' 与 USB-C 接口标准不符，请按实际接口提供封装和引脚。')
+    }
     if (!standard) {
       if (/usb|type-?c/.test(inputType + ' ' + value.toLowerCase())) standard = 'usb_c'
-      else if (/terminal|screw/.test(inputType)) standard = 'jst_ph'
     }
     if (!CONNECTOR_STANDARDS.includes(standard)) throw new Error('连接器 ' + name + ' 需要指定接口标准，可选：' + CONNECTOR_STANDARDS.join('、') + '。')
     attrs.push(' standard=' + JSON.stringify(standard))

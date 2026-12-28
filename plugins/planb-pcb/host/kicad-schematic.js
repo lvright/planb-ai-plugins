@@ -7,6 +7,7 @@
  */
 
 import { parseSexpr, children, child, nodes, atom, num, isNode } from './sexpr.js';
+import { readPartFields } from './bom.js';
 
 const DEFAULT_LINE_WIDTH = 0.1524;
 const DEFAULT_TEXT_HEIGHT = 1.27;
@@ -412,7 +413,8 @@ function processSymbol(instanceNode, libSymbols, items, symbols, pushWarning) {
   const libEntry = resolveLibSymbol(libSymbols, libId, libName);
   // 部分转换器把封装只写入 lib_symbols，实例属性为空。库字段是同一符号的
   // 明确默认封装，可以作为只读回退，避免核对页把整批合法器件误报为缺封装。
-  const footprint = footprintProperty?.value || libEntry?.footprint || '';
+  const assignedFootprint = footprintProperty?.value.trim() || '';
+  const footprint = assignedFootprint || libEntry?.footprint?.trim() || '';
   const dnp = readBoolean(instanceNode, 'dnp', false);
   const inBom = readBoolean(instanceNode, 'in_bom', libEntry ? libEntry.inBom : true);
   const transform = createTransform(angle, mirrorX, mirrorY, x, y);
@@ -456,7 +458,10 @@ function processSymbol(instanceNode, libSymbols, items, symbols, pushWarning) {
     unit,
     dnp,
     inBom,
+    onBoard: readBoolean(instanceNode, 'on_board', libEntry?.onBoard ?? true),
+    ...readPartFields(properties),
     footprint,
+    footprintSource: assignedFootprint ? 'schematic' : footprint ? 'library' : '',
     x: round(x),
     y: round(y),
     angle: round(angle, 3),

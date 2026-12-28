@@ -593,7 +593,7 @@ export function PcbPage(props) {
     if (view === 'sim') return <SimPanel model={model} blocked={Boolean(dirty)} key={activePath + ':' + (model.project?.boardRevision || '')} projectPath={activePath} workspace={workspace} />
     return <PcbCanvas key={activePath} model={model} route={{ ...route, available: canRoute,
       blockReason: route.available && health.blocked ? health.text : '' }} issue={issue}
-      layerFocus={layerFocus} onLayerFocus={setLayerFocus} onClear={clear} onReturn={review} onReview={review} onHighlightNet={setHighlightNet}
+      layerFocus={layerFocus} onLayerFocus={setLayerFocus} onClear={clear} onReturn={issue?.part ? () => { setIssue(null); setView('bom') } : review} onReview={review} onHighlightNet={setHighlightNet}
       highlightNet={highlightNet} highlightRefs={highlightRefs} />
   }
 
@@ -640,7 +640,20 @@ export function PcbPage(props) {
         setView('pcb')
       }} />}
     </>
-    if (view === 'bom') return <BomPanel model={model} highlightRefs={highlightRefs} onToggleRefs={(refs) => { setLayerFocus(''); toggleRefs(refs) }} />
+    if (view === 'bom') return <BomPanel model={model} highlightRefs={highlightRefs}
+      onToggleRefs={(refs) => { setLayerFocus(''); toggleRefs(refs) }}
+      onLocate={(ref) => {
+        const matches = model.pcb.footprints.filter((part) => part.ref === ref)
+        if (!matches.length) return
+        clear()
+        setLayerFocus('')
+        setHighlightRefs([ref])
+        if (matches.length === 1) {
+          const { x, y, layer, libId } = matches[0]
+          setIssue({ title: '物料定位 · ' + ref, detail: libId, location: { x, y, layer }, part: true })
+        }
+        setView('pcb')
+      }} />
     if (view === 'nets') return <NetsPanel model={model} highlightNet={highlightNet} onToggleNet={(net) => { setLayerFocus(''); toggleNet(net) }} />
     if (view === 'checks') return <ChecksPanel model={model} checks={checks} draft={Boolean(route.result?.checks)}
       level={level} setLevel={setLevel} onLocate={locate} />
@@ -755,17 +768,17 @@ export function PcbPage(props) {
           </div>
         </div>
       ) : (
-        <div className="fpcb-body">
+        <div className={'fpcb-body' + (view === '3d' ? ' fpcb-body--assembly' : '')}>
           <section className="fpcb-stage" aria-label="工程预览">
             {renderPreview()}
           </section>
-          <aside className="fpcb-side" aria-label="信息面板">
+          {view !== '3d' && <aside className="fpcb-side" aria-label="信息面板">
             <div className="fpcb-side-head">
               <h2 className="fpcb-side-title">{PANEL_TITLES[view] || '概览'}</h2>
               <span className="fpcb-hint">{panelMeta}</span>
             </div>
             <div className="fpcb-side-body">{renderPanel()}</div>
-          </aside>
+          </aside>}
         </div>
       )}
     </div>

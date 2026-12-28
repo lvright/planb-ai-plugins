@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { runFabExport } from '../../host/fab-export.js'
+import { exportFabrication, runFabExport } from '../../host/fab-export.js'
+import { findKicadCli, invoke } from '../../host/fab-kicad.js'
 
 // 模拟命令行协议，刻意让不受支持的参数、缺失产物与检查失败走不同路径。
 const cliFixture = [
@@ -53,7 +54,17 @@ const cliFixture = [
   '  if (mode === "rules-changed") fs.appendFileSync(rules, " ")',
   '  if (mode === "schematic-changed") fs.appendFileSync(sch, " ")',
   '  fs.writeFileSync(output, "Ref,X,Y\\nC1,0,0\\n")',
-  '} else if (args[2] === "step") fs.writeFileSync(output, "ISO-10303-21;")',
+  '} else if (args[2] === "step") {',
+  `  const lines = ["ISO-10303-21;", "#1 = MANIFOLD_SOLID_BREP('',#2);"]`,
+  '  if (!args.includes("--board-only")) {',
+  '    if (!args.includes("--no-dnp") || fs.realpathSync(process.env.HOME) !== fs.realpathSync(process.cwd())) process.exit(12)',
+  '    const source = fs.readFileSync(board, "utf8")',
+  '    if (source.includes("source.step") || source.includes("https:") || !source.includes("part-0.step")) process.exit(13)',
+  `    if (mode !== "bare-only") lines.push("#2 = MANIFOLD_SOLID_BREP('',#3);")`,
+  `    if (mode !== "no-ref") lines.push("#3 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('2','U1','',#4,#5,$);")`,
+  '  }',
+  '  fs.writeFileSync(output, [...lines, "END-ISO-10303-21;"].join("\\n"))',
+  '}',
   'else process.exit(5)',
 ].join('\n')
 
@@ -91,6 +102,9 @@ export async function verifyFab() {
     assert.equal(manifest.erc.status, 'no-schematic')
     assert.ok(!fs.existsSync(path.join(fab, '电气规则检查.json')))
     assert.equal(manifest.engine, 'kicad')
+    assert.equal(manifest.assembly.status, 'missing')
+    assert.equal(manifest.assembly.count, 0)
+    assert.match(result.output, /仅导出裸板 STEP/)
     assert.equal(manifest.sources[0].sha256, createHash('sha256').update(fs.readFileSync(board)).digest('hex'))
     assert.equal(manifest.layers.length, 9)
     assert.equal(manifest.checkedBoardSha256, manifest.sources[0].sha256)
@@ -113,6 +127,30 @@ export async function verifyFab() {
       assert.equal(fs.readFileSync(manifestPath, 'utf8'), previous)
       assert.ok(!fs.readdirSync(projectDir).some((name) => name.startsWith('.fab-')))
     }
+    mode('ok')
+    const initialBoard = fs.readFileSync(board, 'utf8')
+    const boundBoard = initialBoard
+      .replace('(attr smd)', '(attr smd) (model "source.step")')
+      .replace('(attr smd dnp)', '(attr smd dnp) (model "https://invalid.example/ignored.step")')
+    fs.writeFileSync(board, boundBoard)
+    fs.writeFileSync(path.join(projectDir, 'source.step'), 'ISO-10303-21;\nEND-ISO-10303-21;')
+    const assembled = await run({ step: true })
+    const assembly = JSON.parse(fs.readFileSync(manifestPath)).assembly
+    assert.equal(assembly.status, 'exported')
+    assert.equal(assembly.count, 1)
+    assert.ok(!assembly.missing.includes('C1'))
+    assert.ok(assembled.deliverables.some((item) => item.path.endsWith('-装配模型.step')))
+    assert.ok(!fs.readdirSync(fab).some((name) => name.startsWith('.assembly-')))
+    for (const test of ['bare-only', 'no-ref']) {
+      mode(test)
+      const fallback = await run({ step: true })
+      assert.equal(JSON.parse(fs.readFileSync(manifestPath)).assembly.status, 'failed')
+      assert.ok(fallback.deliverables.some((item) => item.path.endsWith('-板级模型.step')))
+      assert.ok(!fallback.deliverables.some((item) => item.path.endsWith('-装配模型.step')))
+      assert.match(fallback.output, /未通过核对/)
+      assert.equal(fs.readFileSync(board, 'utf8'), boundBoard)
+    }
+    fs.writeFileSync(board, initialBoard)
     mode('ok')
     await run({ project: board })
     assert.ok(!fs.readdirSync(fab).some((name) => name.endsWith('.step')))

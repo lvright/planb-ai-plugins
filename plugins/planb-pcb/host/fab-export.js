@@ -136,11 +136,21 @@ function packageFiles(dir, name, includeStep, details) {
     bom: path.join(dir, name + '-物料清单.csv'),
     pnp: path.join(dir, name + '-坐标文件.csv'),
     ...(includeStep ? { step: path.join(dir, name + '-板级模型.step') } : {}),
+    ...(details.assembly?.status === 'exported' ? { assembly: path.join(dir, name + '-装配模型.step') } : {}),
     ...(details.drc ? { drc: path.join(dir, '设计规则检查.json') } : {}),
     ...(details.erc?.status === 'checked' ? { erc: path.join(dir, '电气规则检查.json') } : {}),
     manifest: path.join(dir, '制造清单.json'),
     readme: path.join(dir, '制造说明.md'),
   }
+}
+
+function describeAssembly(assembly) {
+  if (!assembly) return ''
+  if (assembly.status === 'failed') return '仅导出裸板 STEP。' + assembly.reason
+  if (!assembly.total) return '没有需装配的器件，仅导出裸板 STEP。'
+  if (!assembly.count) return '未找到可用的器件模型，仅导出裸板 STEP。请在封装中绑定本地 STEP。'
+  const covered = '装配 STEP 包含 ' + assembly.count + ' / ' + assembly.total + ' 个贴装位号。'
+  return covered + (assembly.missing.length ? '未覆盖的器件不参与结构核对。' : '请复核器件朝向和安装高度。')
 }
 
 function finalizePackage(dir, files, name, details, sources) {
@@ -152,6 +162,8 @@ function finalizePackage(dir, files, name, details, sources) {
     if (!step.toString('ascii', 0, 32).startsWith('ISO-10303-21;')) throw new Error('STEP 文件头无效。')
     counts.stepBytes = step.length
   }
+  const assemblySummary = describeAssembly(details.assembly)
+  if (files.assembly) counts.assemblyBytes = readFile(files.assembly, 256).length
   const { erc } = details
   const summary = details.drc
     ? 'KiCad 命令行工具 ' + details.version + '，DRC 未报告错误或未连接，警告 ' + details.drc.warnings + ' 处，忽略规则 ' + details.drc.ignored.length + ' 项。' +
@@ -167,6 +179,8 @@ function finalizePackage(dir, files, name, details, sources) {
     '- 物料清单共 ' + counts.bomRows + ' 行，贴装坐标共 ' + counts.pnpRows + ' 行。',
     details.drc ? '- 物料清单取自板上封装，排除不贴装和未加入物料清单的器件。坐标为双面、毫米、板绝对原点，排除不贴装和未加入坐标文件的器件。' : '',
     files.step ? '- 板级模型仅用于结构检查，' + (details.drc ? '仅含裸板。' : '器件使用简化几何。') : '',
+    ...(assemblySummary ? ['- ' + assemblySummary] : []),
+    ...(details.assembly?.missing.length ? ['- 缺少可用模型的位号为 ' + details.assembly.missing.join('、') + '。'] : []),
     '- 输入与输出文件的校验信息见制造清单。',
     '', '投板前请复核原理图一致性、叠层、阻抗、孔位、装配方向和厂商工艺能力。',
   ]
@@ -177,7 +191,7 @@ function finalizePackage(dir, files, name, details, sources) {
   })
   const manifest = { schema: 'planb-pcb/fab@1', generatedAt: new Date().toISOString(), ...details, sources, outputs }
   fs.writeFileSync(files.manifest, JSON.stringify(manifest, null, 2) + '\n')
-  return { counts, summary }
+  return { counts, summary, assemblySummary }
 }
 
 function publish(stage, target) {
@@ -232,6 +246,7 @@ export function fabDeliverables(result) {
   const { files, engine } = result
   const label = engine === 'prototype' ? '原型导出 · ' : '原生导出 · '
   return [
+    [files.assembly, '装配模型（' + (result.assembly?.count || 0) + ' / ' + (result.assembly?.total || 0) + ' 个贴装位号）'],
     [files.step, '板级模型（结构核对用）'],
     [files.bom, '物料清单'],
     [files.pnp, '贴装坐标表'],
@@ -255,7 +270,7 @@ export const FAB_DEFINITION = {
       project: { type: 'string', description: '工作区内的工程目录、.kicad_pro 或 .kicad_pcb。可省略以自动选择 pcb/ 下的唯一工程。' },
       engine: { type: 'string', enum: ['auto', 'kicad', 'prototype'], description: '默认 auto。原生制造必须用 kicad，prototype 为未运行原生 DRC 和 ERC 的原型。' },
       name: { type: 'string', description: '可选，覆盖物料清单、贴装坐标与板级模型的文件名前缀，建议用中文命名。' },
-      step: { type: 'boolean', description: '是否同时导出板级 STEP，默认不导出。' },
+      step: { type: 'boolean', description: '导出板级 STEP。原生导出保留裸板，并为具备可用本地模型的器件额外导出装配 STEP，注明位号覆盖情况。默认关闭。' },
     },
     additionalProperties: false,
   },
@@ -289,6 +304,7 @@ export async function runFabExport(args, runCtx) {
     '## ' + (result.drc ? '原生' : '原型') + '制造文件已导出 · ' + path.relative(fs.realpathSync(workspace), fs.realpathSync(result.dir)),
     '', result.summary,
     'Gerber/Excellon ' + result.counts.gerberFiles + ' 个文件，BOM ' + result.counts.bomRows + ' 行，坐标 ' + result.counts.pnpRows + ' 行。' + (result.files.step ? '含板级 STEP。' : ''),
+    ...(result.assemblySummary ? [result.assemblySummary] : []),
     result.previous ? '上次输出已保留在 ' + path.basename(result.previous) + '。' : '',
     '投板前仍需复核原理图一致性、叠层、阻抗、装配与厂商工艺能力。',
   ].join('\n')

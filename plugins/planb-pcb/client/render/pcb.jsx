@@ -630,7 +630,7 @@ export function PcbCanvas(props) {
     {routing && <RouteOptions route={route} copper={copper} nets={Array.isArray(pcb.nets) ? pcb.nets : EMPTY} onReview={props.onReview} />}
     {issue && (
       <div className="fpcb-board-detail">
-        <button type="button" className="fpcb-btn fpcb-btn--tiny" onClick={props.onReturn}><Icon name="undo" size={13} />返回检查</button>
+        <button type="button" className="fpcb-btn fpcb-btn--tiny" onClick={props.onReturn}><Icon name="undo" size={13} />{issue.part ? '返回 BOM' : '返回检查'}</button>
         <span title={issue.detail}>{[issue.title, issue.location.layer, issue.location.net, fmtNumber(issue.location.x, 3) + ', ' + fmtNumber(issue.location.y, 3) + ' mm'].filter(Boolean).join(' · ')}</span>
         <button type="button" className="fpcb-board-tool" title="重新定位" aria-label="重新定位" onClick={() => canvas.centerAt(issue.location)}><Icon name="crosshair" size={15} /></button>
         <button type="button" className="fpcb-board-tool" title="清除标记" aria-label="清除标记" onClick={props.onClear}><Icon name="close" size={14} /></button>
@@ -657,7 +657,7 @@ export function PcbCanvas(props) {
           {footprintMarkers}
           <g pointerEvents="none">{wires}</g>
           <RouteOverlay route={route} scale={renderScale} target={routing ? anchor || cursorMm : null} hidden={hidden} copper={copper} />
-          <TargetMarker point={issue?.location} scale={renderScale} issue />
+          <TargetMarker point={issue?.location} scale={renderScale} issue={!issue?.part} />
           <TargetMarker point={anchor || located?.point || (selected && visible(selected.item) && selected.point)} scale={renderScale} />
           <MeasureLine start={measure[0]} end={end} scale={renderScale} />
         </g>

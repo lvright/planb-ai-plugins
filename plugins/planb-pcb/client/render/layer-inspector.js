@@ -18,7 +18,7 @@ export function countLayerItems(items, copper) {
 }
 
 export function mountedFootprints(footprints = []) {
-  return footprints.filter((fp) => !fp.mechanicalOnly)
+  return footprints.filter((fp) => fp && !fp.mechanicalOnly && !fp.dnp && !fp.schematicDnp)
 }
 
 const number = (n) => String(Math.round(n * 1000) / 1000)

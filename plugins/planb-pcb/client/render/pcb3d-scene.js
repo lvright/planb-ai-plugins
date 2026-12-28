@@ -2,6 +2,8 @@
  * PCB 3D 场景构建：板框、阻焊、全铜层、丝印、器件、图层与网络高亮数据。
  * 成品 / 图层 / 分层三套视图共用同一份几何，图层显隐、炸开与高亮只改材质与分组变换。
  */
+import { assemblyFrame, groupAssemblyPads } from './assembly.js'
+import { identifyComponent } from '../../host/package-identity.js'
 import * as THREE from 'three'
 import { HIGHLIGHT_COLOR, isCopperLayerName, isSilkLayerName, layerColor, layerDisplayName, sortCopperLayerNames } from './layer-style.js'
 import { countLayerItems, copperSpan, mountedFootprints } from './layer-inspector.js'
@@ -269,6 +271,27 @@ function buildBoardShapeData(items, bbox, cx, cz) {
   return { outers }
 }
 
+// 常规圆孔切穿基材。密集板优先保证安装孔，异形孔和超预算钻孔保留投影。
+function cutRoundHoles(outline, items, cx, cz) {
+  const drilled = new Set()
+  const bores = []
+  const candidates = items.filter(pad => pad.t === 'pad' && pad.through && pad.drill > 0 && !pad.drillSlot && !pad.drillOffset)
+  candidates.sort((a, b) => Number(b.plated === false) - Number(a.plated === false) || b.drill - a.drill)
+  const rings = outline.outers.map(outer => ({ outer, existing: outer.holes.slice() }))
+  for (const pad of candidates.slice(0, 512)) {
+    const x = pad.x - cx, z = pad.y - cz, radius = pad.drill / 2
+    if (bores.some(p => Math.hypot(p.x - x, p.z - z) <= radius + p.radius)) continue
+    const loop = circleLoop(radius, pad.plated === false ? 40 : 18).map(([u, v]) => [u + x, v + z])
+    const ring = rings.find(({ outer, existing }) => loop.every(point => pointInLoop(point, outer.loop) &&
+      !existing.some(hole => pointInLoop(point, hole))) && !existing.some(hole => pointInLoop(hole[0], loop)))
+    if (!ring) continue
+    ring.outer.holes.push(loop)
+    drilled.add(pad)
+    bores.push({ x, z, radius })
+  }
+  return drilled
+}
+
 function createBoardGeometry(shapeData, height, sign = TOP) {
   const shapes = []
   const toY = (value) => (sign === TOP ? -value : value)
@@ -283,7 +306,8 @@ function createBoardGeometry(shapeData, height, sign = TOP) {
     shape.closePath()
     for (const hole of outer.holes) {
       const path = new THREE.Path()
-      hole.forEach((point, index) => {
+      const inner = sign * loopArea(hole) > 0 ? [...hole].reverse() : hole
+      inner.forEach((point, index) => {
         const x = Number(point[0])
         const y = toY(Number(point[1]))
         if (index === 0) path.moveTo(x, y)
@@ -355,7 +379,7 @@ function hslToHex(h, s, l) {
 function maskCopperColor(maskHex) {
   const rgb = hexToRgb(maskHex)
   const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b)
-  const lightness = Math.min(0.84, hsl.l + 0.045 + hsl.l * 0.15)
+  const lightness = Math.min(0.84, hsl.l + 0.024 + hsl.l * 0.065)
   const saturation = Math.min(1, hsl.s * 1.04 + 0.04)
   return new THREE.Color(hslToHex(hsl.h, saturation, lightness))
 }
@@ -399,11 +423,13 @@ function createMaskTexture(hex) {
   if (!context) return null
   context.fillStyle = hex
   context.fillRect(0, 0, 128, 128)
+  let seed = 7589
+  const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296)
   for (let index = 0; index < 800; index += 1) {
-    const alpha = 0.015 + Math.random() * 0.045
-    context.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,' + alpha + ')' : 'rgba(0,0,0,' + alpha + ')'
-    const size = (1 + Math.random() * 1.8).toFixed(1)
-    context.fillRect(Math.random() * 128, Math.random() * 128, Number(size), Number(size))
+    const alpha = 0.015 + random() * 0.045
+    context.fillStyle = random() > 0.5 ? 'rgba(255,255,255,' + alpha + ')' : 'rgba(0,0,0,' + alpha + ')'
+    const size = (1 + random() * 1.8).toFixed(1)
+    context.fillRect(random() * 128, random() * 128, Number(size), Number(size))
   }
   const texture = new THREE.CanvasTexture(canvas)
   texture.wrapS = THREE.RepeatWrapping
@@ -425,7 +451,7 @@ function createBoardMaterials(mode, maskHex) {
     clearcoatRoughness: 0.28,
     envMapIntensity: 0.55,
   })
-  const fr4 = new THREE.MeshStandardMaterial({ color: '#6d5a37', roughness: 0.82, metalness: 0.04 })
+  const fr4 = new THREE.MeshStandardMaterial({ color: '#ac8956', roughness: 0.7, metalness: 0.02 })
   const ghost = new THREE.MeshPhysicalMaterial({
     color: '#7fb7cc',
     transparent: true,
@@ -475,7 +501,7 @@ function createBoardMaterials(mode, maskHex) {
     color: '#d8b25b',
     metalness: 0.92,
     roughness: 0.3,
-    envMapIntensity: 0.85,
+    envMapIntensity: 1.1,
     side: THREE.DoubleSide,
   })
   const silk = new THREE.MeshStandardMaterial({ color: '#e9e6db', roughness: 0.78, metalness: 0.02, side: THREE.DoubleSide })
@@ -677,92 +703,6 @@ function graphicLoop(item) {
   return []
 }
 
-function padCopperPads(pads) {
-  return (pads || []).filter((pad) => pad && pad.plated !== false && (pad.through || isCopperLayerName(pad.layer)))
-}
-
-function assignFootprintPads(footprints, pads) {
-  const copperPads = padCopperPads(pads)
-  const byRef = new Map()
-  for (const pad of copperPads) {
-    if (!pad.ref) continue
-    const list = byRef.get(pad.ref)
-    if (list) list.push(pad)
-    else byRef.set(pad.ref, [pad])
-  }
-  const assigned = new Map()
-  const claimed = new Set()
-  for (const footprint of footprints) {
-    if (footprint && footprint.ref && byRef.has(footprint.ref)) {
-      assigned.set(footprint, byRef.get(footprint.ref))
-      for (const pad of byRef.get(footprint.ref)) claimed.add(pad)
-    }
-  }
-  const remainingFootprints = footprints.filter((footprint) => footprint && !assigned.has(footprint))
-  if (remainingFootprints.length) {
-    for (const footprint of remainingFootprints) {
-      const bbox = footprint.bbox
-      const list = []
-      if (bbox && bbox.w > 0 && bbox.h > 0) {
-        for (const pad of copperPads) {
-          if (claimed.has(pad) || pad.ref) continue
-          const x = Number(pad.x)
-          const y = Number(pad.y)
-          if (x >= bbox.x - 0.5 && x <= bbox.x + bbox.w + 0.5 && y >= bbox.y - 0.5 && y <= bbox.y + bbox.h + 0.5) {
-            list.push(pad)
-            claimed.add(pad)
-          }
-        }
-      }
-      if (list.length) assigned.set(footprint, list)
-    }
-    for (const pad of copperPads) {
-      if (claimed.has(pad) || pad.ref) continue
-      let best = null
-      let bestDistance = 12
-      for (const footprint of remainingFootprints) {
-        if (!footprint || !Number.isFinite(Number(footprint.x))) continue
-        const distance = Math.hypot(Number(pad.x) - Number(footprint.x), Number(pad.y) - Number(footprint.y))
-        if (distance < bestDistance) {
-          bestDistance = distance
-          best = footprint
-        }
-      }
-      if (best) {
-        const list = assigned.get(best) || []
-        list.push(pad)
-        assigned.set(best, list)
-        claimed.add(pad)
-      }
-    }
-  }
-  return assigned
-}
-
-function footprintBBox(footprint, pads) {
-  const raw = footprint && footprint.bbox
-  if (raw && Number(raw.w) > 0 && Number(raw.h) > 0) {
-    return { x: Number(raw.x), y: Number(raw.y), w: Number(raw.w), h: Number(raw.h) }
-  }
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const pad of pads || []) {
-    const x = Number(pad.x)
-    const y = Number(pad.y)
-    const w = Math.abs(Number(pad.w)) || 0.4
-    const h = Math.abs(Number(pad.h)) || 0.4
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
-    minX = Math.min(minX, x - w / 2)
-    minY = Math.min(minY, y - h / 2)
-    maxX = Math.max(maxX, x + w / 2)
-    maxY = Math.max(maxY, y + h / 2)
-  }
-  if (!Number.isFinite(minX)) return null
-  return { x: minX, y: minY, w: Math.max(0.2, maxX - minX), h: Math.max(0.2, maxY - minY) }
-}
-
 function createLayerLabel(text, color) {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
@@ -849,6 +789,7 @@ export function buildPcb3DScene(model, options = {}) {
   const boardMaterials = createBoardMaterials(mode, maskHex)
   const copperMaterials = createCopperMaterials(mode, boardMaterials)
   const shapeData = buildBoardShapeData(items, bbox, cx, cz)
+  const drilled = mode === 'realistic' ? cutRoundHoles(shapeData, items, cx, cz) : new Set()
   const root = new THREE.Group()
   root.name = 'pcb3d-root'
   const layerGroups = new Map()
@@ -895,6 +836,7 @@ export function buildPcb3DScene(model, options = {}) {
         : [boardMaterials.ghost, boardMaterials.ghostEdge])
       boardMesh.userData.noShadow = mode !== 'realistic'
       if (mode === 'realistic') {
+        pickables.push(boardMesh)
         boardMesh.castShadow = true
         boardMesh.receiveShadow = true
       }
@@ -984,7 +926,7 @@ export function buildPcb3DScene(model, options = {}) {
 
   const pads = []
   const vias = []
-  const allFootprints = mountedFootprints(footprints)
+  const mounted = new Set(mountedFootprints(footprints))
 
   // 主图元：走线、铺铜、丝印、铜图形
   for (const item of items) {
@@ -1075,7 +1017,7 @@ export function buildPcb3DScene(model, options = {}) {
     if (!layers.length) continue
     const drill = Math.abs(Number(pad.drill) || 0)
     if (pad.plated === false) {
-      if (drill > 0) {
+      if (drill > 0 && !drilled.has(pad)) {
         const geometry = new THREE.CylinderGeometry(drill / 2, drill / 2, PAD_HEIGHT * 2, 24)
         geometry.translate(Number(pad.x) - cx, 0, Number(pad.y) - cz)
         for (const layer of layers) {
@@ -1096,9 +1038,11 @@ export function buildPcb3DScene(model, options = {}) {
       builder.add(pad.net || '', 'pad', geometry)
     }
     if (mode === 'realistic' && drill > 0) {
-      const holeGeometry = new THREE.CylinderGeometry(Math.max(0.04, drill / 2), Math.max(0.04, drill / 2), thickness + 0.25, 18)
+      const cut = drilled.has(pad)
+      const r = Math.max(0.04, drill / 2 - (cut ? 0.01 : 0))
+      const holeGeometry = new THREE.CylinderGeometry(r, r, thickness + 0.06, 18, 1, cut)
       holeGeometry.translate(Number(pad.x) - cx, 0, Number(pad.y) - cz)
-      const holeMesh = new THREE.Mesh(holeGeometry, boardMaterials.drill)
+      const holeMesh = new THREE.Mesh(holeGeometry, cut ? boardMaterials.gold : boardMaterials.drill)
       holeMesh.userData.noShadow = true
       drillGroup.add(holeMesh)
     }
@@ -1163,42 +1107,47 @@ export function buildPcb3DScene(model, options = {}) {
   bottomComponents.position.y = bottomY
   root.add(topComponents)
   root.add(bottomComponents)
-  const assignedPads = assignFootprintPads(allFootprints, pads)
-  for (const footprint of allFootprints) {
-    if (!footprint) continue
-    const footprintPads = assignedPads.get(footprint) || []
-    if (!footprintPads.length) continue
-    const fpBBox = footprintBBox(footprint, footprintPads)
-    if (!fpBBox) continue
-    const centerX = fpBBox.x + fpBBox.w / 2
-    const centerY = fpBBox.y + fpBBox.h / 2
+  const assignedPads = groupAssemblyPads(footprints, pads)
+  const parts = []
+  for (const [index, footprint] of footprints.entries()) {
+    if (!mounted.has(footprint)) continue
+    const frame = assemblyFrame(footprint, assignedPads.get(footprint) || [])
+    const binding = options.models?.get(index)
+    if ((!frame && !binding) || footprint.modelHidden) continue
     const side = footprint.layer === 'B.Cu' ? BOTTOM : TOP
-    const localPads = footprintPads.map((pad) => ({
-      x: Number(pad.x) - centerX,
-      z: (Number(pad.y) - centerY) * (side === BOTTOM ? -1 : 1),
-      w: pad.w,
-      h: pad.h,
-      through: Boolean(pad.through),
-      drill: pad.drill,
-      shape: pad.shape,
-      angle: pad.angle,
-    }))
-    const component = buildFootprintComponent({
-      footprint,
-      pads: localPads,
-      size: { w: fpBBox.w, d: fpBBox.h },
-      side,
-      materials: componentMaterials,
-      textStore,
+    const component = binding ? binding.clone() : buildFootprintComponent({
+      footprint, pads: frame.pads, size: frame.size, side, thickness, materials: componentMaterials, textStore,
     })
     if (!component) continue
-    if (side === BOTTOM) {
-      component.position.set(centerX - cx, 0, -(centerY - cz))
-      bottomComponents.add(component)
-    } else {
-      component.position.set(centerX - cx, 0, centerY - cz)
-      topComponents.add(component)
+    // 本地模型的偏移参照封装原点，估算器件的偏移参照焊盘包络中心。
+    const center = binding ? footprint : frame
+    component.position.set(center.x - cx, 0, side * (center.y - cz))
+    component.rotation.y += frame?.yaw ?? side * THREE.MathUtils.degToRad(Number(footprint.angle) || 0)
+    const part = { index, footprint, local: Boolean(binding), object: component,
+      padCount: frame?.pads.length || 0, ...identifyComponent(footprint, assignedPads.get(footprint)) }
+    if (binding && binding.userData.source === 'library' && part.kind === 'led') {
+      const color = /blue|蓝/i.test(footprint.libId + ' ' + footprint.value) ? componentMaterials.ledBlue :
+        /green|绿/i.test(footprint.libId + ' ' + footprint.value) ? componentMaterials.ledGreen :
+          /red|红/i.test(footprint.libId + ' ' + footprint.value) ? componentMaterials.ledLens : null
+      if (color) {
+        // 仅给标准库中最高的透镜表面设置标称颜色，不改工程自带实体和金属端子。
+        const meshes = []
+        component.traverse(child => { if (child.isMesh) meshes.push(child) })
+        for (const mesh of meshes) mesh.geometry.computeBoundingBox()
+        const top = Math.max(...meshes.map(m => m.geometry.boundingBox.max.y))
+        for (const mesh of meshes) {
+          if (mesh.geometry.boundingBox.max.y === top && mesh.geometry.boundingBox.min.y > 0.001) mesh.material = color
+        }
+      }
     }
+    parts.push(part)
+    component.traverse(child => {
+      if (!child.isMesh) return
+      child.userData.partIndex = index
+      pickables.push(child)
+    })
+    if (side === BOTTOM) bottomComponents.add(component)
+    else topComponents.add(component)
   }
 
   // 过孔孔壁
@@ -1235,6 +1184,8 @@ export function buildPcb3DScene(model, options = {}) {
   }
 
   // 高度/边界：用于相机适配
+  root.updateMatrixWorld(true)
+  for (const part of parts) part.bounds = new THREE.Box3().setFromObject(part.object)
   const bounds = new THREE.Box3().setFromObject(root)
   if (bounds.isEmpty()) {
     bounds.setFromCenterAndSize(new THREE.Vector3(0, 0, 0), new THREE.Vector3(Math.max(10, bbox.w), Math.max(4, thickness), Math.max(10, bbox.h)))
@@ -1305,6 +1256,7 @@ export function buildPcb3DScene(model, options = {}) {
     copperRecords,
     barrelRecords,
     pickables,
+    parts,
     pulseMaterials: copperMaterials.pulseMaterials,
     bounds,
     extent: sizeVec,

@@ -3,6 +3,7 @@
 import { checkCopper } from './copper-checks.js'
 import { checkDfm } from './dfm-checks.js'
 import { isolatedPads } from './schematic-nets.js'
+import { checkComponentPackages } from './package-identity.js'
 
 const DEFAULT_MIN_TRACE_WIDTH_MM = 0.15
 const DEFAULT_MIN_DRILL_MM = 0.2
@@ -63,6 +64,7 @@ export function checkPcb(model, options = {}) {
   const nets = pcb && Array.isArray(pcb.nets) ? pcb.nets : []
   const footprints = pcb && Array.isArray(pcb.footprints) ? pcb.footprints : []
   const pins = pcb && Array.isArray(pcb.pins) ? pcb.pins : []
+  items.push(...checkComponentPackages(pcb))
 
   const minTraceWidthMm = normalizeThreshold(options.minTraceWidthMm, DEFAULT_MIN_TRACE_WIDTH_MM)
   const minDrillMm = normalizeThreshold(options.minDrillMm, DEFAULT_MIN_DRILL_MM)

@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import https from 'node:https'
+import { packageCode } from './package-identity.js'
 const JLC_SEARCH_URL = 'https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList'
 const EASYEDA_URL = 'https://easyeda.com/api/products/'
 const MAX_PART_BYTES = 4 * 1024 * 1024
@@ -136,10 +137,13 @@ export async function importParts(ids) {
   for (const lcsc of unique) {
     try {
       const found = await searchParts(lcsc, 5)
-      const item = found.items.find((candidate) => candidate.lcsc === lcsc) || found.items[0]
-      if (!item) throw new Error('未找到该料号')
+      const item = found.items.find((candidate) => candidate.lcsc.toUpperCase() === lcsc)
+      if (!item) throw new Error('搜索结果没有完全匹配的料号，请核对后重试。')
       let easyeda = null
       try { easyeda = await fetchEasyeda(lcsc) } catch (error) { easyeda = null }
+      if (easyeda?.supplierPart && String(easyeda.supplierPart).trim().toUpperCase() !== lcsc) {
+        throw new Error('元件库返回的供应商料号与请求不一致，请核对后重试。')
+      }
       const entry = {
         ...item,
         lcsc,
@@ -343,21 +347,10 @@ export function getPart(lcsc) {
 
 export { libraryDir }
 
-const SIZE_PATTERNS = ['01005', '0201', '0402', '0603', '0805', '1206', '1210', '2010', '2512']
-
-/** 把立创封装名映射到生成器支持的 footprint 字符串。 */
-export function footprintFromPackage(pkg, type) {
-  const text = (String(pkg || '') + ' ' + String(type || '')).toUpperCase()
-  const size = SIZE_PATTERNS.find((candidate) => text.includes(candidate))
-  if (size) return size
-  if (/SOT-?23-?5|SOT-?23-?6/.test(text)) return 'sot23'
-  if (/SOT-?23/.test(text)) return 'sot23'
-  if (/SOT-?223/.test(text)) return 'sot223'
-  if (/SOIC-?8|SOP-?8|SO-?8/.test(text)) return 'soic8'
-  if (/SOIC-?16|SOP-?16/.test(text)) return 'soic16'
-  if (/QFN|DFN/.test(text)) return null
-  if (/LED/.test(text)) return size || '0603'
-  return null
+// 只选择引擎能直接生成的封装。器件分类中的 LED 等词无法确定实际尺寸。
+export function footprintFromPackage(pkg) {
+  const code = packageCode(pkg)
+  return /^(?:\d+|sot23(?:_[568])?|sot223|soic(?:8|16)|sop8|(?:tssop|ssop)(?:8|14|16|20|24|28))$/.test(code) ? code : null
 }
 
 export const PART_SOURCES = '嘉立创与立创EDA 公开元件数据'

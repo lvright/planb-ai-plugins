@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "planb-pcb",
   "name": "PCB 工程",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "多层 PCB 自动布局布线、芯片脚序与供电核查、原生 ERC 和 DRC 验收、PDN 阻抗预检、直流压降与 SPICE 分析。",
   "author": "iuniva",
   "icon": "circuit-board",

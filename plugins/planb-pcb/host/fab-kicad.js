@@ -6,6 +6,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { atom, atoms, child, children, nodes, parseSexpr } from './sexpr.js'
 import { assertDevicePins } from './device-pins.js'
+import { parseKicadPcb } from './kicad-pcb.js'
+import { checkComponentPackages } from './package-identity.js'
 import { environmentForKicadCli, rememberKicadCli, resolveKicadCli, validateKicadCli } from './kicad-runtime.js'
 
 const runFile = promisify(execFile)
@@ -279,7 +281,68 @@ export async function exportKicad(input) {
   }
 }
 
-async function exportChecked({ cli, checkedBoard, text, dir, name, includeStep, verifyInputs, checkSchematic, workspace }) {
+// 转换器遇到缺模型也可能返回成功。要求比裸板多出实体，并逐位号复核每个预期模型的装配实例。
+function stepEvidence(file) {
+  const stat = fs.lstatSync(file)
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256 * 1024 * 1024) return null
+  const text = fs.readFileSync(file, 'latin1')
+  if (!text.startsWith('ISO-10303-21;') || !/END-ISO-10303-21;\s*$/.test(text)) return null
+  const solids = (text.match(/^#\d+\s*=\s*(?:MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS|FACETED_BREP)\s*\(/gm) || []).length
+  const refs = new Map()
+  for (const match of text.matchAll(/^#\d+\s*=\s*NEXT_ASSEMBLY_USAGE_OCCURRENCE\s*\(\s*'\d+'\s*,\s*'((?:[^']|'')*)'/gm)) {
+    const ref = match[1].replaceAll("''", "'")
+    refs.set(ref, (refs.get(ref) || 0) + 1)
+  }
+  return { solids, refs }
+}
+
+async function exportAssembly({ cli, project, text, dir, name, bare }) {
+  const scratch = fs.mkdtempSync(path.join(dir, '.assembly-'))
+  let prepared
+  let reason = '本地模型准备失败，请核对工程的模型绑定。'
+  try {
+    const { prepareAssemblyBoard } = await import('./assembly-models.js')
+    prepared = prepareAssemblyBoard({ cli, project, text, scratch })
+    const { total, count, missing } = prepared
+    if (!count) return { status: 'missing', total, count: 0, missing }
+    const expected = new Map()
+    for (const fp of children(parseSexpr(prepared.text), 'footprint')) {
+      const models = children(fp, 'model')
+      if (!models.length) continue
+      const label = children(fp, 'property').find((node) => atom(node, 0) === 'Reference') ||
+        children(fp, 'fp_text').find((node) => atom(node, 0) === 'reference')
+      const ref = String(atom(label, 1) ?? '').trim()
+      if (!ref || expected.has(ref) || atoms(child(fp, 'attr')).includes('dnp')) throw new Error('装配位号无效')
+      expected.set(ref, models.length)
+    }
+    if (expected.size !== count || count + missing.length !== total) throw new Error('装配统计不一致')
+    const models = fs.readdirSync(scratch).filter((file) => /\.step$/i.test(file)).sort()
+      .map((file) => ({ file, sha256: digest(path.join(scratch, file)) }))
+    const input = path.join(scratch, 'assembly.kicad_pcb')
+    fs.writeFileSync(input, prepared.text, { flag: 'wx' })
+    const checked = digest(input)
+    reason = '装配转换未完成，请核对本地 STEP 模型是否可读。'
+    await invoke(cli, ['pcb', 'export', 'step', '--no-dnp', '--output', 'assembled.step', 'assembly.kicad_pcb'], scratch, scratch)
+    reason = '装配实体或位号未通过核对，请检查模型与封装的关联。'
+    const assembled = path.join(scratch, 'assembled.step')
+    const before = stepEvidence(bare)
+    const after = stepEvidence(assembled)
+    if (!before?.solids || !after || after.solids <= before.solids ||
+        [...expected].some(([ref, n]) => after.refs.get(ref) !== n) || digest(input) !== checked ||
+        models.some(({ file, sha256 }) => digest(path.join(scratch, file)) !== sha256)) {
+      throw new Error('装配模型核对失败')
+    }
+    fs.renameSync(assembled, path.join(dir, name + '-装配模型.step'))
+    return { status: 'exported', count, total, missing, models, boardSha256: checked }
+  } catch {
+    // 结构核对文件独立于制板输出。转换失败时只保留已核验的裸板，明确说明装配缺失。
+    return { status: 'failed', count: 0, total: prepared?.total, missing: prepared?.missing || [], reason }
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+async function exportChecked({ cli, boardFile, checkedBoard, text, dir, name, includeStep, verifyInputs, checkSchematic, workspace }) {
   const version = await invoke(cli, ['version'], dir)
   const major = Number(version.match(/^(\d+)\./)?.[1])
   if (!(major >= 9)) throw new Error('需要 KiCad 9 或更新版本，请检查本机安装。')
@@ -304,6 +367,8 @@ async function exportChecked({ cli, checkedBoard, text, dir, name, includeStep, 
     assertDevicePins(schematicSources(checkedBoard))
   }
   const checkedText = fs.readFileSync(checkedBoard, 'utf8')
+  const conflict = checkComponentPackages(parseKicadPcb(checkedText).pcb).find((item) => item.level === 'error')
+  if (conflict) throw new Error('器件核对阻止制造导出。' + conflict.title + '。' + conflict.detail)
   const checkedRoot = parseSexpr(checkedText)
   const sourceZones = children(root, 'zone').filter((zone) => !child(zone, 'keepout')).length
   const filledZones = children(checkedRoot, 'zone').reduce((count, zone) => count + children(zone, 'filled_polygon').length, 0)
@@ -322,6 +387,12 @@ async function exportChecked({ cli, checkedBoard, text, dir, name, includeStep, 
   if (!names.some((file) => /\.drl$/i.test(file))) throw new Error('未生成 Excellon 钻孔文件，请检查钻孔设置。')
   await generate(['pos', '--format', 'csv', '--units', 'mm', '--side', 'both', '--exclude-dnp', '--output', output(name + '-坐标文件.csv')])
   fs.writeFileSync(output(name + '-物料清单.csv'), boardBom(checkedRoot))
-  if (includeStep) await generate(['step', '--board-only', '--output', output(name + '-板级模型.step')])
-  return { engine: 'kicad', version, drc, erc, layers, checkedBoardSha256: checkedHash, zones: { source: sourceZones, filled: filledZones } }
+  let assembly
+  if (includeStep) {
+    const bare = output(name + '-板级模型.step')
+    await generate(['step', '--board-only', '--output', bare])
+    assembly = await exportAssembly({ cli, project: path.dirname(boardFile), text: checkedText, dir, name, bare })
+    verifyInputs(checkedHash)
+  }
+  return { engine: 'kicad', version, drc, erc, layers, assembly, checkedBoardSha256: checkedHash, zones: { source: sourceZones, filled: filledZones } }
 }

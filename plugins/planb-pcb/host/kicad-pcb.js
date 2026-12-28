@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseSexpr, child, children, atom, num, nodes, isNode } from './sexpr.js'
+import { readPartFields } from './bom.js'
 
 const MAX_WARNINGS = 200
 const MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -876,12 +877,14 @@ function warnUnknownTopLevel(root, context) {
 function readFootprintFields(node) {
   let ref = ''
   let value = ''
+  const properties = new Map()
   for (const property of children(node, 'property')) {
     const name = atom(property, 0)
     const text = atom(property, 1)
     if (typeof text !== 'string' || !text) continue
     if (name === 'Reference' && !ref) ref = text
     else if (name === 'Value' && !value) value = text
+    else properties.set(name, text)
   }
   for (const textNode of children(node, 'fp_text')) {
     const kind = atom(textNode, 0)
@@ -890,7 +893,7 @@ function readFootprintFields(node) {
     if (kind === 'reference' && !ref) ref = text
     else if (kind === 'value' && !value) value = text
   }
-  return { ref, value }
+  return { ref, value, ...readPartFields(properties) }
 }
 
 function readFootprintAttributes(node) {
@@ -1111,6 +1114,7 @@ function processPad(node, footprint, transform, context) {
   const primaryLayer = copperLayers.includes('F.Cu') ? 'F.Cu' : copperLayers[0]
   const item = {
     t: 'pad',
+    footprintIndex: context.footprints.length - 1,
     layer: primaryLayer,
     x: roundTo(x, 4),
     y: roundTo(y, 4),
@@ -1145,13 +1149,22 @@ function processFootprint(node, context) {
   const fields = readFootprintFields(node)
   const attributes = readFootprintAttributes(node)
   const footprint = {
-    ref: fields.ref,
-    value: fields.value,
+    ...fields,
+    modelSourceIndex: context.stats.footprints - 1,
+    dnp: attributes.has('dnp'),
+    boardOnly: attributes.has('board_only'),
+    excludeFromBom: attributes.has('exclude_from_bom'),
     libId,
     x: roundTo(at.x, 4),
     y: roundTo(at.y, 4),
     angle: roundTo(at.angle, 4),
     layer,
+  }
+  const models = children(node, 'model').filter((entry) => !child(entry, 'hide') && atom(entry, 1) !== 'hide')
+  if (models.length === 0 && child(node, 'model')) footprint.modelHidden = true
+  if (models.length) {
+    footprint.hasModel = true
+    footprint.hasLocalModel = models.some((entry) => /\.(?:stp|step|wrl)$/i.test(atom(entry, 0)) && !/^[a-z]+:\/\//i.test(atom(entry, 0)))
   }
   context.footprints.push(footprint)
   const pads = children(node, 'pad')

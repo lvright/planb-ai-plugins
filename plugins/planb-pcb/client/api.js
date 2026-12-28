@@ -142,6 +142,11 @@ export async function project(projectPath, workspace) {
   return data.model
 }
 
+export async function assemblyModels(project) {
+  const body = { path: project.boardFile, revision: project.assemblyRevision }
+  return request('/assembly-models', { method: 'POST', headers: { 'x-pcb-edit': '1' }, body })
+}
+
 export async function projectSync(project, selection) {
   const body = { ...selection, preview: !selection, path: project.boardFile,
     boardRevision: project.boardRevision, schematicRevision: project.schematicRevision }

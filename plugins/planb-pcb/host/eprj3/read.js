@@ -501,6 +501,7 @@ function parsePcbBoard(indexInfo, epcbFile, warnings) {
           const shape = pad.padType === 'ELLIPSE' ? (Math.abs(pad.width - pad.height) < 0.01 ? 'circle' : 'oval') : pad.padType === 'ROUND' ? 'circle' : 'rect'
           items.push({
             t: 'pad',
+            ...(ref ? { footprintIndex: footprints.length - 1 } : {}),
             layer: through ? 'F.Cu' : layerId === 2 && pad.layerId === 1 ? 'B.Cu' : layerNameOf(pad.layerId),
             x: round4(px * MIL_MM),
             y: round4(py * MIL_MM),

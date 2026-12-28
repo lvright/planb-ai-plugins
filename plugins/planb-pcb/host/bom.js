@@ -1,10 +1,5 @@
-/**
- * BOM 分组与导出。
- *
- * 位号以 # 开头（电源符号）、含 ?（未注释）、inBom 为 false 的符号不进 BOM；
- * DNP 位号仍计入组件数，行上标 dnp 并单独统计 totals.dnp。
- * 分组键为 value + footprint，位号按自然顺序排序（R2 在 R10 之前）。
- */
+// 原理图决定采购清单。板上实物只参与核对、封装回填和定位。
+import { identifyComponent } from './package-identity.js';
 
 /**
  * 位号/取值自然排序的比较函数。
@@ -38,74 +33,158 @@ function textOf(value) {
   return String(value ?? '').trim();
 }
 
-function isNoRef(ref) {
-  return ref.startsWith('#') || ref.includes('?');
+const partFields = [
+  ['mpn', '制造商料号', ['mpn', 'mfrpn', 'mfgpn', 'manufacturerpart', 'manufacturerpartnumber', 'manufacturernumber', '制造商料号', '制造商型号', '厂家型号']],
+  ['manufacturer', '制造商', ['manufacturer', 'mfr', 'mfg', '制造商', '厂家', '品牌']],
+  ['supplierCode', '供应商料号', ['lcsc', 'lcscid', 'lcscpart', 'lcscpartnumber', 'supplierpart', 'supplierpartnumber', '立创料号', '供应商料号']],
+  ['tolerance', '公差', ['tolerance', '公差', '精度']],
+  ['voltage', '额定电压', ['voltage', 'ratedvoltage', 'voltagerating', '额定电压', '耐压']],
+  ['power', '额定功率', ['power', 'ratedpower', 'powerrating', '额定功率', '功率']],
+];
+
+// 只读实例明示的字段，避免把 Value、位号或库名当成订货料号。
+export function readPartFields(properties) {
+  const fields = new Map();
+  for (const [key, entry] of properties) {
+    const value = textOf(entry?.value ?? entry);
+    if (value) fields.set(textOf(key).toLowerCase().replace(/[\s_.#-]/g, ''), value);
+  }
+  const result = {};
+  for (const [key, , aliases] of partFields) {
+    const name = aliases.find((alias) => fields.has(alias));
+    if (name) result[key] = fields.get(name);
+  }
+  return result;
 }
 
-/**
- * 由原理图符号列表生成 BOM。
- * @param {Array<Record<string, unknown>>} symbols 符号列表（含 ref/value/footprint/libId/dnp/inBom）
- * @param {{ includeDnp?: boolean }} [options] includeDnp 为 false 时剔除 DNP 位号
- * @returns {{ rows: Array<Record<string, unknown>>, totals: { lines: number, components: number, dnp: number } }}
- */
-export function buildBom(symbols, options = {}) {
-  const includeDnp = options.includeDnp !== false;
+function byReference(records) {
   const groups = new Map();
+  for (const record of records || []) {
+    const ref = textOf(record?.ref);
+    if (!ref || ref.startsWith('#')) continue;
+    if (!groups.has(ref)) groups.set(ref, []);
+    groups.get(ref).push(record);
+  }
+  return groups;
+}
+
+function partKey(symbol) {
+  return [textOf(symbol.value), textOf(symbol.footprint), textOf(symbol.libId),
+    symbol.dnp === true, symbol.inBom !== false, symbol.onBoard !== false,
+    ...partFields.map(([key]) => textOf(symbol[key]))];
+}
+
+// 同一个物理元件可以有多个独立单元。单元号重复或料号、装配条件相互矛盾时不能猜测采购数量。
+function ambiguousSymbols(list) {
+  if (list.length < 2) return false;
+  const units = new Set();
+  const signature = JSON.stringify(partKey(list[0]));
+  for (const symbol of list) {
+    const unit = Number(symbol.unit);
+    if (!symbol.libId || !Number.isInteger(unit) || unit < 1 || units.has(unit) ||
+        JSON.stringify(partKey(symbol)) !== signature) return true;
+    units.add(unit);
+  }
+  return false;
+}
+
+export function duplicateSymbolRefs(symbols) {
+  return [...byReference(symbols)].filter(([, list]) => ambiguousSymbols(list)).map(([ref]) => ref);
+}
+
+function inspectPart(ref, symbols, footprints, pads, options) {
+  const ambiguous = ambiguousSymbols(symbols);
+  const symbol = ambiguous ? undefined : symbols[0];
+  const fp = footprints.length === 1 ? footprints[0] : undefined;
+  const issues = [];
+  const boardOnly = fp && (fp.boardOnly || fp.mechanicalOnly);
+  const annotated = !ref.includes('?');
+  if (!annotated) issues.push('位号未标注');
+  if (ambiguous) issues.push('原理图位号重复或多单元属性冲突，未计入 BOM');
+  if (footprints.length > 1) issues.push('PCB 位号重复，无法唯一定位');
+  if (options.pcb && symbol && symbol.onBoard !== false && !footprints.length) issues.push('PCB 缺少器件');
+  if (options.hasSchematic && fp && !boardOnly && !symbols.length) issues.push('原理图缺少器件');
+  if (symbol && fp) {
+    if (symbol.onBoard === false || fp.boardOnly) issues.push('图板归属标记不一致');
+    if (textOf(symbol.value) !== textOf(fp.value)) issues.push('值不一致，板上为 ' + (textOf(fp.value) || '空'));
+    if (textOf(symbol.footprint) !== textOf(fp.libId)) issues.push('封装不一致，板上为 ' + (fp.libId || '空'));
+    if (typeof fp.dnp === 'boolean' && fp.dnp !== !!symbol.dnp) issues.push('贴装标记不一致，板上' + (fp.dnp ? '不贴装' : '贴装'));
+    if (typeof fp.excludeFromBom === 'boolean' && fp.excludeFromBom !== (symbol.inBom === false)) issues.push('是否计入 BOM 的标记不一致');
+    for (const [key, label] of partFields) {
+      if (symbol[key] && fp[key] && textOf(symbol[key]) !== textOf(fp[key])) issues.push(label + '不一致，板上为 ' + fp[key]);
+    }
+  }
+  const included = !!symbol && annotated && symbol.inBom !== false && (!symbol.dnp || options.includeDnp !== false);
+  const value = textOf((symbol || fp)?.value) || '?';
+  const footprint = textOf(symbol ? symbol.footprint : fp?.libId);
+  if (included && !symbol.dnp && value === '?') issues.push('器件值未指定');
+  if (included && !footprint && symbol.onBoard !== false) issues.push('缺少封装');
+  const identity = identifyComponent(fp || { ref, value, libId: footprint }, fp && annotated ? pads : []);
+  issues.push(...identity.issues);
+  const fields = {};
+  const boardFields = [];
+  for (const [key, label] of partFields) {
+    const field = textOf(symbol?.[key]) || textOf(fp?.[key]);
+    if (symbol && field && !textOf(symbol[key])) boardFields.push(label);
+    if (field) fields[key] = field;
+  }
+  const source = !footprint ? '' : symbol ? (symbol.footprintSource || 'schematic') : 'board';
+  return {
+    ref, value, footprint, footprintSource: source, ...fields, boardFields,
+    label: identity.label, confidence: identity.confidence, issues,
+    units: ambiguous ? 0 : symbols.length,
+    layer: fp?.layer || '', canLocate: !!fp && annotated, included,
+    dnp: Boolean((symbol || fp)?.dnp),
+    status: !annotated || ambiguous ? '待确认' : symbol ? (
+      symbol.inBom === false ? '不计入 BOM' : symbol.onBoard === false ? '不上板' : symbol.dnp ? '不贴装' : '贴装'
+    ) : fp?.mechanicalOnly ? '机械孔' : '仅 PCB',
+  };
+}
+
+export function buildBom(symbols, options = {}) {
+  const schematic = byReference(Array.isArray(symbols) ? symbols : []);
+  const board = byReference(options.pcb?.footprints);
+  const pads = byReference(options.pcb?.items?.filter((item) => item.t === 'pad'));
+  const refs = new Set([...schematic.keys(), ...board.keys()]);
+  const groups = new Map();
+  const audit = [];
   let components = 0;
   let dnp = 0;
-
-  for (const symbol of Array.isArray(symbols) ? symbols : []) {
-    if (!symbol || typeof symbol !== 'object') continue;
-    const ref = textOf(symbol.ref);
-    if (!ref || isNoRef(ref)) continue;
-    if (symbol.inBom === false) continue;
-    const isDnp = symbol.dnp === true;
-    if (isDnp && !includeDnp) continue;
-
-    const value = textOf(symbol.value) || '?';
-    const footprint = textOf(symbol.footprint);
-    const libId = textOf(symbol.libId);
-    // 缺值器件不能仅凭空字段认定为同一料号。
-    const key = JSON.stringify([value, footprint, value === '?' ? ref : '']);
-    let group = groups.get(key);
-    if (!group) {
-      group = { value, footprint, refs: [], libId: libId || '', dnpRefs: [] };
-      groups.set(key, group);
+  for (const ref of refs) {
+    const list = schematic.get(ref) || [];
+    const entry = inspectPart(ref, list, board.get(ref) || [], pads.get(ref) || [], options);
+    audit.push(entry);
+    if (!entry.included) continue;
+    const symbol = list[0];
+    const { value, footprint } = entry;
+    const fields = {};
+    for (const [key] of partFields) if (entry[key]) fields[key] = entry[key];
+    // 空值、空封装和有分歧的位号单列，防止混入外观相同的正常物料。
+    const isolate = value === '?' || !footprint || entry.issues.length;
+    // 自动生成的符号可能每个实例占一个库 ID。明确料号相同时按物料合并。
+    const libId = entry.mpn || entry.supplierCode ? '' : symbol.libId;
+    const key = JSON.stringify([...partKey({ ...symbol, ...fields, libId }), isolate ? ref : '']);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        value, footprint, ...fields, refs: [], qty: 0, dnp: entry.dnp,
+        libId: textOf(symbol.libId), onBoard: symbol.onBoard !== false,
+        ...(!footprint && symbol.onBoard !== false ? { missingFootprint: true } : {}),
+        ...(entry.issues.length ? { review: entry.issues.join('；') } : {}),
+      });
     }
+    const group = groups.get(key);
+    if (group.libId !== textOf(symbol.libId)) group.libId = '';
     group.refs.push(ref);
-    if (isDnp) group.dnpRefs.push(ref);
-    if (!group.libId && libId) group.libId = libId;
+    group.qty += 1;
     components += 1;
-    if (isDnp) dnp += 1;
+    if (entry.dnp) dnp += 1;
   }
-
-  const rows = [];
-  for (const group of groups.values()) {
-    group.refs.sort(naturalCompare);
-    const row = {
-      value: group.value,
-      footprint: group.footprint,
-      qty: group.refs.length,
-      refs: group.refs,
-      dnp: group.dnpRefs.length > 0,
-      libId: group.libId,
-    };
-    if (!group.footprint) row.missingFootprint = true;
-    if (group.dnpRefs.length > 0 && group.dnpRefs.length < group.refs.length) {
-      row.dnpRefs = group.dnpRefs.slice().sort(naturalCompare);
-    }
-    rows.push(row);
-  }
-
-  rows.sort((left, right) => {
-    const byValue = naturalCompare(left.value, right.value);
-    if (byValue !== 0) return byValue;
-    const byFootprint = naturalCompare(left.footprint, right.footprint);
-    if (byFootprint !== 0) return byFootprint;
-    return naturalCompare(String(left.dnp), String(right.dnp));
-  });
-
-  return { rows, totals: { lines: rows.length, components, dnp } };
+  const rows = [...groups.values()];
+  for (const row of rows) row.refs.sort(naturalCompare);
+  rows.sort((a, b) => naturalCompare(a.value, b.value) || naturalCompare(a.footprint, b.footprint) ||
+    Number(a.dnp) - Number(b.dnp) || naturalCompare(a.refs[0], b.refs[0]));
+  audit.sort((a, b) => Number(!!b.issues.length) - Number(!!a.issues.length) || naturalCompare(a.ref, b.ref));
+  return { rows, totals: { lines: rows.length, components, dnp }, audit };
 }
 
 // DNP 备注：整行为 DNP 时写 DNP，只有部分位号 DNP 时列出具体位号，避免误伤同组器件
@@ -123,21 +202,21 @@ function escapeCsvField(value) {
   return text;
 }
 
-/**
- * 生成带 UTF-8 BOM 的 CSV 文本（字段：位号,数量,值,封装,备注(DNP)）。
- * @param {Array<Record<string, unknown>>} rows buildBom 返回的行
- * @returns {string} CSV 文本，CRLF 换行
- */
-export function bomToCsv(rows) {
-  const header = ['位号', '数量', '值', '封装', '备注(DNP)'];
-  const lines = [header.map(escapeCsvField).join(',')];
+export function bomTable(rows) {
+  const table = [['位号', '数量', '值', '封装', '备注(DNP)', ...partFields.map(([, label]) => label), '符号库', '核对提示']];
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row || typeof row !== 'object') continue;
     const refs = Array.isArray(row.refs) ? row.refs.join(' ') : String(row.refs ?? '');
     const qty = Number(row.qty) || (Array.isArray(row.refs) ? row.refs.length : 0);
-    const fields = [refs, qty, row.value ?? '', row.footprint ?? '', dnpRemark(row)];
-    lines.push(fields.map(escapeCsvField).join(','));
+    const notes = [dnpRemark(row), row.onBoard === false ? '不上板' : ''].filter(Boolean).join('、');
+    table.push([refs, qty, row.value ?? '', row.footprint ?? '', notes,
+      ...partFields.map(([key]) => row[key] || ''), row.libId || '', row.review || '']);
   }
+  return table;
+}
+
+export function bomToCsv(rows) {
+  const lines = bomTable(rows).map((fields) => fields.map(escapeCsvField).join(','));
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
@@ -166,13 +245,16 @@ export function bomToMarkdown(rows, projectName) {
   const lines = [];
   lines.push(name ? '# 物料清单 · ' + name : '# 物料清单');
   lines.push('');
-  lines.push('| 位号 | 数量 | 值 | 封装 | 备注 |');
-  lines.push('| --- | --- | --- | --- | --- |');
+  lines.push('| 位号 | 数量 | 值与规格 | 封装 | 制造商与料号 | 供应商料号 | 备注 |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- |');
   for (const row of list) {
     const refs = Array.isArray(row.refs) ? row.refs.join(' ') : String(row.refs ?? '');
     const qty = row.qty ?? (Array.isArray(row.refs) ? row.refs.length : 0);
     const footprint = row.footprint || (row.missingFootprint ? '（缺封装）' : '');
-    lines.push('| ' + [refs, qty, row.value ?? '', footprint, dnpRemark(row)].map(escapeMarkdownCell).join(' | ') + ' |');
+    const value = [row.value, row.tolerance, row.voltage, row.power].filter(Boolean).join(' ');
+    const part = [row.manufacturer, row.mpn].filter(Boolean).join(' ');
+    const note = [dnpRemark(row), row.onBoard === false ? '不上板' : '', row.review].filter(Boolean).join('、');
+    lines.push('| ' + [refs, qty, value, footprint, part, row.supplierCode, note].map(escapeMarkdownCell).join(' | ') + ' |');
   }
   lines.push('');
   lines.push('共 ' + list.length + ' 行，' + components + ' 件' + (dnp > 0 ? '，其中不贴装 ' + dnp + ' 件' : '') + '。');

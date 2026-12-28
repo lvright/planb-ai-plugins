@@ -14,9 +14,11 @@ import { alignGeneratedProject } from './generated-parity.js'
 import { planCircuitLayout, buildCircuit } from './tscircuit.js'
 import { aggregateChecks, loadProjectModel, resolveProjectTarget } from './model.js'
 import { parseKicadPcb } from './kicad-pcb.js'
+import { bindGeneratedModels } from './assembly-models.js'
 import { exportFabrication, fabDeliverables } from './fab-export.js'
 import { canAutoRoute, cleanGeneratedRouting, hasLocalRouter, measureRouting, routeProject } from './freerouting.js'
 import { getPart, importParts, footprintFromPackage } from './parts.js'
+import { packageCode } from './package-identity.js'
 import { ensureCopperLayers, writePhysicalStackup } from './layer-stackup.js'
 import { runNativeDrc } from './native-drc.js'
 import { inspectProject, strictField } from './acceptance.js'
@@ -127,7 +129,7 @@ export const CIRCUIT_DEFINITION = {
       allowConnectionErrors: { type: 'boolean', description: '默认 false：引脚选择器不存在、端口不通或自动布线被跳过时会报错；确认忽略时才传 true。' },
       compactLayout: { type: 'boolean', description: '自动布局紧凑模式。密集板默认开启，按封装、铜距和连接就近排列。传 true 可在小板开启，传 false 关闭。保留所有已指定的坐标。' },
       router: { type: 'string', description: '默认自动清理碎段，必要时用已就绪的本地布线器比较方案。builtin 仅使用内置布线，freerouting 显式调用优化布线，首次可能需联网下载组件。' },
-      exportStep: { type: 'boolean', description: '可选：额外导出板级 STEP（CAD/结构用，简化几何，和预览 3D 页签不同）；默认不导出。' },
+      exportStep: { type: 'boolean', description: '可选：额外导出裸板 STEP，有可用本地实体时同时导出装配 STEP；默认不导出。' },
       strict: strictField,
       fabrication: { type: 'boolean', description: '通过验收后导出原生制造文件，默认开启。关闭仅跳过制造导出。' },
       nativeDrc: { type: 'boolean', description: '默认 true：本机找到 KiCad CLI 时，生成后自动跑一次原生 DRC 并与内置检查合并；设为 false 只生成草稿。' },
@@ -367,10 +369,21 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
     }
     if (!part) continue
     const key = String(component.name || lcscId).trim() || lcscId
+    if (String(part.lcsc || '').trim().toUpperCase() !== lcscId) {
+      throw new Error(key + ' 所选料号与器件库记录不一致，请核对后重试。')
+    }
     lcscParts.set(key, part)
+    const selected = packageCode(component.footprint)
+    const catalog = packageCode(part.package)
+    if (selected && catalog && selected !== catalog) {
+      throw new Error(key + ' 所选封装 ' + component.footprint + ' 与料号 ' + lcscId + ' 的封装 ' + part.package + ' 冲突。')
+    }
     if (!component.footprint) {
-      const footprint = footprintFromPackage(part.package, part.type)
+      const footprint = footprintFromPackage(part.package)
       if (footprint) component.footprint = footprint
+      else if (['resistor', 'capacitor', 'inductor', 'led', 'diode', 'fuse'].includes(String(component.type).toLowerCase())) {
+        throw new Error(key + ' 的料号 ' + lcscId + ' 无法确定封装，请按规格书明确指定器件封装。')
+      }
     }
   }
   if (!(typeof input.code === 'string' && input.code.trim())) {
@@ -517,6 +530,12 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
     }
     model = readModel()
   }
+  const sourceBoard = fs.readFileSync(pcbPath, 'utf8')
+  const boundBoard = bindGeneratedModels(sourceBoard, model, findKicadCli(workspace))
+  if (boundBoard !== sourceBoard) {
+    fs.writeFileSync(pcbPath, boundBoard)
+    model = readModel()
+  }
   const box = model.board?.bbox
   if (builtWithCode && box) Object.assign(spec.board, { width: box.w, height: box.h, layers: model.board.copperLayerCount })
   if (!builtWithCode && (!box || Math.abs(box.w - spec.board.width) > 0.05 || Math.abs(box.h - spec.board.height) > 0.05 ||
@@ -593,6 +612,7 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   ].filter(Boolean)
   const lines = ['## ' + title + ' · 文件检查通过', ...summary]
   if (fab) lines.push('- 原生制造文件已导出，包含 ' + fab.counts.gerberFiles + ' 个制板及钻孔文件。')
+  if (fab?.assemblySummary) lines.push('- ' + fab.assemblySummary)
   if (fabError) lines.push('- 制造导出失败。' + fabError)
   if (formatUpgrade?.errors?.length) lines.push('- 格式升级提示。' + formatUpgrade.errors.join('，'))
   if (checks.summary.warn) {

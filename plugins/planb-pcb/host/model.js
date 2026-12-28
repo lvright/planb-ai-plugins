@@ -12,7 +12,7 @@ import { parseKicadPcb } from './kicad-pcb.js'
 import { parseKicadSchematic } from './kicad-schematic.js'
 import { parseKicadPro, findKiCadProjects } from './kicad-project.js'
 import { findEprj3Projects, parseEprj3Project, resolveEprj3Target } from './eprj3/read.js'
-import { buildBom } from './bom.js'
+import { buildBom, duplicateSymbolRefs } from './bom.js'
 import { checkPcb } from './pcb-checks.js'
 import { checkBoardEdges } from './edge-checks.js'
 import { devicePinIssues } from './device-pins.js'
@@ -113,18 +113,6 @@ function findSiblings(dir, name) {
   return { proFile: find('.kicad_pro'), boardFile: find('.kicad_pcb'), schematicFiles: files.filter((file) => file.toLowerCase().endsWith('.kicad_sch') && fs.statSync(path.join(dir, file)).isFile()).sort() }
 }
 
-function refsFromSymbols(symbols) {
-  const seen = new Map()
-  const duplicates = new Set()
-  for (const symbol of symbols || []) {
-    const ref = symbol && symbol.ref
-    if (!ref || ref.startsWith('#')) continue
-    if (seen.has(ref)) duplicates.add(ref)
-    seen.set(ref, symbol)
-  }
-  return { refs: [...seen.keys()], duplicates: [...duplicates] }
-}
-
 export function aggregateChecks(model, options = {}) {
   const positive = (n, fallback) => Number.isFinite(n) && n > 0 ? n : fallback
   const rules = {
@@ -161,8 +149,7 @@ export function aggregateChecks(model, options = {}) {
   for (const page of model.schematicPages || [{ schematic: model.schematic }]) {
     items.push(...devicePinIssues(page.schematic, model.pcb, page.relative))
   }
-  const { duplicates } = refsFromSymbols(symbols)
-  for (const ref of duplicates) {
+  for (const ref of duplicateSymbolRefs(symbols)) {
     items.push({ id: 'dup-ref-' + ref, level: 'error', title: '位号重复', detail: '位号 ' + ref + ' 在原理图中出现多次，BOM 与装配会指向同一位置。', refs: [ref] })
   }
   const bom = model.bom || { rows: [] }
@@ -171,7 +158,7 @@ export function aggregateChecks(model, options = {}) {
       items.push({ id: 'unknown-part-' + row.refs.join('_'), level: 'warn', title: '器件值或型号未指定',
         detail: row.refs.join('、') + ' 缺少器件值，请按实际料号核对引脚定义和封装。', refs: row.refs })
     }
-    if (!row.footprint) {
+    if (!row.footprint && row.onBoard !== false) {
       items.push({ id: 'missing-footprint-' + (row.refs || []).join('_'), level: 'warn', title: 'BOM 行缺封装', detail: '值 ' + (row.value || '-') + '（' + (row.refs || []).join('、') + '）没有封装，无法核对 PCB 焊盘。', refs: row.refs || [] })
     }
   }
@@ -208,13 +195,33 @@ function buildNets(pcb) {
 export function fillFootprintsFromBoard(symbols, footprints) {
   const byRef = new Map()
   for (const footprint of footprints || []) {
-    if (footprint && footprint.ref && footprint.libId) byRef.set(String(footprint.ref), String(footprint.libId))
+    const ref = String(footprint?.ref || '').trim()
+    if (!ref || ref.startsWith('#') || ref.includes('?')) continue
+    byRef.set(ref, byRef.has(ref) ? null : footprint)
   }
   for (const symbol of symbols || []) {
-    if (!symbol || !symbol.ref || symbol.footprint) continue
-    const footprint = byRef.get(String(symbol.ref))
-    if (footprint) symbol.footprint = footprint
+    if (!symbol || !symbol.ref || symbol.footprint || symbol.onBoard === false) continue
+    const footprint = byRef.get(String(symbol.ref).trim())
+    if (!footprint?.libId || footprint.boardOnly) continue
+    symbol.footprint = footprint.libId
+    symbol.footprintSource = 'board'
   }
+}
+
+function assemblyRevision(model) {
+  const hash = createHash('sha256')
+  hash.update(model.project.boardRevision || JSON.stringify(model.pcb.items.filter(item => item.t === 'pad')))
+  return hash.update(JSON.stringify(model.pcb.footprints)).digest('hex')
+}
+
+function projectBom(symbols, pcb, board) {
+  const bom = buildBom(symbols, { pcb: board ? pcb : null, hasSchematic: symbols.length > 0 })
+  // 装配预览遵从原理图的不装标记，板文件原值仍保留用于追查两者差异。
+  const omitted = new Set(bom.audit.filter((row) => row.canLocate && row.dnp).map((row) => row.ref))
+  for (const fp of pcb.footprints || []) {
+    if (!fp.dnp && omitted.has(String(fp.ref || '').trim())) fp.schematicDnp = true
+  }
+  return bom
 }
 
 /** eprj3 工程的模型装配：解析结果与 KiCad 路径共用 BOM、检查与报价。 */
@@ -265,7 +272,7 @@ function loadEprj3Model(target, options = {}) {
     board: parsed.board,
     pcb,
     schematic,
-    bom: buildBom(symbols, {}),
+    bom: projectBom(symbols, pcb, parsed.board),
     nets: buildNets(pcb),
   }
   model.project.warnings = warnings.slice(0, MAX_WARNINGS)
@@ -287,6 +294,9 @@ function loadEprj3Model(target, options = {}) {
     }
   } catch (error) {
       pushWarnings(model.project.warnings, ['报价估算未完成，请核对板框与工艺参数。'])
+  }
+  if (model.board && !model.pcb.truncated && model.project.boardFile) {
+    model.project.assemblyRevision = assemblyRevision(model)
   }
   return model
 }
@@ -421,7 +431,7 @@ export function loadProjectModel(target, options = {}) {
   fillFootprintsFromBoard(schematic.symbols, pcb.footprints)
   for (const page of pages) fillFootprintsFromBoard(page.schematic.symbols, pcb.footprints)
   fillFootprintsFromBoard(symbols, pcb.footprints)
-  const bom = buildBom(symbols, {})
+  const bom = projectBom(symbols, pcb, board)
   const model = {
     schema: SCHEMA,
     generatedAt: Date.now(),
@@ -468,6 +478,9 @@ export function loadProjectModel(target, options = {}) {
     }
   } catch (error) {
     pushWarnings(model.project.warnings, ['报价估算未完成，请核对板框与工艺参数。'])
+  }
+  if (model.board && !model.pcb.truncated && model.project.boardFile) {
+    model.project.assemblyRevision = assemblyRevision(model)
   }
   return model
 }

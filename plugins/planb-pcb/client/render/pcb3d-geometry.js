@@ -66,7 +66,9 @@ export function flatShapeGeometry(loop, height, sign = TOP, holes = []) {
   for (const hole of holes) {
     if (!Array.isArray(hole) || hole.length < 3) continue
     const path = new THREE.Path()
-    hole.forEach((point, index) => {
+    // 投影后的孔轮廓需逆时针，否则单面材质在孔内观察时会漏出背景。
+    const inner = sign * loopArea(hole) > 0 ? [...hole].reverse() : hole
+    inner.forEach((point, index) => {
       const x = Number(point[0])
       const y = toY(Number(point[1]))
       if (index === 0) path.moveTo(x, y)

@@ -1,11 +1,13 @@
 /**
  * PCB 3D 视图：成品外观 / 图层透视 / 分层展开三套查看方式，网络高亮可跨层点亮走线与过孔。
- * 渲染在 WebGL 画布里完成，工具栏与图层面板覆盖在画布上方；器件外观为程序化近似，不是厂商 STEP 模型。
+ * 渲染在 WebGL 画布里完成，工具栏与图层面板覆盖在画布上方；本地实体和封装估算分开标注。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { assemblyModels } from '../api.js'
+import { loadAssembly } from './assembly-step.js'
 import { Icon } from '../icons.jsx'
 import { isCopperLayerName } from './layer-style.js'
 import { LayerStrip, LayerInspector } from './layer-inspector.jsx'
@@ -31,7 +33,7 @@ const VIEWS = [
 ]
 
 const VIEW_HINTS = {
-  realistic: '左键旋转 · 右键平移 · 滚轮缩放 · 点击铜箔高亮网络 · 双击复位',
+  realistic: '单击器件查看详情 · 单击铜箔高亮网络 · 拖动旋转 · 双击复位',
   layers: '全部铜层已透视 · 可逐层显隐与仅看一层 · 点击铜箔高亮网络',
   exploded: '各铜层已拉开 · 选中网络后过孔与走线跨层点亮',
 }
@@ -41,28 +43,31 @@ function fitSceneCamera(engine, bounds, preset) {
   const sphere = new THREE.Sphere()
   bounds.getBoundingSphere(sphere)
   const center = bounds.getCenter(new THREE.Vector3())
-  const size = bounds.getSize(new THREE.Vector3())
+  const half = bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5)
   const radius = Math.max(2, sphere.radius)
   const fov = THREE.MathUtils.degToRad(engine.camera.fov)
   const aspect = engine.camera.aspect || 1
   const tangent = Math.max(0.05, Math.tan(fov / 2))
   let distance
   let direction
-  if (preset === 'iso') direction = new THREE.Vector3(0.82, 1.02, 0.82).normalize()
+  if (preset === 'iso') direction = new THREE.Vector3(0.53, 1.34, 1.05).normalize()
   else if (preset === 'top') direction = new THREE.Vector3(0, 1, 0.02).normalize()
   else if (preset === 'bottom') direction = new THREE.Vector3(0, -1, 0.02).normalize()
   else {
     direction = engine.camera.position.clone().sub(engine.controls.target)
-    if (direction.lengthSq() < 1e-8) direction.set(0.82, 1.02, 0.82)
+    if (direction.lengthSq() < 1e-8) direction.set(0.53, 1.34, 1.05)
     direction.normalize()
   }
-  if (preset === 'top' || preset === 'bottom') {
-    const vertical = ((Math.max(0.2, size.z) / 2) * 1.14) / tangent
-    const horizontal = ((Math.max(0.2, size.x) / 2) * 1.14) / (tangent * Math.max(0.2, aspect))
-    distance = Math.max(vertical, horizontal, 4)
-  } else {
-    distance = (radius / Math.max(0.1, Math.sin(fov / 2))) * 1.04
+  // 投影八个角，包含连接器高度和背面引脚。横竖视窗均按可见范围适配。
+  const right = new THREE.Vector3().crossVectors(engine.camera.up, direction).normalize()
+  const up = new THREE.Vector3().crossVectors(direction, right).normalize()
+  distance = 2
+  for (const x of [-half.x, half.x]) for (const y of [-half.y, half.y]) for (const z of [-half.z, half.z]) {
+    const point = new THREE.Vector3(x, y, z)
+    const max = Math.max(Math.abs(point.dot(right)) / aspect, Math.abs(point.dot(up)))
+    distance = Math.max(distance, point.dot(direction) + max * 1.08 / tangent)
   }
+  engine.fitTo = bounds
   engine.controls.target.copy(center)
   engine.camera.position.copy(center).addScaledVector(direction, distance)
   engine.camera.near = Math.max(0.05, distance / 250)
@@ -86,6 +91,9 @@ export function Pcb3DCanvas(props) {
   const source = props && typeof props === 'object' ? props : {}
   const model = source.model || null
   const controlled = typeof source.onHighlightNet === 'function'
+  const [assembly, setAssembly] = useState(null)
+  const [selected, setSelected] = useState(null)
+  const [parts, setParts] = useState([])
   const [localNet, setLocalNet] = useState('')
   const activeNet = controlled ? String(source.highlightNet || '') : localNet
   const [display, setMode] = useState('realistic')
@@ -131,7 +139,46 @@ export function Pcb3DCanvas(props) {
   componentsRef.current = showComponents
   viewRef.current = view
 
-  const componentCount = useMemo(() => mountedFootprints(model?.pcb?.footprints).length, [model])
+  const current = assembly?.model === model ? assembly : null
+  const models = current?.models
+  const choices = useMemo(() => {
+    const fps = model?.pcb?.footprints || []
+    const mounted = new Set(mountedFootprints(fps))
+    return fps.map((fp, index) => ({ fp, index })).filter(item => mounted.has(item.fp))
+      .sort((a, b) => (a.fp.ref || '').localeCompare(b.fp.ref || '', 'en', { numeric: true }))
+  }, [model])
+  const componentCount = choices.length
+  const part = parts.find(entry => entry.index === selected)
+  const fp = selected == null ? null : model.pcb.footprints[selected]
+  const coverage = parts.filter(p => p.local).length
+  const readyForModels = Boolean(model?.project?.assemblyRevision && componentCount)
+  const showAssembly = mode === 'realistic' && !focus
+  const pickPartRef = useRef(null)
+  const focusPart = useCallback((index) => {
+    const entry = sceneDataRef.current?.parts.find(p => p.index === index)
+    setSelected(index)
+    if (!entry || entry.bounds.isEmpty()) return
+    const bounds = entry.bounds.clone().expandByScalar(0.8)
+    const preset = entry.footprint.layer === 'B.Cu' ? 'bottom' : 'iso'
+    fitSceneCamera(engineRef.current, bounds, preset)
+    setView(preset)
+  }, [])
+  pickPartRef.current = showAssembly ? setSelected : null
+
+  useEffect(() => {
+    let stale = false
+    setAssembly(null)
+    if (readyForModels) {
+      assemblyModels(model.project).then(loadAssembly).then(data => {
+        if (!stale) setAssembly({ model, ...data })
+      }).catch(() => {
+        if (!stale) setAssembly({ model, error: '本地实体加载失败，请检查模型库及 KiCad 运行时' })
+      })
+    }
+    return () => { stale = true }
+  }, [model, readyForModels, retryTick])
+
+  useEffect(() => { setSelected(null) }, [model, mode, focus])
 
   const netOptions = useMemo(() => {
     const map = new Map()
@@ -202,6 +249,7 @@ export function Pcb3DCanvas(props) {
     if (!engine) return
     const bounds = data ? focus ? data.layerBounds(focus) : data.bounds : null
     setLocated(null)
+    setSelected(null)
     if (bounds) fitSceneCamera(engine, bounds, preset)
     if (preset !== 'fit') setView(preset)
   }, [focus])
@@ -271,7 +319,7 @@ export function Pcb3DCanvas(props) {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 0.92
+    renderer.toneMappingExposure = 1.04
     renderer.outputColorSpace = THREE.SRGBColorSpace
     mount.appendChild(renderer.domElement)
 
@@ -292,12 +340,12 @@ export function Pcb3DCanvas(props) {
     const room = new RoomEnvironment()
     const envTexture = pmrem.fromScene(room, 0.04).texture
     scene.environment = envTexture
-    if ('environmentIntensity' in scene) scene.environmentIntensity = 0.42
+    if ('environmentIntensity' in scene) scene.environmentIntensity = 0.66
     if (typeof room.dispose === 'function') room.dispose()
     pmrem.dispose()
 
     scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x0a1118, 0.28))
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.36)
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.65)
     keyLight.position.set(80, 160, 60)
     keyLight.castShadow = true
     keyLight.shadow.mapSize.set(2048, 2048)
@@ -306,17 +354,17 @@ export function Pcb3DCanvas(props) {
     keyLight.shadow.camera.near = 1
     keyLight.shadow.camera.far = 600
     scene.add(keyLight)
-    const fillLight = new THREE.DirectionalLight(0xb9cff2, 0.3)
+    const fillLight = new THREE.DirectionalLight(0xb9cff2, 0.48)
     fillLight.position.set(-90, 70, -60)
     scene.add(fillLight)
-    const rimLight = new THREE.DirectionalLight(0xffe3bf, 0.22)
+    const rimLight = new THREE.DirectionalLight(0xffe3bf, 0.5)
     rimLight.position.set(-40, 60, 110)
     scene.add(rimLight)
     const underLight = new THREE.DirectionalLight(0xd7e6ff, 2.1)
     underLight.position.set(30, -120, 50)
     scene.add(underLight)
 
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.ShadowMaterial({ opacity: 0.32 }))
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.ShadowMaterial({ opacity: 0.24 }))
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -2
     ground.receiveShadow = true
@@ -337,6 +385,7 @@ export function Pcb3DCanvas(props) {
       raycaster: new THREE.Raycaster(),
       built: null,
     }
+    controls.addEventListener('start', () => { engine.fitTo = null })
     engineRef.current = engine
     const motionQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -355,10 +404,10 @@ export function Pcb3DCanvas(props) {
       )
       engine.raycaster.setFromCamera(ndc, camera)
       const hits = engine.raycaster.intersectObjects(data.pickables, false)
-      const hit = hits.find((entry) => entry.object && entry.object.userData && entry.object.userData.net && objectVisibleInScene(entry.object))
-      if (!hit) return
-      const net = hit.object.userData.net
-      if (pickNetRef.current) pickNetRef.current(net)
+      const hit = hits.find(entry => objectVisibleInScene(entry.object))
+      const info = hit?.object.userData
+      if (pickPartRef.current) pickPartRef.current(info?.partIndex ?? null)
+      if (info?.net) pickNetRef.current?.(info.net)
     }
     const onPointerDown = (event) => {
       if (event.button !== 0) return
@@ -389,7 +438,8 @@ export function Pcb3DCanvas(props) {
       renderer.setSize(width, height)
       camera.aspect = width / height
       camera.updateProjectionMatrix()
-      if (focusRef.current && sceneDataRef.current) {
+      if (engine.fitTo) fitSceneCamera(engine, engine.fitTo, 'fit')
+      else if (focusRef.current && sceneDataRef.current) {
         fitSceneCamera(engine, sceneDataRef.current.layerBounds(focusRef.current, locatedRef.current?.point), viewRef.current)
       }
     }
@@ -446,7 +496,8 @@ export function Pcb3DCanvas(props) {
     if (!engine || !model) return undefined
     let built = null
     try {
-      built = buildPcb3DScene(model, { mode, maskColor })
+      built = buildPcb3DScene(model, { mode, maskColor, models })
+      setParts(built.parts)
     } catch (buildError) {
       setSceneError(String(buildError && buildError.message ? buildError.message : buildError))
       return undefined
@@ -462,7 +513,7 @@ export function Pcb3DCanvas(props) {
       child.receiveShadow = !noShadow
     })
     const maxDim = Math.max(built.extent.x, built.extent.z, 12)
-    const half = Math.max(30, maxDim * 1.15)
+    const half = Math.max(14, maxDim * 0.8)
     engine.keyLight.position.set(maxDim * 0.85, maxDim * 1.9 + 25, maxDim * 0.9)
     engine.keyLight.shadow.camera.left = -half
     engine.keyLight.shadow.camera.right = half
@@ -490,6 +541,10 @@ export function Pcb3DCanvas(props) {
         fitSceneCamera(engine, built.bounds, 'fit')
       }
     }
+    if (previousMode === mode && previousModel === model && engine.fitTo && !focus) {
+      if (selected != null) focusPart(selected)
+      else fitSceneCamera(engine, built.bounds, 'fit')
+    }
     prevModelRef.current = model
     prevModeRef.current = mode
     return () => {
@@ -498,7 +553,7 @@ export function Pcb3DCanvas(props) {
       if (engine.scene) engine.scene.remove(built.root)
       built.dispose()
     }
-  }, [model, mode, maskColor, retryTick])
+  }, [model, mode, maskColor, retryTick, models])
 
   useEffect(() => {
     const data = sceneDataRef.current
@@ -544,9 +599,26 @@ export function Pcb3DCanvas(props) {
   const footerHint = !ready ? '正在构建 3D 场景…' : VIEW_HINTS[mode] || VIEW_HINTS.realistic
 
   return (
-    <div className={'fpcb-3d' + (single ? ' fpcb-3d--solo' : '')}>
+    <div className={'fpcb-3d' + (single ? ' fpcb-3d--solo' : showAssembly ? ' fpcb-3d--assembly' : '')}>
       <LayerStrip copper={layerInfo.copper} active={focus} onChange={isolateLayer} />
       {single && <LayerInspector key={focus} data={single} onLocate={locate} selection={located || activeNet} />}
+      {showAssembly && <div className="fpcb-assembly-bar">
+        <label>器件
+          <select className="fpcb-select" aria-label="定位三维器件" value={selected ?? ''} onChange={event => {
+            if (event.target.value === '') applyView('iso')
+            else focusPart(Number(event.target.value))
+          }}>
+            <option value="">全板 · {componentCount} 件</option>
+            {choices.map(({ fp, index }) => <option key={index} value={index}>
+              {fp.ref || '未标注'} · {fp.mpn || fp.value || fp.libId} · {models?.has(index) ? 'STEP' : fp.modelHidden ? '隐藏' : '估算'}
+            </option>)}
+          </select>
+        </label>
+        <span role="status">{readyForModels && !current ? '正在匹配本地模型…' :
+          current?.error || ('STEP ' + coverage + ' / ' + componentCount + ' · 估算 ' + (parts.length - coverage) +
+          (componentCount > parts.length ? ' · 未显示 ' + (componentCount - parts.length) : ''))}</span>
+        {current?.error && <button type="button" className="fpcb-board-tool" onClick={() => setRetryTick(n => n + 1)}>重试</button>}
+      </div>}
       <div ref={mountRef} className="fpcb-3d-stage" role="img" aria-label="PCB 3D 预览" />
       {sceneError ? (
         <div className="fpcb-3d-fail" role="alert">
@@ -686,6 +758,18 @@ export function Pcb3DCanvas(props) {
         ))}
       </div>
 
+      {showAssembly && fp && <div className="fpcb-assembly-detail">
+        <div>
+          <strong>{fp.ref || '未标注'} · {fp.mpn || (fp.value !== fp.ref && fp.value) || '型号待确认'}</strong>
+          <span>{part?.label || '待识别'} · {fp.layer === 'B.Cu' ? '底面' : '顶面'} · {part?.padCount || 0} 个焊盘</span>
+          <span>{fp.libId || '封装待确认'}</span>
+          <span>{part?.local ? models?.get(selected)?.userData.source === 'library' ? '本地 STEP · 封装库匹配' : '本地 STEP · 工程绑定' :
+            (part ? '封装估算' : '未显示') + ' · ' + (current?.reasons?.get(selected) || (readyForModels && !current ? '正在匹配' : '请核对模型绑定与焊盘'))}</span>
+          {part?.issues.map(issue => <span className="fpcb-assembly-warning" key={issue}>{issue}</span>)}
+        </div>
+        {part && <button type="button" className="fpcb-board-tool" onClick={() => focusPart(selected)}>聚焦</button>}
+        <button type="button" className="fpcb-board-tool" onClick={() => applyView('iso')}>全板</button>
+      </div>}
       <div className="fpcb-3d-foot">
         <span className="fpcb-3d-hint">{footerHint}</span>
         <span className="fpcb-3d-legend">

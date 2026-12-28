@@ -5,6 +5,7 @@
  * 报价用 /pcb/api/quote 重新估算，结果必须标注「规则化估算」。
  */
 import { useEffect, useMemo, useState } from 'react'
+import { bomTable } from '../host/bom.js'
 import * as api from './api.js'
 import { Icon } from './icons.jsx'
 import {
@@ -334,107 +335,158 @@ export function StackupPanel(props) {
   )
 }
 
-export function BomPanel(props) {
-  const model = props.model || {}
-  const project = model.project || {}
-  const bom = model.bom || { rows: [], totals: {} }
-  const rows = Array.isArray(bom.rows) ? bom.rows : []
-  const totals = bom.totals || {}
-  const highlightRefs = Array.isArray(props.highlightRefs) ? props.highlightRefs : []
-  const [query, setQuery] = useState('')
+const packageSources = { schematic: '原理图', library: '符号库', board: 'PCB' }
 
+function auditTable(rows) {
+  return [
+    ['位号', '器件类型', '识别依据', '器件值', '制造商', '制造商料号', '供应商料号', '公差', '额定电压', '额定功率', '板上补充字段',
+      '封装', '封装来源', '板层', '装配', '不贴装', '计入 BOM', '核对提示'],
+    ...rows.map((row) => [
+      row.ref, row.label, row.confidence === 'package' ? '封装' : row.confidence === 'inferred' ? '推断' : '待识别',
+      row.value, row.manufacturer, row.mpn, row.supplierCode, row.tolerance, row.voltage, row.power, row.boardFields?.join('、'),
+      row.footprint, packageSources[row.footprintSource], row.layer, row.status, row.dnp ? '是' : '否', row.included ? '是' : '否', row.issues.join('；'),
+    ]),
+  ]
+}
+
+function BomIdentity({ row }) {
+  const spec = [row.tolerance, row.voltage, row.power].filter(Boolean).join(' · ')
+  const part = [row.manufacturer, row.mpn].filter(Boolean).join(' ')
+  return <>
+    <div>{row.value && row.value !== '?' ? row.value : '未填值'}</div>
+    {spec && <div className="fpcb-hint">{spec}</div>}
+    {part && <div>{part}</div>}
+    {row.supplierCode && <div className="fpcb-hint">供应商料号 {row.supplierCode}</div>}
+    {row.boardFields?.length > 0 && <div className="fpcb-hint">{row.boardFields.join('、')}来自 PCB</div>}
+  </>
+}
+
+function BomPackage({ row }) {
+  const name = row.footprint || ''
+  const split = name.lastIndexOf(':')
+  const library = split >= 0 ? name.slice(0, split) : ''
+  const source = [packageSources[row.footprintSource], row.layer].filter(Boolean).join(' · ')
+  return <>
+    <div title={name}>{name.slice(split + 1) || '—'}</div>
+    {library && <div className="fpcb-hint">{library}</div>}
+    {source && <div className="fpcb-hint">{source}</div>}
+  </>
+}
+
+export function BomPanel({ model, highlightRefs = [], onLocate, onToggleRefs }) {
+  const bom = model?.bom || {}
+  const rows = bom.rows || []
+  const audit = bom.audit || []
+  const totals = bom.totals || {}
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [grouped, setGrouped] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const list = grouped || !audit.length
+  const records = list ? rows : audit
+  const pending = audit.filter((item) => item.issues.length).length
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
-    if (!keyword) return rows
-    return rows.filter((row) => {
-      const refs = Array.isArray(row.refs) ? row.refs.join(' ').toLowerCase() : ''
-      const value = String(row.value || '').toLowerCase()
-      const footprint = String(row.footprint || '').toLowerCase()
-      return refs.indexOf(keyword) >= 0 || value.indexOf(keyword) >= 0 || footprint.indexOf(keyword) >= 0
+    return records.filter((row) => {
+      if (filter === 'review' && !(row.review || row.issues?.length)) return false
+      if (filter === 'dnp' && !row.dnp) return false
+      if (filter === 'excluded' && row.included !== false) return false
+      if (filter === 'uncertain' && row.confidence === 'package') return false
+      return !keyword || [row.ref, row.refs?.join(' '), row.value, row.footprint, row.label, row.mpn, row.manufacturer,
+        row.supplierCode, row.libId, row.layer, row.tolerance, row.voltage, row.power, row.status, row.review, row.issues?.join(' ')]
+        .join(' ').toLowerCase().includes(keyword)
     })
-  }, [rows, query])
+  }, [records, query, filter])
 
-  const download = () => {
-    const header = ['位号', '数量', '值', '封装', 'DNP', '库 ID']
-    const data = [header]
-    for (const row of rows) {
-      data.push([
-        Array.isArray(row.refs) ? row.refs.join(' ') : '',
-        row.qty === undefined ? '' : row.qty,
-        row.value || '',
-        row.footprint || '',
-        row.dnp ? '是' : '否',
-        row.libId || ''
-      ])
-    }
-    downloadCsv(safeFileName(project.name || '电路板', '电路板') + '-物料清单.csv', data)
+  function switchView(next) {
+    setGrouped(next)
+    setFilter('all')
+    setFailed(false)
   }
 
-  const isRowSelected = (row) => {
-    if (!row || !Array.isArray(row.refs) || highlightRefs.length === 0) return false
-    if (row.refs.length !== highlightRefs.length) return false
-    for (const ref of row.refs) if (highlightRefs.indexOf(ref) < 0) return false
-    return true
+  function download() {
+    const file = list ? '物料清单' : '元器件核对表'
+    const table = list ? bomTable(filtered) : auditTable(filtered)
+    setFailed(!downloadCsv(file + '-' + safeFileName(model?.project?.name || '电路板', '电路板') + '.csv', table))
   }
 
   return (
-    <div className="fpcb-panel">
+    <div className="fpcb-panel fpcb-bom">
+      <div className="fpcb-panel-tools">
+        {!!audit.length && <>
+          <button type="button" className="fpcb-btn" aria-pressed={!list} onClick={() => switchView(false)}>
+            元器件核对 {audit.length}
+          </button>
+          <button type="button" className="fpcb-btn" aria-pressed={list} onClick={() => switchView(true)}>
+            分组清单 {rows.length}
+          </button>
+        </>}
+        <button type="button" className="fpcb-btn fpcb-bom-export" onClick={download} disabled={!filtered.length} title="导出当前筛选结果">
+          <Icon name="download" size={14} />
+          导出 CSV
+        </button>
+      </div>
+      {failed && <p className="fpcb-warning-item" role="alert">未能保存表格，请检查下载权限后重试。</p>}
       <div className="fpcb-panel-tools">
         <label className="fpcb-search">
           <Icon name="search" size={14} />
-          <input
-            type="search"
-            value={query}
-            placeholder="搜索位号 / 值 / 封装"
-            aria-label="搜索 BOM"
-            onChange={(event) => setQuery(event.target.value)}
-          />
+          <input type="search" value={query} placeholder="搜索位号、器件值、料号或封装" aria-label="搜索元器件"
+            onChange={(event) => setQuery(event.target.value)} />
         </label>
-        <button type="button" className="fpcb-btn" onClick={download} disabled={rows.length === 0}>
-          <Icon name="download" size={14} />
-          下载 CSV
-        </button>
+        <select className="fpcb-select" value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="筛选元器件">
+          <option value="all">全部</option>
+          <option value="review">待核对</option>
+          <option value="dnp">不贴装</option>
+          {!list && <option value="excluded">未计入 BOM</option>}
+          {!list && <option value="uncertain">类型待确认</option>}
+        </select>
       </div>
 
-      <p className="fpcb-hint">
-        共 {fmtNumber(totals.lines ?? rows.length, 0)} 行 / {fmtNumber(totals.components, 0)} 件
-        {Number(totals.dnp) > 0 ? ' · DNP ' + fmtNumber(totals.dnp, 0) + ' 件' : ''}
-        {highlightRefs.length > 0 ? ' · 已高亮 ' + highlightRefs.join('、') : ''}
-      </p>
-
-      {rows.length === 0 ? (
-        <EmptyPanel icon="chip" title="没有 BOM 数据" text="工程没有可解析的原理图，或原理图里没有位号；BOM 由原理图符号生成。" />
-      ) : filtered.length === 0 ? (
-        <EmptyPanel icon="search" title="没有匹配的 BOM 行" text="换个位号、值或封装关键词试试。" />
+      <div className="fpcb-hint" role="status">
+        {list ? '清单共 ' + fmtNumber(totals.components, 0) + ' 件，含不贴装 ' + fmtNumber(totals.dnp || 0, 0) + ' 件' :
+          '共 ' + audit.length + ' 个位号，' + pending + ' 个待核对'}
+        {filtered.length !== records.length && ' · 显示 ' + filtered.length + ' 行'}
+        {highlightRefs.length > 0 && ' · 已高亮 ' + highlightRefs.join('、')}
+      </div>
+      {model?.schematicPages?.some((page) => page.shared) && (
+        <div className="fpcb-warning-item">复用子图按文件统计，请按原生实例网表复核位号与数量。</div>
+      )}
+      {!list && !rows.length && <div className="fpcb-note">暂无可计入 BOM 的原理图器件。板上位号可用于定位和核对。</div>}
+      {!list && !model?.board && <div className="fpcb-note">未读取到 PCB，当前仅核对原理图属性。</div>}
+      {!records.length ? (
+        <EmptyPanel icon="chip" title="没有可统计的物料" text="请打开关联的原理图，确认位号和是否计入 BOM。" />
+      ) : !filtered.length ? (
+        <EmptyPanel icon="search" title="没有匹配的元器件" text="请调整关键词或筛选条件。" />
       ) : (
         <div className="fpcb-table-wrap">
           <table className="fpcb-table fpcb-table--bom">
-            <thead>
-              <tr>
-                <th>位号</th>
-                <th className="fpcb-cell-num">数量</th>
-                <th>值</th>
-                <th>封装</th>
-                <th>DNP</th>
-              </tr>
-            </thead>
+            <thead><tr>
+              <th>{list ? '位号与数量' : '位号'}</th><th>值与料号</th><th>封装</th><th>装配与核对</th>
+            </tr></thead>
             <tbody>
-              {filtered.map((row, index) => {
-                const selected = isRowSelected(row)
+              {filtered.map((row) => {
+                const refs = list ? row.refs : [row.ref]
+                const selected = highlightRefs.length > 0 && refs.some((ref) => highlightRefs.includes(ref))
+                const name = refs.join('、')
+                const locate = list ? model?.board && onToggleRefs && (() => onToggleRefs(refs)) : row.canLocate && onLocate && (() => onLocate(row.ref))
+                const status = list ? (row.dnp ? '不贴装' : row.onBoard === false ? '不上板' : '贴装') : row.status
+                const issue = list ? row.review : row.issues.join('；')
                 return (
-                  <tr
-                    key={(row.value || 'row') + index}
-                    className={selected ? 'is-selected' : undefined}
-                    onClick={() => props.onToggleRefs && props.onToggleRefs(Array.isArray(row.refs) ? row.refs : [])}
-                    title="点击在画布上高亮这些位号"
-                  >
-                    <td className="fpcb-mono" title={Array.isArray(row.refs) ? row.refs.join('、') : ''}>
-                      {clip(Array.isArray(row.refs) ? row.refs.join('、') : '—', 28)}
+                  <tr key={refs[0]} className={selected ? 'is-selected' : undefined}>
+                    <td>
+                      {locate ? <button type="button" className="fpcb-sync-link" onClick={locate}
+                        aria-label={'在 PCB 定位 ' + name} title={'在 PCB 定位 ' + name}>{name}</button> : name}
+                      {list ? <div>{row.qty} 件</div> : <>
+                        <div className="fpcb-hint">{row.label}{row.confidence === 'inferred' && '（推断）'}</div>
+                        {row.units > 1 && <div className="fpcb-hint">{row.units} 个单元</div>}
+                      </>}
                     </td>
-                    <td className="fpcb-cell-num">{fmtNumber(row.qty, 0)}</td>
-                    <td>{row.value || '—'}</td>
-                    <td className="fpcb-mono" title={row.footprint || ''}>{clip(row.footprint || '—', 26)}</td>
-                    <td>{row.dnp ? <span className="fpcb-badge fpcb-badge--warn">DNP</span> : <span className="fpcb-muted">—</span>}</td>
+                    <td><BomIdentity row={row} /></td>
+                    <td><BomPackage row={row} /></td>
+                    <td>
+                      {status}{row.dnp && status !== '不贴装' && ' · 不贴装'}
+                      {issue && <div className="fpcb-bom-issue">{issue}</div>}
+                    </td>
                   </tr>
                 )
               })}
@@ -442,8 +494,8 @@ export function BomPanel(props) {
           </table>
         </div>
       )}
-
-      <p className="fpcb-note">BOM 由原理图符号按「值 + 封装」分组合并；DNP 位号仍保留在表中。</p>
+      <p className="fpcb-note">{list ? '按原理图统计，料号、规格和装配状态不同的物料分列。重复位号请在核对表中确认。' :
+        '点击位号可在 PCB 上定位。类型按封装或位号推断，实际选型请核对数据手册与引脚。'}</p>
     </div>
   )
 }

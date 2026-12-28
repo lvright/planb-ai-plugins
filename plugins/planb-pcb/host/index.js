@@ -9,6 +9,7 @@ import path from 'node:path'
 import { loadProjectModel, resolveProjectTarget, scanWorkspace } from './model.js'
 import { routeCopy } from './route-copy.js'
 import { schematicCopy } from './schematic-copy.js'
+import { assemblyModels } from './assembly-models.js'
 import { projectSync } from './project-sync.js'
 import { builtinErc, nativeErc } from './native-erc.js'
 import { networkSync } from './network-sync.js'
@@ -260,7 +261,7 @@ function createApi(settings) {
   return async (req, res, kind) => {
     try {
       const query = queryOf(req)
-      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.9.6' })
+      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.13.0' })
       if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: { ...kicadRuntimeInfo(query.get('workspace') || ''), install: kicadInstallInfo() } })
       if (kind === 'kicad-runtime-prepare') {
         if (req.method !== 'POST') throw new Error('KiCad 运行时准备请求未正确处理。')
@@ -311,6 +312,16 @@ function createApi(settings) {
         } else {
           result = await networkSync(body, source, parseOptions(settings))
         }
+        return jsonResponse(res, 200, { ok: true, ...result })
+      }
+      if (kind === 'assembly-models') {
+        if (req.method !== 'POST' || req.headers?.['x-pcb-edit'] !== '1' || !/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+          throw new Error('请通过工作台加载本地装配模型。')
+        }
+        const body = await readBody(req)
+        if (typeof body?.path !== 'string' || !path.isAbsolute(body.path) || !/\.(kicad_pcb|epcb2)$/i.test(body.path)) throw new Error('请指定已打开的 PCB 文件。')
+        const source = modelFor(routeWorkspace(new URLSearchParams(), body.path), body.path, settings)
+        const result = await assemblyModels(source, body.revision)
         return jsonResponse(res, 200, { ok: true, ...result })
       }
       if (kind === 'project-sync') {
@@ -572,7 +583,7 @@ function toolDefinitions(settings) {
     {
       definition: {
         name: 'pcb_bom',
-        description: '从原理图生成物料清单（按 值+封装 分组，含位号、数量、不贴装标记），写到 <工作区>/pcb/<工程名>/物料清单.csv 与 物料清单.md。',
+        description: '从原理图生成物料清单，按值、封装、料号、规格及装配状态分组，核对 PCB 位号及属性差异。输出物料清单表格与说明。',
         parameters: { type: 'object', properties: { project: commonProject, name: commonName }, additionalProperties: false },
       },
       run: async () => {
@@ -588,9 +599,19 @@ function toolDefinitions(settings) {
             deliverable(csvFile, '物料清单（表格）'),
             deliverable(mdFile, '物料清单（说明）'),
           ])
-          const lines = ['## BOM · ' + (model.project.title || model.project.name), '', '共 ' + ((bom.totals && bom.totals.lines) || 0) + ' 行 / ' + ((bom.totals && bom.totals.components) || 0) + ' 件（DNP ' + ((bom.totals && bom.totals.dnp) || 0) + ' 件）。', '', '| 值 | 封装 | 数量 | 位号 |', '| --- | --- | --- | --- |']
-          for (const row of (bom.rows || []).slice(0, 40)) lines.push('| ' + (row.value || '-') + ' | ' + (row.footprint || '-') + ' | ' + (row.qty || 0) + ' | ' + (row.refs || []).join('、') + ' |')
-          if ((bom.rows || []).length > 40) lines.push('| …… | | | 其余 ' + ((bom.rows || []).length - 40) + ' 行见物料清单表格 |')
+          const { components = 0, dnp = 0 } = bom.totals
+          const pending = (bom.audit || []).filter((item) => item.issues.length)
+          const lines = ['## BOM · ' + (model.project.title || model.project.name), '',
+            '共 ' + bom.rows.length + ' 行，' + components + ' 件，含不贴装 ' + dnp + ' 件。']
+          if (pending.length) lines.push('', '有 ' + pending.length + ' 个位号待核对，涉及 ' + pending.slice(0, 12).map((item) => item.ref).join('、') +
+            (pending.length > 12 ? ' 等' : '') + '。请查看清单说明后再采购。')
+          lines.push('', '| 位号 | 数量 | 值与规格 | 封装 | 制造商料号 | 供应商料号 | 装配与核对 |', '| --- | --- | --- | --- | --- | --- | --- |')
+          for (const row of bom.rows.slice(0, 40)) {
+            const fields = [row.refs.join('、'), row.qty, [row.value, row.tolerance, row.voltage, row.power].filter(Boolean).join(' '),
+              row.footprint, row.mpn, row.supplierCode, [row.dnp ? '不贴装' : '', row.onBoard === false ? '不上板' : '', row.review].filter(Boolean).join('、')]
+            lines.push('| ' + fields.map((field) => String(field || '—').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ')).join(' | ') + ' |')
+          }
+          if (bom.rows.length > 40) lines.push('', '其余 ' + (bom.rows.length - 40) + ' 行见物料清单表格。')
           return { ok: true, output: lines.join('\n'), durationMs: Date.now() - started, deliverables: files, deliverable: files[0] }
         }
       },
@@ -752,6 +773,7 @@ export function apply(ctx, config) {
       '/pcb/api/route-copy': 'route-copy',
       '/pcb/api/pair-route': 'pair-route',
       '/pcb/api/schematic-copy': 'schematic-copy',
+      '/pcb/api/assembly-models': 'assembly-models',
       '/pcb/api/project-sync': 'project-sync',
       '/pcb/api/network-sync': 'network-sync',
       '/pcb/api/erc': 'erc',
