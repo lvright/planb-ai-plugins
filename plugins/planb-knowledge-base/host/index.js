@@ -39,7 +39,7 @@ const INDEX_VERSION = 6
 /** 抽取器 schema 版本；升级后增量训练会重新抽取缓存文件，而不是只复用旧分段。 */
 const EXTRACT_VERSION = 13
 /** host 侧构建标记：改完 host.js 必须完全退出应用才生效（宿主不清 require 缓存）。 */
-const HOST_BUILD = '2026-12-29 02:44'
+const HOST_BUILD = '2026-12-29 03:08'
 /** 模型几何/特征 meta 结构版本；升级后增量训练会补算缓存里的三维模型 */
 const MODEL_GEOMETRY_VERSION = 2
 const MAX_FILES = 12000
