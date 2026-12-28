@@ -205,7 +205,7 @@ PCB / EDA 文件按信息类型单独分块（不套用 DXF 的标题栏/孔位�
 # 渲染层源码是 JSX，构建成宿主加载的 classic script
 node plugins/planb/planb-knowledge-base/scripts/build-client.mjs
 
-# 宿主半部验收（夹具在临时目录现建，不写仓库；121 项断言，OCR/OCP 不可用时自动跳过对应用例）
+# 宿主半部验收（夹具在临时目录现建，不写仓库；126 项断言，OCR/OCP 不可用时自动跳过对应用例）
 pnpm run verify:knowledge-base
 ```
 
