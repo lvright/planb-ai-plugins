@@ -1,6 +1,6 @@
 {
   "name": "planb-pcb",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "private": true,
   "description": "KiCad 与立创 EDA 工程预览，铜层检查、交互补线、BOM 与制造导出。",
   "type": "module",
@@ -129,6 +129,7 @@
     "scripts/prepare-kicad-runtime.mjs",
     "host/device-pins.js",
     "host/acceptance.js",
+    "host/product-intent.js",
     "host/layout-planner.js",
     "host/generated-libraries.js",
     "host/design-knowledge.js",

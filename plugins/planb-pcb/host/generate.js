@@ -12,6 +12,7 @@ import { serializePcb, serializeSch, serializePro } from './kicad-write.js'
 import { loadProjectModel, resolveProjectTarget } from './model.js'
 import { upgradeKiCadFormats } from './format-upgrade.js'
 import { alignGeneratedProjectRules } from './project-rules.js'
+import { productIntentMarkdown, productIntentPreflight } from './product-intent.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -23,6 +24,32 @@ export const GENERATE_DEFINITION = {
     properties: {
       name: { type: 'string', description: '工程名（用作目录名与工程文件名，建议用中文命名），默认 电路板工程。' },
       title: { type: 'string', description: '工程标题。' },
+      product: {
+        type: 'object',
+        description: '产品形态和机械约束。佩戴类产品必须声明真实外形、机械包络、电池、充电和外壳接口；当前骨架生成器不支持非矩形板框，会在生成前阻断。',
+        properties: {
+          class: { type: 'string', enum: ['generic', 'ring', 'wearable', 'watch', 'earable', 'handheld', 'module', 'development'] },
+          formFactor: { type: 'string' },
+          architecture: { type: 'string' },
+          boardShape: { type: 'string' },
+          charging: { type: 'string' },
+          humanUse: { type: 'string' },
+          allowButtons: { type: 'boolean' },
+          allowHeaders: { type: 'boolean' },
+          allowTestpoints: { type: 'boolean' },
+          allowThroughHole: { type: 'boolean' },
+          requireBattery: { type: 'boolean' },
+          requireChargingInterface: { type: 'boolean' },
+          requireSensorWindow: { type: 'boolean' },
+          requireEnclosure: { type: 'boolean' },
+          sensorWindow: { type: 'string' },
+          batteryType: { type: 'string' },
+          batteryCapacityMah: { type: 'number' },
+          openings: { type: 'array', items: { type: 'string' } },
+          envelope: { type: 'object', properties: { maxWidthMm: { type: 'number' }, maxHeightMm: { type: 'number' }, maxThicknessMm: { type: 'number' } }, additionalProperties: false },
+        },
+        additionalProperties: false,
+      },
       width: { type: 'number', description: '板宽 mm（10–1200）。' },
       height: { type: 'number', description: '板高 mm（10–1200）。' },
       layers: { type: 'number', description: '铜层数 2/4/6，默认 2。' },
@@ -163,6 +190,10 @@ export async function runGenerate(args, runCtx, settings = {}) {
     input.placeholder = true
     if (!input.title) input.title = 'PCB 骨架（' + blocks.map((block) => String(block.name || '')).filter(Boolean).join(' / ') + '）'
   }
+  const productAudit = productIntentPreflight(input)
+  if (productAudit.issues.length) {
+    throw new Error('产品形态约束未满足，未生成 PCB：' + productAudit.issues.map((item) => item.title + '：' + item.detail).join('；'))
+  }
   const design = normalizeDesign(input)
   const name = safeName(design.name, '电路板工程')
   const dir = path.join(workspace, OUTPUT_ROOT, name)
@@ -176,6 +207,8 @@ export async function runGenerate(args, runCtx, settings = {}) {
   fs.writeFileSync(schPath, serializeSch(design), 'utf8')
   const readmePath = path.join(dir, '工程说明.md')
   fs.writeFileSync(readmePath, generatedReadme(design, input), 'utf8')
+  const productReportPath = path.join(dir, '产品形态审查.md')
+  fs.writeFileSync(productReportPath, productIntentMarkdown(productAudit), 'utf8')
 
   let formatUpgrade = null
   if (input.formatUpgrade !== false) formatUpgrade = await upgradeKiCadFormats({ workspace, boardFile: pcbPath, schematicFile: schPath })
@@ -207,6 +240,7 @@ export async function runGenerate(args, runCtx, settings = {}) {
     deliverable(pcbPath, 'PCB 布局（点击右侧预览）'),
     deliverable(schPath, '原理图（点击右侧预览）'),
     deliverable(proPath, '工程文件'),
+    deliverable(productReportPath, '产品形态审查'),
     deliverable(readmePath, '工程说明与假设'),
   ].filter(Boolean)
   const lines = [
@@ -218,6 +252,7 @@ export async function runGenerate(args, runCtx, settings = {}) {
     '  - ' + relative(pcbPath) + ' — PCB 布局，点击在右侧预览',
     '  - ' + relative(schPath) + ' — 原理图，点击在右侧预览',
     '  - ' + relative(proPath) + ' — 工程文件',
+    '  - ' + relative(productReportPath) + ' — 产品形态审查',
     '',
     '口径：生成的是工程骨架——占位封装、未布线、原理图未连网络；正式设计需在 EDA 工具里补全封装、连线与规则检查后再制造。',
   ]

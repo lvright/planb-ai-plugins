@@ -28,6 +28,7 @@ import { synthesizePlanes } from './plane-synthesis.js'
 import { findKicadCli } from './fab-kicad.js'
 import { alignGeneratedProjectRules } from './project-rules.js'
 import { checksMarkdown } from './report.js'
+import { auditProductIntent, normalizeProductIntent, productIntentMarkdown, productIntentPreflight } from './product-intent.js'
 
 const OUTPUT_ROOT = 'pcb'
 
@@ -82,6 +83,36 @@ export const CIRCUIT_DEFINITION = {
     properties: {
       name: { type: 'string', description: '工程名（目录名与工程文件名，建议用中文命名），默认 电路板。' },
       title: { type: 'string', description: '工程标题。' },
+      product: {
+        type: 'object',
+        description: '产品形态和机械约束。戒指、手环、耳戴等佩戴产品必须填写 boardShape、envelope、充电方式和传感器窗口，插件会阻止把开发板按键、排针和测试点直接带入成品。未填写时会从标题和说明推断产品类别并进行保守审查。',
+        properties: {
+          class: { type: 'string', enum: ['generic', 'ring', 'wearable', 'watch', 'earable', 'handheld', 'module', 'development'] },
+          formFactor: { type: 'string', description: '产品形态别名，例如 ring、戒指、wearable、手环。' },
+          architecture: { type: 'string', description: '结构架构，例如 rigid、rigid-flex、segmented、flex。' },
+          boardShape: { type: 'string', description: '板框形态，例如 rectangular、annular、arc-segment、segmented、flex、custom。' },
+          charging: { type: 'string', description: '充电方式，例如 magnetic-pogo、wireless、usb-c。' },
+          allowButtons: { type: 'boolean' },
+          allowHeaders: { type: 'boolean' },
+          allowTestpoints: { type: 'boolean' },
+          allowThroughHole: { type: 'boolean' },
+          requireBattery: { type: 'boolean' },
+          requireChargingInterface: { type: 'boolean' },
+          requireSensorWindow: { type: 'boolean' },
+          requireEnclosure: { type: 'boolean' },
+          sensorWindow: { type: 'string', description: '传感器窗口和皮肤接触面说明。' },
+          batteryType: { type: 'string', description: '电池实体类型或封装说明。' },
+          batteryCapacityMah: { type: 'number', description: '电池标称容量（mAh）。' },
+          humanUse: { type: 'string', description: '使用人群，例如老人、儿童或普通成人。' },
+          openings: { type: 'array', items: { type: 'string' }, description: '外壳开口或装配接口，例如 optical-sensor-window、magnetic-charging-contact。' },
+          envelope: {
+            type: 'object',
+            properties: { maxWidthMm: { type: 'number' }, maxHeightMm: { type: 'number' }, maxThicknessMm: { type: 'number' } },
+            additionalProperties: false,
+          },
+        },
+        additionalProperties: false,
+      },
       board: {
         type: 'object',
         description: '可选。给定的尺寸保持不变，省略宽高由实际器件占位自动估算。',
@@ -315,7 +346,7 @@ function deliverable(file, description) {
   }
 }
 
-function readmeFor(design, result, input) {
+function readmeFor(design, result, input, productAudit) {
   const lines = [
     '# ' + (design.title || design.name) + ' · 电路工程说明',
     '',
@@ -331,6 +362,7 @@ function readmeFor(design, result, input) {
     '',
   ]
   if (input.notes) lines.push('## 说明', '', String(input.notes), '')
+  if (productAudit) lines.push('', productIntentMarkdown(productAudit).trimEnd(), '')
   return lines.join('\n')
 }
 
@@ -344,14 +376,20 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   const workspace = runCtx && typeof runCtx.workspacePath === 'string' ? path.resolve(runCtx.workspacePath) : ''
   if (!workspace) throw new Error('缺少会话工作区，无法写入生成的工程。')
   const input = args && typeof args === 'object' ? args : {}
+  const productIntent = normalizeProductIntent(input)
   const board = input.board && typeof input.board === 'object' ? input.board : {}
   const components = Array.isArray(input.components) ? input.components : []
   const connections = Array.isArray(input.connections) ? input.connections : []
+  const productPreflight = productIntentPreflight(input)
+  if (productPreflight.issues.length) {
+    throw new Error('产品形态约束未满足，未生成 PCB：' + productPreflight.issues.map((item) => item.title + '：' + item.detail).join('；'))
+  }
   const spec = {
     board: { width: board.width, height: board.height, layers: Number(board.layers) || 2 },
     components: components.map((component) => ({ ...component })),
     compactLayout: input.compactLayout,
     connections,
+    productIntent,
   }
   // 带 lcscId 的器件：本地库优先，缺失时尝试联网导入；用库里的封装补全 footprint，并准备 BOM 料号表。
   const lcscParts = new Map()
@@ -460,7 +498,7 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
   const readmePath = writeFile(dir, '工程说明.md', readmeFor({ name, title, board: spec.board, components: spec.components, connections: spec.connections }, { ...result, code }, {
     ...input,
     notes: input.notes,
-  }))
+  }, null))
   if (planned?.intent.unused.size) {
     const notes = [...planned.intent.unused].map(([pin, reason]) => '- ' + pin + ' · ' + reason)
     fs.appendFileSync(readmePath, ['', '## 设计中明确留空的引脚', '', ...notes, ''].join('\n'))
@@ -537,6 +575,15 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
     model = readModel()
   }
   const box = model.board?.bbox
+  const productAudit = auditProductIntent(productIntent, input, model)
+  if (productAudit.issues.length) reasons.push(...productAudit.issues.map((item) => item.title + '：' + item.detail))
+  const productReportPath = writeFile(dir, '产品形态审查.md', productIntentMarkdown(productAudit))
+  writeFile(dir, '产品机械约束.json', JSON.stringify(productAudit, null, 2) + '\n')
+  const readmeWithProduct = readmeFor({ name, title, board: spec.board, components: spec.components, connections: spec.connections }, { ...result, code }, {
+    ...input,
+    notes: input.notes,
+  }, productAudit)
+  fs.writeFileSync(readmePath, readmeWithProduct, 'utf8')
   if (builtWithCode && box) Object.assign(spec.board, { width: box.w, height: box.h, layers: model.board.copperLayerCount })
   if (!builtWithCode && (!box || Math.abs(box.w - spec.board.width) > 0.05 || Math.abs(box.h - spec.board.height) > 0.05 ||
     model.board.copperLayerCount !== spec.board.layers)) reasons.push('回读的板框或铜层数与输入不一致')
@@ -582,12 +629,13 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
     summary.push('- 已跳过自动铺铜。' + (planeSynthesis?.reason || '请检查板形、网络、禁布区与原生检查条件。'))
   }
   const report = deliverable(reportPath, '设计检查报告')
+  const productReport = deliverable(productReportPath, '产品形态审查')
   const resultMeta = { ...acceptance, ...checks.summary, erc: checks.erc, drc: checks.drc, boardPath: pcbPath, layout: checks.layout, placement: planned?.metrics }
   if (!acceptance.accepted) {
     const problems = checks.items.filter((i) => i.level !== 'info').slice(0, 6).map((i) => '- ' + i.title + '。' + i.detail)
     const output = ['## 验收未通过，已保留排查草稿', ...summary, '', ...acceptance.blockers.map((text) => '- ' + text),
       ...problems, '草稿位于 ' + relative(dir) + '。请按检查报告修复并复查，禁止投板或上电。'].join('\n')
-    return { ok: false, output, resultMeta, durationMs: Date.now() - started, deliverables: [report], deliverable: report }
+    return { ok: false, output, resultMeta, durationMs: Date.now() - started, deliverables: [report, productReport].filter(Boolean), deliverable: report }
   }
   let fab = null
   let fabError = ''
@@ -607,10 +655,11 @@ export async function runCircuitGenerate(args, runCtx, settings = {}, review) {
     deliverable(proPath, '工程文件'),
     ...(routing ? [deliverable(routing.reportPath, '布线优化报告')].filter(Boolean) : []),
     ...(fab ? fabDeliverables(fab) : []),
-    report, deliverable(readmePath, '工程说明'),
+    report, productReport, deliverable(readmePath, '工程说明'),
     ...(lcscBomPath ? [deliverable(lcscBomPath, '立创物料清单')].filter(Boolean) : []),
   ].filter(Boolean)
   const lines = ['## ' + title + ' · 文件检查通过', ...summary]
+  if (productAudit.issues.length) lines.splice(1, 0, '- 产品形态审查未通过：' + productAudit.issues.length + ' 项阻断，已保留草稿并禁止制造导出。')
   if (fab) lines.push('- 原生制造文件已导出，包含 ' + fab.counts.gerberFiles + ' 个制板及钻孔文件。')
   if (fab?.assemblySummary) lines.push('- ' + fab.assemblySummary)
   if (fabError) lines.push('- 制造导出失败。' + fabError)

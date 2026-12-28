@@ -261,7 +261,7 @@ function createApi(settings) {
   return async (req, res, kind) => {
     try {
       const query = queryOf(req)
-      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.13.0' })
+      if (kind === 'ping') return jsonResponse(res, 200, { ok: true, plugin: PLUGIN_ID, version: '0.14.0' })
       if (kind === 'kicad-runtime') return jsonResponse(res, 200, { ok: true, runtime: { ...kicadRuntimeInfo(query.get('workspace') || ''), install: kicadInstallInfo() } })
       if (kind === 'kicad-runtime-prepare') {
         if (req.method !== 'POST') throw new Error('KiCad 运行时准备请求未正确处理。')

@@ -55,6 +55,7 @@ import { verifyPackageIdentityCases } from './package-identity-cases.mjs'
 import { verifyAssemblyLibraryCases } from './assembly-library-cases.mjs'
 import { verifyAssemblyCases } from './assembly-cases.mjs'
 import { verifyBomAuditCases } from './bom-audit-cases.mjs'
+import { verifyProductIntentCases } from './product-intent-cases.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..', '..')
@@ -154,6 +155,8 @@ function makeWorkspace() {
 }
 
 async function main() {
+  verifyProductIntentCases()
+  pass('产品形态门禁：佩戴类板框、开发接口、电池、充电、传感器窗口和医疗宣称约束')
   if (!fs.existsSync(path.join(fixtureRoot, 'demo-buck.kicad_pcb'))) fail('缺少夹具：benchmark/fixtures/demo-buck')
   const workspace = makeWorkspace()
   console.log('PCB 工程插件验收（夹具：' + fixtureRoot + '）')
