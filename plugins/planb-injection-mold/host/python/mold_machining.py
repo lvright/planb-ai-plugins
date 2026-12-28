@@ -1198,6 +1198,12 @@ def build_springs(design, layout, return_pins, warnings):
     gap = round_n(support_plate["zBottomMm"] - ejector_plate["zTopMm"], 2)
     if gap <= 2.0:
         gap = round_n(max(free_length * 0.75, 20.0), 2)
+    # 座间距大于目录自由长度会使弹簧悬空。先按预压留量确定待选外形，禁止沿用原采购号。
+    provisional = bool((design.get("parting") or {}).get("profiled") and gap >= free_length)
+    if provisional:
+        free_length = math.ceil(gap / 0.85 / 5) * 5
+        warnings.append("复位弹簧按座间距 %g mm 暂拟自由长 %g mm，须按预压力、行程和疲劳寿命选型" %
+                        (gap, free_length))
     compressed = first_data_number(ejector_data, ("springCompressedLengthMm",))
     if compressed is None:
         compressed = first_geometry_number(geometry, ("compressedLengthMm",))
@@ -1233,7 +1239,7 @@ def build_springs(design, layout, return_pins, warnings):
     standard = part_standard(design, ("弹簧", "复位弹簧"), "GB/T 2089-2009")
     source_note = part_source(design, ("弹簧", "复位弹簧"), STANDARD_REFERENCE_NOTE)
     data_quality = source_text(ejector_data, ("dataQuality",), "reference")
-    if library_outer != outer_dia:
+    if library_outer != outer_dia or provisional:
         source_note = "按回针直径推算的避空外径，须按负载、行程、压并长度重新选型"
         standard = "待选型"
         data_quality = "reference"
@@ -1247,7 +1253,7 @@ def build_springs(design, layout, return_pins, warnings):
             "xMm": pin["xMm"],
             "yMm": pin["yMm"],
             "libraryOuterDiaMm": library_outer,
-            "selectionRequired": library_outer != outer_dia or blocked,
+            "selectionRequired": library_outer != outer_dia or blocked or provisional,
             "travelToSolidMm": residual,
             "travelInsufficient": blocked,
             "requiredTravelMm": lifter_stroke,
@@ -3163,6 +3169,10 @@ def build_support_pillars(design, layout, warnings):
     seat_dia = clamp(first_geometry_number(geometry, ("seatDiaMm",)) or dia + 6.0,
                      dia + 1.0, dia + 20.0)
     seat_depth = clamp(first_geometry_number(geometry, ("seatDepthMm",)) or 5.0, 2.0, 15.0)
+    # 两端都落在沉台底面，成品长度须包含两处座深。
+    if seat_depth >= min(bottom_clamp["thicknessMm"], support_plate["thicknessMm"]):
+        raise PlanError("支撑柱座深超过模板厚度，请重新选配")
+    length = round_n(length + 2 * seat_depth, 3)
     through_plate_ids = []
     for plate in layout["plates"]:
         if plate["zBottomMm"] >= bottom_clamp["zTopMm"] - 0.01 and plate["zTopMm"] <= support_plate["zBottomMm"] + 0.01:
@@ -3492,9 +3502,10 @@ def plate_machining_features(plan):
 
     for plate in plates:
         if plate.get("windowMm"):
-            add(plate["id"], "pocket", 0, 0, depth_mm=plate["thicknessMm"], purpose="顶出机构通窗",
+            front = plate.get("frontOpeningMm", 0)
+            add(plate["id"], "pocket", 0, -front / 2, depth_mm=plate["thicknessMm"], purpose="顶出机构通窗",
                 counts={"pockets": 1}, source="spacer")
-            features[plate["id"]][-1]["sizeMm"] = plate["windowMm"]
+            features[plate["id"]][-1]["sizeMm"] = {**plate["windowMm"], "yMm": plate["windowMm"]["yMm"] + front}
     for insert in plan.get("inserts", []):
         pocket = insert.get("pocket") if isinstance(insert.get("pocket"), dict) else {}
         body = pocket.get("body") if isinstance(pocket.get("body"), dict) else {}
@@ -3927,7 +3938,7 @@ def build_validation_inputs(plan, layout):
         "role": plate["role"],
         "thicknessMm": round_n(plate["thicknessMm"], 2),
     } for plate in plates]
-    stack_sum = round_n(sum(plate["thicknessMm"] for plate in plates), 2)
+    stack_sum = round_n(sum(plate["thicknessMm"] for plate in plates if not plate.get("nestedIn")), 2)
     plate_by_id = {plate["id"]: plate for plate in plates}
     guide_pins = []
     for pin in plan.get("guidePins", []):
@@ -4052,6 +4063,43 @@ def build_mechanism_inputs(plan):
     }
 
 
+def nest_ejector_plates(layout, spacer, screws, pins, supports, springs):
+    """
+    复核推板全外形和螺钉扫掠区。整块框式方铁跨过推板直抵底板，前端开口供装拆
+    """
+    moving = [plate for plate in layout["plates"] if plate["role"] == "ejector"]
+    if len(moving) != 2:
+        raise PlanError("顶出板组不完整，请检查推板、固定板和方铁")
+    bolts = [bolt for bolt in screws if bolt["fromPlateId"] == moving[0]["id"] and
+             bolt["toPlateId"] == moving[1]["id"]]
+    clearance = 2.0
+    window = spacer["windowMm"]
+    for axis, dimension, ratio in (("xMm", "widthMm", 0.12), ("yMm", "lengthMm", 0.04)):
+        extent = spacer[dimension]
+        half = max(window[axis] / 2 + 5, extent / 2 - max(12, round(extent * ratio)))
+        if extent / 2 - half < 8:
+            raise PlanError("推板让位后方铁壁厚不足，请加大模架或重新排位")
+        window[axis] = round_n(half * 2, 3)
+        for plate in moving:
+            plate[dimension] = round_n((half - clearance) * 2, 3)
+            plate["nestedIn"] = spacer["id"]
+        for bolt in bolts:
+            limit = half - clearance - bolt["headDiaMm"] / 2 - 5
+            if limit <= 0:
+                raise PlanError("推板无法容纳连接螺钉，请调整顶出机构尺寸")
+            bolt[axis] = round_n(clamp(bolt[axis], -limit, limit), 2)
+    for i, bolt in enumerate(bolts):
+        for pin in pins + supports + springs + bolts[:i]:
+            radius = max(pin.get(field, 0) for field in ("diaMm", "outerDiaMm", "headDiaMm")) / 2
+            if math.hypot(pin["xMm"] - bolt["xMm"], pin["yMm"] - bolt["yMm"]) < bolt["headDiaMm"] / 2 + radius + 1:
+                raise PlanError("推板螺钉与顶出件投影冲突，请移孔或增大模架")
+    spacer["zBottomMm"] = min(plate["zBottomMm"] for plate in moving)
+    spacer["thicknessMm"] = round_n(spacer["zTopMm"] - spacer["zBottomMm"], 3)
+    spacer["name"] = "开口式方铁"
+    spacer["frontOpeningMm"] = round_n((spacer["lengthMm"] - window["yMm"]) / 2, 3)
+    spacer["sideClearanceMm"] = clearance
+
+
 def build_plan(design, options=None):
     if not isinstance(design, dict) or not design:
         raise PlanError("缺少模具设计方案，无法生成加工计划")
@@ -4109,6 +4157,9 @@ def build_plan(design, options=None):
                 raise PlanError("方铁开窗后边缘余量不足，请增大模架或调整弹簧布置")
             window[axis] = round_n(2 * half, 2)
         spacer["windowMm"] = window
+        if (design.get("parting") or {}).get("profiled"):
+            nest_ejector_plates(layout, spacer, screws, ejector_pins + return_pins, support_pillars, springs)
+            warnings.append("推板与固定板置入开口式方铁，侧隙 2 mm。按非标结构复核承压、导向及紧固。")
         # 窗内已无材料。保留装配间隙检查，避免在清单、制图和切削中重复开孔。
         for part in return_pins + ejector_pins + support_pillars:
             radius = (part["diaMm"] + HOLE_CLEARANCE_MM) / 2

@@ -88,7 +88,7 @@ def check_drawings(root):
         for span in expected:
             assert any(math.isclose(value, span, abs_tol=1e-6) for value in values)
         svg = Path(entry["svg"]).read_text(encoding="utf-8")
-        assert "iUniva模具设计" in svg and "工作面轴测" in svg and "断面" in svg
+        assert "iUniva模具设计" not in svg and "工作面轴测" in svg and "断面" in svg
         if name.startswith("08"):
             assert entry["holeTableRows"] == 0 and "距最低面" in svg
             continue

@@ -170,6 +170,20 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
     dowels = [(0, sy * (half_y-15)) for sy in (-1, 1)]
     posts, sleeves, fits = [], [], []
     springs = []
+    # 导向柱长度由现场/目录压力机行程和最低有效啮合共同决定，避免只到上模座顶面。
+    machine = (design.get("machineLimits") or {}) if isinstance(design.get("machineLimits"), dict) else {}
+    press = (design.get("press") or {}) if isinstance(design.get("press"), dict) else {}
+    machine_stroke = finite(machine.get("strokeMm"), finite(press.get("strokeMm"), 0.0))
+    guide_engagement = max(20.0, finite(die_base.get("minimumGuideEngagementMm"), 20.0))
+    guide_lift = max(machine_stroke, travel)
+    guide_post_top = upper["z0Mm"] + guide_lift + guide_engagement
+    guide_extension = guide_post_top - upper["z1Mm"]
+    max_extension = max(120.0, upper["thicknessMm"] * 3.0)
+    if guide_extension > max_extension:
+        raise base.AssemblyError(
+            f"压力机行程 {guide_lift:.3f} mm 要求导柱高出上模座 {guide_extension:.3f} mm，"
+            f"超过自动导向长度上限 {max_extension:.3f} mm；须增加长导柱/辅助导向或调整行程后复核。")
+    guide_fixed_length = lower["thicknessMm"] - 5.0
     fasteners = {"screws": [], "upperScrews": [], "stripperBolts": [], "dowels": [], "upperDowels": []}
 
     def point(pos):
@@ -187,8 +201,11 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
                                "kind": "screw-thread", "side": side})
 
     for pos in guides:
-        post = {**point(pos), "diameterMm": post_d, "z0Mm": 5, "z1Mm": upper["z1Mm"] - 5,
-                "fixedLengthMm": lower["thicknessMm"] - 5}
+        post = {**point(pos), "diameterMm": post_d, "z0Mm": 5, "z1Mm": round_number(guide_post_top),
+                "fixedLengthMm": round_number(guide_fixed_length),
+                "workingStrokeMm": round_number(guide_lift),
+                "minimumEngagementMm": round_number(guide_engagement),
+                "postExtensionAboveUpperMm": round_number(guide_extension)}
         sleeve = {**point(pos), "outerDiameterMm": sleeve_d, "innerDiameterMm": post_d,
                   "flangeHeightMm": flange_h, "flangeDiameterMm": sleeve_d + 12,
                   "z0Mm": upper["z0Mm"], "z1Mm": upper["z1Mm"]}
@@ -243,6 +260,13 @@ def build_components(base, cq, analysis, product_shape, warnings, design=None):
         hole(row, (0, 0), pin_d + 0.5, "ejector-clearance")
 
     plan = {"schema": "planb-hardware-mold/forming-plan/v1", "structureType": "forming",
+            "guideMotion": {"workingStrokeMm": round_number(guide_lift),
+                            "minimumEngagementMm": round_number(guide_engagement),
+                            "postTopZmm": round_number(guide_post_top),
+                            "postExtensionAboveUpperMm": round_number(guide_extension),
+                            "fixedLengthMm": round_number(guide_fixed_length),
+                            "sleeveLengthMm": round_number(upper["thicknessMm"]),
+                            "throughPlateCheck": True},
             "componentName": product.get("componentName"), "punchCount": 1,
             "layout": {"widthMm": w, "lengthMm": l, "heightMm": round_number(z),
                        "springGapMm": spring_gap, "materialThicknessMm": t, "dieTopZmm": die_z,

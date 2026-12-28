@@ -114,3 +114,58 @@ def swept_clearance(center, size, axis, stroke, obstacles):
         distance = math.hypot(max(0, dx), max(0, dy)) + min(0, max(dx, dy)) - obstacle["radiusMm"]
         gaps.append((distance, obstacle["id"]))
     return min(gaps, default=(None, "")), [[round(a, 4), round(b, 4)] for a, b in bounds]
+
+
+def verify_fixed_core_release(plan, components, warnings):
+    """
+    制品随动模下移时，定模侧芯相对制品同时上升和横移。检查导柱空程与实际轨迹，不能仅看最终横移量
+    """
+    products = [part["shape"] for part in components if part["id"].startswith("product-")]
+    parts = {part["id"]: part["shape"] for part in components}
+    for index, slider in enumerate(plan.get("sliders", []), 1):
+        insert = slider["insert"]
+        if not insert.get("axisVerified") or insert.get("side") != "cavity":
+            continue
+        motion = slider["motion"]
+        checks = []
+        record = {"samples": checks, "status": "unresolved"}
+        motion["releaseCheck"] = record
+        try:
+            pin = slider["anglePin"]
+            core = parts[f"slider-{index}-insert"]
+            openings = {s["openingMm"] for s in motion["samples"] if s["openingMm"] > 0}
+            if not products or not openings:
+                raise ValueError("缺少制品或开模行程")
+            openings.add(min(0.25, min(openings) / 2))
+            for dz in sorted(openings):
+                travel = driven_distance(pin, dz)
+                dx, dy = insert["axis"][:2]
+                moved = core.translate((dx * travel, dy * travel, dz))
+                overlap = 0.0
+                for product in products:
+                    if moved.BoundingBox().zmin > product.BoundingBox().zmax:
+                        continue
+                    common = moved.intersect(product)
+                    if not common.isValid():
+                        raise ValueError("无法确认开模相交体积")
+                    overlap += sum(abs(body.Volume()) for body in common.Solids())
+                checks.append({"openingMm": round(dz, 6), "strokeMm": round(travel, 6),
+                               "overlapMm3": round(overlap, 6)})
+                if overlap > 1e-5:
+                    record["status"] = "block"
+                    break
+            else:
+                record["status"] = "sampled"
+        except Exception:
+            note = "定模侧芯与制品的开模时序未能验证，请检查留模方向和驱动。"
+        else:
+            if record["status"] == "sampled":
+                continue
+            hit = checks[-1]
+            note = ("制品留在动模时，开模 %g mm，定模侧芯退出 %g mm，与制品重叠 %.4f mm³。"
+                    "须改为独立预抽或重新设计留模和驱动顺序。" %
+                    (hit["openingMm"], hit["strokeMm"], hit["overlapMm3"]))
+        record["note"] = note
+        motion["status"] = "block"
+        motion["note"] = note
+        warnings.append(slider["id"] + " " + note + "禁止按当前方案开模。")

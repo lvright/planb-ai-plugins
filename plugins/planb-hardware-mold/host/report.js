@@ -935,7 +935,9 @@ function designReviewSection(data) {
   }
   const marking = assembly?.marking || manufacturing.schematicMarking
   if (marking) {
-    blocks.push({ type: 'h3', text: '板件刻字「' + marking.text + '」' })
+    blocks.push({ type: 'h3', text: marking.marks?.length
+      ? '整套模具刻字「' + marking.text + '」共 ' + marking.marks.length + ' 处'
+      : '无可用的安全侧面，整套模具未刻字' })
     if (!assembly) blocks.push({ type: 'note', text: '下列位置取自示意装配，仅供复核，不得据此加工。' })
     if (marking.marks?.length) {
       blocks.push(table(['板件', '外侧面', '装配中心 X / Y / Z（mm）', '宽 × 高 × 深（mm）'],

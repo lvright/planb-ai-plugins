@@ -3225,6 +3225,31 @@ export function applyMechanismDimensions(design, plan, catalog) {
   if (!design || !plan) return
   applyInsertBlanks(design, plan, catalog)
   applyEjectorDimensions(design, plan)
+  const pillar = plan.supportPillars?.[0]
+  const row = design.standardParts?.find(part => part.categoryId === 'support-pillar')
+  if (pillar && row && row.dataQuality !== 'vendor') {
+    row.geometry = { ...row.geometry, lengthMm: pillar.lengthMm }
+    row.spec = 'Φ' + pillar.diaMm + '×' + pillar.lengthMm
+    if (design.moldBase?.supportPillars) design.moldBase.supportPillars.lengthMm = pillar.lengthMm
+  }
+  // 原板叠用于重建，实际开口式方铁跨过顶出板组，成品尺寸单独记录以免下次叠加。
+  if (plan.layout?.plates?.some(row => row.nestedIn)) {
+    design.moldBase.finishedPlates = plan.layout.plates.map(row => ({
+      id: row.id, role: row.role, name: row.name, material: row.material, thicknessMm: row.thicknessMm,
+      wMm: row.widthMm, lMm: row.lengthMm, nestedIn: row.nestedIn,
+    }))
+    const spring = plan.springs?.[0]
+    if (spring?.selectionRequired) {
+      const spec = 'Φ' + spring.outerDiaMm + '×' + spring.freeLengthMm + '（暂拟，须选型）'
+      const part = design.standardParts?.find(row => row.categoryId === 'spring')
+      if (part && part.dataQuality !== 'vendor') {
+        part.spec = spec
+        part.standard = '待选型'
+        part.source = spring.source
+        if (design.ejection?.springs?.length) design.ejection.springs[0].spec = spec
+      }
+    }
+  }
   design.summary = designSummary(design)
   const list = (items) => Array.isArray(items) ? items.filter(Boolean) : []
   const byId = new Map()

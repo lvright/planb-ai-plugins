@@ -174,11 +174,14 @@ export const STYLE = `/* 根容器 */
 .fmold-slider{width:96px;height:16px;accent-color:var(--accent);cursor:pointer;flex:0 1 auto;min-width:64px}
 .fmold-field-value{min-width:34px;font-family:var(--font-mono);font-size: 12px;color:var(--ink-3);font-variant-numeric:tabular-nums;text-align:right}
 .fmold-toolbar-spacer{flex:1 1 8px;min-width:2px}
+.fmold-opening-warning{flex:0 0 auto;max-height:5.5em;overflow:auto;overflow-wrap:anywhere;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--warning-soft);color:var(--ink-2);font-size:12px;line-height:1.5}
+.fmold-opening-warning strong{margin-right:8px;font-weight:600;color:var(--warning-strong)}
 .fmold-viewer-host{position:relative;flex:1;min-height:0;overflow:hidden}
 .fmold-canvas{display:block;width:100%;height:100%}
 .fmold-canvas-overlay{position:absolute;left:10px;top:10px;display:flex;align-items:center;flex-wrap:wrap;gap:5px;pointer-events:none;z-index:1;max-width:calc(100% - 20px)}
 .fmold-canvas-chip{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius: 8px;border:1px solid color-mix(in srgb,var(--line) 86%,transparent);background:color-mix(in srgb,var(--fmold-panel) 88%,transparent);color:var(--ink-2);font-size: 12px;font-weight:500;white-space:nowrap;box-shadow:var(--shadow-sm)}
 .fmold-canvas-chip.is-accent{color:var(--accent-strong);border-color:color-mix(in srgb,var(--accent) 26%,transparent)}
+.fmold-canvas-chip[title]{pointer-events:auto;cursor:help}
 .fmold-canvas-chip.is-warn{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 30%,transparent);background:var(--amber-soft)}
 .fmold-canvas-hint{position:absolute;right:10px;bottom:8px;color:var(--ink-4);font-size: 12px;pointer-events:none;z-index:1;text-shadow:0 1px 0 var(--surface)}
 .fmold-canvas-fallback{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:24px;text-align:center;background:var(--surface-muted);z-index:2}

@@ -191,6 +191,7 @@ async function buildSchematic3dAssembly(env) {
   const request = {
     name,
     detail: 'schematic',
+    explicitSchematic: true,
     design: options.design,
     productStepPath: analysis.productStepPath || options.productStepPath || null,
     productMeshPath: analysis.productMeshPath || options.productMeshPath || null,
@@ -410,8 +411,10 @@ async function buildMachining3dAssembly(options) {
       warnings,
     }
   }
-  if (requiresSolid(analysis) && (report?.cavityVerification?.status !== 'verified' || !files.machiningPlan ||
-      !files.parts.length || (request.verifyTransfer && !report?.transfer?.cavities?.length))) {
+  if (requiresSolid(analysis) && (!report?.stepVerification?.valid || report.cavityVerification?.status !== 'verified' ||
+      !files.machiningPlan || !files.parts.length || files.parts.length !== report.partsCount ||
+      (request.verifyTransfer && (report.transfer?.cavities?.length !== report.cavityVerification.cavities ||
+        !parts.some(part => part.id === 'insert-core') || !parts.some(part => part.id === 'insert-cavity'))))) {
     return { ok: false, error: '产品实体、逐件模型或成型面校核不完整，请检查输入实体与分型。', warnings }
   }
   if (!report) warnings.push('装配报告缺失，加工级三维结果只含文件与预览网格')

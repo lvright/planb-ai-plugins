@@ -52,6 +52,8 @@ function fallbackParts(scene) {
 }
 
 const CAMERA_DIRECTION = new THREE.Vector3(1, -1.18, 0.86).normalize()
+const CAMERA_FOV = 34
+const HALF_ANGLE = CAMERA_FOV * Math.PI / 360
 // 网格线颜色只作 CSS token 读取失败时的兜底，不参与品牌色定义。
 const FALLBACK_PALETTE = { dark: false, grid: '#d2dae6' }
 
@@ -153,7 +155,7 @@ export class MoldViewer3D {
 
   buildScene() {
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(34, 1, 0.5, 100000)
+    this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.5, 100000)
     this.camera.up.set(0, 0, 1)
     this.hemisphere = new THREE.HemisphereLight(0xffffff, this.palette.dark ? 0x2a323c : 0xdfe6ef, this.palette.dark ? 1.35 : 1.7)
     this.scene.add(this.hemisphere)
@@ -200,6 +202,8 @@ export class MoldViewer3D {
       const height = Math.max(1, this.container.clientHeight)
       this.renderer.setSize(width, height, false)
       this.camera.aspect = width / height
+      // 让短边保持相同视场，切换窄预览时保留当前观察角度与缩放。
+      this.camera.fov = Math.atan(Math.tan(HALF_ANGLE) / Math.min(1, this.camera.aspect)) * 360 / Math.PI
       this.camera.updateProjectionMatrix()
       this.invalidate()
     }
@@ -231,27 +235,14 @@ export class MoldViewer3D {
     })
   }
 
-  /** 相机自动适配：按零件包围盒半径与视场角算距离，远景按包围盒放大。 */
+  /** 模架通常以分型面为零点，取景中心和剖切面需沿用零件的实际坐标。 */
   fitCamera() {
-    let bounds = boundsFromParts(this.parts.filter((entry) => entry.part.visible !== false && !entry.part.shotOnly).map((entry) => entry.part)) || {
+    const bounds = boundsFromParts(this.parts.filter((entry) => entry.part.visible !== false && !entry.part.shotOnly).map((entry) => entry.part)) || {
       min: { x: 0, y: 0, z: 0 },
       max: { x: 100, y: 100, z: 100 },
       center: { x: 0, y: 0, z: 0 },
       size: { x: 100, y: 100, z: 100 },
       radius: 86,
-    }
-    const moldBase = (this.sceneData && this.sceneData.design && this.sceneData.design.moldBase) || null
-    const moldBaseMax = moldBase ? Math.max(Number(moldBase.wMm) || 0, Number(moldBase.lMm) || 0, Number(moldBase.heightMm) || 0) : 0
-    // 装配场景里可能有远距离浇注/水路辅助件；模架尺寸存在时以模架为准取景，避免整模缩成一个点。
-    if (moldBaseMax > 0 && bounds.radius > moldBaseMax * 0.75) {
-      const height = Number(moldBase.heightMm) || moldBaseMax * 0.5
-      bounds = {
-        min: { x: -moldBaseMax / 2, y: -moldBaseMax / 2, z: 0 },
-        max: { x: moldBaseMax / 2, y: moldBaseMax / 2, z: height },
-        center: { x: 0, y: 0, z: height / 2 },
-        size: { x: moldBaseMax, y: moldBaseMax, z: height },
-        radius: Math.max(1, Math.hypot(moldBaseMax, moldBaseMax, height) / 2),
-      }
     }
     this.bounds = bounds
     const center = new THREE.Vector3(bounds.center.x, bounds.center.y, bounds.center.z)
@@ -263,13 +254,15 @@ export class MoldViewer3D {
     this.controls.target.copy(center)
     this.controls.minDistance = Math.max(0.5, radius * 0.08)
     this.controls.maxDistance = Math.max(radius * 2, radius * 18)
-    const distance = (radius * 0.85) / Math.sin((this.camera.fov * Math.PI) / 360)
+    const distance = (radius * 1.06) / Math.sin(HALF_ANGLE)
     this.camera.position.copy(center).add(CAMERA_DIRECTION.clone().multiplyScalar(distance))
     this.camera.lookAt(center)
     this.controls.update()
     this.initialView = {
       position: this.camera.position.clone(),
       target: center.clone(),
+      minDistance: this.controls.minDistance,
+      maxDistance: this.controls.maxDistance,
     }
     this.buildGround(bounds)
     this.lightScene(bounds)
@@ -424,8 +417,10 @@ export class MoldViewer3D {
     this.renderer.localClippingEnabled = Boolean(plane)
     for (const entry of this.parts) {
       entry.material.clippingPlanes = plane ? [plane] : []
+      entry.edgeMaterial.clippingPlanes = entry.material.clippingPlanes
       entry.material.clipShadows = Boolean(plane)
       entry.material.needsUpdate = true
+      entry.edgeMaterial.needsUpdate = true
     }
     this.invalidate()
   }
@@ -517,7 +512,7 @@ export class MoldViewer3D {
     const center = new THREE.Vector3(productBounds.center.x, productBounds.center.y, productBounds.center.z)
     const radius = Math.max(10, productBounds.radius)
     this.controls.target.copy(center)
-    this.camera.position.copy(center).add(new THREE.Vector3(0.75, -0.95, 0.95).normalize().multiplyScalar(radius * 3.2))
+    this.camera.position.copy(center).add(new THREE.Vector3(0.75, -0.95, 0.95).normalize().multiplyScalar(radius * 1.06 / Math.sin(HALF_ANGLE)))
     this.camera.lookAt(center)
     this.controls.update()
     this.invalidate()
@@ -556,7 +551,7 @@ export class MoldViewer3D {
     this.controls.target.copy(center)
     this.controls.minDistance = Math.max(0.5, radius * 0.05)
     this.controls.maxDistance = Math.max(radius * 2, radius * 18)
-    this.camera.position.copy(center).add(CAMERA_DIRECTION.clone().multiplyScalar((radius * 2.2) / Math.sin((this.camera.fov * Math.PI) / 360)))
+    this.camera.position.copy(center).add(CAMERA_DIRECTION.clone().multiplyScalar(radius * 1.06 / Math.sin(HALF_ANGLE)))
     this.camera.lookAt(center)
     this.controls.update()
     this.invalidate()
@@ -575,13 +570,13 @@ export class MoldViewer3D {
     if (!this.controls) this.createControls()
     this.controls.target.copy(center)
     // 局部聚焦不动 near/far 与缩放范围，沿用整副模具适配的相机参数。
-    const distance = (radius * 2.6) / Math.sin((this.camera.fov * Math.PI) / 360)
+    const distance = radius * 2.6 / Math.sin(HALF_ANGLE)
     this.camera.position.copy(center).add(CAMERA_DIRECTION.clone().multiplyScalar(distance))
     this.camera.lookAt(center)
     this.controls.update()
     for (const entry of this.parts) {
       const hit = entry.part.category === category
-      entry.material.emissive.copy(hit ? entry.material.color : THREE.Color.BLACK)
+      entry.material.emissive.set(hit ? entry.material.color : 0x000000)
       entry.material.emissiveIntensity = hit ? 0.3 : 0
     }
     this.invalidate()
@@ -600,6 +595,8 @@ export class MoldViewer3D {
     }
     this.camera.position.copy(this.initialView.position)
     this.controls.target.copy(this.initialView.target)
+    this.controls.minDistance = this.initialView.minDistance
+    this.controls.maxDistance = this.initialView.maxDistance
     this.controls.update()
     this.invalidate()
   }
@@ -680,7 +677,8 @@ function IsoGlyph() {
 export function Viewer3D({ scene, docPath = '' }) {
   const hostRef = useRef(null)
   const viewerRef = useRef(null)
-  const parts = useMemo(() => sortParts(Array.isArray(scene && scene.parts) ? scene.parts : []), [scene])
+  const preparedScene = useMemo(() => decorateInlineShot(scene), [scene])
+  const parts = useMemo(() => sortParts(Array.isArray(preparedScene && preparedScene.parts) ? preparedScene.parts : []), [preparedScene])
   const renderable = useMemo(() => parts.filter((part) => part.positions && part.indices), [parts])
   const [failure, setFailure] = useState('')
   const [ready, setReady] = useState(false)
@@ -694,7 +692,7 @@ export function Viewer3D({ scene, docPath = '' }) {
   const [section, setSection] = useState('none')
   const [cavityMode, setCavityMode] = useState(false)
   const [shotMode, setShotMode] = useState(false)
-  const shotModel = (scene && scene.shotModel) || null
+  const shotModel = (preparedScene && preparedScene.shotModel) || null
   const viewParts = useMemo(() => {
     if (shotMode && shotModel) return parts.filter((part) => shotModel.partIds.includes(part.id))
     return parts.filter((part) => !part.shotOnly)
@@ -712,7 +710,7 @@ export function Viewer3D({ scene, docPath = '' }) {
     setSection('none')
     setCavityMode(false)
     setShotMode(false)
-  }, [scene, parts])
+  }, [preparedScene, parts])
 
   useEffect(() => {
     if (!shotModel || !viewerRef.current || !ready) return
@@ -724,6 +722,7 @@ export function Viewer3D({ scene, docPath = '' }) {
       setSection('none')
       setCavityMode(false)
       setOpeningMm(0)
+      setExplode(0)
       viewerRef.current.setVisibleMap(map)
       viewerRef.current.setExplode(0)
       viewerRef.current.focusParts(shotModel.partIds)
@@ -744,7 +743,7 @@ export function Viewer3D({ scene, docPath = '' }) {
     setFailure('')
     setReady(false)
     try {
-      viewer = new MoldViewer3D(host, scene)
+      viewer = new MoldViewer3D(host, preparedScene)
       viewerRef.current = viewer
       setReady(true)
     } catch (error) {
@@ -758,7 +757,7 @@ export function Viewer3D({ scene, docPath = '' }) {
     }
     // renderable.length 作为网格数量变化的触发条件，scene 引用变化时整体重建。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene, renderable.length])
+  }, [preparedScene, renderable.length])
 
   useEffect(() => {
     if (viewerRef.current) viewerRef.current.setVisibleMap(visibleMap)
@@ -812,18 +811,19 @@ export function Viewer3D({ scene, docPath = '' }) {
     if (viewerRef.current) {
       viewerRef.current.stopAllModes()
       viewerRef.current.clearCategoryFocus()
+      viewerRef.current.resetView()
     }
   }, [parts])
-  const design = (scene && scene.design) || {}
+  const design = (preparedScene && preparedScene.design) || {}
   const moldBase = design.moldBase || {}
   const cavity = design.cavity || {}
-  const stats = (scene && scene.stats) || {}
+  const stats = (preparedScene && preparedScene.stats) || {}
   const meshErrors = Math.max(0, Number(stats.meshErrors) || 0)
-  const manufacturing = (scene && scene.manufacturing) || {}
+  const manufacturing = (preparedScene && preparedScene.manufacturing) || {}
   const opening = manufacturing.opening || null
-  const openingMotion = useMemo(() => buildOpeningMotion(scene, opening), [scene, opening])
-  const detailCheck = manufacturing.detailCheck || (scene && scene.detailCheck) || null
-  const detailFeatures = manufacturing.detailFeatureSummary || (scene && scene.detailFeatureSummary) || null
+  const openingMotion = useMemo(() => buildOpeningMotion(preparedScene, opening), [preparedScene, opening])
+  const detailCheck = manufacturing.detailCheck || (preparedScene && preparedScene.detailCheck) || null
+  const detailFeatures = manufacturing.detailFeatureSummary || (preparedScene && preparedScene.detailFeatureSummary) || null
   const detailSummary = detailCheck && detailCheck.summary ? detailCheck.summary : null
   const validation = manufacturing.validation || null
   const alignment = manufacturing.alignment || null
@@ -891,6 +891,12 @@ export function Viewer3D({ scene, docPath = '' }) {
             {viewParts.filter((part) => part.positions && part.indices).length} / {viewParts.length} 个零件 · 单位 mm
           </span>
         </div>
+        {!openingMotion.available && openingMotion.reason ? (
+          <div className="fmold-opening-warning" role="status">
+            <strong>开模行程不可用</strong>
+            {openingMotion.reason}
+          </div>
+        ) : null}
         <div className="fmold-viewer-host" ref={hostRef}>
           <div className="fmold-canvas-overlay">
             {moldBaseSize ? (
@@ -910,9 +916,6 @@ export function Viewer3D({ scene, docPath = '' }) {
             <span className="fmold-canvas-chip is-warn" title="开模过程存在待复核项，拖动仅用于几何复核，不代表可安全开模">
               {openingMotion.trapped > 0 ? `发现 ${openingMotion.trapped} 处脱离受阻 · 仅供复核` : '开模机构须复核 · 仅供几何复核'}
             </span>
-          ) : null}
-          {!openingMotion.available && openingMotion.reason ? (
-            <span className="fmold-canvas-chip is-warn" title={openingMotion.reason}>开模行程不可用</span>
           ) : null}
             {validation || alignment ? (
               <span className={'fmold-canvas-chip ' + (validationWarn > 0 ? 'is-warn' : 'is-accent')}
@@ -1138,6 +1141,58 @@ function buildTaperedSprue(rings, cx, cy, segments = 24) {
   return { positions, indices }
 }
 
+function partBounds(part) {
+  const positions = part && part.positions
+  if (!positions || positions.length < 3) return null
+  const min = [Infinity, Infinity, Infinity]
+  const max = [-Infinity, -Infinity, -Infinity]
+  for (let index = 0; index + 2 < positions.length; index += 3) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      const value = Number(positions[index + axis])
+      if (!Number.isFinite(value)) continue
+      min[axis] = Math.min(min[axis], value)
+      max[axis] = Math.max(max[axis], value)
+    }
+  }
+  return min.every(Number.isFinite) && max.every(Number.isFinite)
+    ? { min, max, center: min.map((value, axis) => (value + max[axis]) / 2) }
+    : null
+}
+
+/** 给内嵌 .mold 网格复用与 STEP 预览一致的成型件筛选。 */
+function decorateInlineShot(scene) {
+  if (!scene || scene.shotModel || !Array.isArray(scene.parts)) return scene
+  const parts = scene.parts.slice()
+  const productIndex = parts.findIndex((part) => part && (part.category === 'product' || part.role === 'product') && part.positions)
+  if (productIndex < 0) return scene
+  const rings = Array.isArray(scene.manufacturing?.opening?.rings) ? scene.manufacturing.opening.rings : null
+  const ids = [parts[productIndex].id]
+  if (rings && rings.length >= 2) {
+    const spruePart = parts.find((part) => part && (part.category === 'sprue' || /浇口套|sprue[-_ ]?bushing/i.test(String(part.name || ''))) && part.positions)
+    const box = partBounds(spruePart)
+    const origin = box ? box.center : [0, 0, 0]
+    const geometry = buildTaperedSprue(rings, origin[0], origin[1])
+    if (geometry.positions.length >= 9 && geometry.indices.length >= 3) {
+      const id = 'shot-sprue'
+      parts.push({
+        id,
+        name: '直浇口锥形凝料',
+        category: 'sprue',
+        role: 'sprue',
+        color: STEP_COMPONENT_COLORS.sprue,
+        visible: false,
+        opacity: 1,
+        shotOnly: true,
+        explode: { xMm: 0, yMm: 0, zMm: 0 },
+        positions: new Float32Array(geometry.positions),
+        indices: new Uint32Array(geometry.indices),
+      })
+      ids.push(id)
+    }
+  }
+  return { ...scene, parts, shotModel: { partIds: ids, label: ids.length > 1 ? '成型件（直浇口凝料）' : '成型件（仅制品）' } }
+}
+
 function buildStepScene(scene, result, mode = 'injection') {
   const source = Array.isArray(result && result.meshes) ? result.meshes : []
   if (source.length === 0) return null
@@ -1186,7 +1241,7 @@ function buildStepScene(scene, result, mode = 'injection') {
       motionGroup = 'moving'
     }
     return {
-      id: 'step-part-' + (index + 1),
+      id: mesh.id || ('step-part-' + (index + 1)),
       name: mesh.name || ('三维零件 ' + (index + 1)),
       category,
       color: stepColor(mesh.name, category, index),
@@ -1224,8 +1279,6 @@ function buildStepScene(scene, result, mode = 'injection') {
     }
     if (productIndex >= 0) {
       const box = boxes[productIndex]
-      const cx = box.center[0]
-      const cy = box.center[1]
       const addShot = (id, name, geometry, color) => {
         const shotPart = {
           id, name, category: 'sprue', color, visible: false, opacity: 1, shotOnly: true,
@@ -1240,7 +1293,10 @@ function buildStepScene(scene, result, mode = 'injection') {
       const rings = Array.isArray(opening && opening.rings) ? opening.rings : null
       const ids = [parts[productIndex].id]
       if (rings && rings.length >= 2) {
-        const sprue = buildTaperedSprue(rings, cx, cy)
+        // 直浇口轴线以真实浇口套实体中心为基准，不能拿偏置腔位的产品包围盒中心代替。
+        const sprueIndex = source.findIndex((mesh) => /浇口套|sprue[-_ ]?bushing/i.test(String(mesh.name || '')))
+        const origin = sprueIndex >= 0 ? boxes[sprueIndex].center : [0, 0, 0]
+        const sprue = buildTaperedSprue(rings, origin[0], origin[1])
         if (sprue.positions.length >= 9 && sprue.indices.length >= 3) {
           ids.push(addShot('shot-sprue', '直浇口锥形凝料', sprue, STEP_COMPONENT_COLORS.sprue))
         }

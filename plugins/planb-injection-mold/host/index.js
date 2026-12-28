@@ -35,7 +35,7 @@ import { MOLD_TOOL_DEFINITIONS, REFERENCE } from './tool-definitions.js'
 const DEFAULT_SUBDIR = 'mold'
 const SCENE_SCHEMA = 'planb-mold/scene/v1'
 const REPORT_SCHEMA = 'planb-mold/report/v1'
-const PLUGIN_VERSION = '2.6.0'
+const PLUGIN_VERSION = '2.6.1'
 const DEFAULT_TIMEOUT_SECONDS = 240
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '模具方案.mold'
@@ -465,6 +465,7 @@ function interferenceLine(summary) {
 function sideCoreWarning(assembly, validation) {
   const engagement = validation?.checks?.find((item) => item.id === 'slider-engagement')
   if (engagement && engagement.status !== 'pass') return engagement.detail
+  if (assembly?.machining?.mechanism?.motion?.some(item => item.releaseCheck?.note)) return ''
   const pending = assembly?.sideCoreReview
   return pending?.length ? pending.join('、') + ' 侧型芯行程或轴线待复核，禁止按当前方案开模' : ''
 }
@@ -472,7 +473,9 @@ function sideCoreWarning(assembly, validation) {
 function markingSummary(assembly) {
   const marking = assembly?.marking
   if (!marking) return []
-  return ['· 侧面刻字「' + marking.text + '」共 ' + marking.marks.length + ' 处，保留原面 ' + marking.skipped.length + ' 件。位置详见方案说明书。']
+  const mark = marking.marks?.[0]
+  if (!mark) return ['· 无合适的外露侧面，整套模具未刻字。']
+  return ['· 仅在' + mark.name + '外侧刻一处「' + mark.text + '」，字高 ' + mark.heightMm + ' mm，深 ' + mark.depthMm + ' mm。']
 }
 
 function geometryReview(assembly, mechanismValidation, design, validation) {
@@ -793,6 +796,9 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
       const analysisPath = resolveWorkspacePath(workspace, args.analysis, '分析结果')
       if (!fs.existsSync(analysisPath)) throw new Error('找不到分析结果：' + toRel(workspace, analysisPath))
       analysis = analysisWithAbsolutePaths(readJsonFile(analysisPath, '分析结果'), workspace, nodePath.dirname(analysisPath))
+      if (['step', 'stp', 'iges', 'igs'].includes(analysis.source?.format) && !analysis.product?.geometry?.sourceFaceCount) {
+        throw new Error('旧版分析缺少原始成型面与开口记录，请用产品实体重新分析，不能沿用旧分型。')
+      }
       folder = nodePath.dirname(nodePath.dirname(analysisPath))
       if (nodePath.basename(folder) === 'input') folder = nodePath.dirname(folder)
       const folderName = nodePath.basename(folder)
@@ -923,11 +929,12 @@ async function generateScheme(args, runCtx, settings, logger, pluginDir) {
     const partsDir = nodePath.join(threeDir, 'parts')
 
     // 实体输入不能因分型失败而悄悄改用示意装配，否则内部结构和加工图会同时失真。
+    checkPartingMode(detailRequested, analysis)
     const requireSolid = detailRequested === 'machining' && requiresSolid(analysis)
     if (requireSolid && options.build3d === false && options.build2d !== false) {
       throw new Error('实体加工图需要逐件模型，请开启三维装配生成后重试。')
     }
-    const meshFallback = buildPreviewMeshes({ analysis, design })
+    const meshFallback = requireSolid && options.build3d !== false ? null : buildPreviewMeshes({ analysis, design })
     for (const warning of (meshFallback && meshFallback.warnings) || []) pushWarning(warnings, warning)
     let parts = Array.isArray(meshFallback && meshFallback.parts) ? meshFallback.parts : []
     let threeFiles = {}
@@ -1335,7 +1342,48 @@ function refreshSchemeReport(folder, report) {
   return result
 }
 
-async function build3dTool(args, runCtx, settings, logger) {
+function checkPartingMode(detail, analysis) {
+  if (detail === 'schematic' && analysis?.product?.openShell?.method === 'profiled') {
+    throw new Error('多层壳的筋柱、扣位和侧孔必须用原始成型面分型，请选择加工级重新生成。')
+  }
+}
+
+function rebuildDetail(args, report) {
+  const original = report.requestedDetail || report.options?.detail
+  if (args.detail === 'schematic' && report.detail === 'schematic' && original === 'machining' && requiresSolid(report.analysis)) {
+    throw new Error('旧版实体分型失败并退回示意，原记录不可靠。请按加工级从留存的产品实体重新生成。')
+  }
+  return effectiveDetail({ detail: args.detail || original || report.detail }, {})
+}
+
+function needsNewParting(report, requested) {
+  if (requested !== 'machining' || !requiresSolid(report.analysis)) return false
+  if (report.detail === 'schematic' && (report.requestedDetail || report.options?.detail) === 'machining') return true
+  const { product, source } = report.analysis
+  return ['step', 'stp', 'iges', 'igs'].includes(source?.format) && !product?.geometry?.sourceFaceCount
+}
+
+// 旧版可能把实体分型退回示意并丢失开口方向，复用原排位会再次错向。原方案保留供对照。
+async function replanSolid(report, folder, name, runCtx, settings, logger, pluginDir) {
+  const workspace = resolveWorkspace(runCtx)
+  const root = fs.realpathSync(workspace)
+  const input = resolveStoredPath(workspace, folder, report.analysis.productStepPath)
+  if (!input || !isInside(root, fs.realpathSync(input)) || !fs.statSync(input).isFile()) {
+    throw new Error('旧方案缺少可复核的产品实体，请从原始产品模型重新生成。旧装配和图纸已保留。')
+  }
+  const base = name.slice(0, MAX_NAME_LENGTH - 12) + '-实体复核'
+  const parent = nodePath.join(workspace, outputSubdir(settings))
+  let revision = base
+  for (let n = 2; fs.existsSync(nodePath.join(parent, revision)); n++) revision = base + '-' + n
+  const result = await generateScheme({
+    path: input, name: revision, options: report.options, material: report.options?.material,
+    detail: 'machining', build3d: true, build2d: true, machineLimits: report.design?.machineLimits,
+  }, runCtx, settings, logger, pluginDir)
+  if (result.ok) result.output = '旧方案分型记录不完整，已从留存产品实体重新分析并另存为「' + revision + '」，原方案保留。\n' + result.output
+  return result
+}
+
+async function build3dTool(args, runCtx, settings, logger, pluginDir) {
   const started = nowMs()
   try {
     requireWrite(runCtx)
@@ -1345,9 +1393,11 @@ async function build3dTool(args, runCtx, settings, logger) {
     if (!python.command) throw new Error('三维装配需要可用的三维几何计算环境，请在插件设置中检查计算环境配置。')
     const warnings = []
     const analysis = analysisWithAbsolutePaths(report.analysis, workspace, folder)
-    const requested = args.detail === 'machining' || args.detail === 'schematic'
-      ? args.detail
-      : (report.detail === 'schematic' ? 'schematic' : 'machining')
+    const requested = rebuildDetail(args, report)
+    checkPartingMode(requested, analysis)
+    if (needsNewParting(report, requested)) {
+      return await replanSolid(report, folder, name, runCtx, settings, logger, pluginDir)
+    }
     const threeDir = nodePath.join(folder, '3d')
     let three = null
     let detailEffective = 'schematic'
@@ -1387,6 +1437,7 @@ async function build3dTool(args, runCtx, settings, logger) {
     if (!three || three.ok !== true) throw new Error((three && three.error) || '三维装配导出失败')
     report.detail = detailEffective
     report.requestedDetail = requested
+    report.version = PLUGIN_VERSION
     if (detailEffective === 'machining') {
       const previous = report.manufacturing && typeof report.manufacturing === 'object' ? report.manufacturing : {}
       report.manufacturing = {
@@ -1519,7 +1570,7 @@ async function build3dTool(args, runCtx, settings, logger) {
   }
 }
 
-async function drawings2dTool(args, runCtx, settings, logger) {
+async function drawings2dTool(args, runCtx, settings, logger, pluginDir) {
   const started = nowMs()
   try {
     requireWrite(runCtx)
@@ -1528,9 +1579,11 @@ async function drawings2dTool(args, runCtx, settings, logger) {
     const warnings = []
     const analysis = analysisWithAbsolutePaths(report.analysis, workspace, folder)
     const python = resolvePython(settings, logger)
-    const requested = args.detail === 'machining' || args.detail === 'schematic'
-      ? args.detail
-      : (report.detail === 'schematic' ? 'schematic' : 'machining')
+    const requested = rebuildDetail(args, report)
+    checkPartingMode(requested, analysis)
+    if (needsNewParting(report, requested)) {
+      return await replanSolid(report, folder, name, runCtx, settings, logger, pluginDir)
+    }
     const manufacturing = report.manufacturing && typeof report.manufacturing === 'object' ? report.manufacturing : {}
     const machiningPlanPath = manufacturing.machiningPlan ? resolveStoredPath(workspace, folder, manufacturing.machiningPlan) : null
     const partsDir = nodePath.join(folder, '3d', 'parts')
@@ -2071,8 +2124,8 @@ export function apply(ctx, config) {
   register(MOLD_TOOL_DEFINITIONS.analyze, (args, runCtx) => analyzeProduct(args, runCtx, settings, logger, pluginDir))
   register(MOLD_TOOL_DEFINITIONS.standardParts, (args) => standardPartsTool(args, logger))
   register(MOLD_TOOL_DEFINITIONS.scheme, (args, runCtx) => generateScheme(args, runCtx, settings, logger, pluginDir))
-  register(MOLD_TOOL_DEFINITIONS.build3d, (args, runCtx) => build3dTool(args, runCtx, settings, logger))
-  register(MOLD_TOOL_DEFINITIONS.drawings2d, (args, runCtx) => drawings2dTool(args, runCtx, settings, logger))
+  register(MOLD_TOOL_DEFINITIONS.build3d, (args, runCtx) => build3dTool(args, runCtx, settings, logger, pluginDir))
+  register(MOLD_TOOL_DEFINITIONS.drawings2d, (args, runCtx) => drawings2dTool(args, runCtx, settings, logger, pluginDir))
   register(MOLD_TOOL_DEFINITIONS.quote, (args, runCtx) => quoteTool(args, runCtx, logger))
   register(MOLD_TOOL_DEFINITIONS.cae, (args, runCtx) => caeTool(args, runCtx, settings, logger, pluginDir))
   register(MOLD_TOOL_DEFINITIONS.reference, (args) => referenceTool(args, logger))

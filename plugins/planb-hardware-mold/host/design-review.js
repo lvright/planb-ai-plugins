@@ -1,3 +1,4 @@
+import referencePractices from "../data/reference-practices.json" with { type: "json" }
 const practices = [
   ['模架及导向', 'GB/T 2851、2861.1、2861.3 与 GB/T 1800.2', '区分滑动和压入段，核对最小工作间隙、压入长度、导入先后、止转和防反装。'],
   ['冲裁刃口', '批准展开图与材料剪切数据', '落料以凹模定尺寸，冲孔以凸模定尺寸。按单边间隙偏置，另核磨损方向、最窄冲头、刃口直壁及漏料斜度。', 'cut'],
@@ -10,10 +11,30 @@ const practices = [
   ['图纸签审', 'GB/T 4458.4、1804、1182', '单独标注刃口、导向孔及定位基准，按批准图分配平行度、垂直度与位置度，普通公差不替代配合极限。'],
 ]
 
+const referenceRows = Array.isArray(referencePractices.items)
+  ? referencePractices.items.map((item) => [
+    String(item.label || item.id || '参考实践'),
+    String(item.reference || '批准图样与供应商数据'),
+    String(item.check || ''),
+    Array.isArray(item.tags) ? item.tags : [],
+  ])
+  : []
+const allPractices = [...practices, ...referenceRows]
+
 export function practiceRows(design) {
   const draw = design.dieType?.id === 'draw-die' || design.structureType === 'forming'
-  const enabled = { draw, cut: !draw, progressive: design.dieType?.id === 'progressive', bend: design.part?.bendCount > 0 }
-  return practices.filter(([, , , tag]) => !tag || enabled[tag])
+  const enabled = {
+    draw,
+    cut: !draw,
+    progressive: design.dieType?.id === 'progressive',
+    bend: design.part?.bendCount > 0,
+    forming: draw,
+  }
+  return allPractices.filter(([, , , tags]) => {
+    if (!tags || (Array.isArray(tags) && tags.length === 0)) return true
+    const values = Array.isArray(tags) ? tags : [tags]
+    return values.some((tag) => enabled[tag])
+  })
 }
 // 机台参数只接受现场净值，目录值与客户设备不能拼成一台机器。
 export const machineLimitsSchema = {
@@ -96,8 +117,9 @@ export function equipmentChecks(design, assembly) {
 
 export const reviewGuide = [
   '## 设计复核要点',
+  '参考实践数据说明：' + String(referencePractices.sourceNote || '仅作工程复核清单，不替代批准图样、标准全文和试模验证。'),
   '按合同指定的标准版本、批准图样及供应商数据复核。以下为适用性提示，不能作为标准全文或审签证明。',
-  ...practices.map(([label, source, action]) => '- ' + label + '（' + source + '）' + action),
+  ...allPractices.map(([label, source, action]) => '- ' + label + '（' + source + '）' + action),
   '机台数据可用 machineLimits 填入同一台设备的净值，未知项留空。机台越限、行程不足、装配干涉或回读异常时须列明具体问题，不得建议直接开模。',
-  '每块可安全刻字的自制模板选一处外露侧面刻「iUniva模具设计」，深 0.15 mm。核对装配中的刻字清单与避让记录。示意模型和简化预览不能作为加工依据。',
+  '整套模具仅选一块自制模板，在安全外露侧面刻一处「iUniva模具设计」，字高 4 mm、深 0.15 mm。无合适位置时不刻字并说明原因。示意模型和简化预览不能作为加工依据。',
 ].join('\n')

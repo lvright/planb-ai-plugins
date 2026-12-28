@@ -32,7 +32,7 @@ import { businessText, businessError, thicknessSourceLabel, flatPatternModeLabel
 
 const DEFAULT_SUBDIR = 'hardware-mold'
 const REPORT_SCHEMA = 'planb-hardware-mold/report/v1'
-const PLUGIN_VERSION = '0.3.0'
+const PLUGIN_VERSION = '0.3.1'
 const DEFAULT_TIMEOUT_SECONDS = 600
 const MAX_NAME_LENGTH = 64
 const SCENE_FILE_NAME = '五金模具方案.hmold'
@@ -408,7 +408,9 @@ function interferenceLine(summary) {
 function markingSummary(assembly) {
   const marking = assembly?.marking
   if (!marking) return []
-  return ['· 侧面刻字「' + marking.text + '」共 ' + marking.marks.length + ' 处，保留原面 ' + marking.skipped.length + ' 件。位置详见方案说明书。']
+  const mark = marking.marks?.[0]
+  if (!mark) return ['· 无合适的外露侧面，整套模具未刻字。']
+  return ['· 仅在' + mark.name + '外侧刻一处「' + mark.text + '」，字高 ' + mark.heightMm + ' mm，深 ' + mark.depthMm + ' mm。']
 }
 
 function geometryReview(assembly, design) {

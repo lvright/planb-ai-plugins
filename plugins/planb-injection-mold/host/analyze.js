@@ -565,6 +565,7 @@ export async function analyzeInput(args, env) {
     workDir: inputDir,
     options: {
       material: materialRaw || null,
+      profiledParting: true,
       orientation: input.orientation === 'keep' ? 'keep' : 'auto',
       thicknessMm: thicknessRaw > 0 ? roundNumber(thicknessRaw, 3) : 0,
     },

@@ -1,12 +1,15 @@
 """
-只在自制板件可接近的外侧面刻字，保留刻前实体供简化投影使用
+整套模具只在一块自制模板的外露侧面刻字，保留刻前实体供简化投影使用
 """
 import json
 from functools import lru_cache
 from pathlib import Path
 
 TEXT = "iUniva模具设计"
+HEIGHT = 4.0
 DEPTH = 0.15
+PLATE_PRIORITY = ("plate-cavity-plate", "plate-cavityPlate", "plate-core-plate", "plate-corePlate",
+                 "plate-top-clamp", "plate-topClamp", "plate-bottom-clamp", "plate-bottomClamp")
 BORDER = 2.5
 BACKING = 2.0
 SIDES = (("-Y", 1, -1, 0), ("+Y", 1, 1, 180), ("-X", 0, -1, -90), ("+X", 0, 1, 90))
@@ -57,37 +60,43 @@ def exposed(boxes, key, axis, sign, center, half_width, half_height):
 
 def find_panel(cq, key, shape, boxes):
     lo, hi = boxes[key]
-    for height in (8.0, 6.0, 4.0):
-        width = height * lettering()["width"] / lettering()["height"]
-        half_width, half_height = width / 2 + BORDER, height / 2 + BORDER
-        if hi[2] - lo[2] < 2 * half_height:
+    height = HEIGHT
+    width = height * lettering()["width"] / lettering()["height"]
+    half_width, half_height = width / 2 + BORDER, height / 2 + BORDER
+    if hi[2] - lo[2] < 2 * half_height:
+        return None
+    for face, axis, sign, angle in SIDES:
+        along = 1 - axis
+        span = hi[along] - lo[along]
+        reach = span / 2 - half_width - 0.1
+        if reach < 0 or hi[axis] - lo[axis] <= DEPTH + BACKING:
             continue
-        for face, axis, sign, angle in SIDES:
-            along = 1 - axis
-            span = hi[along] - lo[along]
-            reach = span / 2 - half_width - 0.1
-            if reach < 0 or hi[axis] - lo[axis] <= DEPTH + BACKING:
+        center = [(a + b) / 2 for a, b in zip(lo, hi)]
+        center[axis] = hi[axis] if sign > 0 else lo[axis]
+        for position in (0, -0.5, 0.5, -1, 1):
+            center[along] = (lo[along] + hi[along]) / 2 + reach * position
+            if not exposed(boxes, key, axis, sign, center, half_width, half_height):
                 continue
-            center = [(a + b) / 2 for a, b in zip(lo, hi)]
-            center[axis] = hi[axis] if sign > 0 else lo[axis]
-            for position in (0, -0.5, 0.5, -1, 1):
-                center[along] = (lo[along] + hi[along]) / 2 + reach * position
-                if not exposed(boxes, key, axis, sign, center, half_width, half_height):
-                    continue
-                # 校验整个带留边的字框及其背后余厚，孔、流道、开槽或局部薄壁均会造成体积不足。
-                size = [2 * half_width, 2 * half_width, 2 * half_height]
-                size[axis] = DEPTH + BACKING
-                corner = [x - s / 2 for x, s in zip(center, size)]
-                corner[axis] = center[axis] - (size[axis] if sign > 0 else 0)
-                slab = cq.Solid.makeBox(*size, cq.Vector(*corner))
-                if abs(shape.intersect(slab).Volume() - slab.Volume()) < 0.0001:
-                    return face, center, angle, width, height
+            # 校验整个带留边的字框及其背后余厚，孔、流道、开槽或局部薄壁均会造成体积不足。
+            size = [2 * half_width, 2 * half_width, 2 * half_height]
+            size[axis] = DEPTH + BACKING
+            corner = [x - s / 2 for x, s in zip(center, size)]
+            corner[axis] = center[axis] - (size[axis] if sign > 0 else 0)
+            slab = cq.Solid.makeBox(*size, cq.Vector(*corner))
+            if abs(shape.intersect(slab).Volume() - slab.Volume()) < 0.0001:
+                return face, center, angle, width, height
     return None
 
 
 def mark_components(cq, components, warnings):
-    marks, skipped = [], []
+    # 既有刻字可能在候选顺序末尾，须先检查全套装配，避免重建时再切一处。
+    marks = [part["marking"] for part in components if part.get("marking")]
+    if len(marks) > 1:
+        raise ValueError("装配已有多处刻字，请从刻字前的模板重新生成。")
+    skipped = []
     result = {"text": TEXT, "depthMm": DEPTH, "marks": marks, "skipped": skipped}
+    if marks:
+        return result
     boxes = {}
     try:
         for part in components:
@@ -96,16 +105,13 @@ def mark_components(cq, components, warnings):
     except Exception:
         warnings.append("无法确认邻件边界，保留原装配，未刻字。")
         return result
-    for part in components:
+    candidates = [part for part in components if part["id"].startswith("plate-")]
+    priority = {key: rank for rank, key in enumerate(PLATE_PRIORITY)}
+    for part in sorted(candidates, key=lambda item: priority.get(item["id"], len(priority))):
         key = part["id"]
-        if not key.startswith("plate-"):
-            continue
         identity = {"id": key, "name": part.get("name", key)}
         if key not in boxes or part.get("standard") or part.get("dataQuality") == "vendor":
             skipped.append({**identity, "reason": "缺少自制板件实体"})
-            continue
-        if part.get("marking"):
-            marks.append(part["marking"])
             continue
         try:
             source = part["shape"]
@@ -126,10 +132,10 @@ def mark_components(cq, components, warnings):
                      "removedMm3": round(removed, 5)}
             part.update(shape=cut, projectionShape=source, marking=entry)
             marks.append(entry)
+            return result
         except Exception:
             skipped.append({**identity, "reason": "刻字几何未通过校验"})
-    if skipped:
-        warnings.append("以下板件已保留原面，请复核刻字位置：" + "、".join(row["name"] for row in skipped))
+    warnings.append("未找到可安全刻字的模板外侧面，整套模具保留原面。")
     return result
 
 

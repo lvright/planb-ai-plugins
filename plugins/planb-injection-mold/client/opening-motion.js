@@ -83,9 +83,10 @@ export function buildOpeningMotion(scene, opening) {
   const attachments = applyOpeningAttachments(parts, source)
   const travel = Number(source && source.travel)
   const validTravel = Number.isFinite(travel) && travel > 0
-  const warning = Boolean(source && (source.review || Number(source.trapped) > 0 || source.profiled))
+  const warning = Boolean(source && (source.review || Number(source.trapped) > 0 || source.profiled || source.sequenceReview))
   let reason = ''
   if (!source) reason = '该装配没有加工级开模行程，请重新生成加工级模具。'
+  else if (source.sequenceReview) reason = source.sequenceReview
   else if (!validTravel) reason = '开模行程数据无效，请重新生成加工级模具。'
   else if (!attachments.complete) reason = `逐件模型未完整匹配开模归属（${attachments.matched}/${attachments.total}），已停用运动复核。`
   return {

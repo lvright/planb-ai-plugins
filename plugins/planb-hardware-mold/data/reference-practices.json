@@ -1,0 +1,103 @@
+{
+  "schema": "planb-hardware-mold/reference-practices/v1",
+  "version": "1.0.0",
+  "sourceNote": "通用冲压模具工程复核清单，依据用户提供的实践摘要整理。未将未核验的视频内容作为事实或标准结论。",
+  "items": [
+    {
+      "id": "progressive-stations",
+      "label": "级进模多工位",
+      "reference": "批准排样图、工序卡、材料利用率与压力机送料节拍",
+      "check": "逐站确认冲裁、切边、预弯、成形、整形和分离顺序，工位间留出模具强度、废料落下与维修空间。单张产品图不能证明整条带料可连续生产。",
+      "tags": [
+        "progressive",
+        "forming"
+      ]
+    },
+    {
+      "id": "bend-side-cam",
+      "label": "折弯侧推与斜楔",
+      "reference": "折弯方向、斜楔角度、滑块行程和回程限位图",
+      "check": "侧推/斜楔需校核导入、工作行程、回程和防过载，确认成形后退件路径，不能把侧向机构用平面冲头替代。",
+      "tags": [
+        "bend",
+        "forming"
+      ]
+    },
+    {
+      "id": "pilot-carrier-feeder",
+      "label": "导正销、载体与送料",
+      "reference": "载体宽度、导正销直径、送料机精度与误送检测参数",
+      "check": "先导正再冲裁或成形，校核载体最小截面、导正销避空、送料步距和误送传感器位置，首站和末站都要有可测基准。",
+      "tags": [
+        "progressive",
+        "forming"
+      ]
+    },
+    {
+      "id": "stripper",
+      "label": "卸料板与压料",
+      "reference": "卸料板导向、螺钉限位和压料力曲线",
+      "check": "确认卸料板先压料、冲头进入量、卸料螺钉有效啮合、避空和回程，不能只按弹簧自由长度推断压料可靠。",
+      "tags": [
+        "progressive",
+        "bend",
+        "forming"
+      ]
+    },
+    {
+      "id": "spring-nitrogen",
+      "label": "弹簧与氮气缸",
+      "reference": "弹簧或氮气缸供应商载荷曲线、预压量、压并高度和寿命",
+      "check": "按工位受力分配预压和最大压缩量，校核偏载、并簧风险、温升、维护与失效后的安全状态。未知载荷曲线只能列为待核。",
+      "tags": [
+        "progressive",
+        "bend",
+        "forming"
+      ]
+    },
+    {
+      "id": "pressure-center",
+      "label": "压力中心与偏载",
+      "reference": "各工位刃口周长、成形力、压力机允许偏载和模架刚度",
+      "check": "分别计算各工位和合模阶段的压力中心，核对偏载力矩、滑块倾斜和导柱受力。一个总吨位数字不能替代压力中心校核。",
+      "tags": [
+        "progressive",
+        "bend",
+        "forming"
+      ]
+    },
+    {
+      "id": "sensor-safety",
+      "label": "传感器与安全回路",
+      "reference": "误送、料带到位、压力、行程和安全门回路图",
+      "check": "把误送检测、料带到位、压力异常和急停纳入停机条件，明确传感器触发位置、失效安全状态和维护旁路权限。模型不能证明电气安全回路已验收。",
+      "tags": [
+        "progressive",
+        "bend",
+        "forming"
+      ]
+    },
+    {
+      "id": "motion-phases",
+      "label": "分阶段运动校核",
+      "reference": "上止点、闭模、工作段、退料和顶出行程表",
+      "check": "2D 和 3D 同时列出各阶段位移、有效导向啮合、工作面间隙、卸料或顶件行程。离散位置抽查不能替代连续扫掠、挠曲和试模验证。",
+      "tags": [
+        "progressive",
+        "bend",
+        "forming"
+      ]
+    },
+    {
+      "id": "drawing-model-consistency",
+      "label": "二维与三维一致性",
+      "reference": "批准的零件图、装配图、孔表、BOM 与三维逐件模型",
+      "check": "按零件编号对齐轮廓、孔位、基准、运动组和材料，二维视图必须能追溯到三维实体，三维修改后原图纸应标记过期并重新出图。",
+      "tags": [
+        "progressive",
+        "bend",
+        "forming"
+      ]
+    }
+  ]
+}

@@ -54,10 +54,12 @@ export function extractOpening(plan, assemblyReport, manifest) {
   }))
   // 以实际导柱脱离行程和制品高度限定复核窗口，不推算注塑机开距。
   const travel = Math.max(plan.product?.heightMm || 0, ...sliders.map(item => item.samples.at(-1)?.[0] || 0))
+  const sequenceReview = (plan.sliders || []).map(slider => slider.motion?.releaseCheck?.note).filter(Boolean).join(' ')
   return {
     travel, sliders, trapped, profiled: Boolean(plan.profiled),
+    sequenceReview,
     review: !cavities.length || assemblyReport.degraded || sliders.some(row => row.review) ||
-      cavities.some(row => row.trapped || row.intrusion || row.unbacked || row.unresolved),
+      cavities.some(row => row.trapped || row.intrusion || row.unbacked || row.unresolved) || Boolean(sequenceReview),
     rings: sprueProfile(plan.gating),
     parts: manifest.parts.map(item => [item.id, item.name, attachment(item.id, plan), item.boundsMm]),
   }

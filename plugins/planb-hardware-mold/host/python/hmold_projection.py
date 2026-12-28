@@ -90,7 +90,7 @@ def draw_marking_table(sheet, marking, x, top, limit=16):
     columns = [{"title": title, "width": size, "align": "middle"} for title, size in
                (("零件", 34), ("外侧", 11), ("中心 X", 19), ("中心 Y", 19), ("中心 Z", 19),
                 ("宽", 14), ("高", 14), ("深", 14))]
-    heading = "侧面刻字「iUniva模具设计」  装配坐标 / mm  字形见零件实体"
+    heading = "侧面刻字位置  装配坐标 / mm  字形见零件实体"
     if len(rows) > limit:
         heading += f"（列出 {limit}/{len(rows)} 处）"
     sheet.draw_table(x, top, columns, rows[:limit], row_height=5.4, header_height=6.0,

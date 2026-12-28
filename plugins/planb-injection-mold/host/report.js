@@ -5,7 +5,7 @@
  * HTML 自包含（内联样式、无脚本、无外链），可直接在预览里打开或另存。
  */
 import { geometryRows } from './analyze.js'
-import { practiceRows, equipmentChecks, contactReview } from './design-review.js'
+import { practiceRows, equipmentChecks, contactReview, complexPracticeReview } from './design-review.js'
 
 const REPORT_TITLE = '注塑模具方案说明书'
 const DISCLAIMER = '本报告中的价格、工时、交期与选型均为参考估算，不构成报价或交期承诺；正式报价需工厂核价与排产确认。'
@@ -330,9 +330,12 @@ function moldBaseSection(data) {
       ['适用注塑机', integer(moldBase.machineMinT) + '–' + integer(moldBase.machineMaxT) + ' T']
     ])
   ]
-  const plates = arrayOf(moldBase.plates)
+  const plates = arrayOf(moldBase.finishedPlates || moldBase.plates)
   if (plates.length) {
     blocks.push({ type: 'h3', text: '模板清单' })
+    if (plates.some(row => row.nestedIn)) {
+      blocks.push({ type: 'note', text: '顶针推板与固定板嵌在开口式方铁内，闭模高度不重复计入这两块板。方铁承压、底板紧固、复位弹簧与导向须复核。' })
+    }
     blocks.push(table(['序号', '名称', '厚度', '宽 × 长', '材料', '作用'], plates.map((plate, index) => [
       String(index + 1),
       textOf(plate.name),
@@ -1039,7 +1042,9 @@ function designReviewSection(data) {
   }
   const marking = assembly?.marking || manufacturing.schematicMarking
   if (marking) {
-    blocks.push({ type: 'h3', text: '板件刻字「' + marking.text + '」' })
+    blocks.push({ type: 'h3', text: marking.marks?.length
+      ? '整套模具刻字「' + marking.text + '」共 ' + marking.marks.length + ' 处'
+      : '无可用的安全侧面，整套模具未刻字' })
     if (!assembly) blocks.push({ type: 'note', text: '下列位置取自示意装配，仅供复核，不得据此加工。' })
     if (marking.marks?.length) {
       blocks.push(table(['板件', '外侧面', '装配中心 X / Y / Z（mm）', '宽 × 高 × 深（mm）'],
@@ -1052,6 +1057,18 @@ function designReviewSection(data) {
   blocks.push({ type: 'h3', text: '分部件审图清单' },
     table(['部件或工序', '参照资料', '需由设计与工艺人员复核'], practiceRows(design).map(row => row.slice(0, 3))),
     { type: 'note', text: '按合同约定的版本和批准图样复核，表内资料仅供选型与审图。' })
+  const complex = complexPracticeReview(design, manufacturing, data.drawingsMeta)
+  blocks.push({ type: 'h3', text: '复杂注塑模具参考实践（结构化规则）' })
+  blocks.push({ type: 'p', text: '规则依据：' + textOf(complex.basis, '本插件可回读的设计与加工字段') + '。状态只表示本次方案字段是否有记录，不代表已经试模、供应商确认或正式审签。' })
+  blocks.push(table(['主题', '覆盖状态', '本次方案可回读依据', '规则范围', '选型依据', '参考来源'], complex.rows.map((row) => [
+    row.title,
+    row.status,
+    row.evidence,
+    row.scope,
+    row.verification,
+    row.sources,
+  ])))
+  blocks.push({ type: 'note', text: complex.disclosure + '尤其是运动时序、热态密封、冷却试压、排气深度和二维/三维图纸签审，仍需按最终实体、供应商资料和试模记录复核。' })
   return { id: 'design-review', title: '装机与部件设计复核', blocks }
 }
 

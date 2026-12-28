@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "host" / "python"))
 import hmold_assembly as base
 import hmold_forming_faces as faces
+from hmold_motion import inspect_motion
 from hmold_forming_assembly import build_components
 
 
@@ -61,6 +62,8 @@ def check_faces(folder, source):
     assert not model["interference"]["unexpected"] and not model["interference"]["needsReview"]
     assert tool["sourceFaces"] == len(source.Faces()) and len(tool["piercings"]) == 2
     assert len(tool["releaseChecks"]) == 6 and all(item["maxOverlapMm3"] < 1e-5 for item in tool["releaseChecks"])
+    assert model["motion"]["guideMotion"]["throughPlateCheck"]
+    assert model["motion"]["guideMotion"]["topEngagementMm"] >= model["motion"]["guideMotion"]["minimumEngagementMm"]
     assert abs(tool["measuredBottomMm"] - 1) < 1e-5 and abs(tool["measuredSideMm"] - 1.1) < 1e-5
     assembly = cq.importers.importStep(str(work / "模具装配.step")).val()
     assert len(assembly.Solids()) == model["partsCount"]
@@ -94,6 +97,26 @@ def check_faces(folder, source):
     assert {"79.8", "77.8", "H19", "H117"} <= {item.dxf.text for item in parts.query("DIMENSION")}
     labels = {item.dxf.text for item in details.query("TEXT MTEXT")}
     assert {"-22.1234", "11.9876", "Φ4.7356", "17.7891", "-18.1234", "12.3456×4.5678"} <= labels
+    for stroke in (60, 100, 140):
+        variant = dict(report["design"])
+        variant["press"] = dict(report["design"].get("press") or {})
+        variant["press"]["strokeMm"] = stroke
+        parts_variant, plan_variant, _ = build_components(
+            base, cq, report["analysis"], source, [], variant)
+        motion_variant = inspect_motion(plan_variant, variant, parts_variant, [])
+        assert motion_variant["status"] == "pass"
+        assert motion_variant["guideMotion"]["topEngagementMm"] >= motion_variant["guideMotion"]["minimumEngagementMm"]
+        assert plan_variant["guideMotion"]["workingStrokeMm"] == stroke
+    variant = dict(report["design"])
+    variant["press"] = dict(report["design"].get("press") or {})
+    variant["press"]["strokeMm"] = 220
+    try:
+        build_components(base, cq, report["analysis"], source, [], variant)
+    except base.AssemblyError as error:
+        assert "长导柱" in str(error) or "辅助导向" in str(error)
+    else:
+        raise AssertionError("超长行程未拦截")
+    print("60/100/140 mm 行程导向啮合通过，220 mm 超长行程拦截通过")
     print(f"成形件 {tool['sourceFaces']} 面，凸模和顶件块 {tool['punchFaces']} / {tool['ejectorFaces']} 面，"
           f"{model['partsCount']} 件装配回读通过，校核 {model['interference']['checkedPairs']} 对及六处轴向位移。")
 

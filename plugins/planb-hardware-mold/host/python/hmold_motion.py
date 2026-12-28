@@ -87,12 +87,24 @@ def inspect_motion(plan, design, components, warnings):
     posts = guides.get("posts", [])
     bushes = guides.get("bushings", [])
     guide_pairs = list(zip(posts, bushes))
+    guide_meta = plan.get("guideMotion") if isinstance(plan.get("guideMotion"), dict) else {}
+    required_engagement = max(10.0, float(guide_meta.get("minimumEngagementMm") or 20.0))
     valid_guides = len(posts) == len(bushes) >= 2
+    radial_clearances = []
+    through_ok = True
     for post, bush in guide_pairs:
         offset = math.hypot(post["xMm"] - bush["xMm"], post["yMm"] - bush["yMm"])
         clearance = (bush.get("modelBoreDiaMm", bush["innerDiameterMm"]) -
                      post.get("modelShaftDiaMm", post["diameterMm"])) / 2
-        valid_guides &= offset <= clearance
+        radial_clearances.append(clearance)
+        valid_guides &= offset <= clearance and clearance > 0
+        through_ok &= post["z0Mm"] <= 5.0 + 1e-3
+        plate_rows = plan.get("plates") or []
+        lower_shoe = next((row for row in plate_rows if row.get("role") == "lower-shoe"), {})
+        upper_shoe = next((row for row in plate_rows if row.get("role") == "upper-shoe"), {})
+        through_ok &= post["z0Mm"] + post.get("fixedLengthMm", 0.0) <= lower_shoe.get("z1Mm", post["z0Mm"]) + 1e-3
+        through_ok &= bush["z0Mm"] >= upper_shoe.get("z0Mm", bush["z0Mm"]) - 1e-3
+        through_ok &= bush["z1Mm"] <= upper_shoe.get("z1Mm", bush["z1Mm"]) + 1e-3
 
     def engagement(lift):
         return round(min((max(0.0, min(b["z1Mm"] + lift, p["z1Mm"]) -
@@ -108,12 +120,16 @@ def inspect_motion(plan, design, components, warnings):
                        "guideEngagementMm": engagement(lift)})
     critical = engagement(release)
     remaining = engagement(stroke) if stroke else None
-    check("guidance", "导向副轴向重合", "fail" if not valid_guides or not critical else
-          "warn" if not remaining else "pass",
-          f"{len(guide_pairs)} 对导向副，开始随动时最小重合 {critical:g} mm。" +
-          (f"上止点重合 {remaining:g} mm。" if remaining is not None else "") +
-          ("上止点已脱开，须核对再导入倒角、滑块导向和限程。" if remaining == 0 else "") +
-          ("导向副缺失或偏心超过径向间隙。" if not valid_guides else ""))
+    top_ok = remaining is None or remaining >= required_engagement - 1e-3
+    check("guide-through", "导向件穿板与固定", "pass" if through_ok else "fail",
+          "导柱固定段位于下模座内，导套位于上模座板厚范围内。" if through_ok
+          else "导柱固定段或导套位置超出对应模座板厚，禁止用延长穿板代替正确安装。")
+    check("guidance", "导向副轴向重合", "fail" if not valid_guides or not critical or not top_ok else
+          "pass",
+          f"{len(guide_pairs)} 对导向副，开始随动时最小重合 {critical:g} mm，" +
+          (f"上止点重合 {remaining:g} mm，要求 ≥ {required_engagement:g} mm。" if remaining is not None
+           else f"要求最小有效啮合 ≥ {required_engagement:g} mm，未提供压力机上止点。") +
+          ("导向副缺失、偏心超过径向间隙或有效啮合不足。" if not valid_guides or not top_ok else ""))
     springs = plan.get("springs") or []
     if springs:
         preload = min(s["freeLengthMm"] - s["compressedLengthMm"] - release for s in springs)
@@ -149,4 +165,7 @@ def inspect_motion(plan, design, components, warnings):
             "summary": summary, "checks": checks, "stages": stages, "pressureCenter": center,
             "strokeMm": stroke or None, "releaseMm": round(release, 3),
             "closedHeightMm": layout["heightMm"], "measurements": observations,
+            "guideMotion": {"minimumEngagementMm": round(required_engagement, 3),
+                            "topEngagementMm": remaining, "radialClearanceMm": round(min(radial_clearances), 4) if radial_clearances else 0.0,
+                            "throughPlateCheck": through_ok},
             "note": "仅校核轴向开模关键位置和行程链。未覆盖连续扫掠、板料成形、受力挠曲、顶件驱动与回弹。"}

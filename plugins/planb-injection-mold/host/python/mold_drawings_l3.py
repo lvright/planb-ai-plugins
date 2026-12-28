@@ -2422,6 +2422,7 @@ class DrawingsContext:
                     "id": str(plate.get("id") or "plate-%d" % (index + 1)),
                     "name": str(plate.get("name") or "模板"),
                     "role": str(plate.get("role") or "plate"),
+                    "nestedIn": plate.get("nestedIn"),
                     "zBottomMm": finite(plate.get("zBottomMm"), 0.0),
                     "zTopMm": finite(plate.get("zTopMm"), finite(plate.get("thicknessMm"), 25.0)),
                     "thicknessMm": finite(plate.get("thicknessMm"),
@@ -3852,7 +3853,7 @@ class DrawingsContext:
         return None
 
     def plate_solid(self, plate):
-        candidates = [plate["id"], plate["id"].replace("-", "_"), plate["role"] + "-plate"]
+        candidates = ["plate-" + plate["id"], plate["id"], plate["id"].replace("-", "_"), plate["role"] + "-plate"]
         entry = self.find_part(candidates)
         if entry is None:
             entry = self.find_plate_part(plate)
@@ -4687,7 +4688,10 @@ def build_sheet_assembly(ctx, sheet_index):
     for plate in plates:
         y_bottom = map_point(section_mapper, 0.0, plate["zBottomMm"])[1]
         y_top = map_point(section_mapper, 0.0, plate["zTopMm"])[1]
-        sheet.dim_v(y_bottom, y_top, 52.0, section_left - 2.0, plate["thicknessMm"], size=2.5)
+        if plate.get("nestedIn"):
+            sheet.dim_v(y_bottom, y_top, 218.0, section_right + 2.0, plate["thicknessMm"], size=2.5)
+        else:
+            sheet.dim_v(y_bottom, y_top, 52.0, section_left - 2.0, plate["thicknessMm"], size=2.5)
     for role in ("cavity", "core"):
         plate = ctx.plate_by_role(role)
         if not plate:

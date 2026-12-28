@@ -508,28 +508,12 @@ def build_insert_parts(cq, design, layout, warnings):
         width, length, height = insert_box_size(design, insert, layout)
         side = "core" if insert.get("kind") == "core" or insert.get("id") == "core" else "cavity"
         center_z = layout["partingZ"] - height / 2.0 if side == "core" else layout["partingZ"] + height / 2.0
-        # 成型形态：主体 + 分型面侧挂台（凸缘台阶）+ 远离分型面方向的锁紧锥度。
-        # 锥度只做视觉表达，用叠层盒近似（分 4 层逐层收小），避免布尔失败。
+        # 示意镶件的挂台与主体必须连接，不将相互重叠的板层写成多个零件。
         shape = make_box(cq, 0.0, 0.0, center_z, width, length, height)
-        try:
-            layers = 4
-            taper_total = min(1.5, width * 0.02)
-            collar = min(4.0, height * 0.16)
-            collar_dir = 1.0 if side == "cavity" else -1.0
-            collar_z = layout["partingZ"] + collar_dir * collar / 2.0
-            pieces = [shape]
-            # 挂台：贴分型面一圈凸缘，真实镶块的压板固定结构。
-            pieces.append(make_box(cq, 0.0, 0.0, collar_z, width + collar * 1.6, length + collar * 1.6, collar))
-            # 锁紧锥度：从分型面起每层离分型面越远越窄，模拟拔模锁紧面。
-            step_h = height / layers
-            for layer in range(layers):
-                shrink = taper_total * (layers - layer) / layers
-                layer_center = layout["partingZ"] + collar_dir * (step_h * (layer + 0.5))
-                pieces.append(make_box(cq, 0.0, 0.0, layer_center,
-                                        max(1.0, width - shrink * 2), max(1.0, length - shrink * 2), step_h * 1.02))
-            shape = cq.Compound.makeCompound(pieces)
-        except Exception as exc:
-            warnings.append("镶件挂台/锥度建模失败，按盒形降级：" + str(exc)[:120])
+        collar = min(4.0, height * 0.16)
+        collar_z = layout["partingZ"] + (1 if side == "cavity" else -1) * collar / 2
+        flange = make_box(cq, 0.0, 0.0, collar_z, width + collar * 1.6, length + collar * 1.6, collar)
+        shape = shape.fuse(flange).clean()
         record = part_record(
             "insert-" + str(insert.get("id") or ("insert-" + str(index + 1))),
             str(insert.get("name") or ("型芯镶件" if side == "core" else "型腔镶件")),
@@ -726,19 +710,10 @@ def cavity_instances(design):
 
 def place_product_at(cq, shape, instance, parting_z):
     placed = center_product(shape, parting_z, cq)
+    angle = (90.0 if shape.BoundingBox().xlen > shape.BoundingBox().ylen else 0.0) + instance["rotationDeg"]
+    placed = rotate_solid(cq, placed, angle)
     if abs(instance["cxMm"]) > 1e-6 or abs(instance["cyMm"]) > 1e-6:
         placed = placed.translate(cq.Vector(instance["cxMm"], instance["cyMm"], 0.0))
-    if abs(instance["rotationDeg"]) > 1e-6:
-        try:
-            from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
-            from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
-
-            transform = gp_Trsf()
-            transform.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(instance["rotationDeg"]))
-            rotated = BRepBuilderAPI_Transform(placed.wrapped, transform, True).Shape()
-            placed = cq.Shape.cast(rotated)
-        except Exception:
-            pass
     return placed
 
 
@@ -1209,7 +1184,7 @@ def pin_with_head_solid(cq, x, y, z_bottom, head_radius, head_thickness, shaft_r
 
 
 def helix_spring_solid(cq, x, y, z_bottom, outer_dia, wire_dia, installed_length, coils,
-                       warnings=None, label=""):
+                       warnings=None, label="", seated=False):
     """
     真实螺旋弹簧：圆截面沿螺旋线扫掠（至少三圈），端部按安装高度居中
 
@@ -1221,6 +1196,14 @@ def helix_spring_solid(cq, x, y, z_bottom, outer_dia, wire_dia, installed_length
     coil_count = int(clamp_number(finite_number(coils, 8), 3, 12))
     major_radius = max(wire_dia * 0.9, (outer_dia - wire_dia) / 2.0)
     helix_length = max(wire_dia * 5.0, installed_length - 2.0 * wire_dia)
+    if seated:
+        # 线圈端部的轴向投影取决于升角，按两座面之间的净高反算中心线跨度。
+        helix_length = installed_length - wire_dia
+        for _ in range(4):
+            tangent = helix_length / (coil_count * 2 * math.pi * major_radius)
+            helix_length = installed_length - wire_dia / math.sqrt(1 + tangent * tangent)
+        if helix_length / coil_count <= wire_dia:
+            raise AssemblyError("弹簧安装长度不足，线圈将发生干涉，请重新选型")
     pitch = helix_length / coil_count
     try:
         helix = cq.Wire.makeHelix(pitch, helix_length, major_radius)
@@ -1238,7 +1221,15 @@ def helix_spring_solid(cq, x, y, z_bottom, outer_dia, wire_dia, installed_length
             raise AssemblyError("弹簧扫掠结果为空")
         bbox = shape.BoundingBox()
         span = bbox.zmax - bbox.zmin
-        offset = finite_number(z_bottom, 0.0) + (installed_length - span) / 2.0 - bbox.zmin
+        if seated:
+            # 复杂壳的复位弹簧必须以真实线圈端面落在两块座面上，不能用包围盒居中造成两端悬空
+            offset = finite_number(z_bottom, 0.0) - bbox.zmin
+            seated_top = offset + bbox.zmax
+            expected_top = finite_number(z_bottom, 0.0) + installed_length
+            if abs(seated_top - expected_top) > 0.01:
+                raise AssemblyError("复位弹簧实体端面未贴合座面，请重新选型")
+        else:
+            offset = finite_number(z_bottom, 0.0) + (installed_length - span) / 2.0 - bbox.zmin
         return shape.translate(cq.Vector(finite_number(x, 0.0), finite_number(y, 0.0), offset))
     except Exception as exc:
         if warnings is not None:
@@ -1774,7 +1765,9 @@ def collect_plate_cuts(cq, plan, layout, integral_product_cuts, warnings):
     for spacer in layout["plates"]:
         if spacer.get("role") == "spacer" and spacer.get("windowMm"):
             window = spacer["windowMm"]
-            add(spacer["id"], solid_box_xyz(cq, -window["xMm"] / 2, -window["yMm"] / 2,
+            front = spacer.get("frontOpeningMm", 0)
+            start = -window["yMm"] / 2 - (front + 1 if front else 0)
+            add(spacer["id"], solid_box_xyz(cq, -window["xMm"] / 2, start,
                                             spacer["zBottomMm"] - 1, window["xMm"] / 2,
                                             window["yMm"] / 2, spacer["zTopMm"] + 1))
     for pin in plan.get("returnPins", []):
@@ -3561,9 +3554,16 @@ def build_remaining_standard_components(cq, plan, layout, design, warnings):
         installed = max(wire * 4.5, min(gap, target_length if target_length > 0 else gap))
         z_bottom = ejector_top["zTopMm"] + max(0.0, (gap - installed) / 2.0)
         shape = helix_spring_solid(cq, spring["xMm"], spring["yMm"], z_bottom, outer, wire,
-                                   installed, coils, warnings, "弹簧 " + str(spring["id"]))
+                                   installed, coils, warnings, "弹簧 " + str(spring["id"]),
+                                   seated=plan.get("profiled", False))
         if shape is None:
+            if plan.get("profiled"):
+                raise AssemblyError("无法形成复位弹簧，请检查座间距、圈数和线径")
             continue
+        if plan.get("profiled"):
+            box = shape.BoundingBox()
+            if max(abs(box.zmin - ejector_top["zTopMm"]), abs(box.zmax - support["zBottomMm"])) > 0.01:
+                raise AssemblyError("复位弹簧未贴合两座面，请复核安装高度")
         components.append(component_part(
             "spring-" + str(index + 1),
             "复位弹簧 " + str(spring["id"]) + " Φ" + str(round_number(outer, 1)) + "×"
@@ -3773,7 +3773,9 @@ def build_remaining_standard_components(cq, plan, layout, design, warnings):
         shape = revolve_profile(cq, profile, warnings, "支撑柱 " + str(pillar.get("id")))
         if shape is None:
             continue
-        z_bottom = bottom_clamp["zTopMm"] - seat_depth + 0.5
+        z_bottom = bottom_clamp["zTopMm"] - seat_depth
+        if support is None or abs(z_bottom + length - support["zBottomMm"] - seat_depth) > 0.01:
+            raise AssemblyError("支撑柱无法贴合两端沉台，请核对成品长度和座深")
         shape = shape.translate(cq.Vector(pillar["xMm"], pillar["yMm"], z_bottom))
         components.append(component_part(
             "support-pillar-" + str(index + 1),
@@ -4604,7 +4606,11 @@ def build_interference_pairs(plan, layout, design):
         return abs(x_mm) <= half_x and abs(y_mm) <= half_y
 
     for index in range(len(plate_ids) - 1):
-        add("plate-" + plate_ids[index], "plate-" + plate_ids[index + 1])
+        if layout["plates"][index].get("nestedIn") == plate_ids[index + 1]:
+            add("plate-" + plate_ids[index], "plate-" + plate_ids[index + 1], "clear")
+            add("plate-" + plate_ids[0], "plate-" + plate_ids[index + 1])
+        else:
+            add("plate-" + plate_ids[index], "plate-" + plate_ids[index + 1])
     if len(plate_ids) > 2:
         add("plate-" + plate_ids[0], "plate-" + plate_ids[-1], "clear")
         add("plate-" + plate_ids[1], "plate-" + plate_ids[-1], "clear")
@@ -4717,10 +4723,11 @@ def build_interference_pairs(plan, layout, design):
             add(part_id, "plate-" + support["id"], "clear")
     for index, spring in enumerate(plan.get("springs", [])):
         part_id = "spring-" + str(index + 1)
+        fit = "contact" if plan.get("profiled") else "clear"
         if support is not None:
-            add(part_id, "plate-" + support["id"], "clear")
+            add(part_id, "plate-" + support["id"], fit)
         if ejector_plate is not None:
-            add(part_id, "plate-" + ejector_plate["id"], "clear")
+            add(part_id, "plate-" + ejector_plate["id"], fit)
     if plan.get("locatingRing") and top_clamp is not None:
         add("locating-ring", "plate-" + top_clamp["id"], "contact")
     if plan.get("sprueBushing"):
@@ -4739,7 +4746,7 @@ def build_interference_pairs(plan, layout, design):
         for plate_id in pillar.get("throughPlateIds", []):
             add(part_id, "plate-" + plate_id, "clear" if (layout_plate_by_id(layout, plate_id) or {}).get("windowMm") else "guided")
         for plate_id in pillar.get("seatPlateIds", []):
-            add(part_id, "plate-" + plate_id, "clear")
+            add(part_id, "plate-" + plate_id, "contact")
     for index, pin in enumerate(plan.get("dowelPins", [])):
         part_id = "dowel-pin-" + str(index + 1)
         if pin.get("pressPlateId"):
@@ -5101,7 +5108,8 @@ def build_mechanism_report(plan):
                 "coreReviewReason": item["insert"].get("reviewReason", "")} if item.get("insert") else {}),
             **{key: item["anglePin"][key] for key in ("releaseMm", "openingMm", "deadTravelMm", "driveStrokeMm",
                                                        "driveInsufficient") if key in (item.get("anglePin") or {})},
-            **{key: item["motion"][key] for key in ("sweepVerified", "sweepOverlapMm3", "lateralTravelMm")
+            **{key: item["motion"][key] for key in ("sweepVerified", "sweepOverlapMm3", "lateralTravelMm",
+                                                       "releaseCheck")
                if key in (item.get("motion") or {})},
             "minClearanceMm": (item.get("motion") or {}).get("minClearanceMm"),
             "status": (item.get("motion") or {}).get("status"),
@@ -5475,6 +5483,8 @@ def run_machining_assembly(request):
     if expected_parts != len(components):
         warnings.append("装配零件数 " + str(len(components)) + " 与加工计划统计 " + str(expected_parts)
                         + " 不一致，报告以实际装配为准")
+    from mold_motion import verify_fixed_core_release
+    verify_fixed_core_release(plan, components, warnings)
     interference_pairs = build_interference_pairs(plan, layout, design)
     interference = check_interference(cq, components, interference_pairs, warnings)
     plan["marking"] = mark_components(cq, components, warnings)
@@ -5593,6 +5603,8 @@ def run_assembly(request):
     detail = str(request.get("detail") or "schematic").strip().lower()
     if detail == "machining":
         return run_machining_assembly(request)
+    if request.get("productStepPath") and not request.get("explicitSchematic"):
+        raise AssemblyError("旧版装配请求缺少分型确认，请重新打开 iUniva 并按原件生成，未导出示意装配")
     cq = import_cadquery()
     design = request.get("design")
     if not isinstance(design, dict) or not design:

@@ -148,6 +148,49 @@ def recessed_parting(cq, product, divider, dims):
     return result, len(cuts)
 
 
+def shoulder_tools(cq, product, dims):
+    """
+    按阶梯孔和凹槽的上向沉肩分配钢料。跨越主分型面的深孔须向下延伸，避免把朝上的肩面留给型芯
+    """
+    height = dims["steelHeightMm"]
+    wall = dims["wallEstimateMm"]
+    tools = []
+    seats = []
+    for face in product.Faces():
+        if face.geomType() != "PLANE" or face.normalAt().z < 0.99999999:
+            continue
+        z = face.Center().z
+        wires = face.innerWires()
+        if z >= height or len(wires) != 1 or abs(z) < 1e-5:
+            continue
+        outline = face.outerWire()
+        area = cq.Face.makeFromWires(outline).Area()
+        if area > 0.1 * dims["projectedAreaMm2"] or face.Area() < wall * wall:
+            continue
+        seats.append((z, outline, wires[0], area))
+
+    def extend(wire, z, bottom):
+        tool = cq.Solid.extrudeLinear(wire, [], (0, 0, height - bottom + 0.1))
+        tools.append(tool.translate((0, 0, bottom - z)))
+
+    for z, outline, _, area in seats:
+        if z > 0:
+            extend(outline, z, z - 0.55 * wall)
+            continue
+        # 仅处理投影完全落在上层孔口内的下沉台阶。其余负高程凹面可能为侧抽倒扣。
+        for top, _, mouth, _ in seats:
+            if top <= 0:
+                continue
+            pocket = cq.Face.makeFromWires(mouth)
+            lower = cq.Face.makeFromWires(outline).translate((0, 0, top - z))
+            if lower.cut(pocket).Area() > area * 1e-6:
+                continue
+            extend(mouth, top, -min(0.2, wall * 0.2))
+            extend(outline, z, z - 0.925 * wall)
+            break
+    return tools
+
+
 def split_profiled_steel(cq, blanks, profiles, verification):
     """
     按环带内缩面分配两模半钢料，再用每腔的完整制品生成全部工作面
@@ -171,6 +214,12 @@ def split_profiled_steel(cq, blanks, profiles, verification):
         divider, steps = recessed_parting(cq, product, divider, dims)
         core_stock = core.fuse(divider)
         cavity_stock = cavity.cut(divider)
+        shoulders = shoulder_tools(cq, product, dims)
+        if shoulders:
+            core_stock = core_stock.cut(*shoulders)
+            cavity_stock = cavity_stock.fuse(*shoulders)
+            if not core_stock.isValid() or not cavity_stock.isValid():
+                raise ValueError("沉肩分型钢料无效，请复核阶梯孔与封胶面")
         lower = sorted(core_stock.cut(product).Solids(), key=lambda s: -s.Volume())
         upper = sorted(cavity_stock.cut(product).Solids(), key=lambda s: -s.Volume())
         if not lower or not upper:
@@ -191,7 +240,8 @@ def split_profiled_steel(cq, blanks, profiles, verification):
             residual = body.intersect(product).Volume()
             if residual > 1e-4:
                 raise ValueError("分型后钢料与制品仍有重叠，请复核局部成型面")
-            row = {"partId": key, "cavity": index, "method": "profiled", "recesses": steps, "residualMm3": round(residual, 8),
+            row = {"partId": key, "cavity": index, "method": "profiled", "recesses": steps,
+                   "shoulderTools": len(shoulders), "residualMm3": round(residual, 8),
                    "balanceErrorMm3": round(delta, 6), "productMm3": round(product.Volume(), 6),
                    "spanXMm": round(box.xlen, 6), "spanYMm": round(box.ylen, 6),
                    "depthMm": round(body.BoundingBox().zmax if key == core_id else box.zmax, 6),

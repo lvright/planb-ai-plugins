@@ -297,6 +297,7 @@ function closingHeightChain(plan, design) {
   let total = 0
   plates.forEach((plate, index) => {
     if (!plate || typeof plate !== 'object') return
+    if (plate.nestedIn && plates.some(other => other?.id === plate.nestedIn)) return
     total += finite(plate.thicknessMm)
     nodes.push({
       id: text(plate.id, 'plate-' + (index + 1)),
@@ -316,7 +317,7 @@ function closingHeightChain(plan, design) {
     deltaMm,
     toleranceMm: 0.5,
     status: deltaMm <= 0.5 ? 'pass' : 'warn',
-    note: '闭合高度链 = 各模板厚度累计；与模架公称高度差值 ≤0.5 mm 视为链闭合，垫片/避空另行复核',
+    note: '闭合高度链 = 承压板叠厚度累计，嵌入方铁的顶出板不重复计入；与模架公称高度差值 ≤0.5 mm 视为链闭合，垫片/避空另行复核',
   }
 }
 

@@ -9,8 +9,10 @@ from tempfile import TemporaryDirectory
 import cadquery as cq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "host" / "python"))
-from mold_analyze import run_analysis
-from mold_shell import split_profiled_steel
+from mold_analyze import AnalysisError, run_analysis
+from mold_shell import shoulder_tools, split_profiled_steel
+from mold_machining import build_support_pillars, nest_ejector_plates, PlanError
+from mold_motion import verify_fixed_core_release
 
 
 def rounded_block(width, length, height, radius):
@@ -23,7 +25,7 @@ def analyze(folder, key, shape, orientation="auto"):
     cq.exporters.export(shape, str(source))
     original = source.read_bytes()
     result = run_analysis({"path": str(source), "workDir": str(folder / key),
-                           "options": {"orientation": orientation}})
+                           "options": {"orientation": orientation, "profiledParting": True}})
     assert source.read_bytes() == original, key
     analysis = result["analysis"]
     exported = cq.importers.importStep(analysis["productStepPath"]).val()
@@ -32,7 +34,72 @@ def analyze(folder, key, shape, orientation="auto"):
     return analysis["product"], exported
 
 
+def check_shoulders():
+    dims = {"steelHeightMm": 6, "wallEstimateMm": 1.3, "projectedAreaMm2": 4300}
+
+    def shoulder(radius, x, z):
+        outer = cq.Solid.makeCylinder(radius, 1, (x, 0, z - 1))
+        return outer.cut(cq.Solid.makeCylinder(radius / 2, 3, (x, 0, z - 2)))
+
+    # 下层沉肩应完整落在上层开口内，偏心超限时不得贯通两层。
+    upper = shoulder(7, 4, 3.5)
+    for offset, expected in [(0.1, 3), (1.5, 1)]:
+        lower = shoulder(3, 4 + offset, -1)
+        tools = shoulder_tools(cq, cq.Compound.makeCompound([upper, lower]), dims)
+        assert len(tools) == expected, offset
+        assert (min(tool.BoundingBox().zmin for tool in tools) < -1) == (expected == 3)
+    print("阶梯沉肩投影及偏心越界拒绝通过")
+
+
+def check_ejector():
+    spacer = {"id": "spacer", "role": "spacer", "zBottomMm": 40, "zTopMm": 110,
+              "widthMm": 260, "lengthMm": 300, "windowMm": {"xMm": 150, "yMm": 170}}
+    moving = [{"id": str(z), "role": "ejector", "zBottomMm": z, "zTopMm": z + 20} for z in (0, 20)]
+    support = {"id": "support", "role": "support", "zBottomMm": 110, "zTopMm": 140, "thicknessMm": 30}
+    base = {"id": "base", "role": "clamp", "zBottomMm": -25, "zTopMm": 0, "thicknessMm": 25}
+    layout = {"plates": [base, *moving, spacer, support], "widthMm": 260, "lengthMm": 300}
+    columns = build_support_pillars({}, layout, [])
+    assert columns and all(p["lengthMm"] == 110 + 2 * p["seatDepthMm"] for p in columns)
+    nest_ejector_plates(layout, spacer, [], [], columns, [])
+    assert spacer["zBottomMm"] == 0 and spacer["thicknessMm"] == 110
+    for plate in moving:
+        assert plate["nestedIn"] == spacer["id"]
+        assert plate["widthMm"] + 4 == spacer["windowMm"]["xMm"]
+        assert plate["lengthMm"] + 4 == spacer["windowMm"]["yMm"]
+    spacer["windowMm"]["xMm"] = 250
+    try:
+        nest_ejector_plates(layout, spacer, [], [], columns, [])
+        raise AssertionError("方铁壁厚不足应停止生成")
+    except PlanError:
+        pass
+    print("支撑柱双座深、推板组内嵌、侧隙及壁厚不足拦截通过")
+
+
+def check_side_pull():
+    rod = cq.Solid.makeCylinder(2, 18, (-9, 0, 0), (1, 0, 0))
+    solid = cq.Workplane("XY").box(12, 16, 12).val().cut(rod)
+    pin = {"openingMm": 15, "driveStrokeMm": 4, "angleDeg": 15, "diaMm": 12,
+           "shoulderOpeningMm": 14, "sliderBoreDiaMm": 12.26}
+    for x, expected in [(0, "block"), (40, "sampled")]:
+        motion = {"samples": [{"openingMm": 0.5}, {"openingMm": 15}], "status": "clear"}
+        slider = {"id": "S", "motion": motion, "anglePin": pin,
+                  "insert": {"axisVerified": True, "side": "cavity", "axis": [1, 0, 0]}}
+        pieces = [{"id": "product-C1", "shape": solid}, {"id": "slider-1-insert", "shape": rod.translate((x, 0, 0))}]
+        verify_fixed_core_release({"sliders": [slider]}, pieces, [])
+        result = motion["releaseCheck"]
+        assert result["status"] == expected, result
+        if x == 0:
+            sample = result["samples"][0]
+            assert motion["status"] == "block" and sample["strokeMm"] == 0 and sample["overlapMm3"] > 0
+        else:
+            assert motion["status"] == "clear"
+    print("定模侧芯在斜导柱空行程内的初段干涉与分离对照通过")
+
+
 def check():
+    check_shoulders()
+    check_ejector()
+    check_side_pull()
     width, length, height, radius, wall = 86, 32, 14, 4.5, 1.5
     depth = height - wall
     outside = rounded_block(width, length, height, radius)
@@ -95,6 +162,13 @@ def check():
         product, shape = analyze(folder, "ribbed", posed)
         assert product["openShell"]["method"] == "profiled"
         assert product["openShell"]["sourceOpening"] == "-X"
+        try:
+            run_analysis({"path": str(folder / "ribbed.step"), "workDir": str(folder / "legacy"),
+                          "options": {"orientation": "auto"}})
+            raise AssertionError("旧版宿主无法读取分型方向，应停止生成")
+        except AnalysisError as error:
+            assert "重新打开" in str(error)
+        assert not (folder / "legacy" / "product.step").exists()
         assert len(product["holes"]) == 2 and not product["undercuts"]
         assert product["geometry"]["sourceFaceCount"] == len(detailed.Faces())
         assert product["geometry"]["sourceEdgeCount"] == len(detailed.Edges())

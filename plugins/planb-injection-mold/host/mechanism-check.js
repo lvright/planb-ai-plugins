@@ -344,7 +344,7 @@ function checkSliderClearance({ checks, sliders }) {
     const samples = array(motion.samples).filter((sample) => sample && typeof sample === 'object' && Number.isFinite(Number(sample.xMm)))
     const minClearance = optionalNumber(motion.minClearanceMm)
     const status = text(motion.status).toLowerCase()
-    if (status === 'block') blocks.push(id + ' 运动状态 block：' + text(motion.note, '滑块全行程与模板/镶件冲突'))
+    if (status === 'block') blocks.push(id + ' ' + text(motion.note, '滑块全行程与模板或镶件冲突'))
     if (status === 'warn') warnings.push(id + ' 运动状态 warn：' + text(motion.note, '需人工复核'))
     if (minClearance !== null) rows.push({ id, minClearance })
     else warnings.push(id + ' 缺少 motion.minClearanceMm')

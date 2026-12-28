@@ -80,7 +80,10 @@ def check_forming(folder):
     assert report["motion"]["releaseMm"] == 12.5 and len(report["motion"]["measurements"]) == 4
     assert tool["dieRadiusMm"] == 4 and tool["punchRadiusMm"] == 3
     assert (tool["dieMouthWidthMm"], tool["dieMouthLengthMm"]) == (58, 48)
-    assert len(report["marking"]["marks"]) >= 6
+    marks = report["marking"]["marks"]
+    assert len(marks) == 1 and marks[0]["id"] == "plate-upper-shoe"
+    manifest = json.loads((folder / "parts-manifest.json").read_text())
+    assert [part["marking"] for part in manifest["parts"] if part.get("marking")] == marks
 
     def part(key):
         return cq.importers.importStep(str(folder / "parts" / (key + ".step"))).val()

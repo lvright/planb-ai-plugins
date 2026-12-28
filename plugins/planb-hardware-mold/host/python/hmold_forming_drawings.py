@@ -365,6 +365,9 @@ def build_assembly_sheet(ctx):
                                     {"title": "数值", "width": 96.0}],
                      [["拉深深度", format_mm(ctx["drawDepthMm"], 1) + " mm"],
                       ["单边间隙", format_mm(ctx["punch"]["clearanceMm"], 2) + " mm"],
+                      ["导柱总长", format_mm(ctx["guideMotion"].get("postTopZmm", 0) - (ctx["guides"][0].get("z0Mm", 0) if ctx.get("guides") else 0), 3) + " mm"],
+                      ["上止点有效啮合", format_mm(ctx["motion"].get("guideMotion", {}).get("topEngagementMm", 0), 3) + " mm"],
+                      ["最低有效啮合", format_mm(ctx["guideMotion"].get("minimumEngagementMm", 0), 3) + " mm"],
                       ["压力机", str(ctx["press"]["model"]) + " / "
                        + format_mm(ctx["press"]["tonnageT"], 0) + " T"],
                       ["闭合高度", format_mm(ctx["totalThicknessMm"], 1) + " mm"],
@@ -1276,6 +1279,7 @@ def build_from_plan(plan, warnings, parts_info=None, analysis=None):
                 break
     ctx["marking"] = plan.get("marking") if isinstance(plan.get("marking"), dict) else {}
     ctx["motion"] = plan.get("motion") if isinstance(plan.get("motion"), dict) else {}
+    ctx["guideMotion"] = plan.get("guideMotion") if isinstance(plan.get("guideMotion"), dict) else {}
     ctx["warningsPlan"] = warnings
     return ctx
 

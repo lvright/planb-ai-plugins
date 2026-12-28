@@ -819,6 +819,9 @@ def analyze_solid_product(source_path, ext, workdir, options):
     # 调姿保留原件的曲面和拓扑，合并同域面仅用于识别被拆成多段的圆孔。
     source = cq.Shape.cast(original)
     oriented, shell = align_shell(cq, source, options.get("orientation", "auto"))
+    # 旧版宿主会丢弃环带与朝向，转而按包络高度分型，升级后混用会产生错误装配。
+    if shell and shell.get("method") == "profiled" and not options.get("profiledParting"):
+        raise AnalysisError("当前运行的注塑插件不支持多层壳体分型，请完全退出并重新打开 iUniva 后从原件生成。")
     healed = step_heal.heal_shape(oriented.wrapped, 0.001)
     shape = healed["shape"]
     if shell:

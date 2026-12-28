@@ -41,6 +41,7 @@ function plateThicknessMap(plan) {
       id: String(plate.id || ''),
       role: String(plate.role || ''),
       thicknessMm: finite(plate.thicknessMm),
+      nestedIn: plate.nestedIn,
       zTopMm: finite(plate.zTopMm),
       zBottomMm: finite(plate.zBottomMm),
     }
@@ -95,12 +96,12 @@ export function validateAssembly(input = {}) {
   const checks = []
 
   // 板叠总高与模架高度
-  const plateSum = Object.values(plates).reduce((sum, plate) => sum + plate.thicknessMm, 0)
+  const plateSum = Object.values(plates).filter(plate => !plates[plate.nestedIn]).reduce((sum, plate) => sum + plate.thicknessMm, 0)
   const layoutHeight = finite(layout.heightMm, finite(moldBase.heightMm, plateSum))
   if (plateSum > 0 && layoutHeight > 0) {
     const delta = round(Math.abs(plateSum - layoutHeight), 2)
     checks.push(check('plate-stack', '板叠总高', delta <= 0.5 ? 'pass' : 'fail',
-      '模板厚度合计 ' + round(plateSum, 2) + ' mm，模架高度 ' + round(layoutHeight, 2) + ' mm，差值 ' + delta + ' mm',
+      '承压板叠总高 ' + round(plateSum, 2) + ' mm，模架高度 ' + round(layoutHeight, 2) + ' mm，差值 ' + delta + ' mm',
       round(plateSum, 2), round(layoutHeight, 2)))
   } else {
     checks.push(check('plate-stack', '板叠总高', 'warn', '加工计划缺少模板厚度或模架高度，无法校核'))

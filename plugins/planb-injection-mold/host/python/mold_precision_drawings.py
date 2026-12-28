@@ -420,7 +420,6 @@ def build_precision_sheet(ctx, drawing, name, kind, sign, reference):
     direction = "从 +Z 观察" if sign > 0 else "从 −Z 观察"
     sheet.text("TEXT", 44, 562, title, 6, bold=True)
     sheet.text("TEXT", 327, 562, f"工作面局部放大    /    {direction}", 3.8, bold=True)
-    sheet.text("TEXT", 610, 562, "iUniva模具设计", 4.2, bold=True)
     sheet.line("BOM", 44, 554, 811, 554)
     sheet.text("TEXT", 165, 540, f"工作面    /    {direction}    {label}", 3.4, anchor="middle", bold=True)
     projection = drawing.hlr_of([shape], "top" if sign > 0 else "bottom", deflection=0.002, with_hidden=False)
