@@ -1583,6 +1583,19 @@ var __KB_ENTRY = (() => {
       return false;
     }
   }
+  async function pickNativeFolders() {
+    const bridge = typeof window !== "undefined" ? window.__PLANB__ : null;
+    const host = bridge && bridge.host;
+    const direct = typeof window !== "undefined" && window.planb && window.planb.files ? window.planb.files.pickFolder : null;
+    if ((!host || typeof host.pickAttachmentFolders !== "function") && typeof direct !== "function") return [];
+    let picked = [];
+    try {
+      picked = host && typeof host.pickAttachmentFolders === "function" ? await host.pickAttachmentFolders() : await direct();
+    } catch (error) {
+      throw new Error("无法打开文件夹选择窗口：" + (error && error.message || String(error)));
+    }
+    return (Array.isArray(picked) ? picked : []).map((item) => String(item && item.path || "")).filter(Boolean);
+  }
   var kb = {
     state: () => api("/state"),
     browse: (dir) => api("/browse" + (dir ? "?path=" + encodeURIComponent(dir) : "")),
@@ -1813,7 +1826,24 @@ var __KB_ENTRY = (() => {
       }
       return out;
     }, [state]);
+    const editingRootOptions = (0, import_react3.useMemo)(() => {
+      const current = editing && editing.root;
+      if (current && !workspaceOptions.some((item) => item.value === current)) {
+        return [{ value: current, label: shortRoot(current) + " · 自定义目录" }, ...workspaceOptions];
+      }
+      return workspaceOptions.length ? workspaceOptions : [{ value: "", label: "当前工作区" }];
+    }, [editing, workspaceOptions]);
     const openCreate = () => setEditing({ name: "", intro: "", root: state && state.workspace || "" });
+    async function pickNativeFolder() {
+      try {
+        const folders = await pickNativeFolders();
+        if (!folders.length) return;
+        setEditing((previous) => previous ? { ...previous, root: folders[0] } : previous);
+        if (folders.length > 1) onNotify("已选 " + folders.length + " 个目录，这里使用第一个：" + folders[0]);
+      } catch (error2) {
+        onNotify(error2.message || String(error2), "error");
+      }
+    }
     const datasets = (0, import_react3.useMemo)(() => {
       const list = state && state.datasets || [];
       const keyword = query.trim().toLowerCase();
@@ -1960,10 +1990,13 @@ var __KB_ENTRY = (() => {
                   ariaLabel: "资料目录",
                   value: editing.root || "",
                   onChange: (value) => setEditing({ ...editing, root: value }),
-                  options: workspaceOptions.length ? workspaceOptions : [{ value: "", label: "当前工作区" }]
+                  options: editingRootOptions
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { icon: "folder", onClick: () => setPicker(true), children: "浏览…" })
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { icon: "folder", onClick: () => {
+                void pickNativeFolder();
+              }, children: "选择文件夹…" }),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { onClick: () => setPicker(true), children: "浏览…" })
             ] }) : null
           ] }) : null
         }
@@ -3309,6 +3342,21 @@ var __KB_ENTRY = (() => {
       if (!target) return;
       setRoots((previous) => previous.includes(target) ? previous : previous.concat([target]));
     }
+    async function chooseNativeFolders() {
+      try {
+        const folders = await pickNativeFolders();
+        if (!folders.length) return;
+        setRoots((previous) => {
+          const next = previous.slice();
+          for (const folder of folders) if (!next.includes(folder)) next.push(folder);
+          return next;
+        });
+        if (folders[0]) setDir(folders[0]);
+        onNotify("已加入 " + folders.length + " 个资料目录");
+      } catch (error2) {
+        onNotify(error2.message || String(error2), "error");
+      }
+    }
     async function train() {
       setBusy(true);
       try {
@@ -3350,6 +3398,12 @@ var __KB_ENTRY = (() => {
               /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(IconButton, { size: "sm", tone: "danger", icon: "close", title: "移除", onClick: () => setRoots(roots.filter((item) => item !== root)) })
             ] }, root))
           ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "fkb-row", style: { width: "100%", marginBottom: 16 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { icon: "folder", onClick: () => {
+              void chooseNativeFolders();
+            }, children: "选择文件夹…" }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "fkb-field-hint", children: "从系统窗口选任意本地目录（可多选）" })
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Field, { label: "目录浏览器", hint: workspace ? "工作区：" + workspace : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "fkb-browser", style: { width: "100%" }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "fkb-browser-head", children: [
               /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(IconButton, { size: "sm", icon: "chevronLeft", title: "上一级", disabled: !listing || !listing.parent, onClick: () => listing && listing.parent && setDir(listing.parent) }),
@@ -4169,7 +4223,7 @@ var __KB_ENTRY = (() => {
     "st",
     "il"
   ]);
-  var BUILD_STAMP = false ? "" : "2026-12-28 18:42";
+  var BUILD_STAMP = false ? "" : "2026-12-28 19:19";
   function pageList(current, total) {
     if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
     const out = [1];

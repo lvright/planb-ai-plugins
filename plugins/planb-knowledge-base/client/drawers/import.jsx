@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Icon, Button, IconButton, Drawer, Field, Empty, Tag, formatBytes, shortPath } from '../ui.jsx'
-import { kb } from '../api.js'
+import { kb, pickNativeFolders } from '../api.js'
 
 export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNotify }) {
   const [roots, setRoots] = useState([])
@@ -39,6 +39,22 @@ export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNoti
     const target = String(value || '').trim()
     if (!target) return
     setRoots((previous) => (previous.includes(target) ? previous : previous.concat([target])))
+  }
+
+  async function chooseNativeFolders() {
+    try {
+      const folders = await pickNativeFolders()
+      if (!folders.length) return
+      setRoots((previous) => {
+        const next = previous.slice()
+        for (const folder of folders) if (!next.includes(folder)) next.push(folder)
+        return next
+      })
+      if (folders[0]) setDir(folders[0])
+      onNotify('已加入 ' + folders.length + ' 个资料目录')
+    } catch (error) {
+      onNotify(error.message || String(error), 'error')
+    }
   }
 
   async function train() {
@@ -90,6 +106,11 @@ export function ImportDrawer({ open, onClose, dataset, workspace, onDone, onNoti
           ))}
         </div>
       </Field>
+
+      <div className="fkb-row" style={{ width: '100%', marginBottom: 16 }}>
+        <Button icon="folder" onClick={() => { void chooseNativeFolders() }}>选择文件夹…</Button>
+        <span className="fkb-field-hint">从系统窗口选任意本地目录（可多选）</span>
+      </div>
 
       <Field label="目录浏览器" hint={workspace ? '工作区：' + workspace : undefined}>
         <div className="fkb-browser" style={{ width: '100%' }}>

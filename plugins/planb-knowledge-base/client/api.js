@@ -83,6 +83,25 @@ export async function openInAppPreview(absPath) {
   }
 }
 
+/** 桌面 App 的原生文件夹选择框（可多选）；浏览器演示环境没有这个桥，返回 []。 */
+export async function pickNativeFolders() {
+  const bridge = typeof window !== 'undefined' ? window.__PLANB__ : null
+  const host = bridge && bridge.host
+  const direct = typeof window !== 'undefined' && window.planb && window.planb.files ? window.planb.files.pickFolder : null
+  if ((!host || typeof host.pickAttachmentFolders !== 'function') && typeof direct !== 'function') return []
+  let picked = []
+  try {
+    picked = host && typeof host.pickAttachmentFolders === 'function'
+      ? await host.pickAttachmentFolders()
+      : await direct()
+  } catch (error) {
+    throw new Error('无法打开文件夹选择窗口：' + ((error && error.message) || String(error)))
+  }
+  return (Array.isArray(picked) ? picked : [])
+    .map((item) => String((item && item.path) || ''))
+    .filter(Boolean)
+}
+
 export const kb = {
   state: () => api('/state'),
   browse: (dir) => api('/browse' + (dir ? '?path=' + encodeURIComponent(dir) : '')),

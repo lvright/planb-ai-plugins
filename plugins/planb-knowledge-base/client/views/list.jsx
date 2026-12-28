@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Icon, Button, IconButton, Empty, Modal, Field, Tag, Select, fromNow } from '../ui.jsx'
-import { kb } from '../api.js'
+import { kb, pickNativeFolders } from '../api.js'
 
 function DatasetCard({ dataset, onOpen, onEdit, onDelete }) {
   const [menu, setMenu] = useState(false)
@@ -180,7 +180,27 @@ export function ListView({ state, loading, error, onOpen, onRefresh, onNotify })
     return out
   }, [state])
 
+  // 选了工作区外的新目录后，<select> 里必须补上这个选项，否则显示会退回「当前工作区」。
+  const editingRootOptions = useMemo(() => {
+    const current = editing && editing.root
+    if (current && !workspaceOptions.some((item) => item.value === current)) {
+      return [{ value: current, label: shortRoot(current) + ' · 自定义目录' }, ...workspaceOptions]
+    }
+    return workspaceOptions.length ? workspaceOptions : [{ value: '', label: '当前工作区' }]
+  }, [editing, workspaceOptions])
+
   const openCreate = () => setEditing({ name: '', intro: '', root: (state && state.workspace) || '' })
+
+  async function pickNativeFolder() {
+    try {
+      const folders = await pickNativeFolders()
+      if (!folders.length) return
+      setEditing((previous) => (previous ? { ...previous, root: folders[0] } : previous))
+      if (folders.length > 1) onNotify('已选 ' + folders.length + ' 个目录，这里使用第一个：' + folders[0])
+    } catch (error) {
+      onNotify(error.message || String(error), 'error')
+    }
+  }
 
   const datasets = useMemo(() => {
     const list = (state && state.datasets) || []
@@ -334,9 +354,10 @@ export function ListView({ state, loading, error, onOpen, onRefresh, onNotify })
                   ariaLabel="资料目录"
                   value={editing.root || ''}
                   onChange={(value) => setEditing({ ...editing, root: value })}
-                  options={workspaceOptions.length ? workspaceOptions : [{ value: '', label: '当前工作区' }]}
+                  options={editingRootOptions}
                 />
-                <Button icon="folder" onClick={() => setPicker(true)}>浏览…</Button>
+                <Button icon="folder" onClick={() => { void pickNativeFolder() }}>选择文件夹…</Button>
+                <Button onClick={() => setPicker(true)}>浏览…</Button>
               </Field>
             ) : null}
           </>
