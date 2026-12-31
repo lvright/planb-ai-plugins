@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "planb-logo-design",
+  "name": "Logo 设计",
+  "version": "0.1.0",
+  "description": "把 Logo 设计技能做成可用插件：内置 1,432 个真实标识参考库与完整设计流程，支持品类检索、SVG 规则审查、渲染、概念提案、测试页、客户提案、变体导出、视觉复核与 .logo 交互方案；概念检查点先确认方向，再制作完整套件。",
+  "author": "iuniva",
+  "icon": "pen-tool",
+  "accent": "violet",
+  "category": "设计",
+  "defaultEnabled": true,
+  "capabilities": [
+    "tools",
+    "client"
+  ],
+  "permissions": {
+    "filesystem": "write",
+    "network": false,
+    "shell": true,
+    "requiresApproval": false
+  },
+  "host": {
+    "entry": "./host/index.js"
+  },
+  "client": {
+    "entry": "./client/index.js"
+  },
+  "scopes": [
+    "global"
+  ],
+  "configFields": [
+    {
+      "key": "pythonPath",
+      "label": "Python 解释器",
+      "description": "留空自动探测 python3 / python / py。审查、渲染、导出与参考库脚本需要 Python 3.8+ 标准库；PNG 渲染与幻灯片导出还需要本机浏览器或 SVG 渲染器，可在插件页「运行环境」查看。",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "outputSubdir",
+      "label": "输出子目录",
+      "description": "Logo 方案默认写入当前工作区的该子目录（相对路径，不能包含 / 或 ..）；默认 logo-design。",
+      "type": "text",
+      "default": "logo-design"
+    }
+  ],
+  "market": {
+    "categories": [
+      "通用工具"
+    ],
+    "minHostVersion": "0.4.25"
+  },
+  "features": [
+    "logo-workflow",
+    "reference-library",
+    "svg-audit",
+    "render-png",
+    "preview-sheet",
+    "concept-sheet",
+    "presentation-board",
+    "variant-export",
+    "visual-review",
+    "logo-workbench",
+    "brand-guidelines",
+    "trademark-notice"
+  ]
+}

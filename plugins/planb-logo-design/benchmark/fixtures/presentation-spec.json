@@ -1,0 +1,27 @@
+{
+  "brand": "星野咖啡",
+  "tagline": "城市里的山野",
+  "brief": "为社区精品咖啡店设计一个温暖、克制、可识别的标识。",
+  "adjectives": [
+    "温暖",
+    "自然",
+    "克制"
+  ],
+  "industry": "coffee",
+  "brand_color": "#7A5C3E",
+  "greyscale": false,
+  "final": true,
+  "concepts": [
+    {
+      "name": "方窗",
+      "symbol": "mark-a.svg",
+      "lockup": "lockup-a.svg",
+      "idea": "一扇方窗，一杯日常。",
+      "rationale": [
+        "取景框意象让品牌与街景发生关系",
+        "简洁的几何边框在小尺寸仍然清晰"
+      ]
+    }
+  ],
+  "recommendation": "方窗更贴近社区咖啡店的日常感，建议以它作为主方向继续深化。"
+}

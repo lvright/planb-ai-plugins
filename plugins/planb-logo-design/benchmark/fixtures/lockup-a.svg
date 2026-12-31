@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256" role="img" aria-labelledby="t">
+  <title id="t">星野咖啡概念 A 横版组合</title>
+  <path fill="#111111" fill-rule="evenodd" d="M48 48h144a16 16 0 0 1 16 16v128a16 16 0 0 1-16 16H48a16 16 0 0 1-16-16V64a16 16 0 0 1 16-16Zm48 48a12 12 0 0 0-12 12v32a12 12 0 0 0 12 12h40a12 12 0 0 0 12-12v-32a12 12 0 0 0-12-12h-40Z"/>
+  <path fill="#111111" d="M232 92h232a8 8 0 0 1 0 16H232a8 8 0 0 1 0-16Zm0 36h184a8 8 0 0 1 0 16H232a8 8 0 0 1 0-16Zm0 36h132a8 8 0 0 1 0 16H232a8 8 0 0 1 0-16Z"/>
+</svg>

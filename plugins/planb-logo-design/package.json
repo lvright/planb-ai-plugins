@@ -1,0 +1,30 @@
+{
+  "name": "planb-logo-design",
+  "version": "0.1.0",
+  "private": true,
+  "description": "把 Logo 设计技能做成可用插件：内置 1,432 个真实标识参考库与完整设计流程，支持品类检索、SVG 规则审查、渲染、概念提案、测试页、客户提案、变体导出、视觉复核与 .logo 交互方案；概念检查点先确认方向，再制作完整套件。",
+  "type": "module",
+  "main": "host/index.js",
+  "exports": {
+    ".": "./host/index.js",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "author": "iuniva",
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "planb",
+    "logo",
+    "brand-identity",
+    "svg",
+    "design",
+    "logo-design",
+    "brand-guidelines"
+  ],
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "verify": "node benchmark/verify/verify-logo-design.mjs"
+  }
+}
